@@ -79,6 +79,59 @@ async def test_crawl_delay_parsed() -> None:
 
 @pytest.mark.asyncio
 @respx.mock
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Disallow: https://[your-domain]/admin",
+        "Allow: http://[::1/help",
+        "Disallow: //%5Bx",
+        "Crawl-delay: \N{SUPERSCRIPT TWO}",
+    ],
+)
+async def test_a_line_that_cannot_be_read_costs_only_itself(line: str) -> None:
+    """The rest of the group, and the groups around it, still count."""
+    respx.get("https://example.com/robots.txt").mock(
+        return_value=httpx.Response(
+            200,
+            text=(
+                f"User-agent: audit-test\n{line}\nDisallow: /private\n\n"
+                "User-agent: another-bot\nDisallow: /\n\n"
+                "Sitemap: https://example.com/sitemap.xml\n"
+            ),
+        )
+    )
+    async with httpx.AsyncClient() as client:
+        checker = RobotsChecker(client, user_agent=UA)
+        assert await checker.allowed("https://example.com/public")
+        assert not await checker.allowed("https://example.com/private/page")
+        info = await checker.get_info("https://example.com/")
+        assert not info.failed
+        assert info.sitemaps == ["https://example.com/sitemap.xml"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_group_with_only_an_unreadable_rule_keeps_its_own_names() -> None:
+    """Without a rule of its own, the group would share the next one's."""
+    respx.get("https://example.com/robots.txt").mock(
+        return_value=httpx.Response(
+            200,
+            text=(
+                "User-agent: audit-test\nDisallow: https://[your-domain]/admin\n"
+                "User-agent: another-bot\nDisallow: /\n"
+            ),
+        )
+    )
+    async with httpx.AsyncClient() as client:
+        checker = RobotsChecker(client, user_agent=UA)
+        assert await checker.allowed("https://example.com/page")
+        assert not await RobotsChecker(client, user_agent="another-bot").allowed(
+            "https://example.com/page"
+        )
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_fail_open_on_network_error() -> None:
     respx.get("https://example.com/robots.txt").mock(side_effect=httpx.ConnectError("boom"))
     async with httpx.AsyncClient() as client:
