@@ -136,7 +136,7 @@ export default function ProblemMenu({
     elsewhere === "failed" &&
     "Axcess could not load the latest problems confirmed on other pages. To try again, close this list and open it again.";
   // Which ones, not how many: a person who misses one can tell if it is that.
-  const older = elsewhere === "some" && "Older problems without repeats are not listed.";
+  const older = elsewhere === "some" && "Some older problems are not listed.";
 
   const list = (key: string, heading: string | null, some: Problem[]) =>
     some.length > 0 && (

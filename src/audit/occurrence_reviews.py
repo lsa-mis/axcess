@@ -64,7 +64,7 @@ from audit.db.schema import MAX_STATUS_CHANGES, has_column, write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
-from audit.repeat_groups import Facts, count_elements, doubles, load_facts, reviews_sql
+from audit.repeat_groups import Facts, count_by_answer, doubles, load_facts, reviews_sql
 
 log = get_logger(__name__)
 
@@ -356,6 +356,14 @@ def save_review(
             taken_back = []
         followers = _repeats_of(conn, taken_back)
         before |= followers
+        touched = {*named, *others, *before}
+        # No more than its undo can put back (``undo_save``). A "no" changes every repeat
+        # of its problem, and those add up over many saves.
+        if len(touched) > MAX_STATUS_CHANGES:
+            raise ReviewError(
+                f"One save can change at most {MAX_STATUS_CHANGES:,} answers, and this problem "
+                "has too many repeats for that. Give some of them another answer first."
+            )
         problems: dict[_Occurrence, int] = {}
         if repeat_of is not None:
             repeated = _stored(
@@ -393,9 +401,9 @@ def save_review(
                 page_image_ids=_ids("page_image_id", named),
             )
         _move_repeats_on(conn, scan_id, taken_back)
-        after = _stored(conn, *_reviews_of({*named, *others, *before}))
-        moved = _moved(
-            conn, [now for one, now in after.items() if one in followers and one not in named]
+        after = _stored(conn, *_reviews_of(touched))
+        went = count_by_answer(
+            conn, [now.id for one, now in after.items() if one in followers and one not in named]
         )
         changed = _changes(conn, scan_id, before, after)
         saved = _read(conn, *_reviews_of(named))
@@ -406,7 +414,7 @@ def save_review(
         named=_each(saved),
         kept=_each(left_alone),
         changed=changed,
-        moved=moved,
+        moved=tuple(MovedRepeats(*to, elements) for to, elements in went.items()),
     )
 
 
@@ -429,8 +437,8 @@ def undo_save(
     more is back to check. A review that is not there itself is left out.
     """
     wanted = {change.review_id: change for change in changed}
-    # A "no" changes every repeat of its problem, and those add up over many saves.
-    # The limit was 10,000, which a "no" can pass: its undo was refused (2026-12-24).
+    # As many as one save can change. It was 10,000, which a "no" could pass, and then
+    # its undo was refused (2026-12-24).
     if len(wanted) > MAX_STATUS_CHANGES:
         raise ReviewError(f"One undo can put back at most {MAX_STATUS_CHANGES:,} answers.")
 
@@ -519,13 +527,6 @@ def _each(reviews: ScanReviews) -> tuple[ReviewedOccurrence, ...]:
             for one, review in reviews.images.items()
         ),
     )
-
-
-def _moved(conn: sqlite3.Connection, repeats: Iterable[_Stored]) -> tuple[MovedRepeats, ...]:
-    went: dict[tuple[Decision | None, int | None], list[int]] = {}
-    for repeat in repeats:
-        went.setdefault(repeat.state.answer, []).append(repeat.id)
-    return tuple(MovedRepeats(*to, count_elements(conn, these)) for to, these in went.items())
 
 
 def _changes(

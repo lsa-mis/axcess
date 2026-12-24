@@ -171,6 +171,28 @@ def test_the_confirmed_problems_are_read_without_the_rest(
     details = client.get(f"/api/scans/{scan_id}/issues/axe:color-contrast").json()
     assert not details.keys() & answer.keys()
 
+    # In parts, so no answer has more than 500, and all of them are in reach. The page
+    # inspector asks for the first part, which starts with what its own page repeats.
+    url = f"/api/scans/{scan_id}/confirmed-problems"
+    later = _add_finding(db_path, scan_id, page_id, target="p.pale")
+    _review(client, scan_id, page_id, a11y_finding_ids=[later], decision="report")
+    about = next(one for one in _pages(db_path, scan_id) if one != page_id)
+    repeat = {"decision": "repeat", "repeat_of": problem["review_id"]}
+    menu = _add_finding(db_path, scan_id, about)
+    _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
+
+    def part(**asked: int) -> list[int]:
+        answer = client.get(url, params={"issue_key": "axe:color-contrast", **asked}).json()
+        assert answer["total_confirmed"] == 2
+        return [number for one in answer["confirmed"] for number in one["a11y_finding_ids"]]
+
+    assert part() == [finding, later]
+    assert [part(limit=1), part(limit=1, offset=1), part(offset=2)] == [[finding], [later], []]
+    assert part(page_id=about, limit=1) == [finding]
+    for outside in ({"limit": 0}, {"limit": 501}, {"offset": -1}):
+        asked = {"issue_key": "axe:color-contrast", **outside}
+        assert client.get(url, params=asked).status_code == 422
+
     # Only this issue type's, and only in its own report.
     nothing = {"confirmed": [], "total_confirmed": 0}
     assert read(scan_id, "axe:link-name").json() == nothing

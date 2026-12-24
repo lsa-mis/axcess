@@ -454,15 +454,9 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
             f"Confirmed problem #{problem['problem']}: “{title}”{repeats}, "
             f"on {text(problem['page_url'])} {problem['app_address']}"
         )
-    not_listed = result["confirmed_not_listed"]
     yield from _more(
-        given.offset,
-        len(result["confirmed"]),
-        result["total_confirmed"] - not_listed,
-        "confirmed problems",
+        given.offset, len(result["confirmed"]), result["total_confirmed"], "confirmed problems"
     )
-    if not_listed:
-        yield f"Not listed: {_count(not_listed, 'older problem')} without repeats"
     if result["confirmed"]:
         which = "--image-on-page" if row["pipeline"] == "image" else "--occurrence"
         yield (

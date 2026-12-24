@@ -9,9 +9,9 @@ and the LSA audit report must agree on is worked out here, once:
 * :func:`load_facts`: an occurrence's issue type, its kind, its two colors
   when the problem is contrast, and its own words, which name a confirmed
   problem until a person gives it a title.
-* :func:`confirmed_problems`, :func:`to_choose_from` and :func:`with_words`: the
+* :func:`confirmed_problems`, :func:`likeliest_first` and :func:`with_words`: the
   list a person chooses from.
-* :func:`doubles` and :func:`count_elements`: which answers count once, because
+* :func:`doubles` and :func:`count_by_answer`: which answers count once, because
   they are about one element.
 
 **The same kind** is a suggestion, never a decision. The inspector offers to
@@ -63,7 +63,7 @@ from audit.web.image_findings_queries import issue_keys_for_images
 
 log = get_logger(__name__)
 
-#: The most confirmed problems of one issue type to choose from.
+#: The most confirmed problems that one answer of the server lists.
 MAX_CONFIRMED_PROBLEMS = 500
 
 #: The text last read in an image (``images i``), for a query's columns.
@@ -247,10 +247,24 @@ def _element(review: sqlite3.Row) -> tuple[Any, ...]:
     )
 
 
-def count_elements(conn: sqlite3.Connection, reviews: Collection[int]) -> int:
-    """How many elements these reviews are about."""
-    these = _reviews(conn, "r.id IN (SELECT value FROM json_each(?))", json.dumps(list(reviews)))
-    return len({_element(review) for review in these})
+def count_by_answer(
+    conn: sqlite3.Connection, reviews: Collection[int]
+) -> Counter[tuple[Any, int | None]]:
+    """How many elements these reviews are about, by the answer they give: the decision,
+    and for a repeat, the problem.
+
+    As the list of problems counts them (:func:`doubles`). An element with two results
+    counts once, also when each of them repeats another result of one confirmed element.
+    """
+    picked = "r.id IN (SELECT value FROM json_each(?))"
+    these = _reviews(conn, picked, json.dumps(list(reviews)))
+    problems = {review["repeat_of"] for review in these if review["repeat_of"] is not None}
+    again = _said_again([*_reviews(conn, picked, json.dumps(list(problems))), *these])
+    return Counter(
+        (review["decision"], again.get(review["repeat_of"], review["repeat_of"]))
+        for review in these
+        if review["id"] not in again
+    )
 
 
 def doubles(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:
@@ -354,15 +368,18 @@ def confirmed_problems(
     return problems
 
 
-def to_choose_from(problems: list[ConfirmedProblem]) -> list[ConfirmedProblem]:
-    """These problems, without the oldest when they are more than a list should hold.
+def likeliest_first(problems: list[ConfirmedProblem], page_id: int) -> list[ConfirmedProblem]:
+    """These problems, starting with those that this page most likely has repeats of.
 
-    One with repeats always stays: a repeat has to say what it repeats. Of the
-    others the latest stay, the likeliest to be repeated on the next page.
+    Those that are on it, or have repeats there, come before all others: what is
+    answered there has to say which problem it is of. Then those with repeats on
+    other pages, then the rest, each time the latest first.
     """
-    without_repeats = [problem.review_id for problem in problems if not problem.repeats]
-    left_out = set(without_repeats[: max(0, len(problems) - MAX_CONFIRMED_PROBLEMS)])
-    return [problem for problem in problems if problem.review_id not in left_out]
+    return sorted(
+        problems,
+        key=lambda one: (page_id in {one.page_id, *one.repeats}, bool(one.repeats), one.review_id),
+        reverse=True,
+    )
 
 
 def with_words(

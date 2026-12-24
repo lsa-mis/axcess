@@ -70,8 +70,8 @@ export type Problem = {
   page: string | null;
 };
 
-/** Which problems on other pages are here to choose from: all of them, all but
- *  the oldest of very many (``ConfirmedProblems``), or none, as they are
+/** Which problems on other pages are here to choose from: all of them, the
+ *  likeliest of very many (``ConfirmedProblems``), or none, as they are
  *  still loading or could not be loaded. */
 export type Elsewhere = "all" | "some" | "loading" | "failed";
 
@@ -134,6 +134,8 @@ export function elementReview(occurrences: ReviewedOccurrence[]): StoredReview |
     notes: reviews.find((review) => review.notes)?.notes ?? "",
   };
 }
+
+const oldestFirst = (a: Problem, b: Problem) => a.id - b.id;
 
 /**
  * The confirmed problems of one issue type, oldest first: this page's, then
@@ -223,7 +225,7 @@ export function confirmedProblems({
       place: null,
       page: pagePath(one.page_url, seedUrl),
     }));
-  return [...here.sort((a, b) => a.id - b.id), ...others];
+  return [...here.sort(oldestFirst), ...others.sort(oldestFirst)];
 }
 
 /** The problem that a review confirms, or says it repeats. */
@@ -250,7 +252,7 @@ export function problemName(problem: Pick<Problem, "title" | "typed" | "words">)
  */
 export function problemNames(problems: Problem[]): Map<number, string> {
   const alike = new Map<string, Problem[]>();
-  for (const problem of [...problems].sort((a, b) => a.id - b.id)) {
+  for (const problem of [...problems].sort(oldestFirst)) {
     const called = `${problem.page ?? ""}\n${problemName(problem)}`;
     alike.set(called, [...(alike.get(called) ?? []), problem]);
   }

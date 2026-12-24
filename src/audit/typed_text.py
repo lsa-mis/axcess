@@ -15,7 +15,8 @@ page. So it is looked up itself, and its words are not: the text in a picture is
 in no page's code.
 
 A scan can read a page twice. It keeps what it found both times, but only the last
-copy. So what this copy does not have may have been in an editor that is gone.
+copy. So what this copy does not have may have been in an editor that is gone. When
+the last reading kept no copy, that is everything it found before.
 
 Few pages have an editor (2 in 100 of 11,500 saved copies, 2026-12-24). A copy is read
 as a page when it has the words that make one, or when a row asks for a ``look``.
@@ -59,17 +60,25 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
 
     Without a saved copy nobody can tell, and the words stay. Nearly all of them
     are the page's own, a problem needs a name, and the element's code in the same
-    report has them anyway.
+    report has them anyway. But not where the page was read again, and that reading
+    kept no copy, or none of the element's page state. The copy from before can have
+    shown an editor, and a title without the words got them back (2026-12-24).
     """
     typed: set[int] = set()
+    # Not ``<=``: one result in five is from the same second as its page's only reading,
+    # and 924 real titles would lose their words (2026-12-24). Two readings are further
+    # apart: each waits until the page has been quiet for 0.7 seconds, then checks it.
     query = """
         SELECT f.id, f.page_id, f.revealed_state_key AS state_key, f.target_selector,
                f.html_snippet, f.created_at < p.fetched_at AS look
           FROM page_a11y_findings f JOIN pages p ON p.id = f.page_id
          WHERE f.id IN (SELECT value FROM json_each(?))
         """
-    for (code, _address), rows in _copies_to_read(conn, query, finding_ids):
-        in_editors, elsewhere = _said(code)
+    for copy, rows in _copies_to_read(conn, query, finding_ids):
+        if copy is None:
+            typed.update(int(row["id"]) for row in rows if row["look"])
+            continue
+        in_editors, elsewhere = _said(copy[0])
         for row in rows:
             title = element_title(str(row["target_selector"] or ""), str(row["html_snippet"] or ""))
             words = _without_spaces([title.removesuffix("…")])
@@ -82,8 +91,9 @@ def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> s
     """Those of these images on a page that are in an editor, or may be.
 
     May be: nothing says that the saved copy has this same image at its place.
-    Without a saved copy nobody can tell, as above. Nor can they where the image's
-    own address is not known and the page has no editor.
+    Without a saved copy nobody can tell, not even that the page was read again: a scan
+    does not keep when it found an image. Nor can they where the image's own address is
+    not known and the page has no editor.
     """
     # ``evaluation`` imports the modules that import this one.
     from audit.evaluation import images_on_copy
@@ -103,6 +113,7 @@ def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> s
     typed = {
         int(row["id"])
         for copy, rows in _copies_to_read(conn, query, page_image_ids)
+        if copy is not None
         for row, element in zip(rows, images_on_copy(*copy, rows), strict=True)
         if element is None or element.in_editor or not _same_image(row, element)
     }
@@ -122,9 +133,9 @@ def _same_image(row: Mapping[str, Any], element: ImageElement | SvgElement) -> b
 
 def _copies_to_read(
     conn: sqlite3.Connection, query: str, ids: Collection[int]
-) -> Iterator[tuple[tuple[bytes, str], list[dict[str, Any]]]]:
+) -> Iterator[tuple[tuple[bytes, str] | None, list[dict[str, Any]]]]:
     """Each saved copy that can have an editor, or has a row that asks for a ``look``,
-    with those of these rows that are on it.
+    with those of these rows that are on it. None for a copy that is not there.
 
     A database from before the copies (migrations not yet applied) has none.
     """
@@ -136,9 +147,8 @@ def _copies_to_read(
             on_copy[int(row["page_id"]), str(row["state_key"] or "")].append(dict(row))
         for (page_id, state_key), rows in on_copy.items():
             copy = saved_copy(conn, page_id, state_key)
-            if copy is not None and (
-                any(row["look"] for row in rows) or _can_have_an_editor(copy[0])
-            ):
+            asked = any(row["look"] for row in rows)
+            if asked or (copy is not None and _can_have_an_editor(copy[0])):
                 yield copy, rows
     except sqlite3.OperationalError as exc:
         log.warning("typed_text.unreadable", error=str(exc))

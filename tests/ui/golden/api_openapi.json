@@ -1658,7 +1658,7 @@
     "/api/scans/{scan_id}/confirmed-problems": {
       "get": {
         "summary": "Api Confirmed Problems",
-        "description": "One issue type's confirmed problems, for the page inspector each time it lists them.\n\nThey are not in the issue type's details. Those take up to 3 seconds on a\nlarge report, and the screens that show them have no use for this list.\n\nA protected report keeps no reviews, so it has none. It is not refused:\n`axcess issue show` reads this first, and shows the details for its owner.",
+        "description": "One issue type's confirmed problems, for the page inspector each time it lists them.\n\nOldest first. For ``page_id``, the likeliest to be repeated there come first\n(``likeliest_first``), because the inspector asks for one part of the list only.\n\nThey are not in the issue type's details. Those take up to 3 seconds on a\nlarge report, and the screens that show them have no use for this list.\n\nA protected report keeps no reviews, so it has none. It is not refused:\n`axcess issue show` reads this first, and shows the details for its owner.",
         "operationId": "api_confirmed_problems_api_scans__scan_id__confirmed_problems_get",
         "parameters": [
           {
@@ -1672,6 +1672,24 @@
             "in": "query",
             "required": true,
             "schema": {"type": "string", "title": "Issue Key"}
+          },
+          {
+            "name": "page_id",
+            "in": "query",
+            "required": false,
+            "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Id"}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "maximum": 500, "minimum": 1, "default": 500, "title": "Limit"}
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 0, "default": 0, "title": "Offset"}
           }
         ],
         "responses": {

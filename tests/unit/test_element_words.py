@@ -25,6 +25,11 @@ from audit.element_words import (
         ('<div><script>var a = "b";</script><style>p{}</style>Hi</div>', "Hi"),
         ('<a class="icon" href="/"><img alt="LSA home" src="x.png"></a>', "LSA home"),
         ('<img src="bus.png" alt="A red bus">', "A red bus"),
+        ('<form><input type="image" src="go.png" alt="Search"></form>', "Search"),
+        # Of the first image that has one. On anything else nobody hears it.
+        ('<a href="/"><img alt=""><img alt="LSA home"></a>', "LSA home"),
+        ('<a href="/"><img data-alt="Loading preview"></a>', "Link"),
+        ('<a href="/" alt="Menu"><!-- <img alt="Old logo"> --></a>', "Link"),
         # Its label is what a screen reader says, so it comes before the text.
         ('<a aria-label="Close the menu" href="#">X</a>', "Close the menu"),
         # Its tooltip only when it says nothing itself.
@@ -96,6 +101,7 @@ def test_an_elements_title(code: str, title: str) -> None:
         ("<p>Partners and fri", "Partners and fri…"),
         ('<p title="x">Partners and fri…', "Partners and fri…"),
         ('<button aria-label="Close the me', "Close the me…"),
+        ('<a href="/"><img src="x.png" alt="A map of the cam', "A map of the cam…"),
         ('<div>Hi <script>var a = "b', "Hi"),
         ("<p>Hi</", "Hi"),
         ('<p>Hi <b data-when="1 > ', "Hi"),
@@ -181,6 +187,8 @@ def test_a_long_title_ends_after_a_whole_word() -> None:
             {"type": "element", "name": "a", "attributes": [{"name": "href", "value": "/x"}]},
             "Link",
         ),
+        ({"name": "img", "attributes": [{"name": "alt", "value": "A red bus"}]}, "A red bus"),
+        ({"name": "a", "attributes": [{"name": "alt", "value": "Menu"}]}, "Link"),
         # Several elements (links that share a name): the first one's.
         ([{"type": "element", "name": "a", "text": "Partners"}, {"name": "a"}], "Partners"),
         (

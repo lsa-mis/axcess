@@ -11,6 +11,7 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 import pytest
 from fastapi.routing import APIRoute
@@ -78,6 +79,16 @@ def test_an_action_sends_names_its_route_takes(
     assert isinstance(route, APIRoute)
     taken = {parameter.alias for parameter in route.dependant.query_params}
     assert sent - in_path <= taken
+
+
+def test_a_list_read_first_is_asked_with_names_its_route_takes(routes: dict[str, Route]) -> None:
+    for action in ACTIONS:
+        path, _, query = (action.fill[0] if action.fill else "").partition("?")
+        if query:
+            route = routes[f"GET {path}"]
+            assert isinstance(route, APIRoute)
+            taken = {parameter.alias for parameter in route.dependant.query_params}
+            assert set(parse_qs(query)) <= taken, action.name
 
 
 def test_a_list_read_first_is_an_action_too() -> None:

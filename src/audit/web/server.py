@@ -115,9 +115,10 @@ from audit.protected.repository import (
 from audit.protected.session import ManualAuthenticationSession
 from audit.protected.vaults import resolve_configured_protected_vault
 from audit.repeat_groups import (
+    MAX_CONFIRMED_PROBLEMS,
     ConfirmedProblem,
     confirmed_problems,
-    to_choose_from,
+    likeliest_first,
     with_words,
 )
 from audit.scan_defaults import SIGN_IN_DEFAULTS
@@ -320,8 +321,7 @@ class PageReviewsResponse(BaseModel):
 class ConfirmedProblemsResponse(BaseModel):
     """What the occurrences of one issue type can be repeats of, on every page."""
 
-    #: Oldest first. A very long list leaves some out (``to_choose_from``), and the
-    #: total counts them too.
+    #: The part that was asked for. The total counts them all.
     confirmed: list[ConfirmedProblem]
     total_confirmed: int
 
@@ -3634,8 +3634,17 @@ def create_app(
     @app.get(
         "/api/scans/{scan_id:int}/confirmed-problems", response_model=ConfirmedProblemsResponse
     )
-    def api_confirmed_problems(scan_id: int, issue_key: str) -> ConfirmedProblemsResponse:
+    def api_confirmed_problems(
+        scan_id: int,
+        issue_key: str,
+        page_id: int | None = None,
+        limit: int = Query(default=MAX_CONFIRMED_PROBLEMS, ge=1, le=MAX_CONFIRMED_PROBLEMS),
+        offset: int = Query(default=0, ge=0),
+    ) -> ConfirmedProblemsResponse:
         """One issue type's confirmed problems, for the page inspector each time it lists them.
+
+        Oldest first. For ``page_id``, the likeliest to be repeated there come first
+        (``likeliest_first``), because the inspector asks for one part of the list only.
 
         They are not in the issue type's details. Those take up to 3 seconds on a
         large report, and the screens that show them have no use for this list.
@@ -3646,7 +3655,9 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             confirmed = confirmed_problems(conn, scan_id, issue_key)
-            listed = with_words(conn, scan_id, to_choose_from(confirmed))
+            if page_id is not None:
+                confirmed = likeliest_first(confirmed, page_id)
+            listed = with_words(conn, scan_id, confirmed[offset : offset + limit])
         return ConfirmedProblemsResponse(confirmed=listed, total_confirmed=len(confirmed))
 
     @app.put(

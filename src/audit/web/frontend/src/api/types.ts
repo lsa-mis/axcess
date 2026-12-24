@@ -1943,8 +1943,8 @@ export interface PageReviews {
   reviews: (OccurrenceReview & OccurrenceId)[];
 }
 /** ``GET /api/scans/{id}/confirmed-problems``: what a person confirmed so far for one issue
- *  type, on every page, oldest first: what others can be a repeat of. Of a very long list,
- *  the oldest without repeats are left out. */
+ *  type, on every page: what others can be a repeat of. At most 500, those of the page that
+ *  asks and those it repeats first (``likeliest_first`` in ``src/audit/repeat_groups.py``). */
 export interface ConfirmedProblems {
   confirmed: ConfirmedProblem[];
   /** How many there are, with those left out. */

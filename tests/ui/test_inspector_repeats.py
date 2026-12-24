@@ -27,7 +27,6 @@ from urllib.parse import quote
 
 import pytest
 
-from audit import repeat_groups
 from audit.analyzer.forms.base import RULE_UNCLEAR
 from audit.db.schema import connect
 from audit.occurrence_reviews import KEEP, Decision, Keep, save_review, set_status
@@ -73,6 +72,10 @@ expect = playwright_async.expect
 
 # The same page's links on a second page of the report.
 MORE_LINKS = (("team", "Team", GREY), ("jobs", "Jobs", GREY))
+NOT_LOADED = (
+    "Axcess could not load the latest problems confirmed on other pages. "
+    "To try again, close this list and open it again."
+)
 
 
 async def _open(
@@ -785,27 +788,77 @@ async def test_two_problems_of_one_name_keep_their_numbers(
     await expect(listed).to_have_text([yellow, grey])
 
 
-async def test_a_very_long_list_says_what_it_leaves_out(
-    live_server: tuple[str, int],
-    seeded_db: tuple[Path, Path, int],
-    new_page: Any,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_very_long_list_starts_with_what_this_page_repeats(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
-    """The oldest problems that nothing repeats. The list ended without a word,
-    so a person could not tell why one was not in it (2026-12-23)."""
+    """The server lists 500 of them at most, here one. What this page has repeats of
+    is always listed. When others are not, a line says so: the list ended without a
+    word, and a person could not tell why one was not in it (2026-12-23)."""
     db_path, _, scan_id = seeded_db
     page_id = seed_links(db_path, scan_id)
     seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
     for link in ("team", "jobs"):
         _save(db_path, link, "report")
-    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 1)
     page = await _open(new_page, live_server, page_id)
-    question = _question(page)
-    await _press(page, _repeat(page))
-    elsewhere = question.get_by_role("list", name="On other pages")
-    await expect(elsewhere.get_by_role("listitem")).to_have_text(["“Jobs”, on /about"])
-    left_out = question.get_by_text("Older problems without repeats are not listed.", exact=True)
+    question, repeat = _question(page), _repeat(page)
+    listed = question.get_by_role("list", name="On other pages").get_by_role("listitem")
+    left_out = question.get_by_text("Some older problems are not listed.", exact=True)
+    await _press(page, repeat)
+    await expect(listed).to_have_text(["“Team”, on /about", "“Jobs”, on /about"])
+    await expect(left_out).to_have_count(0)
+    await page.keyboard.press("Escape")
+
+    await page.route(
+        re.compile("/confirmed-problems"),
+        lambda route: route.continue_(url=f"{route.request.url}&limit=1"),
+    )
+    await _press(page, repeat)
+    await expect(listed).to_have_text(["“Jobs”, on /about"])
     await expect(left_out).to_be_visible()
+
+    _save(db_path, "partners", "repeat", of="team")
+    await page.reload(wait_until="networkidle")
+    await open_manual_review(page)
+    await expect(repeat).to_have_accessible_name("Yes, but a repeat of “Team”")
+    await _press(page, repeat)
+    await expect(listed).to_have_text(["“Team”, on /about"])
+    await expect(left_out).to_be_visible()
+
+
+async def test_the_next_page_keeps_the_list_when_it_cannot_load_its_own(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Each page asks for its own list, as a long one starts with what is repeated
+    there. What a repeat is of comes from it, so until it is here, and when it
+    cannot be loaded, the page before lends its own."""
+    base, _ = live_server
+    db_path, _, scan_id = seeded_db
+    seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "partners", "report")
+    _save(db_path, "team", "repeat", of="partners")
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/issues/axe:{CONTRAST}/pages", wait_until="networkidle"
+    )
+
+    async def open_copy_of(title: str) -> None:
+        link = page.get_by_role("table").get_by_role("link", name=re.compile(f"^{title}"))
+        await link.click()
+        await open_manual_review(page)
+
+    await open_copy_of("Home")
+    # The repeat is on the other page, so this count is from the list.
+    await expect(_said(page)).to_have_text("Element 1, checked: “Partners” and 1 repeat.")
+    await page.go_back()
+    await page.route(re.compile("/confirmed-problems"), lambda route: route.abort())
+    await open_copy_of("About")
+    repeat = _repeat(page)
+    await expect(repeat).to_have_accessible_name("Yes, but a repeat of “Partners”")
+    await _press(page, repeat)
+    await expect(_question(page).get_by_text(NOT_LOADED)).to_be_visible(timeout=15000)
+    await expect(repeat).to_have_accessible_name("Yes, but a repeat of “Partners”")
+    await expect(_problem(page, "“Partners”")).to_be_visible()
 
 
 async def test_a_title_is_used_everywhere_and_saves_by_itself(
@@ -1516,10 +1569,7 @@ async def test_a_list_that_could_not_load_other_pages_says_so(
     await open_manual_review(page)
     question, repeat = _question(page), _repeat(page)
     await _press(page, repeat)
-    failed = question.get_by_text(
-        "Axcess could not load the latest problems confirmed on other pages. "
-        "To try again, close this list and open it again."
-    )
+    failed = question.get_by_text(NOT_LOADED)
     await expect(failed).to_be_visible(timeout=15000)
     await page.keyboard.press("Escape")
     await page.unroute(others)

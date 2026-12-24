@@ -42,8 +42,8 @@ from audit.occurrence_reviews import (
 from audit.repeat_groups import (
     ConfirmedProblem,
     confirmed_problems,
+    likeliest_first,
     load_facts,
-    to_choose_from,
     with_words,
 )
 from audit.web import a11y_queries, issues
@@ -533,23 +533,23 @@ def test_the_list_reads_only_the_answers_about_its_issue_type(report: _Report) -
     assert rows_read() == few
 
 
-def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(
-    report: _Report, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A repeat can always say what it repeats, and what is left out is counted."""
-    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 3)
-    home = report.page("Home")
-    for words in ("First", "Second", "Third", "Fourth", "Fifth"):
+def test_the_list_starts_with_what_a_page_most_likely_repeats(report: _Report) -> None:
+    """The inspector shows only its start when it is very long. A repeat on the page
+    still has to say what it repeats, however old that problem is."""
+    home, about, news = (report.page(title) for title in ("Home", "About", "News"))
+    first = report.save(home, [report.flag(home, "First")], "report").id
+    for words in ("Second", "Third", "Fourth", "Fifth"):
         include = [report.flag(home, "Again")] if words == "Second" else []
         report.save(home, [report.flag(home, words)], "report", include=include)
+    report.save(about, [report.flag(about, "Menu")], "repeat", repeat_of=first)
+    report.save(news, [report.flag(news, "Own")], "report")
 
-    problems = _listed(report)
-    assert len(problems) == 5
-    assert [one.words for one in to_choose_from(problems)] == ["Second", "Fourth", "Fifth"]
-    assert to_choose_from(problems[:3]) == problems[:3]
-    # More than the list should hold, and each of them is repeated: none is left out.
-    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 0)
-    assert [one.words for one in to_choose_from(problems)] == ["Second"]
+    def order(page_id: int) -> list[str]:
+        return [one.words for one in likeliest_first(_listed(report), page_id)]
+
+    assert order(about) == ["First", "Second", "Own", "Fifth", "Fourth", "Third"]
+    assert order(news) == ["Own", "Second", "First", "Fifth", "Fourth", "Third"]
+    assert order(home) == ["Second", "First", "Fifth", "Fourth", "Third", "Own"]
 
 
 @pytest.mark.parametrize("state", ["missing", "before 0033"])
@@ -1047,6 +1047,29 @@ def test_a_save_counts_the_elements_that_followed_a_problem(report: _Report) -> 
     assert report.save(home, [first], "repeat").moved == (replace(went, repeat_of=None),)
 
 
+def test_an_element_counts_once_when_each_of_its_results_goes_to_the_same_element(
+    report: _Report,
+) -> None:
+    """Each result went to the one of its own kind, which are two reviews of one
+    confirmed element. The save said two repeats, and the list one (2026-12-24)."""
+    home = report.page("Home")
+
+    def twice(words: str) -> list[int]:
+        on_navy = _contrast(background="#00274c")
+        first = report.flag(home, words)
+        return [first, second_result(report.conn, first, failure_summary=on_navy)]
+
+    first, other, again = twice("A"), twice("B"), twice("C")
+    there = report.save(home, other, "report").id
+    report.save(home, first, "report", include=again)
+    moved = report.save(home, first, "not_a_problem").moved
+    answers = report.answers()
+    assert answers[again[0]] != answers[again[1]]
+    assert moved == (MovedRepeats(decision="repeat", repeat_of=there, elements=1),)
+    [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert (problem.review_id, problem.repeats) == (there, {home: 1})
+
+
 def test_the_repeats_of_an_element_that_is_two_problems_are_counted_for_each(
     report: _Report,
 ) -> None:
@@ -1406,6 +1429,30 @@ def test_what_cannot_be_undone_changes_nothing(tmp_db: sqlite3.Connection) -> No
     refused("at most 2,000", replace(noted, before=ReviewState(notes="x" * 2001)))
     many = [replace(noted, review_id=number) for number in range(MAX_STATUS_CHANGES + 1)]
     refused("at most 100,000 answers", *many)
+
+
+def test_a_save_changes_no_more_than_an_undo_can_put_back(
+    report: _Report, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A "no" to a problem with more repeats than that was saved, and its undo was
+    refused (2026-12-24)."""
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    report.save(home, [first], "report", include=[second, third])
+    before = report.answers()
+
+    monkeypatch.setattr(occurrence_reviews, "MAX_STATUS_CHANGES", 2)
+    with pytest.raises(ReviewError, match="at most 2 answers, and this problem has too many"):
+        report.save(home, [first], "not_a_problem")
+    assert (report.answers(), report.status(first)) == (before, "new")
+
+    # What it says to do first. Now there are as many as an undo can put back.
+    report.save(home, [third], "not_a_problem")
+    before = report.answers()
+    saved = report.save(home, [first], "not_a_problem")
+    assert report.answers() == dict.fromkeys((first, third), ("not_a_problem", None))
+    report.undo(saved.changed)
+    assert report.answers() == before
 
 
 def test_an_undo_puts_back_every_repeat_that_a_no_changed(report: _Report) -> None:

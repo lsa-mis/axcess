@@ -163,7 +163,7 @@ def test_an_issue_key_stays_one_part_of_the_address() -> None:
     with pytest.raises(ActionError, match="no issue type"):
         _run("issue show", handler, report=3, issue="axe:a/../b?c")
     assert seen == [
-        b"/api/scans/3/confirmed-problems?issue_key=axe%3Aa%2F..%2Fb%3Fc",
+        b"/api/scans/3/confirmed-problems?issue_key=axe%3Aa%2F..%2Fb%3Fc&limit=50&offset=0",
         b"/api/scans/3/issues/axe%3Aa%2F..%2Fb%3Fc",
     ]
 

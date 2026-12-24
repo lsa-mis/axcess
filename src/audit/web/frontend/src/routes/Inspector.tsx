@@ -1236,8 +1236,13 @@ export default function InspectorRoute() {
   const reviewedType = currentFindings[0]?.issue_key ?? issueKey ?? null;
   const confirmedKey = ["confirmed-problems", scan, reviewedType];
   const confirmed = useQuery({
-    queryKey: confirmedKey,
-    queryFn: () => api.getConfirmedProblems(scan, reviewedType ?? ""),
+    // By page: a very long list starts with what this one repeats. Until it is here,
+    // the list is the one that another page has loaded. That also stays when this one
+    // cannot be loaded. As ``placeholderData`` it would go, and what a repeat is of.
+    queryKey: [...confirmedKey, page],
+    queryFn: () => api.getConfirmedProblems(scan, reviewedType ?? "", page),
+    initialData: () => queryClient.getQueriesData<ConfirmedProblems>({ queryKey: confirmedKey }).at(-1)?.[1],
+    initialDataUpdatedAt: 0,
     enabled: reviewing && reviewedType !== null,
     select: confirmedIn,
   });
@@ -1356,7 +1361,7 @@ export default function InspectorRoute() {
     if (!titled) return;
     // A title of a problem on another page is not among this page's reviews.
     const titles = new Map(named.map(({ id, title }) => [id, title]));
-    queryClient.setQueryData<ConfirmedProblems>(confirmedKey, (was) =>
+    queryClient.setQueriesData<ConfirmedProblems>({ queryKey: confirmedKey }, (was) =>
       was && {
         ...was,
         confirmed: was.confirmed.map((one) => ({ ...one, title: titles.get(one.review_id) ?? one.title })),

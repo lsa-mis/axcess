@@ -134,7 +134,11 @@ class Action(Generic[Given]):
     def fill_path(self, given: Given) -> str | None:
         if self.fill is None:
             return None
-        inputs = given.model_dump(by_alias=True)
+        # Also those that ``wire`` leaves out, such as the limit.
+        inputs = {
+            field.serialization_alias or name: getattr(given, name)
+            for name, field in type(given).model_fields.items()
+        }
         if any(inputs[name] is None for name in _PATH_FIELD.findall(self.fill[0])):
             return None
         return _PATH_FIELD.sub(lambda m: quote(str(inputs[m.group(1)]), safe=""), self.fill[0])
@@ -2066,7 +2070,6 @@ def _with_confirmed(given: IssueShow, confirmed: Any) -> IssueShow:
 
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
-    confirmed, total_confirmed = given._confirmed["confirmed"], given._confirmed["total_confirmed"]
     row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
     numbers = answer["row"]["finding_ids"]
     # Named for the action that takes them: the two have numbers of their own.
@@ -2090,11 +2093,9 @@ def _issue(given: IssueShow, answer: Any) -> Any:
                 "repeats": sum(problem["repeats"].values()),
                 "app_address": inspector_address(given.report, problem["page_id"]),
             }
-            for problem in confirmed[shown]
+            for problem in given._confirmed["confirmed"]
         ],
-        "total_confirmed": total_confirmed,
-        # Those the server leaves out of a very long list, whatever the limit is.
-        "confirmed_not_listed": total_confirmed - len(confirmed),
+        "total_confirmed": given._confirmed["total_confirmed"],
         "app_address": issue_address(given.report, given.issue),
     }
 
@@ -2811,7 +2812,11 @@ ACTIONS: tuple[Action[Any], ...] = (
         input=IssueShow,
         method="GET",
         path="/api/scans/{scan_id:int}/issues/{issue_key:path}",
-        fill=("/api/scans/{scan_id:int}/confirmed-problems?issue_key={issue_key}", _with_confirmed),
+        fill=(
+            "/api/scans/{scan_id:int}/confirmed-problems"
+            "?issue_key={issue_key}&limit={limit}&offset={offset}",
+            _with_confirmed,
+        ),
         result=_issue,
         lines=plain.issue,
         page_text=(

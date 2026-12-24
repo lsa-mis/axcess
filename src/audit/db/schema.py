@@ -48,7 +48,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 
 #: The most occurrences, or images, that one change of status can name, and the
-#: most answers that one undo can put back.
+#: most answers that one save in the page inspector can change, or its undo put back.
 #:
 #: The change is all or nothing, so every other writer waits until it is done,
 #: and a scan that is saving a page waits 5 seconds (``busy_timeout``, above)

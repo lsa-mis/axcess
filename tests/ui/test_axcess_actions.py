@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 from support.gguf import gguf
 from typer.main import get_command
 
-from audit import repeat_groups
 from audit.actions import command
 from audit.actions.catalogue import ACTIONS, FILE_BY_WORD, ScanStart
 from audit.actions.client import ActionError, Picture, Problem, Server, run_action
@@ -360,10 +359,7 @@ def test_an_alfa_issue_type_without_its_outcome_lists_its_problems(
 
 
 def test_a_repeat_is_of_a_problem_that_the_issue_lists(
-    client: TestClient,
-    seeded_db: tuple[Path, Path, int],
-    occurrence: int,
-    monkeypatch: pytest.MonkeyPatch,
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
 ) -> None:
     """The number to give for a repeat is where a person or an agent looks for it."""
     db_path, _, scan_id = seeded_db
@@ -434,8 +430,8 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
         review(second, "repeat", repeat_of=problem)
     assert caught.value.problem == Problem.WRONG_INPUT
 
-    # Like the other lists, this one can start further on. The server lists only so
-    # many, and no --offset brings the rest.
+    # Like the other lists, this one can start further on, so all of it is in reach.
+    # The oldest of a very long one was not (2026-12-24).
     for number in (occurrence, second):
         review(number, "problem")
     these = {"report": scan_id, "issue": "axe:label", "limit": 1}
@@ -443,12 +439,8 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
     more = "There are more confirmed problems: 2 in all. To see them, add --offset 1."
     assert more in lines
     rest, lines = _do(client, "issue show", **these, offset=1)
+    assert [len(part["confirmed"]) for part in (first, rest)] == [1, 1]
     assert len({one["problem"] for part in (first, rest) for one in part["confirmed"]}) == 2
-    assert not any("more confirmed problems" in line for line in lines)
-    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 1)
-    issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
-    assert (issue["total_confirmed"], issue["confirmed_not_listed"]) == (2, 1)
-    assert "Not listed: 1 older problem without repeats" in lines
     assert not any("more confirmed problems" in line for line in lines)
 
 

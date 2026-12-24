@@ -52,7 +52,6 @@ _NOT_ITS_WORDS = re.compile(
 )
 #: Tags with nothing inside them, and so with no end to look for.
 _NO_END = re.compile("area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr")
-_INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
 #: How Alfa's JSON starts. A CSS selector can start with a bracket too: [href="/"].
 _RECORDED = re.compile(r"\s*\[?\s*\{")
 
@@ -212,6 +211,18 @@ def _visible_text(snippet: str) -> str:
     return " ".join(html.unescape(_TAG.sub(_gap, snippet)).split())
 
 
+def _alt_text(tag: str, attrs: dict[str, str]) -> str:
+    """The alt text of an image. On any other element, nobody hears or sees it."""
+    image = tag in {"img", "area"} or (tag == "input" and attrs.get("type", "").lower() == "image")
+    return attrs.get("alt", "") if image else ""
+
+
+def _alt_text_inside(snippet: str) -> str:
+    """The alt text of the first image in this code whose alt text says something."""
+    tags = (tag[0] for tag in _TAG.finditer(snippet) if _TAG_NAME.match(tag[0]))
+    return next((said for tag in tags if (said := _alt_text(*opening_tag(tag)))), "")
+
+
 def _cut_at_word(text: str, limit: int) -> str:
     """``text`` on one line, cut after a whole word where there is one to cut at."""
     flat = " ".join(text.split())
@@ -303,18 +314,17 @@ def element_title(selector: str, html_snippet: str, *, typed: bool = False) -> s
                 return _TYPED_IN
             return title_from("" if typed else str(target.get("data") or "")) or "Text"
         tag, attrs = str(target.get("name") or "").lower(), recorded_attributes(target)
-        text, inner = _recorded_text(target), ""
+        text = _recorded_text(target)
     else:
         code = " ".join(html_snippet.split())
         if code and not code.endswith((">", "…")):
             code += "…"
         snippet = _without_typed_text(_NOT_ITS_WORDS.sub(r"\1", code))
         tag, attrs = opening_tag(snippet)
-        text = _visible_text(snippet)
-        inner = next((html.unescape(alt) for _, alt in _INNER_ALT.findall(snippet)), "")
+        text = _visible_text(snippet) or _alt_text_inside(snippet)
     if tag in {"html", "body"}:
         return _WHOLE_PAGE
-    label = attrs.get("aria-label") or attrs.get("alt")
+    label = attrs.get("aria-label") or _alt_text(tag, attrs)
     if tag == "input":
         kind = attrs.get("type", "text").lower()
         words = attrs.get("value", "") if kind in {"button", "submit", "reset"} else ""
@@ -323,7 +333,7 @@ def element_title(selector: str, html_snippet: str, *, typed: bool = False) -> s
         words, nameless = "", _TYPED_IN
     else:
         heading = re.fullmatch(r"h([1-6])", tag)
-        words = text or inner
+        words = text
         nameless = f"Heading level {heading[1]}" if heading else _NAMELESS.get(tag, "")
     says = () if typed else (label, words, attrs.get("title"), attrs.get("placeholder"))
     return title_from(*says) or nameless or "Part of the page"

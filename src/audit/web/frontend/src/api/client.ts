@@ -353,10 +353,11 @@ export const api = {
   /** Quick, unlike the page's evidence, which has them too. */
   getPageReviews: (scanId: number, pageId: number) =>
     request<PageReviews>(`/api/scans/${scanId}/pages/${pageId}/reviews`),
-  /** What a person confirmed so far for one issue type, on every page. */
-  getConfirmedProblems: (scanId: number, issueKey: string) =>
+  /** What a person confirmed so far for one issue type, on every page: the likeliest to be
+   *  repeated on this one. */
+  getConfirmedProblems: (scanId: number, issueKey: string, pageId: number) =>
     request<ConfirmedProblems>(
-      `/api/scans/${scanId}/confirmed-problems?${new URLSearchParams({ issue_key: issueKey })}`,
+      `/api/scans/${scanId}/confirmed-problems?${new URLSearchParams({ issue_key: issueKey, page_id: String(pageId) })}`,
     ),
   /** Save a person's review of the occurrences on one element of a page. */
   saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>

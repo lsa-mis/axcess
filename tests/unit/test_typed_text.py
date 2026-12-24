@@ -285,6 +285,21 @@ def test_words_that_are_gone_when_the_page_is_read_again_may_have_been_typed(
     assert _title(tmp_db, HEADING, read_again=True) == SAYS
 
 
+@pytest.mark.parametrize(
+    ("copy", "in_state"),
+    [(None, None), (HEADING, "open"), (None, "open")],
+    ids=["of the page", "of its page state", "of either"],
+)
+def test_words_from_before_a_reading_that_kept_no_copy_may_have_been_typed(
+    tmp_db: sqlite3.Connection, copy: str | None, in_state: str | None
+) -> None:
+    """The first copy showed the editor. Without it, the title had the words again
+    (2026-12-24)."""
+    assert _title(tmp_db, copy, in_state=in_state, read_again=True) == WHAT_IT_IS
+    assert _title(tmp_db, copy, "", target=ALFA, in_state=in_state, read_again=True) == "Text"
+    assert _title(tmp_db, copy, in_state=in_state) == SAYS
+
+
 @pytest.mark.parametrize("read", ["", "Loan 4711"], ids=["no text in it", "text in it"])
 @pytest.mark.parametrize(
     ("code", "titles"),

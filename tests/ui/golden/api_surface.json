@@ -676,7 +676,7 @@
         "methods": ["GET"],
         "name": "api_confirmed_problems",
         "async": false,
-        "params": {"path": ["scan_id"], "query": ["issue_key"]},
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -1874,7 +1874,7 @@
         "methods": ["GET"],
         "name": "api_confirmed_problems",
         "async": false,
-        "params": {"path": ["scan_id"], "query": ["issue_key"]},
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -3058,7 +3058,7 @@
         "methods": ["GET"],
         "name": "api_confirmed_problems",
         "async": false,
-        "params": {"path": ["scan_id"], "query": ["issue_key"]},
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4256,7 +4256,7 @@
         "methods": ["GET"],
         "name": "api_confirmed_problems",
         "async": false,
-        "params": {"path": ["scan_id"], "query": ["issue_key"]},
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
         "request_param": null,
         "background_tasks_param": null
       },
