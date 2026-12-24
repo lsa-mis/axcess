@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from audit.crawler import style_snapshot as ss
 
 
@@ -291,9 +293,44 @@ def test_sheets_that_import_each_other_are_read_to_the_end() -> None:
 
     first, second, later = asyncio.run(run())
     assert first == "i{color:blue}\np{color:red}"
-    # Read for the first page, "b" misses the rules of "a". Those pages that
-    # link to "b" itself get them: such a sheet is not kept.
+    # Inside "a", "b" goes without the rules of "a". A page that links to "b"
+    # itself gets them.
     assert second == later == "p{color:red}\ni{color:blue}"
+    assert sorted(request.calls) == [a, b]
+
+
+@pytest.mark.parametrize(("sheets", "read"), [(6, True), (8, False)])
+def test_many_sheets_that_import_each_other_cost_one_request_each(sheets: int, read: bool) -> None:
+    """A sheet stands in its page once for every way that leads to it: 326 times
+    for six, 13,700 times for eight, which is past the limit."""
+    urls = [f"https://cdn.test/{number}.css" for number in range(sheets)]
+    request = _Request(
+        {
+            url: (200, "".join(f'@import "{other}";' for other in urls if other != url) + "p{}")
+            for url in urls
+        }
+    )
+
+    async def run() -> str | None:
+        async with asyncio.timeout(5):
+            return await ss.SheetCache().get(request, urls[0])  # type: ignore[arg-type]
+
+    text = asyncio.run(run())
+    assert (text.count("p{}") if text else None) == (326 if read else None)
+    assert sorted(request.calls) == urls
+
+
+def test_pages_that_share_an_import_share_its_request() -> None:
+    base = "https://cdn.test/base.css"
+    pages = [f"https://cdn.test/page-{number}.css" for number in range(6)]
+    request = _Request(dict.fromkeys(pages, (200, '@import "base.css";p{}')) | {base: (200, "i{}")})
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        return await asyncio.gather(*(cache.get(request, page) for page in pages))  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == ["i{}\np{}"] * 6
+    assert request.calls.count(base) == 1
 
 
 def test_a_sheet_that_imports_itself_is_fetched_once() -> None:
