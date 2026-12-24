@@ -69,6 +69,37 @@ function signInIdFrom(raw: string | null): string | null {
 type EndNotice = { reason: SignInEnd; minutes: number; google?: boolean; withGoogle?: boolean };
 
 /**
+ * What was entered in the form, by history entry, so that Back returns to it.
+ * A reader who looked something up in Coverage and went Back used to find an
+ * empty form with every setting at its default. W3C COGA, "Making Content
+ * Usable", "Let Users Go Back" (https://www.w3.org/TR/coga-usable/) names a
+ * Back button that clears what was entered as one to avoid (paraphrased).
+ *
+ * Only Back and Forward return to it, from the report of the scan it started
+ * too, to correct a setting and start again. New scan, opened from another
+ * page, starts empty. Rejected: one form for the whole visit. A page limit
+ * left from an earlier try would still be set, and a scan with the wrong
+ * settings looks like a right one.
+ *
+ * In memory only: a reload starts empty, and nothing is written to storage. A
+ * sign-in scan's confirmations are not kept. They are given for each scan.
+ */
+const entries = new Map<string, ScanSettings>();
+
+/**
+ * The settings without what can be a secret, which a saved report leaves out
+ * too (src/audit/web/scan_settings.py): a typed browser name, by which some
+ * sites let a scanner in, and an address with an "@", which can hold a user
+ * name and password (https://user:password@site/). The box is empty then, and
+ * Start asks for it. Rejected: the address without its password. The site
+ * would turn that scan away, and nothing would have said why.
+ */
+function withoutSecrets(settings: ScanSettings): ScanSettings {
+  const address = (typed: string) => (typed.includes("@") ? "" : typed);
+  return { ...settings, url: address(settings.url), start_at: address(settings.start_at), user_agent: "" };
+}
+
+/**
  * Start a scan: two tabs, one form.
  *
  * The route owns what a form needs from the outside world — the settings,
@@ -141,15 +172,32 @@ export default function NewScanRoute() {
     setSearchParams(params);
   };
 
-  const [settings, setSettings] = useState<ScanSettings>(() =>
-    applyPolicy({ ...policy.defaults, url: searchParams.get("url") ?? "" }, policy),
+  const [settings, setSettings] = useState<ScanSettings>(
+    () =>
+      entries.get(location.key) ??
+      applyPolicy({ ...policy.defaults, url: searchParams.get("url") ?? "" }, policy),
   );
   // A new tab is a new kind of scan: everything but the address starts from
-  // that mode's defaults, which is also what the default card claims.
+  // that mode's defaults, which is also what the default card claims. Back to
+  // a tab returns to what was entered there.
+  const shownMode = useRef(mode);
   useEffect(() => {
-    setSettings((previous) => applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)));
+    if (shownMode.current === mode) return;
+    shownMode.current = mode;
+    const left = entries.get(location.key);
+    setSettings((previous) =>
+      left
+        ? { ...left, url: left.url || previous.url }
+        : applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
+    );
     setErrors([]);
-  }, [mode]);
+    // Focus goes to the tab when nothing has it (SC 2.4.3 Focus Order, Level A):
+    // the box that had it went with the other tab's form, and with a group left
+    // open this form's box does not take it (ScanForm).
+    if (document.activeElement === document.body) {
+      document.getElementById(scanTabId(mode))?.focus({ preventScroll: true });
+    }
+  }, [mode, location.key]);
 
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [authorized, setAuthorized] = useState(false);
@@ -167,7 +215,7 @@ export default function NewScanRoute() {
   // Applied once per scan id and only on the tab the scan belongs to, after
   // the tab-change reset above, so switching tabs by hand afterwards still
   // starts that tab from its own defaults.
-  const appliedFrom = useRef<number | null>(null);
+  const appliedFrom = useRef<number | null>(entries.has(location.key) ? fromScanId : null);
   const snapshot = previousSettings.data;
   useEffect(() => {
     // Not while a card is shown: switching tabs would leave the card.
@@ -188,6 +236,13 @@ export default function NewScanRoute() {
     setSettings(settingsFromSnapshot(snapshot, policyFor(mode)));
     setErrors([]);
   }, [snapshot, mode, setSearchParams, inCard, inGoogleCard]);
+  // Kept for Back, but not while a report's settings are on their way: when the
+  // reader leaves before they arrive, they are still to be laid over the form.
+  const copyFailed = previousSettings.isError;
+  useEffect(() => {
+    if (fromScanId !== null && appliedFrom.current !== fromScanId && !copyFailed) return;
+    entries.set(location.key, withoutSecrets(settings));
+  }, [location.key, settings, fromScanId, copyFailed]);
 
   const update = (patch: Partial<ScanSettings>) => {
     // The address and the subdomain switch stay in step (withAddressRules).

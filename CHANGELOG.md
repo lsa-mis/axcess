@@ -664,6 +664,9 @@ merge.
   Page requests per second still paces the site.
 - New scan: on a narrow screen, the Scan type tabs' highlight covered half of
   the second tab's name. It now fits the selected tab.
+- New scan: after Back, the form is as you left it. It was empty, with every
+  setting at its default. Axcess keeps it until you reload or close the window.
+  It does not keep an address with a password in it, or a browser name you typed.
 
 ## 0.60 - 2026-09-26
 
