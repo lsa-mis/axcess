@@ -86,7 +86,14 @@ async def test_back_returns_to_the_form_as_it_was_left(
     await page.get_by_role("link", name="Start a new scan").first.click()
     await expect(_address(page)).to_have_value("")
     await expect(checks).to_have_attribute("aria-expanded", "false")
+
     # Back to it, with no group open: in a small window the box is out of sight here too.
+    # The form waits for this answer, so it comes after the page has focus.
+    async def later(route: Any) -> None:
+        await asyncio.sleep(0.2)
+        await route.continue_()
+
+    await page.route("**/api/local-sign-ins/current", later)
     await _leave(page)
     await _back(page)
     await expect(page.locator("#main")).to_be_focused()
@@ -247,7 +254,10 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
     await page.route("**/api/scans/*/settings", slowly)
     await page.goto(f"{base}/app/scans/new?from={scan_id}", wait_until="load")
     await expect(page.get_by_text(f"Loading the settings from scan {scan_id}")).to_be_visible()
-    # Left before they arrived.
+    # The other tab and this one again, and another page, before they arrived.
+    sign_in = page.get_by_role("tab", name=re.compile("^Site with a sign-in"))
+    await sign_in.click()
+    await page.get_by_role("tab", name="Public website").click()
     await _leave(page)
     await _back(page)
     arrived.set()
@@ -258,7 +268,6 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
     await expect(_depth(page)).to_have_value("4")
 
     # The other tab has its own defaults, so nothing there is about the report's.
-    sign_in = page.get_by_role("tab", name=re.compile("^Site with a sign-in"))
     await sign_in.click()
     await expect(sign_in).to_have_attribute("aria-selected", "true")
     await expect(page.get_by_text(re.compile("settings from scan"))).to_have_count(0)
