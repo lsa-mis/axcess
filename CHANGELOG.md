@@ -735,6 +735,10 @@ merge.
 - Hosted Axcess behind a sign-in proxy: scans with the helper app start. They
   stopped before the sign-in window opened, because the helper app refused what
   the server sent it.
+- Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
+  local AI service, no longer ends the whole scan as failed. The scan goes on
+  without it. Axcess keeps a note of the reason, now also for a page that crashed
+  or stopped answering.
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.

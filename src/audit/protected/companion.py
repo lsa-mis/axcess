@@ -58,11 +58,11 @@ from audit.extractor.svg_text import find_inline_svg_text
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
+    CompanionEvent,
     ProtectedIndexFinding,
     ProtectedIndexPipeline,
     ProtectedPageIndex,
     ProtectedScanRecord,
-    ProtectedScanStatus,
     ProtectedWorkSpec,
 )
 from audit.protected.session import ManualAuthenticationError, ManualAuthenticationSession
@@ -253,20 +253,18 @@ class ProtectedCompanionClient:
 
     async def event(
         self,
-        event_type: str,
+        event: CompanionEvent,
         *,
-        status: ProtectedScanStatus | None = None,
         page_index: ProtectedPageIndex | None = None,
-        details: dict[str, str | int | float | bool | None] | None = None,
         run_lease_id: str,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {"event_type": event_type, "run_lease_id": run_lease_id}
-        if status is not None:
-            payload["status"] = status.value
+        payload: dict[str, Any] = {"event_type": event.event_type, "run_lease_id": run_lease_id}
+        if event.status is not None:
+            payload["status"] = event.status.value
         if page_index is not None:
             payload["page_index"] = page_index.model_dump(mode="json")
-        if details:
-            payload["details"] = details
+        if event.details:
+            payload["details"] = event.details
         response = await self._request(
             "POST", f"/api/agents/{self._enrollment_id}/events", json=payload
         )
@@ -323,9 +321,7 @@ class ProtectedCompanionRunner:
             try:
                 await self._await_with_lease(
                     self._client.event(
-                        "companion.manual_authentication_started",
-                        status=ProtectedScanStatus.AWAITING_AUTHENTICATION,
-                        run_lease_id=work.run_lease_id,
+                        CompanionEvent.SIGN_IN_STARTED, run_lease_id=work.run_lease_id
                     ),
                     heartbeat_task,
                 )
@@ -343,20 +339,14 @@ class ProtectedCompanionRunner:
             except ManualAuthenticationError as exc:
                 authentication_notice_sent = True
                 await self._best_effort_terminal_event(
-                    "companion.authentication_required",
-                    status=ProtectedScanStatus.AUTHENTICATION_REQUIRED,
-                    run_lease_id=work.run_lease_id,
+                    CompanionEvent.SIGN_IN_NEEDED, run_lease_id=work.run_lease_id
                 )
                 raise AuthenticationRequiredError(
                     "Manual sign-in did not reach an approved protected application page."
                 ) from exc
 
             await self._await_with_lease(
-                self._client.event(
-                    "companion.authenticated_crawl_started",
-                    status=ProtectedScanStatus.RUNNING,
-                    run_lease_id=work.run_lease_id,
-                ),
+                self._client.event(CompanionEvent.CRAWL_STARTED, run_lease_id=work.run_lease_id),
                 heartbeat_task,
             )
             crawler = _ProtectedBrowserCrawler(
@@ -364,11 +354,7 @@ class ProtectedCompanionRunner:
             )
             stats = await self._await_with_lease(crawler.crawl(), heartbeat_task)
             await self._await_with_lease(
-                self._client.event(
-                    "companion.completed",
-                    status=ProtectedScanStatus.COMPLETED,
-                    run_lease_id=work.run_lease_id,
-                ),
+                self._client.event(CompanionEvent.COMPLETED, run_lease_id=work.run_lease_id),
                 heartbeat_task,
             )
             return stats
@@ -376,9 +362,7 @@ class ProtectedCompanionRunner:
             if not authentication_notice_sent:
                 authentication_notice_sent = True
                 await self._best_effort_terminal_event(
-                    "companion.authentication_required",
-                    status=ProtectedScanStatus.AUTHENTICATION_REQUIRED,
-                    run_lease_id=work.run_lease_id,
+                    CompanionEvent.SIGN_IN_NEEDED, run_lease_id=work.run_lease_id
                 )
             raise
         except CompanionServiceStateError as exc:
@@ -391,23 +375,17 @@ class ProtectedCompanionRunner:
             ) from exc
         except asyncio.CancelledError:
             await self._best_effort_terminal_event(
-                "companion.interrupted",
-                status=ProtectedScanStatus.INTERRUPTED,
-                run_lease_id=work.run_lease_id,
+                CompanionEvent.INTERRUPTED, run_lease_id=work.run_lease_id
             )
             raise
         except CompanionError:
             await self._best_effort_terminal_event(
-                "companion.failed",
-                status=ProtectedScanStatus.FAILED,
-                run_lease_id=work.run_lease_id,
+                CompanionEvent.FAILED, run_lease_id=work.run_lease_id
             )
             raise
         except Exception as exc:
             await self._best_effort_terminal_event(
-                "companion.failed",
-                status=ProtectedScanStatus.FAILED,
-                run_lease_id=work.run_lease_id,
+                CompanionEvent.FAILED, run_lease_id=work.run_lease_id
             )
             raise CompanionError("The protected companion crawl failed.") from exc
         finally:
@@ -477,21 +455,15 @@ class ProtectedCompanionRunner:
 
     async def _best_effort_terminal_event(
         self,
-        event_type: str,
+        event: CompanionEvent,
         *,
-        status: ProtectedScanStatus,
         run_lease_id: str,
     ) -> None:
         """Report a terminal state if the service still accepts this lease."""
 
         with contextlib.suppress(TimeoutError, CompanionError):
             await asyncio.wait_for(
-                self._client.event(
-                    event_type,
-                    status=status,
-                    run_lease_id=run_lease_id,
-                ),
-                timeout=5.0,
+                self._client.event(event, run_lease_id=run_lease_id), timeout=5.0
             )
 
 
@@ -592,19 +564,15 @@ class _ProtectedBrowserCrawler:
                         # The bounded audit event documents a coverage gap
                         # without retaining a URL or response detail.
                         await self._client.event(
-                            "companion.page_skipped",
-                            details={"reason": "rendered_content_too_large"},
-                            run_lease_id=self._work.run_lease_id,
+                            CompanionEvent.PAGE_TOO_LARGE, run_lease_id=self._work.run_lease_id
                         )
                         stats = _replace_stats(stats, pages_failed=stats.pages_failed + 1)
                         continue
                     except PageGivenUpError:
                         # It crashed or stopped answering, which says nothing
-                        # about the sign-in. The event gives no reason: the
-                        # service refuses a detail that it does not know
-                        # (``protected_api.AgentEventRequest``).
+                        # about the sign-in.
                         await self._client.event(
-                            "companion.page_skipped", run_lease_id=self._work.run_lease_id
+                            CompanionEvent.PAGE_GIVEN_UP, run_lease_id=self._work.run_lease_id
                         )
                         stats = _replace_stats(stats, pages_failed=stats.pages_failed + 1)
                         continue
@@ -645,8 +613,7 @@ class _ProtectedBrowserCrawler:
                             # clean page and not a reason to leak worker
                             # diagnostics.
                             await self._client.event(
-                                "companion.alfa_unavailable",
-                                details={"page": "omitted"},
+                                CompanionEvent.ALFA_UNAVAILABLE,
                                 run_lease_id=self._work.run_lease_id,
                             )
                         else:
@@ -680,7 +647,7 @@ class _ProtectedBrowserCrawler:
                         findings=kept,
                     )
                     await self._client.event(
-                        "companion.page_indexed",
+                        CompanionEvent.PAGE_INDEXED,
                         page_index=page_index,
                         run_lease_id=self._work.run_lease_id,
                     )
@@ -758,9 +725,7 @@ class _ProtectedBrowserCrawler:
             # only if it is a socket owned by this user.
             if not is_own_unix_socket(socket_path):
                 await self._client.event(
-                    "companion.local_ai_disabled",
-                    details={"reason": "socket_unavailable"},
-                    run_lease_id=self._work.run_lease_id,
+                    CompanionEvent.AI_SOCKET_MISSING, run_lease_id=self._work.run_lease_id
                 )
                 return None
             base_url = "http://localhost"
@@ -777,9 +742,7 @@ class _ProtectedBrowserCrawler:
             )
             if not is_literal_loopback_url(base_url):
                 await self._client.event(
-                    "companion.local_ai_disabled",
-                    details={"reason": "loopback_required"},
-                    run_lease_id=self._work.run_lease_id,
+                    CompanionEvent.AI_NOT_ON_THIS_COMPUTER, run_lease_id=self._work.run_lease_id
                 )
                 return None
         client = ProtectedLocalOllama(

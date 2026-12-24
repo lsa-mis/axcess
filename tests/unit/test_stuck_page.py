@@ -19,7 +19,7 @@ from audit.crawler.fetcher import FetchResult
 from audit.crawler.stuck_page import PageGivenUpError, visit_while_it_answers
 from audit.protected.companion import _ProtectedBrowserCrawler
 from audit.protected.egress import ProtectedEgressPolicy
-from audit.web.protected_api import AgentEventRequest
+from audit.protected.models import CompanionEvent
 
 RESULT = SimpleNamespace(alfa_checks=None)
 
@@ -277,7 +277,7 @@ async def test_the_companion_goes_on_after_a_page_given_up() -> None:
     """It asks for a new sign-in after every other page that does not load. After
     this one that would not help: the next scan comes to the same page."""
     site = "https://app.test/"
-    told: list[str] = []
+    told: list[CompanionEvent] = []
 
     class Fetcher(contextlib.AbstractAsyncContextManager["Fetcher"]):
         async def __aexit__(self, *_: object) -> None:
@@ -290,9 +290,8 @@ async def test_the_companion_goes_on_after_a_page_given_up() -> None:
             return FetchResult(url, 200, "text/html", links, None)
 
     class Service:
-        async def event(self, event_type: str, **sent: Any) -> None:
-            AgentEventRequest(event_type=event_type, **sent)  # What it would refuse, this does.
-            told.append(event_type)
+        async def event(self, event: CompanionEvent, **_: Any) -> None:
+            told.append(event)
 
     work = SimpleNamespace(
         seed_url=site,
@@ -311,4 +310,5 @@ async def test_the_companion_goes_on_after_a_page_given_up() -> None:
     stats = await crawler.crawl()
 
     assert (stats.pages_indexed, stats.pages_failed) == (2, 1)
-    assert told == ["companion.page_indexed", "companion.page_skipped", "companion.page_indexed"]
+    indexed = CompanionEvent.PAGE_INDEXED
+    assert told == [indexed, CompanionEvent.PAGE_GIVEN_UP, indexed]

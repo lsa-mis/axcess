@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -474,6 +474,52 @@ class ProtectedAuditEvent(BaseModel):
         if not _EVENT_TYPE.fullmatch(value):
             raise ValueError("event_type must be a lowercase dotted identifier")
         return value
+
+
+class CompanionEvent(Enum):
+    """Every event a paired companion can report. Both sides use this one list.
+
+    The companion sends only these (``ProtectedCompanionClient.event``), and the
+    service accepts only these (``protected_api.AgentEventRequest``). Until
+    2026-12-24 each had a list of its own. The service did not know two harmless
+    notes, that a page is too large and that the AI socket is missing, and a note
+    that it refuses ends the whole scan.
+
+    Keep the list closed: fixed words only, never one that is filled in during a
+    scan. Events are stored as plain text, so the companion's own words could
+    carry target addresses, selectors, text from images and user data into them.
+    """
+
+    SIGN_IN_STARTED = (
+        "companion.manual_authentication_started",
+        ProtectedScanStatus.AWAITING_AUTHENTICATION,
+    )
+    SIGN_IN_NEEDED = (
+        "companion.authentication_required",
+        ProtectedScanStatus.AUTHENTICATION_REQUIRED,
+    )
+    CRAWL_STARTED = ("companion.authenticated_crawl_started", ProtectedScanStatus.RUNNING)
+    COMPLETED = ("companion.completed", ProtectedScanStatus.COMPLETED)
+    FAILED = ("companion.failed", ProtectedScanStatus.FAILED)
+    INTERRUPTED = ("companion.interrupted", ProtectedScanStatus.INTERRUPTED)
+    #: The only event that brings a page index (``ProtectedPageIndex``).
+    PAGE_INDEXED = ("companion.page_indexed", None)
+    PAGE_TOO_LARGE = ("companion.page_skipped", None, {"reason": "rendered_content_too_large"})
+    #: It crashed, or did not answer for too long (``crawler.stuck_page``).
+    PAGE_GIVEN_UP = ("companion.page_skipped", None, {"reason": "page_stopped_answering"})
+    ALFA_UNAVAILABLE = ("companion.alfa_unavailable", None, {"page": "omitted"})
+    AI_NOT_ON_THIS_COMPUTER = ("companion.local_ai_disabled", None, {"reason": "loopback_required"})
+    AI_SOCKET_MISSING = ("companion.local_ai_disabled", None, {"reason": "socket_unavailable"})
+
+    def __init__(
+        self,
+        event_type: str,
+        status: ProtectedScanStatus | None,
+        details: dict[str, str] | None = None,
+    ) -> None:
+        self.event_type = event_type
+        self.status = status
+        self.details = details or {}
 
 
 class ProtectedIndexPipeline(StrEnum):

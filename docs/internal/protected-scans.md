@@ -45,6 +45,11 @@ screenshots, raw HTML, and browser session state are not returned to Axcess.
 The companion closes the browser and removes its dedicated ephemeral
 profile/cache as described below.
 
+The companion also reports how the scan is going. It can send only the events in
+one closed list, `CompanionEvent` in `src/audit/protected/models.py`, and the
+host refuses every other one, because events are stored as plain text. Add a new
+event to that list: the companion and the host both use it.
+
 | Axcess may do | Axcess must not do |
 | --- | --- |
 | Open a local headed browser and wait for the auditor to sign in. | Collect, prompt for, replay, or persist credentials or MFA factors. |
@@ -340,6 +345,11 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    it sees an expired session, login redirect, 401/403, or required
    re-verification, it stops with `authentication_required`, closes the
    session, and requires a new manual sign-in before any continuation.
+
+   A page that is too large, crashes or stops answering does not stop the run:
+   it is skipped. If the local AI service is not on the auditor's computer, the
+   run goes on without AI help. The table `protected_audit_events` keeps the
+   reason, but the report does not show it.
 7. Review the protected report through the proxy-authorized UI. Public list,
    token-only, normal export, diff, MCP/chat, webhook, and external-model paths
    must not be used for protected evidence. After a report is completed and

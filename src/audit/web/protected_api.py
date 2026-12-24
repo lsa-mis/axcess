@@ -35,6 +35,7 @@ from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.export import ProtectedExportError, render_redacted_protected_report
 from audit.protected.models import (
     AgentEnrollmentCreate,
+    CompanionEvent,
     ProtectedPageIndex,
     ProtectedScanCreate,
     ProtectedScanStatus,
@@ -149,42 +150,16 @@ class AgentEventRequest(BaseModel):
     details: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
     page_index: ProtectedPageIndex | None = None
 
-    @field_validator("event_type")
-    @classmethod
-    def validate_event_type(cls, value: str) -> str:
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", value):
-            raise ValueError("event_type must be a lowercase dotted identifier")
-        return value
-
-    @field_validator("details")
-    @classmethod
-    def validate_safe_event_details(
-        cls, values: dict[str, str | int | float | bool | None]
-    ) -> dict[str, str | int | float | bool | None]:
-        # Generic agent-provided diagnostics become a plaintext side channel
-        # for target URLs, selectors, OCR, and user data. Keep the companion
-        # audit vocabulary closed: only two fixed operational limitations may
-        # carry a bounded enum marker.
-        if len(values) > 1:
-            raise ValueError("agent event details are not allowed")
-        return values
-
     @model_validator(mode="after")
-    def keep_index_events_dedicated(self) -> AgentEventRequest:
-        if self.page_index is not None and (
-            self.event_type != "companion.page_indexed" or self.status is not None
-        ):
-            raise ValueError("a protected page index requires its dedicated event type")
-        if self.status is not None:
-            expected_event = _STATUS_EVENT_TYPES[self.status]
-            if self.event_type != expected_event:
-                raise ValueError("protected status requires its dedicated companion event")
-        allowed_details: dict[str, dict[str, str]] = {
-            "companion.alfa_unavailable": {"page": "omitted"},
-            "companion.local_ai_disabled": {"reason": "loopback_required"},
-        }
-        if self.details != allowed_details.get(self.event_type, {}):
-            raise ValueError("agent event details are not allowed for this event")
+    def accept_only_listed_events(self) -> AgentEventRequest:
+        # The list that the companion sends from. Its note says why it is closed:
+        # a name, a status or a detail that is not in it is refused.
+        sent = (self.event_type, self.status, self.details)
+        if not any(sent == (item.event_type, item.status, item.details) for item in CompanionEvent):
+            raise ValueError("the companion can send only the events in the list")
+        is_index = self.event_type == CompanionEvent.PAGE_INDEXED.event_type
+        if is_index != (self.page_index is not None):
+            raise ValueError("a page index and its event go together")
         return self
 
 
@@ -208,16 +183,6 @@ class ProtectedManualCheckUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     outcome: Literal["not_started", "pass", "fail", "not_tested", "needs_follow_up"]
-
-
-_STATUS_EVENT_TYPES: dict[ProtectedScanStatus, str] = {
-    ProtectedScanStatus.AWAITING_AUTHENTICATION: "companion.manual_authentication_started",
-    ProtectedScanStatus.RUNNING: "companion.authenticated_crawl_started",
-    ProtectedScanStatus.AUTHENTICATION_REQUIRED: "companion.authentication_required",
-    ProtectedScanStatus.COMPLETED: "companion.completed",
-    ProtectedScanStatus.FAILED: "companion.failed",
-    ProtectedScanStatus.INTERRUPTED: "companion.interrupted",
-}
 
 
 def build_protected_router(
