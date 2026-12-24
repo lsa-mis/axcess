@@ -1032,6 +1032,10 @@ async def test_an_element_with_two_results_counts_once(
     _save(db_path, "four", "repeat", of="one")
     await open_again()
     await expect(said).to_have_text("Element 1, checked: “One” and 3 repeats.")
+    await _press(page, _answer(page, NO))
+    await expect(said).to_have_text(
+        "Saved element 1 as not a problem. Its 3 repeats are back to check. 1 checked, 2 to check."
+    )
 
 
 async def test_a_problem_has_the_repeats_of_each_of_its_results(
@@ -1067,6 +1071,36 @@ async def test_a_problem_has_the_repeats_of_each_of_its_results(
     await expect(_said(page)).to_contain_text("Saved as a repeat of “One”, 2 of 2")
     await go_to(here)
     await expect(_said(page)).to_have_text("Element 1, checked: “One” and 1 repeat.")
+
+
+async def test_a_yes_does_not_include_another_issue_type(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """An older link lists each element with this code, and every rule it breaks. A
+    "yes" saved the second rule of one as a repeat of nothing. That left the
+    reports, though nobody had looked at it (2026-12-24)."""
+    base, _ = live_server
+    db_path, _, scan_id = seeded_db
+    code = "<button>More</button>"
+    news, both, hours = (f"#{name} > button" for name in ("news", "both", "hours"))
+    lines = "".join(f'<p id="{name}">{code}</p>' for name in ("news", "both", "hours"))
+    capture = f"<!doctype html><html><body><main>{lines}</main></body></html>"
+    flagged = [(selector, code) for selector in (news, both, hours)]
+    page_id = seed(db_path, scan_id, capture, "fault-case", flagged)
+    seed(db_path, scan_id, capture, "other-case", [(both, code)])
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect"
+        f"?selector={quote(news)}&snippet={quote(code)}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    include = _question(page).get_by_role("checkbox")
+    await expect(include).to_have_accessible_name("If yes, include 1 more like this one")
+    await expect(include).to_have_accessible_description("Element 3")
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_have_text("Saved 2 elements as “More”. 2 checked, 1 to check.")
+    assert _stored(db_path) == {news[1:]: "confirmed", hours[1:]: f"repeats {news[1:]}"}
 
 
 async def test_a_row_of_one_rule_opens_the_review_of_that_rule(

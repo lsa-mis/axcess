@@ -34,6 +34,14 @@ from audit.element_words import (
         ('<input type="submit" value="Send">', "Send"),
         # What a person typed is theirs, not a name for the field.
         ('<input type="text" value="jo@example.org">', "Text field"),
+        ("<textarea>My loan was declined</textarea>", "Text field"),
+        ('<textarea aria-label="Your comments">My loan was declined</textarea>', "Your comments"),
+        ('<textarea placeholder="Tell us">My loan was declined</textarea>', "Tell us"),
+        ("<label>Comments <textarea>My loan was declined</textarea></label>", "Comments"),
+        ("<div role='textbox'><p>My loan was declined</p></div>", "Text field"),
+        ('<div contenteditable=""><p>My loan was declined</p></div>', "Text field"),
+        ('<p contenteditable="false">Partners</p>', "Partners"),
+        ('<div><script>write("<textarea>")</script>Hi</div>', "Hi"),
         # With no words, what it is. Never its class, ID or address.
         ('<a class="nav" href="/x"></a>', "Link"),
         ('<button id="menu"></button>', "Button"),
@@ -75,6 +83,8 @@ def test_an_elements_title(code: str, title: str) -> None:
         ("<p>Hi</", "Hi"),
         ('<p>Hi <b data-when="1 > ', "Hi"),
         ("<p>Hi <!-- the menu, for", "Hi"),
+        ("<textarea>My loan was decl", "Text field"),
+        ("<form>Comments <textarea>My loan was decl", "Comments"),
     ],
 )
 def test_code_that_was_cut_off_is_never_a_title(code: str, title: str) -> None:
@@ -158,6 +168,21 @@ def test_a_long_title_ends_after_a_whole_word() -> None:
         (
             {"type": "element", "name": "p", "children": [{"type": "text", "data": "Hello"}]},
             "Hello",
+        ),
+        # What a person typed is not a title. In a text area Alfa names it on its own.
+        (
+            {"type": "text", "path": "/html[1]/body[1]/textarea[1]/text()[1]", "data": "My loan"},
+            "Text field",
+        ),
+        ({"type": "element", "name": "textarea", "text": "My loan"}, "Text field"),
+        (
+            {
+                "type": "element",
+                "name": "div",
+                "attributes": [{"name": "role", "value": "textbox"}],
+                "text": "My loan",
+            },
+            "Text field",
         ),
     ],
 )

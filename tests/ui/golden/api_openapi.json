@@ -4029,6 +4029,20 @@
         "required": ["state", "checked", "total"],
         "title": "MethodCoverage"
       },
+      "MovedRepeats": {
+        "properties": {
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "elements": {"type": "integer", "title": "Elements"}
+        },
+        "type": "object",
+        "required": ["decision", "repeat_of", "elements"],
+        "title": "MovedRepeats",
+        "description": "Repeats of a problem that a save took back, and what they say now."
+      },
       "OccurrenceReviewRequest": {
         "properties": {
           "a11y_finding_ids": {
@@ -4088,10 +4102,26 @@
             "items": {"$ref": "#/components/schemas/ReviewChange"},
             "type": "array",
             "title": "Changed"
+          },
+          "moved": {
+            "items": {"$ref": "#/components/schemas/MovedRepeats"},
+            "type": "array",
+            "title": "Moved"
           }
         },
         "type": "object",
-        "required": ["id", "decision", "notes", "title", "repeat_of", "updated_at", "named", "kept", "changed"],
+        "required": [
+          "id",
+          "decision",
+          "notes",
+          "title",
+          "repeat_of",
+          "updated_at",
+          "named",
+          "kept",
+          "changed",
+          "moved"
+        ],
         "title": "OccurrenceReviewResponse",
         "description": "The review as stored: notes and title are trimmed and redacted.\n\nThat of the first occurrence the save named. ``named`` has each one's."
       },

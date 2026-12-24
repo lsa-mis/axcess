@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, api } from "../api/client";
 import type {
+  MovedRepeats,
   OccurrenceFacts,
   OccurrenceReviewRequest,
   ReviewChange,
@@ -20,7 +21,6 @@ import {
   problemName,
   problemNames,
   problemOf,
-  repeatsMoved,
   type Elsewhere,
   type Problem,
   type ReviewedOccurrence,
@@ -296,7 +296,6 @@ export default function ElementReview({
   occurrences,
   answered,
   facts,
-  sameAs,
   problems,
   elsewhere,
   onListOpen,
@@ -340,8 +339,6 @@ export default function ElementReview({
   answered: (element: ReviewElement) => boolean;
   /** What the scan recorded about the element. */
   facts: OccurrenceFacts | undefined;
-  /** What an occurrence counts as (``PageOccurrence.same``), by its key. */
-  sameAs: (key: string) => string;
   /** Every confirmed problem of the issue type, the likeliest for this element first. */
   problems: Problem[];
   /** Which of those on other pages are among them. */
@@ -587,20 +584,19 @@ export default function ElementReview({
     );
   };
 
-  // Before the press: the problem that the element was, if it was one.
+  // The problem that the element is, if it is one.
   const own = occurrences.flatMap(({ review }) => (review?.decision === "report" ? (review.id ?? []) : []));
   /** What became of its repeats, when it is not a problem any more. */
-  const itsRepeats = (changed: ReviewChange[], withIt = false) => {
-    const moved = [...repeatsMoved(changed, own, sameAs)];
-    const all = counted(moved.reduce((total, [, count]) => total + count, 0), "repeat");
+  const itsRepeats = (moved: MovedRepeats[], withIt = false) => {
+    const all = counted(moved.reduce((total, { elements: count }) => total + count, 0), "repeat");
     return (now: Named) => {
       if (moved.length === 0) return "";
       if (withIt) return ` Its ${all} went with it.`;
-      const went = moved.map(([to, count]) =>
+      const went = moved.map(({ repeat_of: to, elements: count }) =>
         to !== null ? `went to ${now(to, "another problem")}` : count === 1 ? "is back to check" : "are back to check",
       );
       if (went.length === 1) return ` Its ${all} ${went[0]}.`;
-      return ` Of its ${all}, ${listed(went.map((where, i) => `${moved[i][1].toLocaleString()} ${where}`))}.`;
+      return ` Of its ${all}, ${listed(went.map((where, i) => `${moved[i].elements.toLocaleString()} ${where}`))}.`;
     };
   };
 
@@ -628,7 +624,7 @@ export default function ElementReview({
       const changed = new Set(review.changed.map((change) => occurrenceById(change).key));
       const count = 1 + others.filter((one) => occurrencesOf(one).some(({ key }) => changed.has(key))).length;
       const what = !many ? "" : count === 1 ? `element ${index + 1} ` : `${counted(count, "element")} `;
-      const moved = itsRepeats(review.changed, value === "repeat");
+      const moved = itsRepeats(review.moved, value === "repeat");
       setOutcome({
         at: element.key,
         text: (now) =>
@@ -701,8 +697,8 @@ export default function ElementReview({
   const clearAnswer = () => {
     if (!here()) return;
     return run("Axcess could not clear your answer.", async () => {
-      const { changed } = await put({ ...occurrenceIds([element]), decision: null });
-      const moved = itsRepeats(changed);
+      const { changed, moved: went } = await put({ ...occurrenceIds([element]), decision: null });
+      const moved = itsRepeats(went);
       setOutcome({
         at: element.key,
         text: (now) => `Answer cleared.${moved(now)}`,

@@ -1885,6 +1885,15 @@ export interface ReviewChange extends OccurrenceId {
    *  not a newer one that says the same. */
   answer_id: string;
 }
+/** Repeats of a problem that a save took back, and what they say now. */
+export interface MovedRepeats {
+  decision: ReviewDecision | null;
+  /** The problem they repeat now. Null for those back to check, and for a
+   *  repeat of no problem in particular. */
+  repeat_of: number | null;
+  /** How many elements: one with two results counts once. */
+  elements: number;
+}
 /** ``PUT /api/scans/{id}/pages/{page}/review``: every occurrence on one element. */
 export interface OccurrenceReviewRequest {
   a11y_finding_ids: number[];
@@ -1917,7 +1926,7 @@ export interface PageReviews {
   reviews: (OccurrenceReview & OccurrenceId)[];
 }
 /** The review as stored, and what else the save did. */
-export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved>;
+export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved> & { moved: MovedRepeats[] };
 
 /** What an occurrence is, for finding others of its kind and for naming it. */
 export interface OccurrenceFacts {

@@ -26,6 +26,7 @@ from audit.occurrence_reviews import (
     MAX_REPEATS_PER_SAVE,
     Decision,
     Keep,
+    MovedRepeats,
     ReviewChange,
     ReviewError,
     ReviewScopeError,
@@ -462,6 +463,35 @@ def test_two_results_are_of_one_element_unless_this_differs(
     assert reviews_for_scan(report.conn, report.scan_id).doubles == {}
 
 
+def test_the_list_reads_only_the_answers_about_its_issue_type(report: _Report) -> None:
+    """The inspector asks for it again after each answer. It read every answer of
+    the report, which took 48 ms with 10,000 of them (2026-12-24)."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    report.save(home, [first], "report", include=[second])
+
+    def rows_read() -> int:
+        read: list[Any] = []
+
+        def noting(cursor: sqlite3.Cursor, row: Any) -> sqlite3.Row:
+            read.append(row)
+            return sqlite3.Row(cursor, row)
+
+        usual, report.conn.row_factory = report.conn.row_factory, noting
+        try:
+            [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+        finally:
+            report.conn.row_factory = usual
+        assert problem.repeats == {home: 1}
+        return len(read)
+
+    few = rows_read()
+    for decision in ("report", "repeat", "not_a_problem"):
+        report.save(home, [report.flag(home, "C", rule="region", message="Out")], decision)
+    report.save(home, [report.flag(home, "D")], "not_a_problem")
+    assert rows_read() == few
+
+
 def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(
     report: _Report, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -664,6 +694,11 @@ def test_what_cannot_be_saved_changes_nothing(tmp_db: sqlite3.Connection) -> Non
     refused(confirmed, home, [third], "repeat", repeat_of=9999)
     refused("a repeat of itself", home, [first], "repeat", repeat_of=problem)
     refused("the same issue type", home, [outside], "repeat", repeat_of=problem)
+    # Nobody looked at what is included. As a repeat of nothing it left the
+    # reports, though it is of another issue type (2026-12-24).
+    refused("the same issue type", home, [third], "report", include=[outside])
+    refused("the same issue type", home, [third], "repeat", repeat_of=problem, include=[outside])
+    refused("the same issue type", home, [third], "repeat", include=[outside])
     refused("Only a repeat can name", home, [third], "report", repeat_of=problem)
     refused("Only a repeat can name", home, [third], KEEP, notes="x", repeat_of=problem)
     refused("can include repeats", home, [third], "not_a_problem", include=[second])
@@ -865,6 +900,53 @@ def test_a_problem_that_becomes_a_repeat_takes_its_repeats_with_it(report: _Repo
     }
     [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
     assert problem.repeats == {home: 2}
+
+
+def test_a_save_counts_the_elements_that_followed_a_problem(report: _Report) -> None:
+    """One with two results was two repeats, on another page and for the axcess
+    command (2026-12-24)."""
+    home, about = report.page("Home"), report.page("About")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    menu = report.flag(about, "Menu")
+    saved = report.save(home, [first], "report", include=[second])
+    assert saved.moved == ()
+    report.save(about, [menu, second_result(report.conn, menu)], "repeat", repeat_of=saved.id)
+
+    back = report.save(home, [first], None)
+    assert back.moved == (MovedRepeats(decision=None, repeat_of=None, elements=2),)
+    report.undo(back.changed)
+    other = report.save(home, [report.flag(home, "C")], "report").id
+    went = MovedRepeats(decision="repeat", repeat_of=other, elements=2)
+    for answer in ("not_a_problem", None):
+        moved = report.save(home, [first], answer)
+        assert moved.moved == (went,)
+        report.undo(moved.changed)
+    # It becomes a repeat itself, of that one or of none: they go where it goes.
+    moved = report.save(home, [first], "repeat", repeat_of=other)
+    assert moved.moved == (went,)
+    report.undo(moved.changed)
+    assert report.save(home, [first], "repeat").moved == (replace(went, repeat_of=None),)
+
+
+def test_the_repeats_of_an_element_that_is_two_problems_are_counted_for_each(
+    report: _Report,
+) -> None:
+    home = report.page("Home")
+    first, pale = report.flag(home, "A"), report.flag(home, "B")
+    white = report.flag(home, "C", message=_contrast(background="#ffffff"))
+    here = [
+        first,
+        second_result(report.conn, first, failure_summary=_contrast(background="#ffffff")),
+    ]
+    report.save(home, here, "report")
+    for repeat, problem in ((pale, here[0]), (white, here[1])):
+        report.save(home, [repeat], "repeat", repeat_of=report.problem(problem))
+    # The one kind has another problem to go to, and the other has none.
+    other = report.save(home, [report.flag(home, "D")], "report").id
+    assert report.save(home, here, "not_a_problem").moved == (
+        MovedRepeats(decision="repeat", repeat_of=other, elements=1),
+        MovedRepeats(decision=None, repeat_of=None, elements=1),
+    )
 
 
 def test_not_a_problem_in_a_list_moves_the_repeats_on_too(report: _Report) -> None:

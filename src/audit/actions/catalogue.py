@@ -15,6 +15,7 @@ turned into the stored values (``false_positive``) by each input's ``wire``.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -1744,10 +1745,9 @@ def _page_code(given: PageCode, answer: Any) -> Any:
 
 
 def _page_review(given: PageReview, answer: Any) -> Any:
-    named = {review["id"] for review in answer["named"]}
-    followed = [change["after"] for change in answer["changed"] if change["review_id"] not in named]
-    repeats = [after for after in followed if after["decision"] == "repeat"]
-    moved = [after for after in repeats if after["repeat_of"] is not None]
+    went: Counter[tuple[str | None, bool]] = Counter()
+    for repeats in answer["moved"]:
+        went[repeats["decision"], repeats["repeat_of"] is not None] += repeats["elements"]
     return {
         "report": given.report,
         "page_id": given.page,
@@ -1767,9 +1767,9 @@ def _page_review(given: PageReview, answer: Any) -> Any:
         ],
         # What became of the repeats of a problem that is no longer one. Those of
         # one that became a repeat without a problem (no --repeat-of) have none.
-        "repeats_moved": len(moved),
-        "repeats_without_problem": len(repeats) - len(moved),
-        "repeats_to_check_again": len(followed) - len(repeats),
+        "repeats_moved": went["repeat", True],
+        "repeats_without_problem": went["repeat", False],
+        "repeats_to_check_again": went[None, False],
         "app_address": inspector_address(given.report, given.page),
     }
 

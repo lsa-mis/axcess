@@ -245,7 +245,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         title=" Muted  text ",
         repeat_a11y_finding_ids=[second],
     )
-    assert problem["title"] == "Muted text"
+    assert (problem["title"], problem["moved"]) == ("Muted text", [])
     nothing = {"decision": None, "title": "", "repeat_of": None, "notes": ""}
     assert problem["changed"][1] == {
         "review_id": problem["changed"][1]["review_id"],
@@ -278,6 +278,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         (home, None),
         (about, None),
     ]
+    assert back["moved"] == [{"decision": None, "repeat_of": None, "elements": 2}]
     assert client.get(issue).json()["confirmed"] == []
     stored = _reviews(client, scan_id, about)[menu]
     assert stored is not None and (stored["decision"], stored["repeat_of"]) == (None, None)

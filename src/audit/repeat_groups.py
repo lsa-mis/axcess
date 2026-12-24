@@ -11,7 +11,8 @@ and the LSA audit report must agree on is worked out here, once:
   problem until a person gives it a title.
 * :func:`confirmed_problems`, and :func:`to_choose_from`: the list a person
   chooses from.
-* :func:`doubles`: which answers count once, because they are about one element.
+* :func:`doubles` and :func:`count_elements`: which answers count once, because
+  they are about one element.
 
 **The same kind** is a suggestion, never a decision. The inspector offers to
 include elements of the same kind with an answer, and shows which ones before
@@ -94,7 +95,7 @@ class ConfirmedProblem:
     #: What a repeat names (``repeat_of``): the first of ``review_ids``.
     review_id: int
     #: Every review of this issue type on the element. Nearly always one
-    #: (:func:`doubles`).
+    #: (:func:`_element`).
     review_ids: tuple[int, ...]
     page_id: int
     page_url: str
@@ -187,38 +188,66 @@ def _kind(*parts: str | None) -> str:
     return hashlib.sha256(joined.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
+def _reviews(conn: sqlite3.Connection, where: str, *values: Any) -> list[sqlite3.Row]:
+    """The reviews that ``where`` picks, oldest first, and what each one's element is."""
+    return conn.execute(
+        f"""
+        SELECT r.id, r.decision, r.repeat_of, r.title, r.a11y_finding_id, r.page_image_id,
+               r.page_id, p.url_normalized AS page_url, p.title AS page_title,
+               a.pipeline, a.rule_id, a.engine_outcome, a.revealed_state_key,
+               a.target_selector, a.html_snippet
+          FROM occurrence_reviews r
+          JOIN pages p ON p.id = r.page_id
+          LEFT JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
+         WHERE {where}
+         ORDER BY r.id
+        """,  # noqa: S608, a fixed clause
+        values,
+    ).fetchall()
+
+
+def _element(review: sqlite3.Row) -> tuple[Any, ...]:
+    """The same for two results that are on one element, as far as anyone can tell.
+
+    A check nearly always gives an element one result of an issue type. But
+    Alfa cuts a long path, so two elements deep in a page can be recorded alike:
+    the same page, page state, locator and code. The inspector and the ITS
+    technical review take those for one element, and so does this. Two image
+    files are never one, not even when one ``<img>`` names both (``srcset``): the
+    tables do not say which element a file is from.
+    """
+    return (
+        *(review[name] for name in ("page_id", "page_image_id", "pipeline", "rule_id")),
+        *(review[name] for name in ("engine_outcome", "revealed_state_key", "target_selector")),
+        " ".join(str(review["html_snippet"] or "").split()),
+    )
+
+
+def count_elements(conn: sqlite3.Connection, reviews: Collection[int]) -> int:
+    """How many elements these reviews are about."""
+    these = _reviews(conn, "r.id IN (SELECT value FROM json_each(?))", json.dumps(list(reviews)))
+    return len({_element(review) for review in these})
+
+
 def doubles(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:
     """The reviews that say again what an earlier one says of the same element.
 
     By ID, each with the ID of that earlier one, for whatever lists or counts
-    answers to leave out. Nearly every report has none, because a check gives an
-    element one result of an issue type. But Alfa cuts a long path, so two
-    elements deep in a page can be recorded alike: the same page, page state,
-    locator and code. The inspector and the ITS technical review take those for
-    one element, and so does this.
-
-    Two repeats say the same when they are of the same problem. Two image files
-    never do, not even when one ``<img>`` names both (``srcset``): the tables do
-    not say which element a file is from.
+    answers to leave out. Two repeats say the same when they are of the same
+    problem. Nearly every report has none (:func:`_element`).
     """
+    return _said_again(_reviews(conn, "r.scan_id = ?", scan_id))
+
+
+def _said_again(reviews: list[sqlite3.Row]) -> dict[int, int]:
     found: dict[int, int] = {}
     first: dict[tuple[Any, ...], int] = {}
     # Repeats last: by then it is known which problems are one.
-    for review_id, problem, *same, code in conn.execute(
-        """
-        SELECT r.id, r.repeat_of, r.decision, r.page_id, r.page_image_id,
-               a.pipeline, a.rule_id, a.engine_outcome,
-               a.revealed_state_key, a.target_selector, a.html_snippet
-          FROM occurrence_reviews r
-          LEFT JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
-         WHERE r.scan_id = ?
-         ORDER BY r.decision IS 'repeat', r.id
-        """,
-        (scan_id,),
-    ):
-        said = (found.get(problem, problem), *same, " ".join(str(code or "").split()))
-        if first.setdefault(said, review_id) != review_id:
-            found[review_id] = first[said]
+    for review in sorted(reviews, key=lambda one: bool(one["decision"] == "repeat")):
+        problem = review["repeat_of"]
+        said = (review["decision"], found.get(problem, problem), *_element(review))
+        if first.setdefault(said, review["id"]) != review["id"]:
+            found[review["id"]] = first[said]
     return found
 
 
@@ -228,7 +257,9 @@ def confirmed_problems(
     """The problems a person confirmed for one issue type of a report, oldest first.
 
     One for each element, and for each image file in each of its places
-    (:func:`doubles`).
+    (:func:`_element`). It reads the answers about this issue type's check and no
+    others: the inspector asks again after each answer, and a report can hold
+    thousands.
 
     Reviews are extra to a report, so a database whose review table is missing
     or out of date (migrations not yet applied) gives none.
@@ -236,50 +267,40 @@ def confirmed_problems(
     pipeline, _, rule = issue_key.partition(":")
     rule = rule.partition(":")[0]
     try:
-        reviews = conn.execute(
-            """
-            SELECT r.id, r.page_id, r.a11y_finding_id, r.page_image_id, r.title,
-                   p.url_normalized AS page_url, p.title AS page_title
-              FROM occurrence_reviews r
-              JOIN pages p ON p.id = r.page_id
-              LEFT JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
-             WHERE r.scan_id = ? AND r.decision = 'report'
-               AND CASE WHEN ? = 'image' THEN r.page_image_id IS NOT NULL
-                        ELSE a.pipeline = ? AND a.rule_id IN (?, 'semantic:' || ?) END
-             ORDER BY r.id
-            """,
-            (scan_id, pipeline, pipeline, rule, rule),
-        ).fetchall()
-        repeated = conn.execute(
-            "SELECT id, repeat_of, page_id FROM occurrence_reviews "
-            "WHERE scan_id = ? AND decision = 'repeat' AND repeat_of IS NOT NULL",
-            (scan_id,),
-        ).fetchall()
-        again = doubles(conn, scan_id)
+        reviews = _reviews(
+            conn,
+            "r.scan_id = ? AND r.decision IN ('report', 'repeat') AND CASE WHEN ? = 'image' "
+            "THEN r.page_image_id IS NOT NULL "
+            "ELSE a.pipeline = ? AND a.rule_id IN (?, 'semantic:' || ?) END",
+            *(scan_id, pipeline, pipeline, rule, rule),
+        )
     except sqlite3.OperationalError as exc:
         log.warning("repeat_groups.unreadable", error=str(exc))
         return []
+    confirmed = [review for review in reviews if review["decision"] == "report"]
     findings, images = load_facts(
         conn,
         scan_id,
-        finding_ids=[row["a11y_finding_id"] for row in reviews if row["a11y_finding_id"]],
-        page_image_ids=[row["page_image_id"] for row in reviews if row["page_image_id"]],
+        finding_ids=[one["a11y_finding_id"] for one in confirmed if one["a11y_finding_id"]],
+        page_image_ids=[one["page_image_id"] for one in confirmed if one["page_image_id"]],
     )
+    again = _said_again(reviews)
     elements: dict[int, list[tuple[sqlite3.Row, Facts]]] = defaultdict(list)
-    for row in reviews:
+    for row in confirmed:
         finding, image = row["a11y_finding_id"], row["page_image_id"]
         facts = findings.get(finding) if finding is not None else images.get(image)
         if facts is None or facts.issue_key != issue_key:
             continue
         elements[again.get(row["id"], row["id"])].append((row, facts))
     repeats: dict[int, Counter[int]] = defaultdict(Counter)
-    for review_id, problem, page_id in repeated:
-        if review_id not in again:
-            repeats[again.get(problem, problem)][page_id] += 1
+    for row in reviews:
+        problem = row["repeat_of"]
+        if row["decision"] == "repeat" and problem is not None and row["id"] not in again:
+            repeats[again.get(problem, problem)][row["page_id"]] += 1
     problems = []
-    for review_id, confirmed in elements.items():
-        first, facts = confirmed[0]
-        rows = [row for row, _ in confirmed]
+    for review_id, on_it in elements.items():
+        first, facts = on_it[0]
+        rows = [row for row, _ in on_it]
         problems.append(
             ConfirmedProblem(
                 review_id=review_id,

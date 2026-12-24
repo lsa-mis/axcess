@@ -43,8 +43,12 @@ _INLINE = re.compile(
 )
 #: What never parts two words: a comment, and the tags in "1<sup>st</sup>".
 _NO_GAP = re.compile(r"<!--|</?su[bp]\b", re.IGNORECASE)
-#: Code a browser never shows as text.
-_NOT_TEXT = re.compile(r"<(script|style|template)\b.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
+#: Code a browser never shows as text, and what a person types in a text area.
+#: The first group is its opening tag, which can have words of its own.
+_NOT_ITS_WORDS = re.compile(
+    rf"(<(script|style|template|textarea)\b{_IN_TAG}(?:>|\Z)).*?(?:</\2\s*>|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
 _INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
 #: How Alfa's JSON starts. A CSS selector can start with a bracket too: [href="/"].
 _RECORDED = re.compile(r"\s*\[?\s*\{")
@@ -67,7 +71,6 @@ _NAMELESS = {
     "svg": "Drawing",
     "table": "Table",
     "td": "Table cell",
-    "textarea": "Text field",
     "th": "Table header",
     "ul": "List",
     "video": "Video",
@@ -80,6 +83,7 @@ _NAMELESS_INPUT = {
     "reset": "Button",
     "submit": "Button",
 }
+_TYPED_IN = "Text field"
 _WHOLE_PAGE = "The whole page"
 
 
@@ -226,13 +230,22 @@ def image_title(alt_text: str | None, text_in_image: str | None) -> str:
     return title_from(alt_text, text_in_image) or _NAMELESS["img"]
 
 
+def _is_typed_in(tag: str, attrs: dict[str, str]) -> bool:
+    return (
+        tag == "textarea"
+        or attrs.get("role", "").lower() in {"textbox", "searchbox"}
+        or attrs.get("contenteditable", "false").lower() != "false"
+    )
+
+
 def element_title(selector: str, html_snippet: str) -> str:
     """What the element says, or what it is when it says nothing. Never empty.
 
     In the order a browser would name it by, as far as the recorded code
     tells: its label, its text, the alt text of an image inside it, its
     tooltip, then its kind ("Link"). Not its class, ID or address: those are
-    code, not words. Words that were cut off end in "…".
+    code, not words. Not what is typed in it either: that is a person's own,
+    and says nothing about the field. Words that were cut off end in "…".
     """
     target = recorded_target(selector)
     if target is not None:
@@ -240,6 +253,9 @@ def element_title(selector: str, html_snippet: str) -> str:
         if kind == "document":
             return _WHOLE_PAGE
         if kind == "text":
+            # Alfa names what is typed in a text area on its own. Its path says so.
+            if "/textarea[" in str(target.get("path") or ""):
+                return _TYPED_IN
             return title_from(str(target.get("data") or "")) or "Text"
         tag, attrs = str(target.get("name") or "").lower(), recorded_attributes(target)
         text, inner = _recorded_text(target), ""
@@ -247,7 +263,7 @@ def element_title(selector: str, html_snippet: str) -> str:
         code = " ".join(html_snippet.split())
         if code and not code.endswith((">", "…")):
             code += "…"
-        snippet = _NOT_TEXT.sub(" ", code)
+        snippet = _NOT_ITS_WORDS.sub(r"\1", code)
         tag, attrs = opening_tag(snippet)
         text = _visible_text(snippet)
         inner = next((html.unescape(alt) for _, alt in _INNER_ALT.findall(snippet)), "")
@@ -257,7 +273,9 @@ def element_title(selector: str, html_snippet: str) -> str:
     if tag == "input":
         kind = attrs.get("type", "text").lower()
         says = attrs.get("value", "") if kind in {"button", "submit", "reset"} else ""
-        words, nameless = says, _NAMELESS_INPUT.get(kind, "Text field")
+        words, nameless = says, _NAMELESS_INPUT.get(kind, _TYPED_IN)
+    elif _is_typed_in(tag, attrs):
+        words, nameless = "", _TYPED_IN
     else:
         heading = re.fullmatch(r"h([1-6])", tag)
         words = text or inner

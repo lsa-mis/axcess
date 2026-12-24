@@ -1226,6 +1226,7 @@ export default function InspectorRoute() {
     const on = element ? occurrencesOf(element).flatMap(({ key }) => facts.get(key) ?? []) : [];
     return on.find((one) => one.issue_key === reviewedType) ?? on[0];
   };
+  const typesOn = (element: ReviewElement) => occurrencesOf(element).map(({ key }) => facts.get(key)?.issue_key);
   const currentFacts = factsOf(currentReviewElement);
   // Those of the same kind as this element first: it most likely repeats one.
   const problems = confirmedProblems({
@@ -1239,7 +1240,9 @@ export default function InspectorRoute() {
   }).sort((a, b) => Number(b.kind === currentFacts?.kind) - Number(a.kind === currentFacts?.kind));
   // The other elements of its kind with no answer yet, which a "yes" can
   // include (ElementReview). Only in its own page state: the saved copy
-  // outlines them, so the reader sees what a "yes" would do. Ticked or not is as
+  // outlines them, so the reader sees what a "yes" would do. Not one with an
+  // issue type that this one lacks (an older link shows them all): that is no
+  // repeat of anything here, and needs a look of its own. Ticked or not is as
   // they left it, for checks that failed apart from those that could not tell.
   const [includes, setIncludes] = useState({ failed: true, cantTell: false });
   const ofOutcome = reviewedType?.endsWith(":cant_tell") ? "cantTell" : "failed";
@@ -1254,7 +1257,10 @@ export default function InspectorRoute() {
       ? includedAtOnce(
           ((arriving ? elementsByState.get(arrival.key) : stateElements) ?? []).filter(
             (one) =>
-              one.key !== currentReviewElement.key && !answered(one) && factsOf(one)?.kind === currentFacts?.kind,
+              one.key !== currentReviewElement.key &&
+              !answered(one) &&
+              factsOf(one)?.kind === currentFacts?.kind &&
+              typesOn(one).every((type) => typesOn(currentReviewElement).includes(type)),
           ),
         )
       : [];
@@ -1870,7 +1876,6 @@ export default function InspectorRoute() {
             occurrences={reviewedOccurrences(currentReviewElement)}
             answered={answered}
             facts={currentFacts}
-            sameAs={(key) => facts.get(key)?.same ?? key}
             problems={problems}
             elsewhere={
               confirmed.data?.which ?? (reviewedType === null ? "all" : confirmed.isError ? "failed" : "loading")

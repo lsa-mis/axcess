@@ -297,6 +297,8 @@ class OccurrenceReviewResponse(BaseModel):
     #: Every review in the report that this save changed, the ones it named
     #: included.
     changed: list[occurrence_reviews.ReviewChange]
+    #: Where the repeats of a problem that it took back went, and how many.
+    moved: list[occurrence_reviews.MovedRepeats]
 
 
 class PageReviewsResponse(BaseModel):

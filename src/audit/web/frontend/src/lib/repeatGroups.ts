@@ -40,7 +40,7 @@ export type ReviewedOccurrence = { occurrence: ReviewElement; review: StoredRevi
 export type PageOccurrence = OccurrenceFacts & {
   occurrence: ReviewElement;
   /** The same for two results on one element: those with the same page state,
-   *  locator and code, as ``doubles`` in ``src/audit/repeat_groups.py`` has it.
+   *  locator and code, as ``_element`` in ``src/audit/repeat_groups.py`` has it.
    *  Each image file is on its own. */
   same: string;
 };
@@ -277,28 +277,6 @@ export function includedAtOnce(elements: ReviewElement[]): ReviewElement[] {
     left -= a11yIds.length + imageIds.length;
     return left >= 0;
   });
-}
-
-/**
- * What became of the repeats of a problem that is not one any more: how many
- * repeat each other problem now, by its ID (null: back to check). The server
- * decides it (``_move_repeats_on`` in ``src/audit/occurrence_reviews.py``);
- * this only reads what it did. ``sameAs`` gives an occurrence's ``same``, so
- * that an element of this page counts once here too.
- */
-export function repeatsMoved(
-  changed: ReviewChange[],
-  was: number[],
-  sameAs: (key: string) => string,
-): Map<number | null, number> {
-  const moved = new Map<number | null, Set<string>>();
-  for (const change of changed) {
-    const { before, after } = change;
-    if (before.repeat_of === null || !was.includes(before.repeat_of)) continue;
-    const element = sameAs(occurrenceById(change).key);
-    moved.set(after.repeat_of, (moved.get(after.repeat_of) ?? new Set<string>()).add(element));
-  }
-  return new Map([...moved].map(([to, repeats]) => [to, repeats.size]));
 }
 
 /** Whether a save changed the answer, and not only the notes with it. */

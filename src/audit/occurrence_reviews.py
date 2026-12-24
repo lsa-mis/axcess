@@ -64,7 +64,7 @@ from audit.db.schema import write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
-from audit.repeat_groups import Facts, doubles, load_facts
+from audit.repeat_groups import Facts, count_elements, doubles, load_facts
 
 log = get_logger(__name__)
 
@@ -165,6 +165,19 @@ class ReviewedOccurrence(OccurrenceReview):
 
 
 @dataclass(frozen=True)
+class MovedRepeats:
+    """Repeats of a problem that a save took back, and what they say now."""
+
+    decision: Decision | None
+    #: The problem they repeat now. None for those back to check, and for a
+    #: repeat of no problem in particular.
+    repeat_of: int | None
+    #: How many elements: one with two results counts once, as in the list of
+    #: problems and in the LSA audit report.
+    elements: int
+
+
+@dataclass(frozen=True)
 class SavedReview(OccurrenceReview):
     """The review as stored: that of the first occurrence the save named.
 
@@ -180,11 +193,14 @@ class SavedReview(OccurrenceReview):
     repeats that followed a problem somewhere else, also on other pages. A
     screen shows what became of them, and can take it all back
     (:func:`undo_save`).
+
+    ``moved`` counts those that followed, for whoever says so.
     """
 
     named: tuple[ReviewedOccurrence, ...] = ()
     kept: tuple[ReviewedOccurrence, ...] = ()
     changed: tuple[ReviewChange, ...] = ()
+    moved: tuple[MovedRepeats, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -294,6 +310,8 @@ def save_review(
     ``repeat_a11y_finding_ids`` and ``repeat_page_image_ids`` are others on
     this page that a "yes" includes, as repeats of the problem just confirmed,
     or of the one ``repeat_of`` names. One that has an answer by now keeps it.
+    One of another issue type is refused: it would be a repeat of nothing, which
+    the Excel files leave out, though nobody has looked at it.
     """
     named = _occurrences(a11y_finding_ids, page_image_ids)
     others = [
@@ -335,7 +353,8 @@ def save_review(
         ]
         if decision in (KEEP, "report"):
             taken_back = []
-        before |= _repeats_of(conn, taken_back)
+        followers = _repeats_of(conn, taken_back)
+        before |= followers
         problems: dict[_Occurrence, int] = {}
         if repeat_of is not None:
             repeated = _stored(
@@ -354,10 +373,9 @@ def save_review(
         }
         _write(conn, scan_id, page_id, included, decision="repeat", notes=None)
         kept = set(others) - included
-        if decision == "repeat":
-            included |= named
-        repeats = _same_issue_type(conn, scan_id, problems, included)
-        if repeat_of is not None and named.isdisjoint(repeats):
+        new = included | named if decision == "repeat" else included
+        repeats = _same_issue_type(conn, scan_id, problems, new)
+        if not included <= repeats.keys() or (repeat_of is not None and named.isdisjoint(repeats)):
             raise ReviewError("A repeat must be of a problem of the same issue type.")
         for (column, occurrence), problem in repeats.items():
             conn.execute(
@@ -375,6 +393,9 @@ def save_review(
             )
         _move_repeats_on(conn, scan_id, taken_back)
         after = _stored(conn, *_reviews_of({*named, *others, *before}))
+        moved = _moved(
+            conn, [now for one, now in after.items() if one in followers and one not in named]
+        )
         saved = _read(conn, *_reviews_of(named))
         left_alone = _read(conn, *_reviews_of(kept))
     reviews = saved.findings or saved.images
@@ -383,6 +404,7 @@ def save_review(
         named=_each(saved),
         kept=_each(left_alone),
         changed=_changes(before, after),
+        moved=moved,
     )
 
 
@@ -486,6 +508,13 @@ def _each(reviews: ScanReviews) -> tuple[ReviewedOccurrence, ...]:
             for one, review in reviews.images.items()
         ),
     )
+
+
+def _moved(conn: sqlite3.Connection, repeats: Iterable[_Stored]) -> tuple[MovedRepeats, ...]:
+    went: dict[tuple[Decision | None, int | None], list[int]] = {}
+    for repeat in repeats:
+        went.setdefault(repeat.state.answer, []).append(repeat.id)
+    return tuple(MovedRepeats(*to, count_elements(conn, these)) for to, these in went.items())
 
 
 def _changes(

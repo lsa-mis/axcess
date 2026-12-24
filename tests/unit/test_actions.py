@@ -626,8 +626,8 @@ def test_only_a_repeat_names_a_problem_and_only_a_problem_has_a_title() -> None:
         review(report=2, page=5, decision="repeat", occurrence=[7], title="Menu links")
 
 
-def _reviewed(*named: dict[str, Any], changed: Any = ()) -> Handler:
-    """The server's answer to a review: each occurrence named, and what else changed."""
+def _reviewed(*named: dict[str, Any], moved: Any = ()) -> Handler:
+    """The server's answer to a review: each occurrence named, and where repeats went."""
     reviews = [
         {
             "id": 31,
@@ -641,11 +641,11 @@ def _reviewed(*named: dict[str, Any], changed: Any = ()) -> Handler:
         }
         for review in named
     ]
-    changes = [
-        {"review_id": number, "after": {"decision": decision, "repeat_of": problem}}
-        for number, decision, problem in changed
+    went = [
+        {"decision": decision, "repeat_of": problem, "elements": elements}
+        for decision, problem, elements in moved
     ]
-    return _answer(200, {**reviews[0], "named": reviews, "kept": [], "changed": changes})
+    return _answer(200, {**reviews[0], "named": reviews, "kept": [], "changed": [], "moved": went})
 
 
 @pytest.mark.parametrize(
@@ -674,36 +674,37 @@ def _review_lines(handler: Handler, **given: Any) -> tuple[list[str], Any]:
 
 
 @pytest.mark.parametrize(
-    ("decision", "saved", "changed", "said"),
+    ("decision", "saved", "moved", "said"),
     [
         (
             "not-a-problem",
             "not_a_problem",
-            [(32, "repeat", 29), (33, "repeat", 29), (34, None, None)],
-            ["Moved to another problem: 2 repeats", "To check again: 1 repeat"],
+            [("repeat", 29, 2), ("repeat", 30, 3), (None, None, 1)],
+            ["Moved to another problem: 5 repeats", "To check again: 1 repeat"],
         ),
         # Without --repeat-of it names no problem, so they name none either.
         (
             "repeat",
             "repeat",
-            [(32, "repeat", None), (33, "repeat", None)],
+            [("repeat", None, 2)],
             ["With no problem number now: 2 repeats"],
         ),
     ],
 )
 def test_a_review_says_what_became_of_its_repeats(
-    decision: str, saved: str, changed: list[tuple[int, str | None, int | None]], said: list[str]
+    decision: str, saved: str, moved: list[tuple[str | None, int | None, int]], said: list[str]
 ) -> None:
-    """They followed it: the page shows each, and so does this."""
+    """They followed it. The numbers are the server's, of elements: this counted an
+    element with two results twice, and the page inspector once (2026-12-24)."""
     lines, result = _review_lines(
-        _reviewed({"decision": saved}, changed=[(31, saved, None), *changed]),
+        _reviewed({"decision": saved}, moved=moved),
         report=2,
         page=5,
         decision=decision,
         occurrence=[7],
     )
     assert lines[1:-1] == said
-    assert len(changed) == (
+    assert sum(elements for _, _, elements in moved) == (
         result["repeats_moved"]
         + result["repeats_without_problem"]
         + result["repeats_to_check_again"]

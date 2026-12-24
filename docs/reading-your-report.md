@@ -142,10 +142,11 @@ A "Yes" includes only elements with no answer yet, in the page state on screen.
 Your notes on them stay.
 
 **Give a problem a title**, so that you can tell several apart. Until you do,
-Axcess uses the element's own words, such as “Partners”. **Change title**, under
-the answer, renames the problem for all its repeats. The list and the LSA audit
-report show it. A title has up to 60 characters. Email addresses, phone numbers
-and sign-in tokens are taken out.
+Axcess uses the element's own words, such as “Partners”. For a field, that is
+its label, not what someone typed in it. **Change title**, under the answer,
+renames the problem for all its repeats. The list and the LSA audit report show
+it. A title has up to 60 characters. Email addresses, phone numbers and sign-in
+tokens are taken out.
 
 **To change an answer:**
 
