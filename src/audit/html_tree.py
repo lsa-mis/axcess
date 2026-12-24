@@ -246,12 +246,13 @@ def as_text(page: bytes) -> str:
 
 
 def _only_looks_like_utf_8(page: bytes) -> bool:
-    """Whether a page is in one of the two other encodings that can be plain ASCII."""
-    if not page.isascii():
-        return False
-    if _codec_at_start(page) is not None:  # UTF-16
+    """Whether a page is in UTF-16 or ISO-2022-JP, though all its bytes can be UTF-8.
+
+    Their code is plain ASCII, and the few other letters of a page can pass as well.
+    """
+    if _codec_at_start(page) in _UTF_16:
         return True
-    # ISO-2022-JP. Its name alone proves nothing: a page in UTF-8 can still have it.
+    # Its name alone proves nothing: a page in UTF-8 can still have it.
     return bool(_JAPANESE_ESCAPE.search(page)) and _codec_in_page(page) == "iso2022_jp_ext"
 
 

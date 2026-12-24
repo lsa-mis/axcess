@@ -235,20 +235,31 @@ def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:
     # A page drawn in a browser is saved as UTF-8, and keeps the tag it had.
     for name, text in (
         ("iso-8859-1", "caf\u00e9"),
-        # This encoding is written in plain ASCII. The first page holds another
-        # letter, and in the second no Japanese starts, so neither is in it.
-        ("iso-2022-jp", "\u65e5\u672c \x1b$B!!"),
+        # In this encoding, Japanese starts with an escape that neither page has.
+        ("iso-2022-jp", "\u65e5\u672c"),
         ("iso-2022-jp", "\x1b[31mred"),
     ):
         tree = HTMLParser(f'<meta charset="{name}"><p>{text}</p>'.encode())
         assert _texts(tree, "p") == [text]
 
 
-@pytest.mark.parametrize(("name", "codec"), [("utf-16le", "utf-16-le"), ("utf-16be", "utf-16-be")])
-def test_utf_16_without_a_mark_is_read(name: str, codec: str) -> None:
-    # As an older report can hold it. Every byte of it is plain ASCII.
-    sent = '<a href="/help">Help</a>'.encode(codec)
-    assert [link.attributes["href"] for link in HTMLParser(sent).css("a")] == ["/help"]
+def test_an_older_japanese_page_can_hold_a_sign_in_utf_8() -> None:
+    """Such as in a footer that another program put in. The rest is ISO-2022-JP."""
+    page = '<meta charset="iso-2022-jp"><h1>\u65e5\u672c</h1>'.encode("iso2022_jp")
+    assert _texts(HTMLParser(page + "<p>\u00a9</p>".encode()), "h1") == ["\u65e5\u672c"]
+
+
+@pytest.mark.parametrize(
+    ("name", "codec", "by_chance"),
+    [("utf-16le", "utf-16-le", "\u80c5"), ("utf-16be", "utf-16-be", "\uc288")],
+)
+def test_utf_16_without_a_mark_is_read(name: str, codec: str, by_chance: str) -> None:
+    # As an older report can hold it. Every byte of it passes as UTF-8 too: plain
+    # letters always, and this other one by chance.
+    for text in ("Help", by_chance):
+        sent = f'<a href="/help">{text}</a>'.encode(codec)
+        assert sent.decode("utf-8")
+        assert _texts(HTMLParser(sent), 'a[href="/help"]') == [text]
     # A page that does not start with plain letters is read as its server says.
     word = "\u041f\u0440\u0438\u0432\u0435\u0442"
     assert as_utf_8(word.encode(codec), f"text/html; charset={name}").decode() == word
