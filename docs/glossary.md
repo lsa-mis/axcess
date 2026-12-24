@@ -599,7 +599,8 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 - A video with no such button is marked [Measured](#measured).
 - Sometimes something else on the page may pause the video. Then the result is
   marked [Not sure](#not-sure) and names it. For example, the Tab key does not
-  reach it, or its name does not say pause. Press it to find out.
+  reach it, its name does not say pause, or it is a link within the page. Press
+  it to find out.
 - Scrolling text is marked [For information](#for-information), because Axcess
   does not measure how long it moves. Check it yourself.
 - It does not look for flashing. Content that flashes more than three times in

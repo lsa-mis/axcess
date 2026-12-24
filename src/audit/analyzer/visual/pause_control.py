@@ -19,12 +19,15 @@ that did it right was reported as a failure.
                  (umdearborn.edu: text in a ``span``, for the mouse only)
   ``hidden``     it says pause, but was not visible at that moment, like a
                  control that shows only under the mouse
-  ``subject``    its name or its place says that it stops something else, or does
-                 not say what (olympicfoods.co.uk has "Pause slideshow" on the
-                 same background video)
+  ``shows``      it says pause, but it is made to show another part of the page: a
+                 link to one ("#pause-help"), or a ``summary``
+  ``subject``    its name, its place or what it points to says that it stops
+                 something else, or does not say what (olympicfoods.co.uk has
+                 "Pause slideshow" on the same background video)
   ``other``      another moving video is nearer to it
   ``name``       it is on or beside the video and has no name, or a name such
-                 as "Play" that does not say it can pause
+                 as "Play" that does not say it can pause. For a sound: it
+                 points to it, with a name such as "Unmute"
   ``elsewhere``  it is somewhere else on the page (pinecast.com has one
                  "Pause animations" button, in the header, for every movement)
 
@@ -37,9 +40,16 @@ What it does not rule out: a cookie banner or a chat button over the control.
 Both go away or move, and on olympicfoods.co.uk both cover the video's button
 when the page opens.
 
-A link counts only when it leads nowhere ("#"): "Pause Café" is a page, not a
-control. Names are read in English and in the main words of a few other
-languages; only the English ones have been seen on a real page.
+A link clears a video only when it leads nowhere ("#"). One to another page is no
+control ("Pause Café" is a page). One to a part of this page is unclear, also with
+``role=button``: the role says what it is called, not where it goes. On the real
+pages looked at, a third of the links with that role led to another page.
+
+A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
+it clears it, a slider too. No slider stops a video.
+
+Names are read in English and in the main words of a few other languages; only the
+English ones have been seen on a real page.
 """
 
 from __future__ import annotations
@@ -68,7 +78,12 @@ PAUSE_CONTROL_JS = r"""
   const STOPS = letters('pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|stoppen|' +
     'arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|pys[äa]yt[äa]|' +
     'keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
-  const SILENCES = letters('mute|unmute|sound|audio|music|volume');
+  // About a sound. Only some of these say that it can be stopped or turned down:
+  // "Unmute" (or "Un-mute"), "Play audio" and "Sound" do not.
+  const SOUND = letters('mute|unmute|sound|audio|music|volume');
+  const QUIETS = letters('(?<!un[- ])mute|volume');
+  const OFF = letters('off');
+  const quiets = says => QUIETS.test(says) || (OFF.test(says) && SOUND.test(says));
   // What a name must say, next to pause or stop, to be about a video: one of
   // these, or nothing else at all ("Pause", "Play/Pause"). "Pause slideshow" and
   // "Pause announcements" are about something else.
@@ -89,8 +104,11 @@ PAUSE_CONTROL_JS = r"""
 
   const REAL = 'button, summary, input[type=button], input[type=submit], input[type=image], ' +
     'input[type=checkbox], [role=button], [role=switch], [role=checkbox]';
+  const SLIDER = 'input[type=range], [role=slider]';
   const leadsAway = el => el.matches('a[href]') &&
     !/^\s*(#|javascript:|$)/i.test(el.getAttribute('href'));
+  const showsMore = el => el.matches('summary') ||
+    (el.matches('a[href]') && /^\s*#\s*\S/.test(el.getAttribute('href')));
   const isReal = el => !leadsAway(el) && el.matches(REAL + ', a[href]');
   // The parts of a page with their own unnamed icons: menus, search, cookies.
   const APART = 'header, nav, dialog, [role=banner], [role=navigation], [role=dialog], ' +
@@ -141,7 +159,7 @@ PAUSE_CONTROL_JS = r"""
   // Everything a person might press to stop something: the real buttons, and what
   // only looks like one (it says pause and shows the hand under the mouse).
   const pressable = () => everything(document).filter(el => {
-    if (isReal(el)) return true;
+    if (isReal(el) || el.matches(SLIDER)) return true;
     const own = squash([...el.childNodes].filter(n => n.nodeType === 3)
       .map(n => n.textContent).join(' '));
     const says = [own.length <= 60 ? own : '', el.getAttribute('aria-label'),
@@ -152,7 +170,7 @@ PAUSE_CONTROL_JS = r"""
       !everything(el).some(isReal);
   });
 
-  const RANK = ['keyboard', 'hidden', 'subject', 'other', 'name', 'elsewhere'];
+  const RANK = ['keyboard', 'hidden', 'shows', 'subject', 'other', 'name', 'elsewhere'];
   // Why this control does not clear the media: null when it does, undefined when
   // it has nothing to do with it.
   const doubt = (media, el, others, everyMedia) => {
@@ -164,13 +182,19 @@ PAUSE_CONTROL_JS = r"""
     const name = nameOf(el);
     const says = name + ' ' + (el.getAttribute('title') || '');
     const isAudio = media.tagName === 'AUDIO';
-    const stops = STOPS.test(says) || (isAudio && SILENCES.test(says));
+    // A slider can set a sound's volume. One that says something else ("Seek") is
+    // not for that.
+    if (el.matches(SLIDER) && !(isAudio && (!name || SOUND.test(says)))) return undefined;
+    const stops = STOPS.test(says) || (isAudio && quiets(says));
     const face = faces(el).find(seen);
     if (targets.includes(media) && stops) {
       return !face ? 'hidden' : reachable(el) ? null : 'keyboard';
     }
     // A sound has no place on the page, so nothing can be beside it.
-    if (isAudio) return stops && drawn(el) ? 'elsewhere' : linked && face ? 'name' : undefined;
+    if (isAudio) {
+      if (linked && face && !stops) return 'name';
+      return (stops || SOUND.test(says)) && drawn(el) ? 'elsewhere' : undefined;
+    }
 
     if (!drawn(el)) {
       // Not laid out, so nowhere: the media's own only if they share a box that
@@ -187,11 +211,18 @@ PAUSE_CONTROL_JS = r"""
           (!name && !above(el).some(n => n.matches(APART)));
         return face && mayStop ? 'name' : undefined;
       }
+      // It points to something else, with no video in it: what the page says counts
+      // for more than how near it is.
+      if (targets.length && !linked) return 'subject';
       if (!face) return 'hidden';
       if (!reachable(el)) return 'keyboard';
+      if (showsMore(el)) return 'shows';
       if (!aboutVideo(name)) return 'subject';
-      // "Pause" alone, on a slideshow that lies over the video, is the slideshow's.
-      if (!VIDEO.test(says) && above(el).some(n => n.matches(SHOW))) return 'subject';
+      // "Pause" alone, on a slideshow that lies over the video, or pointing to one
+      // that holds it, is the slideshow's.
+      if (!VIDEO.test(says) && [...above(el), ...targets].some(n => n.matches(SHOW))) {
+        return 'subject';
+      }
       const here = steps(el, media), room = gap(media, face);
       return others.some(m => {
         const there = steps(el, m);
@@ -227,11 +258,10 @@ _WHY = {
         "{it} seems to be for the {thing}, but it was not visible when the page was checked. "
         "It may show under the mouse, or when the Tab key reaches it."
     ),
-    "subject": "{it} is on or beside the {thing}, but it may stop something else.",
+    "shows": "{it} {where}, but it may only show another part of the page.",
+    "subject": "{it} {where}, but it may stop something else.",
     "other": "{it} is near the {thing}, but nearer to another one that moves.",
-    "name": (
-        "{it} is on or beside the {thing}, but its name does not say that it can stop the {thing}."
-    ),
+    "name": "{it} {where}, but its name does not say that it can stop the {thing}.",
     "elsewhere": "{it} is somewhere else on the page. It may stop the {thing} too.",
 }
 
@@ -241,10 +271,15 @@ def what_was_found(kind: str, control: dict[str, Any]) -> str:
     thing = "sound" if kind == "audio" else kind
     name = str(control.get("name") or "").strip()
     it = f"A control named \u201c{name}\u201d" if name else "A control with no name"
-    why = "{it} is on or beside the {thing}."
+    # A sound has no place on the page, and for WCAG 1.4.2 turning it down is enough.
+    if kind == "audio":
+        where, use, stops = f"points to the {thing}", "Use it", "stops or gets quieter"
+    else:
+        where, use, stops = f"is on or beside the {thing}", "Press it", "stops"
+    why = "{it} {where}."
     if name or control.get("why") != "name":
         why = _WHY.get(str(control.get("why")), why)
     return (
-        f"{why.format(it=it, thing=thing)} Press it, with the mouse and then with the "
-        f"keyboard alone, and see whether the {thing} stops."
+        f"{why.format(it=it, where=where, thing=thing)} {use}, with the mouse and then with "
+        f"the keyboard alone, and see whether the {thing} {stops}."
     )

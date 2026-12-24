@@ -374,6 +374,7 @@ def _button(name: str, attributes: str = "", style: str = _ON_IT) -> str:
 
 
 _FAR = '<div style="height:900px"></div>'
+_HELP = '<section id="help">Press the space bar to pause the video.</section>'
 
 WRITTEN = [
     # --- the button says which video it is for
@@ -395,6 +396,17 @@ WRITTEN = [
         + '<video id="other" autoplay muted style="width:300px;height:200px"></video>',
         ["none", "clear"],
         id="lies on one video and points to another",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'aria-controls="news"')) + '<div id="news">First story</div>',
+        ["subject"],
+        id="lies on the video and points to a slideshow of text",
+    ),
+    pytest.param(
+        f'<div id="slides" class="swiper">{_hero("")}</div>'
+        + _button("Pause", 'aria-controls="slides"', "margin:20px"),
+        ["subject"],
+        id="points to a slideshow that holds the video",
     ),
     pytest.param(
         _hero(_button("Pause video", 'aria-controls="v" disabled'), video='id="v" autoplay muted'),
@@ -426,6 +438,14 @@ WRITTEN = [
         + "</div>",
         ["keyboard"],
         id="a div for the mouse only",
+    ),
+    pytest.param(
+        _hero(
+            f'<div style="{_ON_IT};cursor:pointer">Pause '
+            '<input type="range" aria-label="Volume"></div>'
+        ),
+        ["keyboard"],
+        id="a div for the mouse only that holds a volume slider",
     ),
     pytest.param(_hero(_button("Pause", style=HIDDEN_TEXT)), ["hidden"], id="only for the ear"),
     pytest.param(
@@ -468,6 +488,27 @@ WRITTEN = [
         ["clear"],
         id="a slideshow's button that says video",
     ),
+    # --- it may only show another part of the page
+    pytest.param(
+        _hero(f'<a href="#help" style="{_ON_IT}">Pause video</a>') + _HELP,
+        ["shows"],
+        id="a link to help text",
+    ),
+    pytest.param(
+        _hero(f'<a href="#help" role="button" style="{_ON_IT}">Pause video</a>') + _HELP,
+        ["shows"],
+        id="a link to help text that says it is a button",
+    ),
+    pytest.param(
+        _hero(f'<details style="{_ON_IT}"><summary>How to pause the video</summary></details>'),
+        ["shows"],
+        id="help text that folds out",
+    ),
+    pytest.param(
+        _hero(f'<a href="#" style="{_ON_IT}">Pause video</a>'),
+        ["clear"],
+        id="a link that leads nowhere",
+    ),
     # --- more than one video
     pytest.param(
         '<div style="display:flex;gap:40px">'
@@ -502,6 +543,53 @@ WRITTEN = [
         '<audio id="a" autoplay></audio><button aria-controls="a">Mute</button>',
         ["clear"],
         id="sound with its own button",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Turn off the music</button>',
+        ["clear"],
+        id="sound with a button that turns it off",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Unmute</button>',
+        ["name"],
+        id="sound with a button that says Unmute",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Un-mute</button>',
+        ["name"],
+        id="sound with a button that says Un-mute",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Play audio</button>',
+        ["name"],
+        id="sound with a button that says Play audio",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<input type="range" aria-controls="a" aria-label="Audio volume">',
+        ["clear"],
+        id="sound with a volume slider",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><div role="slider" tabindex="0" aria-controls="a"'
+        ' aria-label="Volume" aria-valuenow="5" style="width:90px;height:20px"></div>',
+        ["clear"],
+        id="sound with a volume slider made of a div",
+    ),
+    pytest.param(
+        '<audio autoplay></audio><input type="range" aria-label="Volume">',
+        ["elsewhere"],
+        id="sound with a volume slider nobody linked",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><input type="range" aria-controls="a" aria-label="Seek">',
+        ["none"],
+        id="sound with a slider that only moves along it",
+    ),
+    pytest.param(
+        _hero(f'<input type="range" aria-label="Volume" style="{_ON_IT}">'),
+        ["none"],
+        id="a volume slider does not stop a video",
     ),
     pytest.param(
         "<audio autoplay></audio><button>Stop the music</button>",
@@ -545,11 +633,12 @@ async def test_the_page_gets_nothing_of_ours(page: Page) -> None:
 
 async def test_the_words_for_every_reason() -> None:
     """Every reason has a sentence that names the control and says what to do."""
-    for why in ("keyboard", "hidden", "subject", "other", "name", "elsewhere"):
+    for why in ("keyboard", "hidden", "shows", "subject", "other", "name", "elsewhere"):
         text = what_was_found("video", {"why": why, "name": "Pause clip"})
         assert text.startswith("A control named \u201cPause clip\u201d ")
         assert text.endswith("see whether the video stops.")
     assert "with no name is on or beside the video." in what_was_found("video", {"why": "name"})
-    assert "whether the sound stops" in what_was_found(
-        "audio", {"why": "elsewhere", "name": "Mute"}
-    )
+    # A sound has no place on the page, and turning it down is enough.
+    unmute = what_was_found("audio", {"why": "name", "name": "Unmute"})
+    assert "\u201cUnmute\u201d points to the sound, but its name does not say" in unmute
+    assert unmute.endswith("see whether the sound stops or gets quieter.")
