@@ -190,6 +190,14 @@ merge.
   which sites can tell apart. This covers public scans, sign-in scans after
   you sign in, and the Google Drive download. It uses a little more memory
   and starts a little more slowly.
+- Scans check a page faster: 9 seconds instead of 11, in a test with 27 saved
+  pages of 11 websites. Occurrences that show together, such as the links of a
+  menu, are now cut out of one screenshot instead of one each. In the report,
+  each still has a screenshot of its own. For an element taller than the
+  window, it now shows where the element begins, unless the scan has just
+  clicked something: then it shows the part in view. A page with a stuck
+  frame (an iframe whose script never ends) no longer holds up the scan 30
+  seconds for each screenshot.
 - Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
   Manual review and Element information are a row of buttons, each opening
   its drawer under the row, one at a time, instead of a stack of closed
