@@ -594,6 +594,8 @@ merge.
 - Reports: a site's very first scan now shows while it runs. Starting it
   and going straight back to Reports showed "No reports yet" until the
   page was reloaded.
+- The first report you open in a window shows about a quarter of a second sooner,
+  with one message while it loads, not two.
 - Images, grouped by issue: each thumbnail links to its image's page, and
   a screen reader now reads that link as "Open image #12". It had no name.
 - Reports: while a scan runs, its row says how many pages it has so far. It said

@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
+import { useDeferredValue, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router";
 import { api } from "../api/client";
 import { useProtectedIdentityContext } from "../hooks/useProtectedIdentityContext";
 import { scanQueryKey } from "../hooks/useScanQuery";
-import { Card } from "./ui";
+import { Card, StatusMessage } from "./ui";
 
 /**
  * Keep protected reports on their separate, permission-aware workflow.
@@ -37,6 +37,19 @@ export default function ProtectedReportGate({ children }: { children: ReactNode 
     enabled: validId && !protectedIdentity.isChecking,
   });
   const isKnownPublicReport = scan.data !== undefined && scan.data.protection === undefined;
+  // The first report opened in a window waits for two things: its record, and
+  // then the code of the screen behind this gate. Deferred, "Loading report…"
+  // stays for both, and the screen shows as soon as its code is here. Shown as
+  // soon as the record came, the screen had no code yet, so "Loading page…"
+  // (App.tsx) took over, and React holds back whatever follows such a message
+  // until it has been up for 300 ms: the rows showed after about 380 ms, not 90.
+  // One wait, one message (W3C COGA, "Making Content Usable",
+  // https://www.w3.org/TR/coga-usable/, paraphrased: do not distract people
+  // from what they came to do). Rejected: fetching the report screens' code
+  // ahead of time. It loads screens a reader may never open, and when the
+  // code is the slower of the two, both messages and the wait are back.
+  const mayOpen = useDeferredValue(isKnownPublicReport);
+  const loading = <StatusMessage className="text-sm text-fg-muted">Loading report…</StatusMessage>;
 
   if (!validId) return <>{children}</>;
   // A background identity refresh must continue to hide an authorized
@@ -44,7 +57,7 @@ export default function ProtectedReportGate({ children }: { children: ReactNode 
   // as public. Unmounting every public report on the 15-second identity poll
   // collapsed long issue tables and reset the reader's scroll position.
   if (scan.isLoading || (protectedIdentity.isChecking && !isKnownPublicReport)) {
-    return <p className="text-sm text-fg-muted" aria-live="polite">Loading report…</p>;
+    return loading;
   }
   if (scan.error) {
     return (
@@ -67,5 +80,6 @@ export default function ProtectedReportGate({ children }: { children: ReactNode 
     }
     return <Navigate to={`/scans/${id}/protected`} replace />;
   }
+  if (!mayOpen) return loading;
   return <>{children}</>;
 }
