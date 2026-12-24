@@ -65,12 +65,15 @@ def test_what_a_hosted_scan_left_out_is_said_with_its_count_and_reason() -> None
     none = dict.fromkeys(labels.PAGE_LEFT_OUT_REASON, 0)
     assert labels.left_out_lines(
         pages={**none, "not_html": 1200},
+        documents=1200,
         pages_without_alfa=1,
         pages_without_ai=1,
         ai_off_reason="loopback_required",
         pages_ai_unanswered=2,
     ) == [
         "1,200 pages could not be checked: opened a file instead of a web page.",
+        "1,200 documents could not be checked: "
+        "this scan checks web pages, not files such as PDF or Word.",
         "Rule check (Alfa) could not run on 1 page.",
         "Image text check had no AI help on 1 page: "
         "the helper app uses only an AI service on its own computer.",

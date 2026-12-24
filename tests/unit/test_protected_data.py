@@ -1148,11 +1148,13 @@ def test_what_two_runs_left_out_counts_each_page_once(tmp_db: sqlite3.Connection
         CompanionEvent.CRAWL_STARTED,
         CompanionEvent.AI_SOCKET_MISSING,
         CompanionEvent.PAGE_INDEXED,
+        CompanionEvent.DOCUMENT_NOT_OPENED,
         CompanionEvent.PAGE_TOO_LARGE,
         CompanionEvent.PAGE_ERROR,  # In the second run it answers, and is checked.
     ]
     second = [
         CompanionEvent.CRAWL_STARTED,
+        CompanionEvent.DOCUMENT_NOT_OPENED,
         CompanionEvent.PAGE_TOO_LARGE,
         CompanionEvent.PAGE_INDEXED,
         CompanionEvent.PAGE_INDEXED,
@@ -1167,6 +1169,7 @@ def test_what_two_runs_left_out_counts_each_page_once(tmp_db: sqlite3.Connection
     assert {reason: count for reason, count in left_out.pages.items() if count} == {
         "rendered_content_too_large": 1
     }
+    assert left_out.documents == 1
     assert (left_out.pages_without_ai, left_out.ai_off_reason) == (1, "socket_unavailable")
     assert left_out.pages_without_alfa == 0
 

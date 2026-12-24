@@ -51,7 +51,7 @@ from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
 from audit.crawler import url_policy
 from audit.crawler.fetcher import FetchError, FetchResult
-from audit.crawler.js_fetcher import RenderedPageTooLargeError
+from audit.crawler.js_fetcher import DownloadStartedError, RenderedPageTooLargeError
 from audit.crawler.render_detect import looks_like_authentication_page
 from audit.crawler.stuck_page import PageGivenUpError
 from audit.extractor.html_images import extract_image_refs
@@ -93,6 +93,13 @@ _HEARTBEAT_INTERVAL_S = 20.0
 _USE_ONE_VERSION = (
     "The helper app and the service do not fit together. Use the same version of Axcess for both."
 )
+#: What the companion tells of a link that the scan leaves out, by its reason
+#: (``url_policy.link_refusal``). Nothing of one outside the scope: it is no part
+#: of the scan.
+_LINK_LEFT_OUT = {
+    "blocklist": CompanionEvent.PAGE_BLOCKED,
+    "document": CompanionEvent.DOCUMENT_NOT_OPENED,
+}
 _Awaited = TypeVar("_Awaited")
 
 
@@ -517,7 +524,7 @@ class _ProtectedBrowserCrawler:
         self._entry_url = work.seed_url
         if entry_url is not None:
             landed_on = url_policy.without_anchor(entry_url)
-            if self._may_open(landed_on):
+            if self._refusal(landed_on) is None:
                 self._entry_url = url_policy.normalize(landed_on)
         self._max_pages = min(_config_int(work.config, "max_pages", 100), _MAX_PAGES)
         self._max_depth = min(_config_int(work.config, "max_depth", 10), _MAX_DEPTH)
@@ -612,6 +619,12 @@ class _ProtectedBrowserCrawler:
                         # It crashed or stopped answering, which says nothing
                         # about the sign-in.
                         await self._tell(CompanionEvent.PAGE_GIVEN_UP)
+                        continue
+                    except DownloadStartedError as download:
+                        # Nor does a file that its address did not name.
+                        if download.file_url not in visited:
+                            visited.add(download.file_url)
+                            await self._tell(CompanionEvent.PAGE_NOT_HTML)
                         continue
                     except FetchError as exc:
                         # In a protected context a failed navigation is treated as
@@ -709,11 +722,15 @@ class _ProtectedBrowserCrawler:
                         alfa_cant_tell=stats.alfa_cant_tell + alfa_cant_tell,
                     )
 
-                    if depth < self._max_depth:
-                        for child in self._child_urls(result.body, result.url):
-                            if child not in seen:
-                                seen.add(child)
-                                queue.append((child, depth + 1))
+                    for link, refusal in self._links(result.body, result.url):
+                        if link in seen:
+                            continue
+                        if refusal in _LINK_LEFT_OUT:
+                            seen.add(link)
+                            await self._tell(_LINK_LEFT_OUT[refusal])
+                        elif refusal is None and depth < self._max_depth:
+                            seen.add(link)
+                            queue.append((link, depth + 1))
         finally:
             if local_ai is not None:
                 await local_ai.__aexit__(None, None, None)
@@ -804,33 +821,42 @@ class _ProtectedBrowserCrawler:
         await client.__aenter__()
         return client
 
-    def _may_open(self, url: str) -> bool:
-        """Whether the scan opens this address, by the rule of the app's own scans."""
-        refusal = url_policy.link_refusal(
+    def _refusal(self, url: str) -> str | None:
+        """Why the scan does not open this address, by the rule of the app's own scans."""
+        return url_policy.link_refusal(
             url,
             self._scope,
             blocked_patterns=self._blocked_patterns,
             excluded_scopes=self._excluded_scopes,
         )
-        return refusal is None
 
-    def _child_urls(self, body: bytes, base_url: str) -> Iterable[str]:
+    def _links(self, body: bytes, base_url: str) -> Iterable[tuple[str, str | None]]:
+        """Each link of a page, and why the scan does not open it, or None if it does.
+
+        "egress" is a link that only the companion's own rule for addresses refuses.
+        """
         try:
             tree = HTMLParser(body)
         except Exception:
-            return ()
-        children: list[str] = []
+            return
         for anchor in tree.css("a[href]"):
             href = anchor.attributes.get("href")
             if not href:
                 continue
             try:
-                candidate = self._page_address(urljoin(base_url, href))
-            except (EgressViolation, ValueError):
+                link = urljoin(base_url, href)
+                # One name for "syllabus.pdf#page=2" and "syllabus.pdf#page=3".
+                name = url_policy.normalize(link)
+            except ValueError:
                 continue
-            if self._may_open(candidate):
-                children.append(candidate)
-        return tuple(children)
+            try:
+                link = self._page_address(link)
+                refusal = self._refusal(link)
+            except (EgressViolation, ValueError):
+                # The browser may not go there. It can still be a document, such
+                # as a Google file.
+                refusal = self._refusal(name) or "egress"
+            yield (link if refusal is None else name), refusal
 
     async def _image_text_leads(
         self,

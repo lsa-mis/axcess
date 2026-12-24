@@ -103,6 +103,7 @@ def test_excluded_ignores_a_trailing_slash_on_the_entry() -> None:
 
 SITE = "https://app.example.edu"
 COURSE = f"{SITE}/course/"
+GOOGLE_FILE = "https://docs.google.com/document/d/a1/edit"
 
 #: Links on a page of the course, each with the reason not to open it.
 LINKS = {
@@ -140,10 +141,40 @@ def _links(*names: str) -> bytes:
     return "".join(f'<a href="{name}">Go</a>' for name in names).encode()
 
 
+def _opened(scan: _ProtectedBrowserCrawler, page: bytes) -> list[str]:
+    return [link for link, why in scan._links(page, COURSE) if why is None]
+
+
 def test_a_hosted_sign_in_scan_opens_only_what_that_rule_lets_through() -> None:
     """Until 2026-12-24 its companion looked at the area of the site only. So it
     signed itself out, and opened delete links as the person who had signed in."""
-    assert _hosted_scan()._child_urls(_links(*LINKS), COURSE) == (f"{COURSE}reports",)
+    assert _opened(_hosted_scan(), _links(*LINKS)) == [f"{COURSE}reports"]
+    # The report counts the others by reason.
+    assert [why for _, why in _hosted_scan()._links(_links(*LINKS), COURSE)] == [*LINKS.values()]
+
+
+@pytest.mark.parametrize(
+    ("link", "counted"),
+    [
+        ("syllabus.pdf#page=2", (f"{COURSE}syllabus.pdf", "document")),
+        ("syllabus.pdf?token=a1", (f"{COURSE}syllabus.pdf?token=a1", "document")),
+        (f"{GOOGLE_FILE}#heading=h.1", (GOOGLE_FILE, "document")),
+        ("logout?token=a1", (f"{COURSE}logout?token=a1", "blocklist")),
+        # Only the companion's own check refuses this one.
+        ("reports?token=a1", (f"{COURSE}reports?token=a1", "egress")),
+    ],
+)
+def test_a_link_where_the_browser_may_not_go_still_has_its_reason(
+    link: str, counted: tuple[str, str]
+) -> None:
+    """It may not go to other sites, or to an address with a token. A document
+    there counts all the same, and once, whatever comes after its "#"."""
+    assert [*_hosted_scan()._links(_links(link), COURSE)] == [counted]
+
+
+def test_a_hosted_sign_in_scan_opens_a_link_whose_anchor_has_such_a_word() -> None:
+    """It takes the anchor off first. That is a place on the page, not an address."""
+    assert _opened(_hosted_scan(), _links("reports#how-to/delete")) == [f"{COURSE}reports"]
 
 
 @pytest.mark.parametrize(("link", "why"), LINKS.items())
@@ -167,10 +198,10 @@ def test_the_service_can_add_to_what_a_hosted_scan_leaves_out_but_not_take_away(
     page = _links("archive/7", "admin/users", "logout", "reports")
 
     more = _hosted_scan(blocked_url_patterns=["/archive"], excluded_scopes=[f"{COURSE}admin"])
-    assert more._child_urls(page, COURSE) == (f"{COURSE}reports",)
+    assert _opened(more, page) == [f"{COURSE}reports"]
 
     fewer = _hosted_scan(blocked_url_patterns=[], excluded_scopes=[])
-    assert f"{COURSE}logout" not in fewer._child_urls(page, COURSE)
+    assert f"{COURSE}logout" not in _opened(fewer, page)
 
 
 # --------------------------------------------------------------- auth walls

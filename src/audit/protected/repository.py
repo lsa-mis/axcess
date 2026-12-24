@@ -887,6 +887,7 @@ def get_protected_left_out(conn: sqlite3.Connection, *, scan_id: int) -> Protect
     latest = runs[-1] if runs else ProtectedLeftOut.in_one_run(Counter())
     return ProtectedLeftOut(
         pages=latest.pages,
+        documents=latest.documents,
         pages_without_alfa=max(0, without_alfa["pages"]) if without_alfa else 0,
         pages_without_ai=sum(run.pages_without_ai for run in runs),
         ai_off_reason=next((run.ai_off_reason for run in runs if run.ai_off_reason), None),

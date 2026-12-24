@@ -284,6 +284,7 @@ PAGE_LEFT_OUT_REASON: dict[str, str] = {
     "page_stopped_answering": "crashed or stopped answering",
     "error_status": "answered with an error",
     "not_html": "opened a file instead of a web page",
+    "blocklist": "behind a link that a scan never follows, such as Sign out",
 }
 
 #: Why there was no AI help, for each reason of a ``local_ai_disabled`` event.
@@ -296,6 +297,7 @@ AI_OFF_REASON: dict[str, str] = {
 def left_out_lines(
     *,
     pages: Mapping[str, int],
+    documents: int,
     pages_without_alfa: int,
     pages_without_ai: int,
     ai_off_reason: str | None,
@@ -314,6 +316,11 @@ def left_out_lines(
         # One reason already carries the total.
         reasons = counted if len(named) > 1 else named[0][1]
         lines.append(f"{_pages(total)} could not be checked: {reasons}.")
+    if documents:
+        lines.append(
+            f"{documents:,} {'document' if documents == 1 else 'documents'} could not be checked: "
+            "this scan checks web pages, not files such as PDF or Word."
+        )
     if pages_without_alfa:
         lines.append(f"{CHECK_LABEL['alfa']} could not run on {_pages(pages_without_alfa)}.")
     if pages_without_ai and ai_off_reason:

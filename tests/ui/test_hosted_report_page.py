@@ -44,9 +44,10 @@ async def test_it_says_what_was_left_out_in_the_words_of_the_download(
     await page.route("**/api/**", identity_proxy)
 
     in_this_scan = report["left_out"]
-    nothing = in_this_scan | {"pages": dict.fromkeys(in_this_scan["pages"], 0)}
+    nothing = in_this_scan | {"pages": dict.fromkeys(in_this_scan["pages"], 0), "documents": 0}
     the_other_sentences = {
         "pages": nothing["pages"] | {"not_html": 1200},
+        "documents": 1200,
         "pages_without_alfa": 1,
         "pages_without_ai": 1,
         "ai_off_reason": "loopback_required",
