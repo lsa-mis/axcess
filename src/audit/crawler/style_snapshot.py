@@ -417,8 +417,8 @@ class SheetCache:
 
     One instance per crawl. Results are processed text (imports inlined, URLs
     absolute) or ``None`` for an HTTP failure; a request that raised is not
-    kept, because it may have failed only because its page closed. Concurrent
-    callers asking for one URL share a single request.
+    kept, because it may have failed only because its page closed. Pages
+    asking for one URL at the same time share a single request.
 
     ``address_rule`` says which addresses the scan may load. These requests
     go through neither the crawl's HTTP client nor a browser page, so they ask
@@ -437,28 +437,84 @@ class SheetCache:
         self._bytes = 0
         self._max_bytes = max_bytes
 
-    async def get(self, request: APIRequestContext, url: str, depth: int = 0) -> str | None:
-        if url in self._done:
-            return self._done[url]
-        pending = self._pending.get(url)
-        if pending is not None:
-            return await asyncio.shield(pending)
-        future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
-        self._pending[url] = future
-        keep = True
+    async def get(self, request: APIRequestContext, url: str) -> str | None:
+        """The sheet at ``url``, as a page that links to it gets it."""
+        # A page waits for another page's request here. An import never waits
+        # (``_read``): sheets that import each other would wait for each
+        # other for ever, and their page with them.
+        while (reading := self._pending.get(url)) is not None:
+            await asyncio.wait([reading])
+            if not reading.cancelled():
+                return reading.result()
+        reading = asyncio.get_running_loop().create_future()
+        self._pending[url] = reading
+        text: str | None = None
         try:
-            text = await self._fetch(request, url, depth)
+            text, _ = await self._read(request, url, ())
         except Exception as exc:
-            keep = False
-            text = None
             log.debug("styles.fetch_failed", error_type=type(exc).__name__)
+        except BaseException:
+            # This page was cut off. One that waits reads the sheet itself.
+            reading.cancel()
+            raise
         finally:
-            self._pending.pop(url, None)
-        if keep and (text is None or self._bytes + len(text) <= self._max_bytes):
-            self._done[url] = text
-            self._bytes += len(text or "")
-        future.set_result(text)
+            del self._pending[url]
+        reading.set_result(text)
         return text
+
+    async def _read(
+        self, request: APIRequestContext, url: str, importers: tuple[str, ...]
+    ) -> tuple[str | None, bool]:
+        """The sheet with its imports in place, and whether that is all of it.
+
+        ``importers`` are the sheets whose ``@import`` led here. A sheet that
+        misses rules because of them (``_inline_imports``) is not kept: read
+        from another place, it would have those rules.
+        """
+        if url in self._done:
+            return self._done[url], True
+        raw = await self._fetch(request, url)
+        if raw is None:
+            text, whole = None, True
+        else:
+            text, whole = await self._inline_imports(request, url, raw, importers)
+        size = len(text or "")
+        # Two pages can have read it at once, each as an import: keep it once.
+        if whole and url not in self._done and self._bytes + size <= self._max_bytes:
+            self._done[url] = text
+            self._bytes += size
+        return text, whole
+
+    async def _inline_imports(
+        self, request: APIRequestContext, url: str, raw: str, importers: tuple[str, ...]
+    ) -> tuple[str | None, bool]:
+        """``raw`` with each import's text in place of its ``@import`` (``_read``).
+
+        An import of the sheet itself, or of one of its importers, is skipped,
+        as in a browser: those rules are already being read, further out.
+        """
+        imports, rest = split_imports(raw)
+        pieces: list[str] = []
+        whole = True
+        for href, conditions in imports:
+            address = urljoin(url, href)
+            if address == url:
+                continue
+            if address in importers:
+                whole = False
+                continue
+            if len(importers) >= _MAX_IMPORT_DEPTH:
+                return None, False
+            inner, all_of_it = await self._read(request, address, (*importers, url))
+            whole = whole and all_of_it
+            if inner is None:
+                return None, whole
+            pieces.append(wrap_conditions(inner, conditions))
+        pieces.append(absolutize_urls(rest, url))
+        text = "\n".join(piece for piece in pieces if piece.strip())
+        if len(text.encode("utf-8")) > MAX_SHEET_BYTES:
+            return None, whole
+        return text, whole
 
     async def _request(self, request: APIRequestContext, url: str) -> APIResponse | None:
         """The response at the end of ``url``'s redirects, each one checked.
@@ -477,7 +533,8 @@ class SheetCache:
             url = urljoin(url, location)
         return None
 
-    async def _fetch(self, request: APIRequestContext, url: str, depth: int) -> str | None:
+    async def _fetch(self, request: APIRequestContext, url: str) -> str | None:
+        """The sheet's own text, as the site sends it, or ``None``."""
         if urlsplit(url).scheme not in {"http", "https"}:
             return None
         response = await self._request(request, url)
@@ -494,21 +551,7 @@ class SheetCache:
             await response.dispose()
         if len(body) > MAX_SHEET_BYTES:
             return None
-        raw = body.decode("utf-8", errors="replace")
-        imports, rest = split_imports(raw)
-        pieces: list[str] = []
-        for href, conditions in imports:
-            if depth >= _MAX_IMPORT_DEPTH:
-                return None
-            inner = await self.get(request, urljoin(url, href), depth + 1)
-            if inner is None:
-                return None
-            pieces.append(wrap_conditions(inner, conditions))
-        pieces.append(absolutize_urls(rest, url))
-        text = "\n".join(piece for piece in pieces if piece.strip())
-        if len(text.encode("utf-8")) > MAX_SHEET_BYTES:
-            return None
-        return text
+        return body.decode("utf-8", errors="replace")
 
 
 # ---------------------------------------------------------------------------

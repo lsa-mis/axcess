@@ -489,6 +489,8 @@ merge.
   site signed out part of the scan. Axcess now loads such a page again with
   every copy of the sign-in it holds, before it checks the page. If one copy
   shows the real page, the scan goes on with that copy.
+- A scan no longer waits for ever on a page whose style sheets (CSS) load each
+  other, or on a style sheet that loads itself.
 - On a narrow screen or at 400% zoom, moving through the Reports table with the
   Tab key no longer puts the focus behind the Site column. The table scrolls to
   show the whole button or link (WCAG 2.4.11).
