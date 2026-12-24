@@ -481,6 +481,7 @@ class SheetCache:
         if next(sheets) > MAX_SHEETS or (sheet := await self._sheet(request, url)) is None:
             return None
         pieces: list[str] = []
+        size = 0
         for address, conditions in sheet.imports:
             if address == url or address in importers:
                 continue
@@ -488,6 +489,10 @@ class SheetCache:
                 return None
             inner = await self._whole(request, address, (*importers, url), sheets)
             if inner is None:
+                return None
+            # Before they are joined: one large sheet can be imported often.
+            size += len(inner)
+            if size > MAX_SHEET_BYTES:
                 return None
             pieces.append(wrap_conditions(inner, conditions))
         pieces.append(sheet.rules)

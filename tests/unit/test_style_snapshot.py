@@ -357,6 +357,21 @@ def test_a_sheet_of_nothing_but_imports_counts_towards_the_memory_limit() -> Non
     assert [request.calls.count(url) for url in (base, *urls)] == [1, 1, 2, 2]
 
 
+def test_imports_past_the_size_limit_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """They are counted as they come. Joined first, one sheet of 9 MB that is
+    imported 2,000 times would need 18 GB before it is refused."""
+    monkeypatch.setattr(ss, "MAX_SHEET_BYTES", 1_000)
+    top, big = "https://cdn.test/top.css", "https://cdn.test/big.css"
+    request = _Request(
+        {
+            top: (200, '@import "big.css";@import "big.css";@import "small.css";'),
+            big: (200, "p{}" * 200),
+        }
+    )
+    assert asyncio.run(ss.SheetCache().get(request, top)) is None  # type: ignore[arg-type]
+    assert request.calls == [top, big]
+
+
 def test_a_sheet_that_imports_itself_is_fetched_once() -> None:
     url = "https://cdn.test/site.css"
     request = _Request({url: (200, '@import "site.css";\np{color:red}')})
