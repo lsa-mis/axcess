@@ -1,9 +1,12 @@
 import type {
+  ContinueScanChoices,
+  ContinueScanResult,
   ContinueScanSignIn,
   DocumentHiddenLinksResponse,
   DocumentLinkStates,
   DocumentOnPage,
   ScanDocumentResponse,
+  ScanQueue,
   ScanSettingsSnapshot,
   A11yByRuleResponse,
   A11yDrillFinding,
@@ -619,13 +622,18 @@ export const api = {
    * start address had a user name and password needs them again in
    * `signIn` (422 without them).
    */
-  continueScan: (id: number, signIn?: ContinueScanSignIn) =>
-    request<{ scan_id: number }>(`/api/scans/${id}/continue`, {
+  continueScan: (id: number, signIn?: ContinueScanSignIn, choices?: ContinueScanChoices) =>
+    request<ContinueScanResult>(`/api/scans/${id}/continue`, {
       method: "POST",
-      ...(signIn ? { body: JSON.stringify(signIn) } : {}),
+      ...(signIn || choices ? { body: JSON.stringify({ ...choices, ...signIn }) } : {}),
     }),
   cancelScan: (id: number) =>
     request<{ ok: boolean; stopped: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
+  /** The scan running now and the scans waiting to start after it. */
+  getScanQueue: () => request<ScanQueue>("/api/scan-queue"),
+  /** Take a scan out of the line before it starts. 404 once it started. */
+  cancelWaitingScan: (waitingId: number) =>
+    request<{ ok: boolean; cancelled: number }>(`/api/scan-queue/${waitingId}/cancel`, { method: "POST" }),
   /**
    * Permanently delete a scan and its findings/pages/jobs. Backend refuses
    * (409) if the scan is currently running, caller must `cancelScan` first.

@@ -19,7 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from audit.db import crawl_coverage
+from audit.db import crawl_coverage, scan_runs
+from audit.db.scan_runs import ScanRun
 
 #: Every address the crawl added to its list for one scan. Jobs are kept
 #: after they run, so this counts pages visited, skipped and still waiting.
@@ -151,6 +152,18 @@ class ScanCoverage(BaseModel):
     #: Why the pages found were not visited. None for a running scan or one
     #: from before migration 0051.
     unvisited: UnvisitedPages | None = None
+    #: Each run of the scan, first to latest (migration 0053): one for a
+    #: report never continued. ``page_limit`` and ``depth_limit`` above are
+    #: the latest run's that visited pages.
+    runs: list[ScanRun] = []
+
+    def pages_this_run(self) -> int:
+        """Pages the latest run added: what its page limit counts."""
+        return self.runs[-1].pages_added if self.runs else self.pages_visited
+
+    def run_page_limit(self) -> int | None:
+        """The latest run's page limit, which the crawl stops at."""
+        return self.runs[-1].page_limit if self.runs else self.page_limit
 
 
 def _config(scan: Mapping[str, Any]) -> dict[str, Any]:
@@ -185,17 +198,14 @@ def scan_coverage(
         found = int(stored) if stored is not None else None
     if found is not None:
         found = max(found, page_count)
-    ended: EndReason
-    if status == "running":
-        ended = "running"
-    elif status == "failed":
-        ended = "failed"
-    elif status == "interrupted":
-        ended = "stopped"
-    elif page_limit is not None and page_count >= page_limit:
-        ended = "page_limit"
-    else:
-        ended = "all_found"
+    stored_runs = scan_runs.rows(conn, int(scan["id"]))
+    ended = _ended(status, stored_runs, page_limit=page_limit, page_count=page_count)
+    runs = scan_runs.to_runs(
+        stored_runs,
+        latest_ended=_run_ended(status, stored_runs, page_count=page_count),
+        latest_finished_at=None if status == "running" else scan.get("finished_at"),
+        page_count=page_count,
+    )
     return ScanCoverage(
         ended=ended,
         pages_found=found,
@@ -204,7 +214,60 @@ def scan_coverage(
         page_limit=page_limit,
         depth_limit=_int_or_none(config.get("max_depth")),
         unvisited=_unvisited(scan) if status != "running" else None,
+        runs=runs,
     )
+
+
+def _run_ended(status: str, stored_runs: list[sqlite3.Row], *, page_count: int) -> EndReason:
+    """How the latest run ended, judged on that run alone.
+
+    Its page limit counts the pages it added, not the report's: a report
+    continued with "Maximum pages to add: 50" that found 30 more visited
+    every page it found, although it holds more than 50.
+    """
+    if status == "running":
+        return "running"
+    if status == "failed":
+        return "failed"
+    if status == "interrupted":
+        return "stopped"
+    latest = stored_runs[-1] if stored_runs else None
+    if latest is None:
+        return "all_found"
+    limit = latest["max_pages"]
+    added = page_count - int(latest["pages_at_start"] or 0)
+    if limit is not None and int(limit) > 0 and added >= int(limit):
+        return "page_limit"
+    return "all_found"
+
+
+def _ended(
+    status: str,
+    stored_runs: list[sqlite3.Row],
+    *,
+    page_limit: int | None,
+    page_count: int,
+) -> EndReason:
+    """How the report's pages ended: as its latest run that visited pages.
+
+    A run that only checked documents (``max_pages`` 0) says nothing about
+    the pages, so the report keeps the ending of the run before it, unless
+    this one was stopped or failed. A database before migration 0053 has no
+    runs, and the report is judged on its whole page count, as it was.
+    """
+    if not stored_runs:
+        if status in ("running", "failed", "interrupted"):
+            return _run_ended(status, [], page_count=page_count)
+        if page_limit is not None and page_count >= page_limit:
+            return "page_limit"
+        return "all_found"
+    latest = stored_runs[-1]
+    if status == "completed" and latest["max_pages"] == 0:
+        earlier = [row for row in stored_runs[:-1] if row["max_pages"] != 0]
+        if earlier and earlier[-1]["ended"] is not None:
+            return earlier[-1]["ended"]  # type: ignore[no-any-return]
+        return "all_found"
+    return _run_ended(status, stored_runs, page_count=page_count)
 
 
 def _unvisited(scan: Mapping[str, Any]) -> UnvisitedPages | None:

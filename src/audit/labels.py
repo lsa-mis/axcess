@@ -364,8 +364,9 @@ DOCUMENT_REASON_TEXT: dict[str, str] = {
     ),
     "limit": (
         "Not downloaded: the scan had already downloaded as many documents as it was set to. "
-        "To check it, scan again with a higher “Maximum documents to download”, or with "
-        "“Download every document it finds” turned on."
+        "To check it in this report, use Continue scan on the Documents tab. Or scan again "
+        "with a higher “Maximum documents to download”, or with “Download every document it "
+        "finds” turned on."
     ),
     "not_checked": (
         "Axcess did not finish checking this file. The scan stopped first, or the check ran "

@@ -232,11 +232,16 @@ def test_a_pdf_cut_off_by_the_outage_is_downloaded_again(tmp_db: sqlite3.Connect
     assert tmp_db.execute("SELECT COUNT(*) FROM linked_files").fetchone()[0] == PAGES
 
 
-def test_a_local_site_still_records_its_failures_at_once(tmp_db: sqlite3.Connection) -> None:
-    """Losing the internet does not cut a computer off from its own network."""
+def test_a_local_site_still_uses_up_its_tries_at_once(tmp_db: sqlite3.Connection) -> None:
+    """Losing the internet does not cut a computer off from its own network,
+    so the scan does not wait: a page that got no answer used one of its 3
+    tries (``load_problems``), and a later try saves it. Above, where the
+    scan waits, no page used a second try."""
     with _site_that_goes_down(after_pages=4) as base:
         status = _crawl(tmp_db, base)
 
     assert status == "completed"
     assert tmp_db.execute("SELECT COUNT(*) FROM pages").fetchone()[0] == PAGES + 1
-    assert _failed_pages(tmp_db) > 0
+    assert _failed_pages(tmp_db) == 0
+    most = tmp_db.execute("SELECT MAX(attempts) FROM jobs WHERE kind = ?", (JOB_KIND,)).fetchone()
+    assert most[0] > 1

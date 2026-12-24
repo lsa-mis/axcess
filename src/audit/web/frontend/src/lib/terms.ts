@@ -238,9 +238,12 @@ export const LINKED_FILE_REASON_TEXT: Record<LinkedFileReason, string> = {
   blocked:
     "Not downloaded: the scan's settings say not to visit this address, or the address is on a private network.",
   // The limit is New scan's "Maximum documents to download" (2026-12-18),
-  // so the way to check the file is named, as robots.txt's is above.
+  // so the way to check the file is named, as robots.txt's is above. Since
+  // the same day Continue scan, under "Could not check" on the Documents
+  // tab, checks it in this report; a report made with a sign-in cannot be
+  // continued, so scanning again is still named.
   limit:
-    "Not downloaded: the scan had already downloaded as many documents as it was set to. To check it, scan again with a higher “Maximum documents to download”, or with “Download every document it finds” turned on.",
+    "Not downloaded: the scan had already downloaded as many documents as it was set to. To check it in this report, use Continue scan on the Documents tab. Or scan again with a higher “Maximum documents to download”, or with “Download every document it finds” turned on.",
   // True however the scan ended (2026-11-17): a file is left "not checked"
   // when the scan stops first, and also when its check fails, which a
   // completed scan's report had wrongly called a stop.
@@ -292,7 +295,15 @@ export function linkedFileReasonText(
   // may open it (a Google Drive file shared only with signed-in accounts
   // redirects to Google's sign-in page, which Axcess reports as 401).
   if (reason === "http_error" && (httpStatus === 401 || httpStatus === 403)) {
-    return `The file needs a sign-in. Only people with access can open it (HTTP ${httpStatus}).`;
+    // A Google file that sent Google's sign-in page (401) is checked by a
+    // run signed in to Google (2026-12-19; linked_files.count_needing_google
+    // on the server), so the way to check it is named, as for the limit.
+    const google = httpStatus === 401 && (fileType === "google_doc" || fileType === "google_slides" || fileType === "google_drive");
+    return `The file needs a sign-in. Only people with access can open it (HTTP ${httpStatus}).${
+      google
+        ? " To check it, use Continue scan on the Documents tab with “Sign in to Google for Google files” turned on, or scan again with it on."
+        : ""
+    }`;
   }
   if (reason === "http_error") {
     return `${LINKED_FILE_REASON_TEXT.http_error}${httpStatus != null ? ` (HTTP ${httpStatus})` : ""}.`;

@@ -3,7 +3,8 @@
  *
  * It wears the report pages' header, so a scan in progress reads as the
  * report it will become. The progress card leads with one bar, the three
- * steps a scan goes through, the time left and Stop scan, and keeps the
+ * steps a scan goes through, the time left, the scan waiting to start
+ * next, if any, and Stop scan, and keeps the
  * rest (live updates, each check's totals) behind "Show details": the page
  * used to open on six panels of equal weight, and the one question most
  * readers bring, "how far along is it?", had no single answer on screen.
@@ -14,8 +15,10 @@
  * says only what the queue knows, and never claims a check ran.
  */
 import { useId, type ReactNode } from "react";
-import { Check, CircleDot, Clock3, Minus, Pause, Play, Square, WifiOff } from "lucide-react";
+import { Link } from "react-router";
+import { Check, CircleDot, Clock3, ListOrdered, Minus, Pause, Play, Square, WifiOff } from "lucide-react";
 import type {
+  WaitingScan,
   PageCheckState,
   ScanConnectionWait,
   ScanDetail,
@@ -27,12 +30,13 @@ import type {
 import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
-import { Button, Card, relativeTime, StatusMessage } from "./ui";
+import { Button, Card, LinkButton, relativeTime, StatusMessage } from "./ui";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
-import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
+import { checkedCountText, checkedShare, formatScanEta, type CheckedShare, pageLimitOf } from "../lib/scanProgress";
 import { CHECK_LABEL } from "../lib/terms";
+import { useScanQueue } from "../hooks/useScanQueue";
 
 /**
  * The document check's column, by the check's own name (the glossary's
@@ -94,7 +98,13 @@ export default function ScanProgressView({
   const held = stage === "waiting_for_connection" ? (progress?.connection ?? null) : null;
   const discovered = progress?.discovered ?? 0;
   const completed = progress?.completed ?? 0;
-  const share = checkedShare(progress, scan.coverage.page_limit);
+  // Set while no page is being checked and the crawl reads the site's
+  // sitemaps for more pages, which it goes on doing past the page limit
+  // (_read_folder_sitemaps in audit/crawler/orchestrator.py).
+  const sitemaps = stage === "reading_sitemaps";
+  const pageLimit = pageLimitOf(scan.coverage);
+  const limitReached = pageLimit != null && completed >= pageLimit;
+  const share = checkedShare(progress, pageLimit);
   const percent = share.percent;
   const checks = scan.methods_used.filter((method) => method.enabled && method.key in CHECK_NAME);
   // The pages table's columns: those checks, then the document check. It is
@@ -105,13 +115,29 @@ export default function ScanProgressView({
   const documents = rows.some((row) => "documents" in row.checks);
   const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
   const site = siteLabel(scan.address);
+  // The scans waiting to start when this one ends (audit/web/scan_queue.py).
+  const queue = useScanQueue();
+  const waitingAfter = queue.data?.running_scan_id === scan.id ? queue.data.waiting : [];
 
   return (
     <>
       <ReportHeader
         scanId={scan.id}
         canCompare={false}
+        progressPage
         title="Scan in progress"
+        // The report so far, for a person who does not want to wait for the
+        // end: a scan opens here from every link, because its numbers still
+        // change (the developer's choice, 2026-12-24), and the report's
+        // pages say so (StillScanningNote). In the header's action place,
+        // where the report's own pages keep theirs, and not beside Stop
+        // scan, where a slip would end the scan. Only once a page is saved:
+        // before that the report is empty.
+        actions={
+          scan.page_count > 0 && (
+            <LinkButton to={`/scans/${scan.id}/issues`}>See the issues found so far</LinkButton>
+          )
+        }
         meta={
           <>
             <span className="font-semibold text-fg">{site}</span>
@@ -133,7 +159,9 @@ export default function ScanProgressView({
       <StatusMessage className="sr-only" aria-live="polite" aria-atomic="true">
         {preparing
           ? "All pages are checked. Preparing the report."
-          : held
+          : sitemaps
+            ? sitemapSentence(limitReached)
+            : held
             ? `Scan paused: Axcess cannot reach ${held.host}. It goes on by itself when the connection is back. ${percent}% checked: ${checkedCountText(share)}.`
             : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
       </StatusMessage>
@@ -142,11 +170,14 @@ export default function ScanProgressView({
         progress={progress}
         preparing={preparing}
         held={held}
+        sitemaps={sitemaps}
+        limitReached={limitReached}
         stage={stage}
         discovered={discovered}
         completed={completed}
         share={share}
         cancel={cancel}
+        waitingAfter={waitingAfter}
         details={
           <ProgressDetails
             checks={checks}
@@ -168,25 +199,49 @@ export default function ScanProgressView({
   );
 }
 
+/**
+ * What the scan does while it reads the site's sitemaps with no page being
+ * checked, in one sentence for the card and its announcement. Without it the
+ * card said "Preparing your report" for the minute or two the crawl still
+ * reads sitemaps after the page limit, which was not true (plain-language
+ * rule 5: text matches what the code does). With the page limit reached it
+ * says the pages found are not checked now, and that Continue scan can check
+ * them, so a reader does not wait for them (W3C COGA, "Making Content
+ * Usable", https://www.w3.org/TR/coga-usable/, paraphrased: say what is
+ * happening and what comes next).
+ */
+function sitemapSentence(limitReached: boolean): string {
+  return limitReached
+    ? "The page limit is reached, so no more pages are checked. Axcess is reading the site’s sitemaps to count the pages left, which Continue scan can check later."
+    : "Axcess is reading the site’s sitemaps for pages no link led to. It checks the ones it finds next.";
+}
+
 function ProgressCard({
   progress,
   preparing,
   held,
+  sitemaps,
+  limitReached,
   stage,
   discovered,
   completed,
   share,
   cancel,
+  waitingAfter,
   details,
 }: {
   progress: ScanProgress | null;
   preparing: boolean;
   held: ScanConnectionWait | null;
+  sitemaps: boolean;
+  limitReached: boolean;
   stage: ScanProgress["stage"];
   discovered: number;
   completed: number;
   share: CheckedShare;
   cancel: { mutate: () => void; isPending: boolean };
+  /** The scans that start, in order, when this one ends. */
+  waitingAfter: WaitingScan[];
   details: ReactNode;
 }) {
   // Whether the details are shown is in the address (`?details=shown`), so a
@@ -201,14 +256,30 @@ function ProgressCard({
     {
       title: "Find pages",
       status: preparing ? "done" : held ? "paused" : "active",
-      detail: `${discovered.toLocaleString()} found · ${(progress?.pending ?? 0).toLocaleString()} waiting`,
+      detail: sitemaps
+        ? `${discovered.toLocaleString()} found · reading the site’s sitemaps`
+        : `${discovered.toLocaleString()} found · ${(progress?.pending ?? 0).toLocaleString()} waiting`,
     },
     {
       title: "Check pages",
-      status: preparing ? "done" : held ? "paused" : stage === "starting" ? "waiting" : "active",
+      // While the sitemaps are read no page is being checked: done when the
+      // page limit is reached, otherwise waiting for the pages they list.
+      status: preparing
+        ? "done"
+        : held
+          ? "paused"
+          : sitemaps
+            ? limitReached
+              ? "done"
+              : "waiting"
+            : stage === "starting"
+              ? "waiting"
+              : "active",
       detail: held
         ? `${completed.toLocaleString()} checked · paused until the connection is back`
-        : `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
+        : sitemaps
+          ? `${completed.toLocaleString()} checked${limitReached ? " · page limit reached" : ""}`
+          : `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
     },
     {
       title: "Prepare report",
@@ -225,7 +296,13 @@ function ProgressCard({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <h2 className="section-title">
-            {preparing ? "Preparing your report" : held ? "Waiting for the connection" : "Finding and checking pages"}
+            {preparing
+              ? "Preparing your report"
+              : held
+                ? "Waiting for the connection"
+                : sitemaps
+                  ? "Reading the site’s sitemaps"
+                  : "Finding and checking pages"}
           </h2>
           {/* The percent leads; the counts it comes from follow, since the
               total grows as the scan finds links. The total is the page
@@ -243,7 +320,10 @@ function ProgressCard({
         <Button
           variant="danger"
           onClick={() => {
-            if (confirm("Stop this scan? Axcess will not check the pages that are still waiting."))
+            // Stopping starts the next waiting scan, so the question says so.
+            const next = waitingAfter[0];
+            const then = next ? ` The next waiting scan, of ${siteLabel(next.address)}, starts then.` : "";
+            if (confirm(`Stop this scan? Axcess will not check the pages that are still waiting.${then}`))
               cancel.mutate();
           }}
           disabled={cancel.isPending}
@@ -254,6 +334,7 @@ function ProgressCard({
       </div>
 
       {held && <ConnectionWait held={held} />}
+      {sitemaps && <p className="mt-3 text-sm text-fg">{sitemapSentence(limitReached)}</p>}
 
       {/* The count above is the accessible version of this bar. */}
       <div aria-hidden className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted ring-1 ring-inset ring-border">
@@ -268,6 +349,25 @@ function ProgressCard({
           <span className="font-semibold text-fg">Time left:</span> {formatScanEta(progress?.eta)}
         </span>
       </p>
+      {/* What starts when this scan ends, in the same shape as Time left:
+          a scan waiting in line starts by itself, so the reader should not
+          be surprised by it, or by Stop scan starting it (Nielsen Norman
+          Group, "Visibility of System Status",
+          https://www.nngroup.com/articles/visibility-system-status/). The
+          link goes to Reports, which lists them all and cancels them. */}
+      {waitingAfter.length > 0 && (
+        <p className="mt-2 flex items-center gap-1.5 text-sm text-fg-muted">
+          <ListOrdered className="h-4 w-4 shrink-0" aria-hidden />
+          <span>
+            <span className="font-semibold text-fg">Next scan:</span>{" "}
+            <span className="break-all">{siteLabel(waitingAfter[0].address)}</span>
+            {waitingAfter.length > 1 && <>, then {waitingAfter.length - 1} more</>}. It starts when this scan ends.{" "}
+            <Link to="/scans" className="report-link font-semibold">
+              View waiting scans
+            </Link>
+          </span>
+        </p>
+      )}
 
       <ol className="mt-5 grid gap-3 sm:grid-cols-3" aria-label="Scan steps">
         {steps.map((step, index) => (

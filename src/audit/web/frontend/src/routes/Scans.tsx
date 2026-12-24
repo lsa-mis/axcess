@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Play, PlusCircle, RotateCw, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, PlusCircle, RotateCw, Trash2 } from "lucide-react";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import {
@@ -257,7 +257,10 @@ const PROTECTED_STATUS_LABEL: Record<ProtectedScanStatus, string> = {
  *   "Not finished", not "Stopped": a scan a person stopped is over, and
  *   keeps "Scan again". Before, "Scan again" quietly continued such a
  *   report; see ContinueScanButton for why that became its own action. A
- *   new report of the site is still on New scan.
+ *   new report of the site is still on New scan. Since 2026-12-19 it is
+ *   an underlined link-look button with no icon, like "Open latest scan"
+ *   beside it (the developer's choice, after being told that "Scan again",
+ *   which it replaces, keeps its icon; see ContinueScanButton).
  */
 type SortKey = "site" | "completed" | "pages" | "issues" | "kinds" | "checks";
 
@@ -496,8 +499,9 @@ export default function ScansRoute() {
           pager says how many sites there are, so both repeated what the
           table already shows (W3C COGA, "Making Content Usable": only what
           helps the task; no two controls for one job). A scan that is
-          running still gets its banner here, the one thing the table does
-          not show. No help paragraph above the table either: as the
+          running still gets its banner here, and the scans waiting to
+          start after it a bar each (RunningScanNotice): the things the
+          table does not show. No help paragraph above the table either: as the
           table's description a screen reader read all of it on every
           entry. */}
       <PageHeader title="Reports" />
@@ -802,7 +806,6 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
                   <ContinueScanButton
                     scanId={completed.id}
                     site={label}
-                    signInNeeded={completed.start_address_sign_in}
                   />
                 ) : (
                   <ScanAgainLink scanId={completed.id} site={label} look="link" />
@@ -820,7 +823,6 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
                 <ContinueScanButton
                   scanId={site.most_recent.id}
                   site={label}
-                  signInNeeded={site.most_recent.start_address_sign_in}
                 />
               ) : (
                 <ScanAgainLink scanId={site.most_recent.id} site={label} look="link" />
@@ -985,7 +987,11 @@ function ScanRow({
           "Report #N" is the one way into a scan's report. A scan that saved
           pages goes straight to its Issues page, however it ended; any other
           goes to its scan page, which shows progress or says why nothing was
-          saved (ScanDetail). An "All issues" link
+          saved (ScanDetail). A running scan always goes there, also one that
+          has saved pages already (Continue scan adds to a report that has
+          some): the Issues page does not say that the scan still runs, and
+          "Open latest scan" and "View progress" go to the same place (the
+          developer's report, 2026-12-24). An "All issues" link
           sat in Actions until user testing (2026-10-29): for a completed
           scan it opened the same page as this link, two controls for one
           job (W3C COGA, "Making Content Usable": one way to do one thing).
@@ -999,7 +1005,7 @@ function ScanRow({
         className={cn(SCAN_ROW_HEADER, piece("start"))}
       >
         <Link
-          to={isReport(scan) ? `/scans/${scan.id}/issues` : `/scans/${scan.id}`}
+          to={scan.status !== "running" && isReport(scan) ? `/scans/${scan.id}/issues` : `/scans/${scan.id}`}
           className="report-link inline-flex min-h-target items-center px-1 font-semibold"
           title={withoutUserinfo(scan.address)}
         >
@@ -1141,13 +1147,11 @@ function RuleChecksCell({ scan, className }: { scan: ScanSummary; className?: st
 function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
   const sized = (children: ReactNode) => <div className="relative h-0 overflow-hidden">{children}</div>;
   // The site row's second action (SiteRows): Continue scan for a scan that
-  // can go on, else Scan again, each with its icon.
+  // can go on (a link-look button, no icon, since 2026-12-19), else Scan
+  // again with its icon.
   const nextAction = (scan: ScanSummary) =>
     scan.can_continue ? (
-      <span className={cn(buttonClasses("ghost"), CONTINUE_SCAN_CLASS)}>
-        <Play className="h-4 w-4 shrink-0" aria-hidden />
-        Continue scan
-      </span>
+      <span className={cn(buttonClasses("link"), CONTINUE_SCAN_CLASS)}>Continue scan</span>
     ) : (
       <span className={SCAN_AGAIN_LINK_CLASS}>
         <RotateCw className="h-4 w-4 shrink-0" aria-hidden />

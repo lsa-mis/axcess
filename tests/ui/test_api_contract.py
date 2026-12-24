@@ -38,7 +38,7 @@ from fastapi.testclient import TestClient
 from audit import coverage_matrix, evaluation, occurrence_reviews
 from audit.blob_store import BlobStore
 from audit.crawler import live_progress
-from audit.db import repo
+from audit.db import repo, scan_runs
 from audit.db.schema import connect
 from audit.synthesizer.findings import synthesize_findings
 from audit.web import server
@@ -188,6 +188,19 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
         "time estimate, which this variant pins. tests/unit/test_scan_progress_stage.py "
         "pins the field's values and the UI test the page that reads them."
     ),
+    **{
+        (route, f"{path}.continue_sign_in"): (
+            "Set only for a report cut off with a sign-in, and no seeded report is; "
+            "tests/ui/test_scan_queue_routes.py pins its values."
+        )
+        for route, path in (
+            ("GET /api/scans", "body[]"),
+            ("GET /api/sites", "body[].most_recent"),
+            ("GET /api/sites", "body[].most_recent_report"),
+            ("GET /api/sites", "body[].scans[]"),
+            ("GET /api/scans/{scan_id}", "body"),
+        )
+    },
     ("GET /api/capabilities/local-analysis", "body.semantic.ready_models"): _OFFLINE_OLLAMA,
     ("GET /api/capabilities/local-analysis", "body.vision.installed_size_bytes"): _OFFLINE_OLLAMA,
     ("GET /api/sites", "body[].most_recent.rule_checks"): _OTHER_SITE_SCAN,
@@ -669,6 +682,10 @@ def _add_scan_states(conn: sqlite3.Connection) -> dict[str, int]:
         title="Access denied",
         render_mode="static",
         html_hash=None,
+        # Stopped by a bot check, so the notice's ``bot_check_service``
+        # carries a value (2026-12-19).
+        load_problem="bot_check",
+        bot_check="cloudflare",
     )
     failed = _insert_scan(
         conn, "http://failed.example.org/", "failed", failure_reason="The site did not respond."
@@ -752,6 +769,29 @@ def _add_contract_evidence(db_path: Path, blob_dir: Path, scan_id: int) -> dict[
             "COALESCE(config_json, '{}'), '$.max_pages', 5000, '$.max_depth', 10) WHERE id = ?",
             (scan_id,),
         )
+        # What Continue scan offers (2026-12-19): a page found beyond the
+        # link depth, a page a bot check stopped, and the report's first
+        # run, so ``continuing`` and ``coverage.runs`` carry values.
+        seed = str(
+            conn.execute("SELECT seed_url FROM scans WHERE id = ?", (scan_id,)).fetchone()[0]
+        )
+        conn.execute(
+            "INSERT INTO crawl_known_urls (scan_id, url_normalized, linked, min_depth) "
+            "VALUES (?, ?, 1, 11)",
+            (scan_id, seed.rstrip("/") + "/contract-deep/"),
+        )
+        repo.upsert_page(
+            conn,
+            scan_id=scan_id,
+            url_normalized=seed.rstrip("/") + "/contract-bot-check/",
+            status_code=403,
+            title=None,
+            render_mode="static",
+            html_hash=None,
+            load_problem="bot_check",
+            bot_check="cloudflare",
+        )
+        scan_runs.begin(conn, scan_id, max_pages=5000, max_depth=10, max_documents=200)
         conn.commit()
         _add_saved_copy(conn, scan_id)
         _add_expert_review(conn, scan_id)

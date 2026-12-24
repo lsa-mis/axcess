@@ -17,7 +17,9 @@ the URL. Outside a crawl the variable is unset and every call is a no-op.
 
 It also keeps whether the scan is waiting for its site to answer again
 after the connection was lost (``connection_lost``, see
-``audit.crawler.connection``), for the progress page and the status badges.
+``audit.crawler.connection``), for the progress page and the status badges,
+and whether it is reading the site's sitemaps (``reading_sitemaps``), which
+it may do after its last page, for the progress page's stage.
 """
 
 from __future__ import annotations
@@ -44,6 +46,9 @@ _scans: dict[int, OrderedDict[str, dict[str, Any]]] = {}
 # Per scan: whether it waits for its site to answer, and the seconds it has
 # waited so far, which the progress page leaves out of its time estimate.
 _connections: dict[int, dict[str, Any]] = {}
+# Scans reading the site's sitemaps now (audit.crawler.orchestrator,
+# _read_folder_sitemaps).
+_sitemaps: set[int] = set()
 
 
 @contextmanager
@@ -138,6 +143,7 @@ def forget(scan_id: int) -> None:
     with _lock:
         _scans.pop(scan_id, None)
         _connections.pop(scan_id, None)
+        _sitemaps.discard(scan_id)
 
 
 def forget_page(scan_id: int, url: str) -> None:
@@ -201,6 +207,21 @@ def waiting_for_connection(scan_id: int) -> bool:
     with _lock:
         entry = _connections.get(scan_id)
         return entry is not None and "since_monotonic" in entry
+
+
+def reading_sitemaps(scan_id: int, *, reading: bool) -> None:
+    """Mark ``scan_id`` as reading its site's sitemaps, or as done reading."""
+    with _lock:
+        if reading:
+            _sitemaps.add(scan_id)
+        else:
+            _sitemaps.discard(scan_id)
+
+
+def is_reading_sitemaps(scan_id: int) -> bool:
+    """True while ``scan_id`` reads its site's sitemaps."""
+    with _lock:
+        return scan_id in _sitemaps
 
 
 def _set(key: str, state: CheckState) -> None:

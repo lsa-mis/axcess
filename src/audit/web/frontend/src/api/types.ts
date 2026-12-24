@@ -64,6 +64,10 @@ export interface ScanSummary {
    *  after a scan, so Continue scan asks for it again (review M5).
    *  Absent from an older server: read as false. */
   start_address_sign_in?: boolean;
+  /** What a person signs in to before Continue scan can carry this
+   *  unfinished report on: the site or Google, in a window, or the start
+   *  address. Null when nothing; absent from an older server. */
+  continue_sign_in?: "site" | "google" | "address" | null;
 }
 
 /** `POST /api/scans/{id}/continue`: the start address's sign-in, given again
@@ -72,6 +76,174 @@ export interface ScanSummary {
 export interface ContinueScanSignIn {
   user_name: string;
   password: string;
+}
+
+/** `POST /api/scans/{id}/continue`: what this run does (`ContinueScanRequest`
+ *  in audit/web/continuing.py). A limit left out is the report's own. */
+export interface ContinueScanChoices {
+  visit_pages: boolean;
+  check_documents: boolean;
+  /** The most pages this run adds. */
+  max_pages?: number;
+  all_pages?: boolean;
+  max_depth?: number;
+  max_documents?: number;
+  all_documents?: boolean;
+  /** Sign in to Google first, for the Google files (New scan's "Sign in to
+   *  Google for Google files"). Needs `check_documents`. */
+  google_sign_in?: boolean;
+  /** Where the browser that loads the pages is for this run; left out, the
+   *  report's own. Only with `visit_pages`. */
+  browser_window?: BrowserWindowChoice;
+}
+
+/** New scan's "Scanning browser window" choices (`BrowserWindow` in
+ *  newScan/scanPolicy.ts, `continuing.BrowserWindow`). */
+export type BrowserWindowChoice = "hidden" | "shown" | "minimized";
+
+/** Whose bot check stopped a page (`render_detect.BotCheckService`). */
+export type BotCheckService = "cloudflare" | "aws_waf" | "datadome" | "other";
+
+/** Why a saved page was not scanned (`load_problems.PageReason`). */
+export type PageReason =
+  | "bot_check"
+  | "sign_in"
+  | "timed_out"
+  | "connection_failed"
+  | "not_loaded"
+  | "too_many_requests"
+  | "server_error"
+  | "not_found"
+  | "access_refused"
+  | "error_status";
+
+/** Pages a report saved but could not scan, for one reason
+ *  (`continuing.NotScannedCount`). */
+export interface NotScannedCount {
+  reason: PageReason;
+  bot_check: BotCheckService | null;
+  pages: number;
+  /** Whether Continue scan tries these pages again. */
+  tried_again: boolean;
+}
+
+/** `POST /api/scans/{id}/continue`: the run started, or, with
+ *  `google_sign_in`, the Google sign-in to finish first. */
+export type ContinueScanResult =
+  | { scan_id: number; google_sign_in?: undefined; local_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState; local_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in?: undefined; local_sign_in: LocalSignInState; waiting?: undefined }
+  | ScanWaitingResult;
+
+/** One scan waiting to start after the running one (`WaitingScanView` in
+ *  audit/web/scan_queue.py). It has no report yet: it gets one when it
+ *  starts. The line is kept when Axcess quits, and its first scan starts
+ *  when Axcess opens again. */
+export interface WaitingScan {
+  /** The waiting scan's own number, for cancelling it. Not a report number. */
+  id: number;
+  /** The address as it was typed, without any user name or password. */
+  address: string;
+  /** The report a Continue scan adds to; null for a new report. */
+  continues_report: number | null;
+  /** 1 starts next, when the running scan ends. */
+  place: number;
+  added_at: string;
+  /** False when its start address has a user name and password: Axcess
+   *  never saves those (review M5), so it forgets this scan if it quits. */
+  kept_if_axcess_quits: boolean;
+}
+
+/** `GET /api/scan-queue` (`ScanQueueView`): the scan running now and the
+ *  scans waiting after it, in order. */
+export interface ScanQueue {
+  running_scan_id: number | null;
+  running_address: string | null;
+  /** The running scan was cut off when Axcess closed, and carried on by
+   *  itself when Axcess opened again. */
+  running_carried_on?: boolean;
+  waiting: WaitingScan[];
+  max_waiting: number;
+}
+
+/** `POST /api/scans` or `/api/scans/{id}/continue` while another scan
+ *  runs (202, `WaitingAdded`): nothing started, so no report number yet. */
+export interface ScanWaitingResult {
+  scan_id: null;
+  google_sign_in?: undefined;
+  local_sign_in?: undefined;
+  waiting: WaitingScan;
+}
+
+/** Pages found this many clicks from the start page. */
+export interface DepthCount {
+  depth: number;
+  pages: number;
+}
+
+/** What Continue scan can add to one report, and the limits it starts from
+ *  (`ContinueOptions` in audit/web/continuing.py). */
+export interface ContinueOptions {
+  /** Made by a sign-in scan: Continue scan opens the sign-in window again. */
+  site_sign_in: boolean;
+  /** Found within the link depth and not visited: over the page limit, or
+   *  not reached before the scan ended. */
+  pages_waiting: number;
+  /** Pages tried again with the pages: those whose checks failed, and those
+   *  saved as not loaded where trying again may help (no answer, a "not
+   *  now" answer, a bot check). */
+  pages_failed: number;
+  /** Every page saved but not scanned, by reason, most first. Absent from
+   *  servers before 2026-12-19. */
+  pages_not_scanned?: NotScannedCount[];
+  /** The report's latest "Scanning browser window". Absent from servers
+   *  before 2026-12-19. */
+  browser_window?: BrowserWindowChoice;
+  /** Sitemaps the report's pages point to that no run read yet; the run
+   *  reads them first. Absent from servers before 2026-12-19. */
+  sitemaps_not_read?: number;
+  /** Found beyond the link depth, by depth. */
+  pages_beyond_depth: DepthCount[];
+  documents: {
+    /** Over the scan's "Maximum documents to download". */
+    limit: number;
+    /** Not checked before the scan ended, or the check ran into an error. */
+    not_checked: number;
+    /** The download got no answer in time. */
+    timed_out: number;
+    /** Waiting to be checked when Axcess closed mid-scan. */
+    waiting: number;
+    /** Google files that need a Google sign-in; only a run signed in to
+     *  Google checks them again. Absent from servers before 2026-12-19. */
+    google_sign_in?: number;
+  };
+  /** Whether the report checked documents at all. */
+  documents_checked: boolean;
+  /** The report was signed in to Google for its Google files. */
+  google_sign_in_used: boolean;
+  /** The report's latest limits; null means no limit. */
+  max_pages: number | null;
+  max_depth: number;
+  max_documents: number | null;
+  /** The start address had a user name and password, asked for again. */
+  sign_in_needed: boolean;
+}
+
+/** One run of a scan (`ScanRun` in audit/db/scan_runs.py): the first, then
+ *  one for each time Continue scan carried the report on. */
+export interface ScanRun {
+  run: number;
+  started_at: string | null;
+  /** Null for the latest run while it runs. */
+  finished_at: string | null;
+  ended: ScanEndReason;
+  /** Null means no limit; 0 means the run checked documents only. */
+  page_limit: number | null;
+  depth_limit: number | null;
+  /** Null means no limit. */
+  document_limit: number | null;
+  pages_at_start: number;
+  pages_added: number;
 }
 
 /** A rule check by its pipeline key (labels: RULE_CHECK_TOOL in lib/terms.ts). */
@@ -120,8 +292,11 @@ export interface ScanProgress {
    * Pipeline stage derived from queue state; never an estimated percentage.
    * "waiting_for_connection": the site stopped answering mid-scan and the
    * scan waits for it (audit/crawler/connection.py).
+   * "reading_sitemaps": no page is being checked, and the crawl reads the
+   * site's sitemaps for more pages; it goes on past the page limit
+   * (_read_folder_sitemaps in audit/crawler/orchestrator.py).
    */
-  stage: "starting" | "scanning" | "waiting_for_connection" | "preparing_report";
+  stage: "starting" | "scanning" | "waiting_for_connection" | "reading_sitemaps" | "preparing_report";
   /** All crawl jobs discovered so far. This may grow as new links are found. */
   discovered: number;
   completed: number;
@@ -132,7 +307,7 @@ export interface ScanProgress {
   rendered_pages: number;
   static_pages: number;
   eta: {
-    state: "estimating" | "range" | "waiting" | "finalizing";
+    state: "estimating" | "range" | "waiting" | "sitemaps" | "finalizing";
     min_seconds: number | null;
     max_seconds: number | null;
     based_on_pages: number;
@@ -226,6 +401,9 @@ export interface ScanCoverage {
   depth_limit: number | null;
   /** Why the pages found were not visited; null when not counted. */
   unvisited: UnvisitedCounts | null;
+  /** Each run, first to latest (migration 0053). Absent from an older
+   *  server: read as one run. */
+  runs?: ScanRun[];
 }
 
 export interface ScanDetail extends ScanSummary {
@@ -245,11 +423,18 @@ export interface ScanDetail extends ScanSummary {
   /** How much of the site this scan covered, as facts rather than a
    *  "partial" or "full" label (src/audit/db/reports.py, ScanCoverage). */
   coverage: ScanCoverage;
+  /** What Continue scan can add; null while the scan runs or for a
+   *  protected report. Absent from an older server. */
+  continuing?: ContinueOptions | null;
   blocked: null | {
     status_code: number;
     title: string | null;
     seed_url: string;
     page_count: number;
+    /** The start page was a bot check's page (Cloudflare's "Just a
+     *  moment..."). Absent from servers before 2026-12-19. */
+    bot_check?: boolean;
+    bot_check_service?: BotCheckService | null;
   };
   progress: ScanProgress | null;
   /** Pages on which axe successfully ran. Always ≤ page_count. */
@@ -702,6 +887,8 @@ export interface LocalSignInState {
   already_waiting: boolean;
   /** The settings this sign-in will scan with, to refill New scan. */
   settings: NewScanPayload | null;
+  /** The report this sign-in continues; null for a new scan. */
+  continues_report?: number | null;
   /** The Google step of a sign-in with "Sign in to Google for Google files",
    *  once "next: sign in to Google" was pressed; null before that. */
   google: SignInGoogleStep | null;
@@ -731,14 +918,18 @@ export interface GoogleSignInState {
   keep_minutes: number;
   /** True when the form was sent while this sign-in was already waiting. */
   already_waiting: boolean;
-  /** The settings the scan will run with, to refill New scan. */
+  /** The settings the scan will run with, to refill New scan. None for a
+   *  sign-in that continues a report. */
   settings: NewScanPayload | null;
+  /** The report this sign-in continues (Continue scan); null for a new scan. */
+  continues_report?: number | null;
 }
 
 /** `POST /api/scans`: the new scan, or, with `google_sign_in`, the Google sign-in to finish first. */
 export type CreateScanResult =
-  | { scan_id: number; google_sign_in?: undefined }
-  | { scan_id?: undefined; google_sign_in: GoogleSignInState };
+  | { scan_id: number; google_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState; waiting?: undefined }
+  | ScanWaitingResult;
 
 /** `GET /api/local-sign-ins/current`. */
 /** `GET /api/google-sign-ins/current`: the Google sign-in waiting on this
@@ -1579,6 +1770,11 @@ export interface ScanPageRow {
   /** The HTTP status the server answered with; null when the fetch failed. */
   status_code: number | null;
   load_result: PageLoadResult;
+  /** Why the page was not scanned; null when it was. Absent from servers
+   *  before 2026-12-19. */
+  reason?: PageReason | null;
+  /** Whose bot check stopped it, when its page named the service. */
+  bot_check?: BotCheckService | null;
   /** Every occurrence stored on this page, as its Page details lists them. */
   occurrence_count: number;
   /** Images found on this page, as its Page details lists them. */

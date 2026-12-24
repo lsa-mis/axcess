@@ -45,10 +45,14 @@ from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
 from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.crawler import live_progress
-from audit.crawler.fetcher import FetchError, FetchResult
+from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
 from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
-from audit.crawler.render_detect import looks_like_authentication_page
+from audit.crawler.render_detect import (
+    bot_check_from_headers,
+    is_challenge_response,
+    looks_like_authentication_page,
+)
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
@@ -249,6 +253,59 @@ def _draw_issue_outline(
     return output.getvalue()
 
 
+#: How long a page waits for a bot check to clear by itself, and how long in
+#: a window on screen (``JsFetcher._bot_check_wait_seconds``).
+BOT_CHECK_WAIT_SECONDS = 15.0
+BOT_CHECK_WAIT_SHOWN_SECONDS = 60.0
+
+
+async def _wait_out_bot_check(
+    page: Page, resp: Response, answers: list[Response], *, seconds: float
+) -> Response:
+    """The page's answer once a bot check on it has cleared, or as it was.
+
+    A bot check such as Cloudflare's "Just a moment..." answers 403 or 503
+    with a page of its own (``render_detect.bot_check_service``). In a
+    browser it may clear by itself after a few seconds, or, in a window on
+    screen, once the person answers it; the site then loads the real page,
+    with an answer of its own. Until 2026-12-19 the page was read at once:
+    a check that cleared was saved with the check's 403 and the real page's
+    code, so no browser check ran on it, and one that did not clear had no
+    chance to. Now the page waits up to ``seconds`` for the check to go,
+    reading it once a second, and the answer kept is the latest one for the
+    page itself (``answers``, main-frame navigations). A page that is no
+    bot check returns at once, so the wait costs nothing elsewhere. A check is
+    known by its page's words or by its answer's header: AWS WAF's sends an
+    empty page with HTTP 202 (``render_detect.bot_check_from_headers``).
+    """
+    if not _is_bot_check(resp, await _page_bytes(page)):
+        return resp
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while loop.time() < deadline:
+        await asyncio.sleep(1.0)
+        latest = answers[-1] if answers else resp
+        body = await _page_bytes(page)
+        if body and not _is_bot_check(latest, body):
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("load", timeout=10_000)
+            return answers[-1] if answers else latest
+    return resp
+
+
+def _is_bot_check(answer: Response, body: bytes) -> bool:
+    """Whether a page's answer, with the page's code as it is now, is a bot check."""
+    return is_challenge_response(answer.status, body, header=bot_check_from_headers(answer.headers))
+
+
+async def _page_bytes(page: Page) -> bytes:
+    """The page's code as it is now; empty while it is between two pages."""
+    try:
+        return (await page.content()).encode("utf-8", errors="replace")
+    except Exception:
+        return b""
+
+
 def _empty_error_answer(
     exc: Exception, answers: Sequence[Response], url: str
 ) -> FetchResult | None:
@@ -271,7 +328,8 @@ def _empty_error_answer(
         status_code=answer.status,
         content_type=answer.headers.get("content-type", "text/html"),
         body=b"",
-        retry_after=None,
+        retry_after=parse_retry_after(answer.headers.get("retry-after")),
+        bot_check_header=bot_check_from_headers(answer.headers),
     )
 
 
@@ -494,6 +552,16 @@ class JsFetcher:
             browser = self._browser
         return browser is not None and not browser.is_connected()
 
+    def _bot_check_wait_seconds(self) -> float:
+        """How long a page waits for a bot check to clear (``_wait_out_bot_check``).
+
+        Longer in a window on screen, where the person can answer a check
+        that asks them to confirm they are human.
+        """
+        if not self._headless and not self._minimized:
+            return BOT_CHECK_WAIT_SHOWN_SECONDS
+        return BOT_CHECK_WAIT_SECONDS
+
     async def fetch(self, url: str) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
@@ -573,6 +641,11 @@ class JsFetcher:
                     resp = await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
                 if resp is None:
                     raise FetchError("Browser navigation returned no document response.")
+                # While the answers are still noted: a bot check that clears
+                # loads the real page with an answer of its own.
+                resp = await _wait_out_bot_check(
+                    page, resp, answers, seconds=self._bot_check_wait_seconds()
+                )
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
                 if empty is not None:
@@ -937,7 +1010,8 @@ class JsFetcher:
                 status_code=status,
                 content_type=headers.get("content-type", "text/html"),
                 body=html.encode("utf-8", errors="replace"),
-                retry_after=None,
+                retry_after=parse_retry_after(headers.get("retry-after")),
+                bot_check_header=bot_check_from_headers(headers),
                 axe_violations=tuple(axe_violations),
                 axe_checked=axe_checked,
                 keyboard_traps=tuple(keyboard_traps),

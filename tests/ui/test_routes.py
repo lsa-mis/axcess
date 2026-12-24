@@ -2725,8 +2725,11 @@ def test_a_sign_in_makes_no_scan_row_and_no_report(
         # The Google step's state, None without "Sign in to Google for
         # Google files" (2026-11-26); never session data.
         "google",
+        # The report a Continue scan adds to; None for a new sign-in scan.
+        "continues_report",
     }
     assert state["google"] is None
+    assert state["continues_report"] is None
 
 
 def test_starting_creates_the_scan_row_and_starts_the_crawl(
@@ -2923,8 +2926,8 @@ def test_start_is_refused_while_another_scan_runs_and_the_sign_in_is_kept(
     assert public.status_code == 201
     assert refused.status_code == 409
     assert refused.json()["error"] == (
-        "A scan is already running. Axcess has kept your sign-in, so you can start "
-        "this scan when that scan finishes."
+        "A scan is already running. A scan that uses a sign-in does not wait in line. "
+        "Axcess has kept your sign-in, so you can start this scan when that scan finishes."
     )
     assert refused.json()["running_scan_id"] == public.json()["scan_id"]
     assert kept["status"] == "awaiting_authentication"

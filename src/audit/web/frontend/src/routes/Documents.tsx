@@ -22,6 +22,7 @@ import {
 } from "../components/DocumentParts";
 import HowSureTag from "../components/HowSureTag";
 import ReportHeader from "../components/ReportHeader";
+import { ContinueMissed, showsContinueMissed } from "../components/ContinueScanButton";
 import {
   GlossaryList,
   ReportNote,
@@ -541,12 +542,28 @@ export default function DocumentsRoute() {
       {data.recorded && (
         <SummaryNumbers className="sm:grid-cols-4">
           <SummaryStat label={data.total === 1 ? "Document" : "Documents"} value={data.total} />
+          {/* Under "Could not check", the documents the report did not
+              get to and Continue scan (the developer's placement,
+              2026-12-18), in one sentence since 2026-12-19: "45 not
+              checked yet, 3 need a Google sign-in, continue scan." The
+              action opens the same dialog as under "Pages visited" on
+              Issues (one control, one name, one dialog; SC 3.2.4
+              Consistent Identification, Level AA). Under this number
+              because these documents are counted in it: over the document
+              limit, not checked before the scan ended, no answer in time,
+              or a Google file that needs a Google sign-in. See
+              ContinueScanButton for the rest. */}
           {STATUSES.map((value) => (
             <SummaryStat
               key={value}
               label={LINKED_FILE_STATUS_LABEL[value]}
               note={LINKED_FILE_STATUS_NOTE[value]}
               value={data.counts[value]}
+              after={
+                value === "could_not_check" && showsContinueMissed(scan, "documents") ? (
+                  <ContinueMissed scan={scan} part="documents" />
+                ) : undefined
+              }
             />
           ))}
         </SummaryNumbers>

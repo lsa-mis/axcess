@@ -15,6 +15,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from audit.crawler.render_detect import BotCheckService, bot_check_from_headers
+
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext
 
@@ -67,6 +69,10 @@ class FetchResult:
     body: bytes
     retry_after: float | None
     axe_violations: tuple[AxeViolation, ...] = field(default=())
+    # The service whose bot check this answer is, by the header it sets on
+    # its check (``render_detect.bot_check_from_headers``); None when no
+    # header said so. Words in the body are read later, from ``body``.
+    bot_check_header: BotCheckService | None = None
     # Whether axe checked this page: True, False when it was asked and failed
     # (the log says why), None when the fetcher does not say (older fakes and
     # fetchers without axe), which the orchestrator reads as before.
@@ -196,7 +202,8 @@ class StaticFetcher:
             status_code=resp.status_code,
             content_type=resp.headers.get("content-type", ""),
             body=body,
-            retry_after=_parse_retry_after(resp.headers.get("retry-after")),
+            retry_after=parse_retry_after(resp.headers.get("retry-after")),
+            bot_check_header=bot_check_from_headers(resp.headers),
         )
 
 
@@ -263,7 +270,8 @@ class AuthenticatedStaticFetcher:
                     status_code=status,
                     content_type=headers.get("content-type", ""),
                     body=body,
-                    retry_after=_parse_retry_after(headers.get("retry-after")),
+                    retry_after=parse_retry_after(headers.get("retry-after")),
+                    bot_check_header=bot_check_from_headers(headers),
                 )
             except FetchError:
                 raise
@@ -277,7 +285,7 @@ class AuthenticatedStaticFetcher:
         raise FetchError("too many redirects")
 
 
-def _parse_retry_after(raw: str | None) -> float | None:
+def parse_retry_after(raw: str | None) -> float | None:
     """Parse ``Retry-After`` (RFC 7231 §7.1.3) as either seconds or HTTP-date.
 
     Returns the delay in seconds from now, or ``None`` if missing/unparseable.
