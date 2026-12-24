@@ -1385,7 +1385,8 @@ export default function InspectorRoute() {
         const { key } = occurrenceById(change);
         // Another page reads its own when it opens.
         if (!(key in openedReviews)) continue;
-        next[key] = { ...(next[key] ?? openedReviews[key] ?? NO_REVIEW), ...change.after, id: change.review_id };
+        const was = next[key] ?? openedReviews[key] ?? NO_REVIEW;
+        next[key] = { ...was, ...change.after, notes: change.after.notes ?? was.notes, id: change.review_id };
       }
       for (const review of [...named, ...kept]) {
         const { key } = occurrenceById(review);
@@ -1406,6 +1407,9 @@ export default function InspectorRoute() {
         confirmed: was.confirmed.map((one) => ({ ...one, title: titles.get(one.review_id) ?? one.title })),
       },
     );
+    // A list that is still on its way can be from before this title, and put the old one
+    // back on screen (2026-12-24). So it is asked for again.
+    void queryClient.invalidateQueries({ queryKey: confirmedKey, fetchStatus: "fetching" });
   };
   /** Show what another window has answered on this page since it was opened.
    *  When that cannot be read, the screen stays as it is until the next time. */

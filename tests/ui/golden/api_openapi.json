@@ -4543,7 +4543,7 @@
           "status_change_id"
         ],
         "title": "ReviewChange",
-        "description": "What one save did to one occurrence's review."
+        "description": "What one save did to one occurrence's review.\n\nWith its notes only when the save changed them. A problem that is taken back\nchanges each of its repeats, and never their notes. All of those were in the\nanswer, twice: 4 MB for 500 repeats (2026-12-24)."
       },
       "ReviewState": {
         "properties": {
@@ -4553,7 +4553,7 @@
           },
           "title": {"type": "string", "title": "Title", "default": ""},
           "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
-          "notes": {"type": "string", "title": "Notes", "default": ""}
+          "notes": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Notes", "default": ""}
         },
         "type": "object",
         "title": "ReviewState",

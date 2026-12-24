@@ -1093,6 +1093,47 @@ async def test_a_title_is_used_everywhere_and_saves_by_itself(
     assert "example.org" not in _stored(db_path)["partners"]
 
 
+async def test_a_new_title_stays_when_an_older_list_comes_late(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Each answer asks for the list of problems again. In a large report a title can be
+    saved before that is here, and the old one was back on screen then (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "team", "report", title="Old title")
+    page = await _open(new_page, live_server, page_id)
+    await _question(page).get_by_role("checkbox").uncheck()
+    await _press(page, _repeat(page))
+    await expect(_problem(page, "“Old title”")).to_be_visible()
+
+    read, send = asyncio.Event(), asyncio.Event()
+
+    async def late(route: Any) -> None:
+        response = await route.fetch()
+        read.set()
+        await send.wait()
+        await route.fulfill(response=response)
+
+    await page.route(re.compile("/confirmed-problems"), late, times=1)
+    await _press(page, _problem(page, "“Old title”"))
+    await asyncio.wait_for(read.wait(), timeout=10)
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    await _press(page, _rename(page))
+    await page.keyboard.type("New title")
+    await page.keyboard.press("Enter")
+    await expect(_title_said(page)).to_have_text("Title saved.")
+    send.set()
+    await _step(page, "Previous element").click()
+    await expect(_said(page)).to_have_text(
+        "Element 1, checked: a repeat of “New title”. Its only repeat."
+    )
+    assert _stored(db_path) == {
+        "partners": "repeats team",
+        "team": "confirmed as “New title”",
+    }
+
+
 async def test_a_title_that_could_not_be_saved_is_kept_and_asked_about(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:

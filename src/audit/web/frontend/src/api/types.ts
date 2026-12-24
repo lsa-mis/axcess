@@ -1912,12 +1912,15 @@ export interface OccurrenceId {
   a11y_finding_id: number | null;
   page_image_id: number | null;
 }
+/** What a review said before or after a save. Its notes are null when the save left
+ *  them alone: one answer can change thousands of reviews. */
+type SavedState = Omit<ReviewState, "notes"> & { notes: string | null };
 /** What one save did to one occurrence's review, on this page or another. */
 export interface ReviewChange extends OccurrenceId {
   review_id: number;
   page_id: number;
-  before: ReviewState;
-  after: ReviewState;
+  before: SavedState;
+  after: SavedState;
   /** Which answer it has after the save. An undo takes back this one only, and
    *  not a newer one that says the same. */
   answer_id: string;

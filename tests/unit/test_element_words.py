@@ -106,6 +106,10 @@ def test_an_elements_title(code: str, title: str) -> None:
         ("<p>Hi</", "Hi"),
         ('<p>Hi <b data-when="1 > ', "Hi"),
         ("<p>Hi <!-- the menu, for", "Hi"),
+        # Inside the code of a letter: "&nb" and "&amp" showed, and "&#82" is "R".
+        ("<p>Fish &amp; chips &nb", "Fish & chips…"),
+        ("<p>Fish &amp", "Fish…"),
+        ("<p>It&#82", "It…"),
         ("<textarea>My loan was decl", "Text field"),
         ("<form>Comments <textarea>My loan was decl", "Comments"),
         ('<form>Comments <div role="textbox"><div>My loan</div> was decl', "Comments"),

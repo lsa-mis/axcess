@@ -148,12 +148,18 @@ class ReviewState:
     decision: Decision | None = None
     title: str = ""
     repeat_of: int | None = None
-    notes: str = ""
+    #: None in a :class:`ReviewChange` that left them alone.
+    notes: str | None = ""
 
 
 @dataclass(frozen=True)
 class ReviewChange:
-    """What one save did to one occurrence's review."""
+    """What one save did to one occurrence's review.
+
+    With its notes only when the save changed them. A problem that is taken back
+    changes each of its repeats, and never their notes. All of those were in the
+    answer, twice: 4 MB for 500 repeats (2026-12-24).
+    """
 
     review_id: int
     page_id: int
@@ -590,18 +596,23 @@ def _changes(
     changed = []
     for (column, occurrence), now in after.items():
         was = before.get((column, occurrence))
-        change = ReviewChange(
-            review_id=now.id,
-            page_id=now.page_id,
-            a11y_finding_id=occurrence if column == "a11y_finding_id" else None,
-            page_image_id=occurrence if column == "page_image_id" else None,
-            before=was.state if was else ReviewState(),
-            after=now.state,
-            answer_id=now.answer_id,
-            status_change_id=statuses.get((column, occurrence)),
+        earlier, later = was.state if was else ReviewState(), now.state
+        if earlier == later:
+            continue
+        if earlier.notes == later.notes:
+            earlier, later = replace(earlier, notes=None), replace(later, notes=None)
+        changed.append(
+            ReviewChange(
+                review_id=now.id,
+                page_id=now.page_id,
+                a11y_finding_id=occurrence if column == "a11y_finding_id" else None,
+                page_image_id=occurrence if column == "page_image_id" else None,
+                before=earlier,
+                after=later,
+                answer_id=now.answer_id,
+                status_change_id=statuses.get((column, occurrence)),
+            )
         )
-        if change.before != change.after:
-            changed.append(change)
     return tuple(changed)
 
 

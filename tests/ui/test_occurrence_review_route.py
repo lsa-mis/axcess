@@ -297,7 +297,8 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         repeat_elements=[{"a11y_finding_ids": [second]}],
     )
     assert (problem["title"], problem["moved"]) == ("Muted text", [])
-    nothing = {"decision": None, "title": "", "repeat_of": None, "notes": ""}
+    # The notes are null where a save left them alone.
+    nothing = {"decision": None, "title": "", "repeat_of": None, "notes": None}
     assert problem["changed"][1] == {
         "review_id": problem["changed"][1]["review_id"],
         "page_id": home,

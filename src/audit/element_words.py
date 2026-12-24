@@ -50,6 +50,8 @@ _NOT_ITS_WORDS = re.compile(
     rf"(<(script|style|template)\b{_IN_TAG}(?:>|\Z)).*?(?:</\2\s*>|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
+#: What is left of a letter's code where the code was cut off: "&am" of "&amp;".
+_CUT_LETTER = re.compile(r" ?&#?\w*\Z")
 #: Tags with nothing inside them, and so with no end to look for.
 _NO_END = re.compile("area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr")
 #: How Alfa's JSON starts. A CSS selector can start with a bracket too: [href="/"].
@@ -318,7 +320,7 @@ def element_title(selector: str, html_snippet: str, *, typed: bool = False) -> s
     else:
         code = " ".join(html_snippet.split())
         if code and not code.endswith((">", "…")):
-            code += "…"
+            code = _CUT_LETTER.sub("", code) + "…"
         snippet = _without_typed_text(_NOT_ITS_WORDS.sub(r"\1", code))
         tag, attrs = opening_tag(snippet)
         text = _visible_text(snippet) or _alt_text_inside(snippet)

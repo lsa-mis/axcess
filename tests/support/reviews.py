@@ -16,9 +16,7 @@ def to_put_back(changed: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             "status_change_id": one["status_change_id"],
             "decision": one["before"]["decision"],
             "repeat_of": one["before"]["repeat_of"],
-            "notes": (
-                one["before"]["notes"] if one["before"]["notes"] != one["after"]["notes"] else None
-            ),
+            "notes": one["before"]["notes"],
         }
         for one in changed
     ]

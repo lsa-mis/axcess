@@ -1133,6 +1133,29 @@ def test_notes_alone_change_no_answer(report: _Report) -> None:
     assert report.answers() == before
 
 
+def test_a_save_tells_only_the_notes_that_it_changed(report: _Report) -> None:
+    """Taking a problem back changes each of its repeats, and never their notes. All of
+    those were in the answer, twice: 4 MB for 500 repeats (2026-12-24)."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    problem = report.save(home, [first], "report", notes="Too pale.").id
+    report.save(home, [second], "repeat", repeat_of=problem, notes="Look again.")
+    before = report.answers(), report.notes()
+
+    def told(changed: Collection[ReviewChange]) -> dict[int | None, tuple[str | None, str | None]]:
+        return {one.a11y_finding_id: (one.before.notes, one.after.notes) for one in changed}
+
+    for notes, was, back in (
+        (None, (None, None), (None, None)),
+        ("It is a logo.", ("Too pale.", "It is a logo."), ("It is a logo.", "Too pale.")),
+    ):
+        saved = report.save(home, [first], "not_a_problem", notes=notes)
+        assert told(saved.changed) == {first: was, second: (None, None)}
+        undone = report.undo(saved.changed)
+        assert told(undone.changed) == {first: back, second: (None, None)}
+        assert (report.answers(), report.notes()) == before
+
+
 # --- What becomes of the repeats when the answer changes ---------------------------
 
 
