@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from audit import evaluation
+from audit import evaluation, labels
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
 from audit.protected.export import render_redacted_protected_report
 from audit.protected.models import (
@@ -121,3 +121,12 @@ def test_redacted_export_includes_outcome_only_manual_checks_without_review_deta
     observed_sql = "\n".join(statements).lower()
     assert "manual_check_evidence" not in observed_sql
     assert "rationale" not in observed_sql
+
+
+def test_redacted_export_has_no_heading_for_what_was_left_out_when_nothing_was(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """What it says when something was: tests/ui/test_companion_scan.py."""
+    scan_id, record = _completed_protected_scan(tmp_db)
+    rendered = render_redacted_protected_report(tmp_db, scan_id=scan_id, record=record)
+    assert labels.LEFT_OUT_TITLE not in rendered
