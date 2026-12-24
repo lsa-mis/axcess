@@ -205,8 +205,7 @@ _RUSSIAN_WORDS = {
     "cp1251": re.compile(rb"[\xe0-\xff]{3,}"),
     "iso8859-5": re.compile(rb"[\xd0-\xef]{3,}"),
     "koi8-u": re.compile(rb"[\xc0-\xdf]{3,}"),
-    # Here "\xa0" is a letter, and in a Western page a space, often several.
-    "cp866": re.compile(rb"(?!\xa0{3})[\xa0-\xaf\xe0-\xef]{3,}"),
+    "cp866": re.compile(rb"[\xa0-\xaf\xe0-\xef]{3,}"),
 }
 
 
@@ -362,7 +361,12 @@ def _guess(page: bytes) -> str:
     letters = len(text) - len(text.encode("ascii", "ignore"))
     if 2 * lost <= letters:
         return "utf-8"
-    for codec, words in _RUSSIAN_WORDS.items():
-        if 2 * sum(map(len, words.findall(page))) > lost:
+    for codec, pattern in _RUSSIAN_WORDS.items():
+        words = pattern.findall(page)
+        # The letters of cp866 are signs in a Western page, and "\xa0" a fixed space.
+        # Those stand together as well, as in "\xab \xe0 \xbb", but not three kinds.
+        if codec == "cp866" and all(len(set(word) - {0xA0}) < 3 for word in words):
+            continue
+        if 2 * sum(map(len, words)) > lost:
             return codec
     return "cp1252"

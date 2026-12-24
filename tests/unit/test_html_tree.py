@@ -174,6 +174,10 @@ def test_each_letter_is_the_one_a_browser_reads(name: str, sent: bytes, text: st
         ("\u201cAu\u00dfer sch\u00f6nen B\u00fcchern\u201d \u2013 5 \u20ac", "cp1252"),
         ("\u00c5\u00c4\u00d6, \u00e5\u00e4\u00f6 och f\u00f6r, l\u00e4sa, sm\u00e5", "cp1252"),
         ("one\u00a0\u00a0\u00a0\u00a0two", "cp1252"),
+        # Signs between fixed spaces, which are Russian letters in cp866.
+        ("Caf\u00e9, Copyright\u00a0\u00a9\u00a02024", "cp1252"),
+        ("\u00ab\u00a0\u00e0\u00a0l\u2019\u00e9cole\u00a0\u00bb", "cp1252"),
+        ("\u00a7\u00a7\u00a0823", "cp1252"),
         # Russian: guessed, as browsers do.
         ("\u0420\u0430\u0437\u0434\u0435\u043b, \u041e \u043d\u0430\u0441", "cp1251"),
         ("\u0420\u0430\u0437\u0434\u0435\u043b, \u041e \u043d\u0430\u0441", "koi8_r"),
