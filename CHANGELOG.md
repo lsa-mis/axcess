@@ -697,6 +697,9 @@ merge.
 - An issue's page: the Pages with this issue table was inset from the page
   edges. It now spans the same width as the Issues table, lined up with
   the title.
+- Page inspector: a saved page keeps its look when a style sheet on another
+  server is redirected, or imports an address that cannot be read. Before, the
+  whole style sheet could be missing from it.
 - Inspector: on an app-style page that scrolls a panel of its own (a
   sidebar, a dialog) rather than the whole page, the flagged element is
   scrolled into view in that panel, and the numbered box stays on it as the

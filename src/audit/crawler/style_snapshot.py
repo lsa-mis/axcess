@@ -423,6 +423,8 @@ def concatenate(sheets: list[tuple[str, str]]) -> str:
 class _Sheet:
     """One sheet as its site sends it, apart from the sheets it imports."""
 
+    #: Where it came from in the end, after any redirect.
+    address: str
     #: Each ``@import``: its absolute address and its conditions, in order.
     imports: list[tuple[str, list[dict[str, str]]]]
     #: The other rules, with absolute addresses.
@@ -468,26 +470,28 @@ class SheetCache:
         self,
         request: APIRequestContext,
         url: str,
-        importers: tuple[str, ...],
+        importers: tuple[tuple[str, str], ...],
         sheets: Iterator[int],
     ) -> str | None:
         """The sheet with each import's text in place of its ``@import``.
 
-        ``importers`` are the sheets whose ``@import`` led here. An import of
-        one of them, or of the sheet itself, is skipped, as in a browser:
+        ``importers`` are the sheets whose ``@import`` led here, each with the
+        address asked for and the one it came from. An import of one of them,
+        or of the sheet itself, by either address, is skipped, as in a browser:
         those rules are already being read, further out. ``sheets`` counts
         them all: eight that import each other would become 13,700.
         """
         if next(sheets) > MAX_SHEETS or (sheet := await self._sheet(request, url)) is None:
             return None
+        above = (*importers, (url, sheet.address))
         pieces: list[str] = []
         size = 0
         for address, conditions in sheet.imports:
-            if address == url or address in importers:
+            if any(address in addresses for addresses in above):
                 continue
             if len(importers) >= _MAX_IMPORT_DEPTH:
                 return None
-            inner = await self._whole(request, address, (*importers, url), sheets)
+            inner = await self._whole(request, address, above, sheets)
             if inner is None:
                 return None
             # Before they are joined: one large sheet can be imported often.
@@ -532,11 +536,14 @@ class SheetCache:
         reading.set_result(sheet)
         return sheet
 
-    async def _request(self, request: APIRequestContext, url: str) -> APIResponse | None:
-        """The response at the end of ``url``'s redirects, each one checked.
+    async def _request(
+        self, request: APIRequestContext, url: str
+    ) -> tuple[APIResponse, str] | None:
+        """The response at the end of ``url``'s redirects, and its address.
 
-        Followed here because Playwright would follow them unseen. ``None``
-        when an address is refused or there are too many.
+        Followed here, each one checked, because Playwright would follow them
+        unseen. ``None`` when an address is refused or cannot be read, or when
+        there are too many.
         """
         for _ in range(_MAX_REDIRECTS + 1):
             if self._address_rule is not None and await self._address_rule.refusal(url):
@@ -544,17 +551,23 @@ class SheetCache:
             response = await request.get(url, timeout=_FETCH_TIMEOUT_MS, max_redirects=0)
             location = response.headers.get("location")
             if response.status not in {301, 302, 303, 307, 308} or not location:
-                return response
+                return response, url
             await response.dispose()
-            url = urljoin(url, location)
+            target = _join(url, location)
+            if target is None:
+                return None
+            url = target
         return None
 
     async def _fetch(self, request: APIRequestContext, url: str) -> _Sheet | None:
         if urlsplit(url).scheme not in {"http", "https"}:
             return None
-        response = await self._request(request, url)
-        if response is None:
+        answer = await self._request(request, url)
+        if answer is None:
             return None
+        # What the sheet names is looked up from the address it came from in
+        # the end, as in a browser.
+        response, url = answer
         try:
             if not response.ok:
                 return None
@@ -568,9 +581,19 @@ class SheetCache:
             return None
         imports, rest = split_imports(body.decode("utf-8", errors="replace"))
         return _Sheet(
-            [(urljoin(url, href), conditions) for href, conditions in imports],
+            url,
+            # An import that is no address is left out, as in a browser.
+            [(target, how) for href, how in imports if (target := _join(url, href))],
             absolutize_urls(rest, url),
         )
+
+
+def _join(base: str, address: str) -> str | None:
+    """``address`` seen from ``base``; ``None`` for no address, such as "http://[site]/a.css"."""
+    try:
+        return urljoin(base, address)
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------------------
