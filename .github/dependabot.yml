@@ -3,21 +3,38 @@
 # CI job "Known advisories in locked packages" (ci.yml) fails until they
 # are taken. Weekly, and grouped, so a week's upgrades arrive as a few pull
 # requests to review and test in the running app.
+#
+# A new major version opens only once the pull request with the small updates
+# (group "python" or "npm") is merged or closed. While the one for npm is
+# open, Dependabot skips every major npm version, and the same goes for
+# Python. That is a known bug (dependabot-core issue 15054). The fix is in
+# Dependabot's code, behind a switch that was off for us on 2026-12-23.
 version: 2
 updates:
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
-    # Packages listed with an extra, such as httpx[http2], have a group of
-    # their own. Next to other packages they make Dependabot drop the whole
-    # group without an error (dependabot-core issue 16431). That lost all 24
-    # Python updates of the first run (2026-12-23). Once the bug is fixed, the
-    # pattern *[*] matches nothing, and these packages join the first group.
     groups:
+      # Every minor and patch version, in one pull request. Major versions
+      # have no group, so each one comes on its own. In one group with the
+      # rest, selectolax 1.0 held back 21 other updates (2026-12-23): it no
+      # longer has the part we read page code with. GitHub's limit of five
+      # open pull requests leaves room for two major versions at a time.
       python:
         patterns: ["*"]
-        exclude-patterns: ["*[*]"]
+        exclude-patterns: ["types-*", "*[*]"]
+        update-types: ["minor", "patch"]
+      # Type hints for mypy. Mostly, only the date at the end of their version
+      # changes. Dependabot counts that as neither minor nor patch, so without
+      # this group each of them would open its own pull request.
+      python-types:
+        patterns: ["types-*"]
+      # Packages listed with an extra, such as httpx[http2]. Next to other
+      # packages they make Dependabot drop the whole group without an error
+      # (dependabot-core issue 16431). That lost all 24 Python updates of the
+      # first run (2026-12-23). Once the bug is fixed, the pattern *[*]
+      # matches nothing, and these packages join the first group.
       python-extras:
         patterns: ["*[*]"]
   # Small and major npm updates come apart. The first run (2026-12-23) put
