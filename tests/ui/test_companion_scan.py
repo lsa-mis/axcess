@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import json
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -102,6 +102,7 @@ async def _scan(
     hosted: Hosted,
     monkeypatch: pytest.MonkeyPatch,
     found: tuple[ResponsiveFinding, ...] = (),
+    page_loader: Callable[[str], Awaitable[FetchResult]] | None = None,
     **draft: object,
 ) -> tuple[companion.CompanionCrawlStats, int]:
     """A whole scan of six pages. Only the first and the last can be checked.
@@ -125,7 +126,7 @@ async def _scan(
 
     signed_in = MagicMock(spec=companion.ManualAuthenticationSession)
     signed_in.enter_scan_mode.return_value = "https://app.example.test/secure/"
-    signed_in.create_shared_js_fetcher.return_value.fetch = fetch
+    signed_in.create_shared_js_fetcher.return_value.fetch = page_loader or fetch
     monkeypatch.setattr(companion, "ManualAuthenticationSession", lambda **_: signed_in)
     # The fixture has given the service a policy that asks no DNS server.
     monkeypatch.setattr(companion, "ProtectedEgressPolicy", protected_api.ProtectedEgressPolicy)
@@ -247,6 +248,31 @@ async def test_a_scan_goes_on_past_pages_that_it_cannot_keep(
         ("companion.page_indexed", None),
         ("companion.completed", None),
     ]
+
+
+async def test_a_scan_goes_on_when_a_page_adds_an_anchor_to_its_own_address(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pages with tabs do. It ended the scan as failed, because a sign-in can leave
+    a token there."""
+    site = "https://app.example.test/secure/"
+    ends_on = {"tabs": "tabs#overview", "old": "new", "signed-in": "welcome#access_token=secret"}
+    links = b'<a href="help#contact">1</a> <a href="tabs">2</a> <a href="old">3</a>'
+    links += b'<a href="signed-in">4</a> <a href="#top">5</a> <a href="tabs#details">6</a>'
+    opened: list[str] = []
+
+    async def load(url: str) -> FetchResult:
+        page = url.removeprefix(site)
+        opened.append(page)
+        return FetchResult(site + ends_on.get(page, page), 200, "text/html", links, None)
+
+    stats, scan_id = await _scan(protected_client, monkeypatch, page_loader=load)
+
+    # Each page once: "#top" on "new" does not open it again after the redirect.
+    assert opened == ["", "help", "tabs", "old", "signed-in"]
+    assert stats.pages_indexed == len(opened)
+    assert _noted(protected_client, scan_id)[-1] == ("companion.completed", None)
 
 
 async def test_a_scan_goes_on_without_its_ai_service(
