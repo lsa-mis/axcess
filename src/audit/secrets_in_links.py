@@ -33,15 +33,15 @@ LINK_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "c
 
 # --- Where a link stands in a text -------------------------------------------
 
+#: A marker of either redactor: "[redacted email]", or "<redacted-email>", which
+#: is "%3Credacted-email%3E" inside a link. A link goes on after it, although it
+#: can have brackets and spaces.
+MARKER = r"(?:\[redacted[A-Za-z ]*\]|(?:<|%3C)redacted[a-z-]*(?:>|%3E))"
 _URL_START = re.compile(r"https?://", re.IGNORECASE)
-# A marker of either redactor: "[redacted email]", or "<redacted-email>", which
-# is "%3Credacted-email%3E" inside a link. It is one piece here, although it can
-# have brackets and spaces.
-_MARKER = r"(?:\[redacted[A-Za-z ]*\]|(?:<|%3C)redacted[a-z-]*(?:>|%3E))"
-_URL_STOP = re.compile(rf"{_MARKER}|[\s\"'<>()\[\]]")
+_URL_STOP = re.compile(rf"{MARKER}|[\s\"'<>()\[\]]")
 # A text that is a URL and nothing else, such as a cell of a table. The second
 # "+" keeps this to one read: a "[" can match both ways.
-_ONLY_A_URL = re.compile(rf"https?://(?:{_MARKER}|[^\s\"<>])++", re.IGNORECASE)
+_ONLY_A_URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"<>])++", re.IGNORECASE)
 _BRACKET = re.compile(r"[()\[\]]")
 _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
 
@@ -60,7 +60,7 @@ _NEXT = rf"{_AND}(?:[^\s\"<>/?#&=%]|%(?!(?:25)*(?:{_END}|26|3D)))*+(?:=|%(?:25)*
 # one that is encoded more often than the address: that is a character of the
 # password ("https%3A%2F%2Fme%3Aa%252Fb%40").
 _CHARACTER = (
-    rf"(?:{_MARKER}|[^\s\"<>/?#&%]"
+    rf"(?:{MARKER}|[^\s\"<>/?#&%]"
     rf"|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}|%(?!(?:25)*(?:{_END}|26)))"
 )
 # Each step is atomic, "(?>...)", because a marker can also be read as single
@@ -91,7 +91,7 @@ _NAME_IN_ADDRESS = re.compile(
 _NESTED_PERCENT = re.compile(r"%(?:25)+")
 # A step of a path, or a value of one: "jsessionid=..." in "/page;jsessionid=...".
 _PATH_PART = re.compile(r"[^/;&]+")
-_ALL_MARKERS = re.compile(_MARKER)
+_ALL_MARKERS = re.compile(MARKER)
 
 # --- Where a link stands in element code ---------------------------------------
 

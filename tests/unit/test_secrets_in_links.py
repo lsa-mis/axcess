@@ -101,6 +101,17 @@ def test_an_at_sign_in_the_next_value_is_not_a_password(redactor: ModuleType, ma
         assert redactor.redact_url(f"/share?url={site}&via=@name") == f"/share?url={site}&via=@name"
 
 
+def test_a_link_with_a_user_name_is_read_to_its_end() -> None:
+    """The marker in the place of the user name does not end the link for the next step."""
+    text = "See https://jane:abc@example.com/list?q=Jane+734-555-1234+home&tab=2#top now."
+    assert download.redact_text(text) == (
+        "See https://[redacted]@example.com/list?q=[redacted]&tab=2#top now."
+    )
+    assert model.redact_text(text) == (
+        "See https://example.com/list?q=Jane+%3Credacted-phone%3E+home&tab=2 now."
+    )
+
+
 def test_a_value_after_a_bracket_is_redacted() -> None:
     """The first steps for a text stop at a bracket, or see the "+" but not the space it is."""
     text = "See https://example.com/list?ids[]=1&phone=555+123+4567 now."

@@ -63,7 +63,7 @@ from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit.protected.redaction import is_sensitive_key
-from audit.secrets_in_links import LINK_ATTRIBUTES, SecretsInLinks, each_attribute
+from audit.secrets_in_links import LINK_ATTRIBUTES, MARKER, SecretsInLinks, each_attribute
 
 REDACTED = "[redacted]"
 REDACTED_EMAIL = "[redacted email]"
@@ -105,9 +105,10 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 # --- Text patterns ---------------------------------------------------------
 
 # A URL ends at whitespace, a quote, an angle bracket, or the brackets that
-# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". A bracket or
-# a quote can be a part of a URL too: :mod:`audit.secrets_in_links` reads on.
-_URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
+# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". It goes on
+# after a marker, which stands where a user name was. A bracket or a quote can be
+# a part of a URL too: :mod:`audit.secrets_in_links` reads on.
+_URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"'<>()\[\]])+", re.IGNORECASE)
 # From the first character an email address can have, not again from each "."
 # or "-" in it, so a long value without an "@" is read once. Addresses joined
 # by such a character ("a@x.org+b@x.org") are one match. A sign before the first
