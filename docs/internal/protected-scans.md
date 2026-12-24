@@ -405,9 +405,10 @@ Protected image analysis is deliberately narrow: any raster-image processing
 is bounded and in memory only, is not persisted as a blob or screenshot, and
 returns only an aggregate image-of-text lead. It is not a general image
 downloader or evidence-attachment path. Inline SVG text may also produce an
-aggregate lead. Do not treat an absent protected-image lead as proof that all
-protected images were evaluated; the report's enabled/skipped-method context
-and manual review remain authoritative.
+aggregate lead. The companion reads the images from an empty page of the same
+website, so it does not open their page again. Do not treat an absent
+protected-image lead as proof that all protected images were evaluated; the
+report's enabled/skipped-method context and manual review remain authoritative.
 
 The companion's browser policy has two phases. During the brief human sign-in
 phase, every seed, navigation, redirect, popup, worker, request, and resource
@@ -452,7 +453,8 @@ A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a sec
 too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. So it
 follows no link to such an address, because a token in a link can change something.
 The report does not say so. A page may load such an address, or move to one, by
-itself, as in any browser: applications check their session that way. If the sign-in
+itself, as in any browser: applications check their session that way. That ends when
+Axcess first uses the page: presses a key, moves the focus or clicks. If the sign-in
 ended on such an address, the crawl starts there without the parameter.
 
 The companion tells pages apart by their whole address, so `?state=MI` and

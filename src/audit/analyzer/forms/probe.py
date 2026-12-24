@@ -53,7 +53,7 @@ from audit.analyzer.forms.base import (
     skip_reason,
 )
 from audit.analyzer.interaction.probe import DEFAULT_BLOCKED_LABELS
-from audit.analyzer.interaction.safety import Submission, exploration_guard, mark_operated
+from audit.analyzer.interaction.safety import Submission, exploration_guard, open_page
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -807,10 +807,8 @@ class ErrorIdentificationProbe:
 
     async def _reload(self, page: Page, address: str) -> bool:
         """Load the page as it first was. False, and noted in the log, if that fails."""
-        # Axcess opens the address here, and the page can have put a token into it.
-        mark_operated(page)
         try:
-            await page.goto(address, wait_until="load", timeout=15000)
+            await open_page(page, address, timeout_ms=15000)
         except Exception as exc:
             self._not_run(page, "Reloading the page before the next form", exc)
             return False

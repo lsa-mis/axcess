@@ -630,14 +630,18 @@ Rules that are fixed for login scans:
 - The start URL must use HTTPS and a DNS name, not an IP address,
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
-- The scan opens no link whose address has a parameter that can hold a secret,
-  such as `token`, `state` or `key`, before or after a `#`: a token in a link can
-  change something. The report counts such a link as blocked.
-- A page may load such an address by itself, as in any browser. Once Axcess has
-  clicked or typed something on the page, it may not, until the browser has gone
-  on to another page: what a click sets off can come much later (`mark_operated`
-  in `analyzer/interaction/safety.py`). One gap is left: Chromium does not always
-  ask Axcess about a request that a page sends while the browser leaves it.
+- The scan itself opens no address with a parameter that can hold a secret, such
+  as `token`, `state` or `key`, before or after a `#`: a token in an address can
+  change something. The report counts a link to one as blocked, and the form does
+  not take one as the search page. If a page puts one in its own address bar, its
+  forms are not checked, because that check opens the page again.
+- A page may load such an address by itself, as in any browser. That ends when
+  Axcess first uses the page: presses a key, moves the focus or clicks
+  (`mark_operated` in `analyzer/interaction/safety.py`). It begins again when
+  Axcess opens the next page (`open_page`), and not sooner, because what a click
+  sets off can come much later, or on the page that the click led to. One gap is
+  left: Chromium does not always ask Axcess about a request that a page sends while
+  the browser leaves it.
 - The scan cannot be resumed.
 - The AI checks, when chosen, run only on a model service on this computer
   (`_local_login_model_endpoint` in `src/audit/web/server.py`).
@@ -650,7 +654,8 @@ A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By
 default it stores rendered HTML and element screenshots of signed-in pages in
 the normal, unencrypted database and blob folder; "Don't store rendered pages"
-turns both off. The server log records each page's URL and title.
+turns both off. The server log records each page's title, and its URL without
+what can be a secret.
 
 ### Protected companion (off by default)
 

@@ -610,9 +610,8 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_axcess_may_not() 
         for closed in ("confirm?token=1", "#/confirm?token=1", "#/confirm;token=1"):
             with pytest.raises(FetchError, match="may not open"):
                 await fetcher.fetch(f"{site}/{closed}")
-        assert fetcher._validate_url is not None
         for opened in ("reports?page=2", "#/courses?page=2", "#my-courses", "#//courses"):
-            fetcher._validate_url(f"{site}/{opened}")
+            assert fetcher._may_open(f"{site}/{opened}")
     finally:
         await session.close()
 

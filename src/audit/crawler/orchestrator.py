@@ -93,8 +93,8 @@ from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
 from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
-from audit.logging import get_logger
-from audit.protected.egress import ScanAddressRule, may_hold_secret
+from audit.logging import get_logger, shown_address
+from audit.protected.egress import ScanAddressRule, may_hold_secret, without_secrets
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -658,6 +658,10 @@ async def run_crawl(
     # Every log line from this crawl carries its scan id, so one run can be
     # read on its own out of a file that holds several.
     structlog.contextvars.bind_contextvars(scan_id=scan_id)
+    if signed_in_fetcher is not None:
+        # The report keeps the whole address of a page, on this computer only. The log is
+        # also what a person sends to someone else to look for a fault.
+        shown_address.set(without_secrets)
     log.info(
         "crawl.begin",
         seed=normalized_seed,
@@ -1533,7 +1537,7 @@ async def build_page_checks(
         form_error_probe=form_error_probe,
         visual_probe=visual_probe,
         interaction_probe=interaction_probe,
-        search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker),
+        search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker, signed_in=private),
         alfa_worker=alfa_worker,
         capture_screenshots=config.capture_screenshots,
         idle_timeout_ms=config.js_idle_timeout_ms,
@@ -1615,7 +1619,11 @@ class _LazyJs:
 
 
 def build_search_explorer(
-    config: CrawlConfig, axe: AxeAnalyzer | None, alfa: AlfaWorker | None = None
+    config: CrawlConfig,
+    axe: AxeAnalyzer | None,
+    alfa: AlfaWorker | None = None,
+    *,
+    signed_in: bool = False,
 ) -> SearchExplorer | None:
     if config.search is None:
         return None
@@ -1647,7 +1655,7 @@ def build_search_explorer(
         except ValueError:
             return False
 
-    return SearchExplorer(
+    explorer = SearchExplorer(
         config.search,
         entry_url=config.start_url or url_policy.normalize_seed_url(config.seed_url),
         can_visit=can_visit,
@@ -1656,6 +1664,10 @@ def build_search_explorer(
         version=config.wcag_version,
         alfa=alfa,
     )
+    # The form says so before the sign-in starts (``server._search_setup_refusal``).
+    if signed_in and may_hold_secret(explorer.entry_url):
+        raise ValueError("The address of the search page can hold a secret.")
+    return explorer
 
 
 @dataclass(slots=True)

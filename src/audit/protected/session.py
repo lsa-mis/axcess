@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
-from urllib.parse import urldefrag, urlsplit
+from urllib.parse import urlsplit
 
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
@@ -483,8 +483,8 @@ class _SessionRouteGuard:
         self._policies.scan.validate_transient_auth_url(url)
 
     def _validate_operated_request(self, *, method: str, url: str, resource_type: str) -> None:
-        # Here the page can be asking because Axcess clicked something. A token
-        # in an address often means that it changes something, as in
+        # Here the page can be asking because Axcess used it (``mark_operated``). A
+        # token in an address often means that it changes something, as in
         # ``/confirm?token=...``, so it stays refused, like a link to one
         # (``create_shared_js_fetcher``).
         self._policies.scan.validate_url(url)
@@ -991,13 +991,6 @@ class ManualAuthenticationSession:
                 "Complete and verify manual sign-in before starting a protected crawl."
             )
 
-        def validate_page_url(url: str) -> str:
-            # The browser asks the site for the part before the "#". A token after it
-            # counts too: the page's own script reads it, and can send it on.
-            if may_hold_secret(url):
-                raise EgressViolation("sensitive_query_parameter")
-            return self._policies.scan.validate_url(urldefrag(url).url).url
-
         return JsFetcher(
             user_agent=self._user_agent,
             axe_analyzer=axe_analyzer,
@@ -1015,7 +1008,10 @@ class ManualAuthenticationSession:
             shared_context=self.context,
             shared_pages=shared_pages,
             private_context=True,
-            validate_url=validate_page_url,
+            # A page may ask for such an address by itself (``_validate_scan_request``).
+            # The whole address counts, also after a "#", which no request shows: the
+            # page's own script reads it there, and can send it on.
+            may_open=lambda address: not may_hold_secret(address),
             max_rendered_html_chars=max_rendered_html_chars,
             idle_timeout_ms=idle_timeout_ms,
             search_explorer=search_explorer,

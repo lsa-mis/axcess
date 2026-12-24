@@ -42,6 +42,7 @@ from audit.analyzer.interaction import (
     InteractionResult,
     StateCapture,
 )
+from audit.analyzer.interaction.safety import mark_operated, open_page
 from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
@@ -488,7 +489,7 @@ class JsFetcher:
         shared_pages: tuple[Page, ...] = (),
         copied_session: bool = False,
         private_context: bool = False,
-        validate_url: Callable[[str], str] | None = None,
+        may_open: Callable[[str], bool] = lambda _address: True,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
@@ -580,10 +581,10 @@ class JsFetcher:
         # into the application log. Public crawling keeps the useful existing
         # diagnostics; the companion receives a generic FetchError instead.
         self._private_context = private_context
-        # Whether the scan may open an address, asked before the browser is. A
-        # shared (signed-in) context lets its pages load more than that by
-        # themselves (``ManualAuthenticationSession.create_shared_js_fetcher``).
-        self._validate_url = validate_url
+        # Whether the scan may open an address. A shared (signed-in) context lets
+        # its pages load more than that by themselves
+        # (``ManualAuthenticationSession.create_shared_js_fetcher``).
+        self._may_open = may_open
         # Public local scans can opt into a visible browser so the auditor can
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
@@ -681,7 +682,7 @@ class JsFetcher:
 
         Raises :class:`FetchError` on navigation failure or timeout, when the
         page stops answering (``audit.crawler.stuck_page``), and for an address
-        that ``validate_url`` refuses.
+        that the scan may not open (``may_open``).
 
         A sign-in page in a tab holding a copied session is not believed until
         the other tabs show it too: the page is loaded again in each, before
@@ -690,12 +691,8 @@ class JsFetcher:
         awaited before each of these extra loads, because the caller's turn
         of the request limit covers one load.
         """
-        if self._validate_url is not None:
-            try:
-                # Off the event loop: the check includes a blocking DNS lookup.
-                await asyncio.to_thread(self._validate_url, url)
-            except ValueError as exc:
-                raise FetchError("the scan may not open this address") from exc
+        if not self._may_open(url):
+            raise FetchError("the scan may not open this address")
         asked: dict[Page, bool] = {}  # What each tab showed (``TabPool.settles``).
         while True:
             with contextlib.suppress(_AskAnotherTabError):
@@ -789,16 +786,8 @@ class JsFetcher:
 
             page.on("response", note_answer)
             try:
-                resp = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
-                if resp is None:
-                    # A pooled login tab can navigate within one SPA document
-                    # (e.g. #/about -> #/projects). Playwright returns None for
-                    # that navigation, not an HTTP failure. Reload the selected
-                    # route so it gets the same load/settle lifecycle as a
-                    # public scan, retaining this tab's authenticated storage.
-                    # Never invent a 200: preserve the real response status.
-                    resp = await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
-                if resp is None:
+                resp = await open_page(page, url, timeout_ms=self._nav_timeout_ms)
+                if resp is None:  # Never invent a 200.
                     raise FetchError("Browser navigation returned no document response.")
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
@@ -952,6 +941,9 @@ class JsFetcher:
             # Same gating as axe (success page, HTML content). Probe
             # itself never raises (it catches internally).
             keyboard_traps: list[KeyboardTrap] = []
+            # From here on the checks use the page: they press keys, move the focus and
+            # click. So each of them can be why the page asks for something, also later.
+            mark_operated(page)
             if (
                 self._keyboard_probe is not None
                 and 200 <= status < 300
@@ -1156,6 +1148,7 @@ class JsFetcher:
                 self._form_error_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
+                and self._may_open_again(page)
             ):
                 # The form, outlined, before and after its submit press, when
                 # the scan keeps screenshots; centred, so the picture has the
@@ -1319,6 +1312,25 @@ class JsFetcher:
                     page, (saved_states or {})[state_key], targets, screenshots
                 )
 
+    def _may_open_again(self, page: Page) -> bool:
+        """Whether the form check may open the page's address again. Logged if not.
+
+        The scan opened an address that it may open. But the page can have put a token
+        into its own address since, as in "#/form?token=...".
+        """
+        if self._may_open(page.url):
+            return True
+        check_log.not_run(
+            "forms",
+            scope="page",
+            protected=self._private_context,
+            reason=(
+                "The page's address now has a part that can be a secret, so the scan did "
+                "not open the page again, which this check does before it presses anything."
+            ),
+        )
+        return False
+
     async def _capture_in_saved_state(
         self,
         page: Page,
@@ -1344,6 +1356,8 @@ class JsFetcher:
                 gzip.decompress(capture.html).decode("utf-8", errors="replace"), capture.styles
             )
             scratch = await page.context.new_page()
+            # What this copy asks for came up when Axcess clicked.
+            mark_operated(scratch)
             if page.viewport_size:
                 await scratch.set_viewport_size(page.viewport_size)
             main = scratch.main_frame

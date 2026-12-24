@@ -62,6 +62,7 @@ from audit.protected.egress import (
     may_hold_secret,
     without_secrets,
 )
+from audit.protected.handoff import empty_documents
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
     COMPANION_VERSION,
@@ -912,13 +913,13 @@ class _ProtectedBrowserCrawler:
 
         ``APIResponse.body()`` buffers an entire response before Axcess can
         apply a byte limit, so it is unsafe for a controlled account facing a
-        malicious or broken image server. Use a fresh page on the approved
-        target origin and a ``ReadableStream`` reader instead. The browser
-        cancels the reader as soon as the cap is exceeded; redirects are
-        refused rather than followed. CDN images are deliberately skipped in
-        this first protected release because a target-origin page cannot read
-        a cross-origin response safely without relaxing CORS or copying
-        authenticated state into another HTTP client.
+        malicious or broken image server. Use a fresh, empty page on the
+        approved target origin (``empty_documents``) and a ``ReadableStream``
+        reader instead. The browser cancels the reader as soon as the cap is
+        exceeded; redirects are refused rather than followed. CDN images are
+        deliberately skipped in this first protected release because a
+        target-origin page cannot read a cross-origin response safely without
+        relaxing CORS or copying authenticated state into another HTTP client.
         """
         try:
             current = self._target_policy.validate_url(url).url
@@ -930,11 +931,12 @@ class _ProtectedBrowserCrawler:
         page: Any = None
         try:
             page = await self._session.context.new_page()
-            await page.goto(
-                source_page,
-                timeout=_NAVIGATION_TIMEOUT_MS,
-                wait_until="domcontentloaded",
-            )
+            async with empty_documents(page):
+                await page.goto(
+                    source_page,
+                    timeout=_NAVIGATION_TIMEOUT_MS,
+                    wait_until="domcontentloaded",
+                )
             response = await page.evaluate(
                 """async ({ url, maxBytes }) => {
                     try {

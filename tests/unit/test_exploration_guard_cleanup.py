@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
-from audit.analyzer.forms import ErrorIdentificationProbe
-from audit.analyzer.interaction.safety import asks_by_itself, exploration_guard
+from audit.analyzer.interaction.safety import asks_by_itself, exploration_guard, open_page
 
 
 class _Context:
@@ -43,7 +42,7 @@ class _Page:
     def __init__(self, context: _Context, *, opened_by: _Page | None = None) -> None:
         self.url = "https://example.org/form"
         self.context = context
-        self.main_frame = SimpleNamespace(page=self, url=self.url)
+        self.main_frame = SimpleNamespace(page=self)
         self.listeners: dict[str, Any] = {}
         self._opened_by = opened_by
 
@@ -55,18 +54,6 @@ class _Page:
 
     def remove_listener(self, event: str, handler: Any) -> None:
         assert self.listeners.pop(event) == handler
-
-    def site_answers(self, address: str, status: int = 200) -> None:
-        """To a request for another document. The one before it is still there."""
-        navigation = SimpleNamespace(is_navigation_request=lambda: True)
-        self.listeners["response"](
-            SimpleNamespace(request=navigation, frame=self.main_frame, status=status, url=address)
-        )
-
-    def shows(self, address: str) -> None:
-        """Another document, or the same one with another address."""
-        self.main_frame.url = address
-        self.listeners["framenavigated"](self.main_frame)
 
 
 async def test_cancelled_while_installing_still_lifts() -> None:
@@ -97,39 +84,36 @@ async def test_cancelled_while_lifting_still_finishes() -> None:
         async with asyncio.timeout(0.06):
             await guarded()
     assert context.routes == []
-    # What is left waits for the page's next document (the test below).
-    assert list(page.listeners) == ["response", "framenavigated"]
-
-
-async def test_after_axcess_used_a_page_it_can_be_why_the_page_asks() -> None:
-    """What a click sets off can come after the guard, even while the browser leaves
-    the page. Until the review of PR #172 that counted as the page's own doing."""
-    page = _Page(_Context())
-    request: Any = SimpleNamespace(frame=page.main_frame)
-    assert await asks_by_itself(request)
-    async with exploration_guard(page, set(), ()):  # type: ignore[arg-type]
-        assert not await asks_by_itself(request)
-
-    page.shows("https://example.org/form?state=MI")  # by its own script
-    page.site_answers("https://example.org/nothing", 204)
-    page.shows("https://example.org/nothing")
-    page.site_answers("https://example.org/next")
-    assert not await asks_by_itself(request)
-    page.shows("https://example.org/next#top")
-    assert await asks_by_itself(request)
     assert not page.listeners
 
 
-async def test_the_form_check_is_why_a_page_loads_again() -> None:
+async def test_after_axcess_used_a_page_it_can_be_why_the_page_asks() -> None:
+    """What a click sets off can come much later, also on a page that the click led to.
+    Until the reviews of PR #172 that could count as the page's own doing."""
     page: Any = _Page(_Context())
-    by_itself = []
+    request: Any = SimpleNamespace(frame=page.main_frame)
+    opened: list[tuple[str, bool]] = []
 
-    async def goto(_address: str, **_options: Any) -> None:
-        by_itself.append(await asks_by_itself(cast(Any, SimpleNamespace(frame=page.main_frame))))
+    async def goto(address: str, **_options: Any) -> str:
+        page.url = address
+        opened.append((address, await asks_by_itself(request)))
+        return "The site's answer"
 
     page.goto = goto
-    assert await ErrorIdentificationProbe()._reload(page, page.url)
-    assert by_itself == [False]
+    assert await asks_by_itself(request)
+    async with exploration_guard(page, set(), ()):
+        assert not await asks_by_itself(request)
+    page.url = "https://example.org/next"
+    assert not await asks_by_itself(request)
+
+    # Only Axcess ends that: it empties the tab, and then opens the next page.
+    route = "https://example.org/next#/route"
+    assert await open_page(page, route, timeout_ms=1000) == "The site's answer"
+    assert opened == [("about:blank", False), (route, True)]
+
+    page.url = "about:blank"  # A new tab is empty already.
+    await open_page(page, route, timeout_ms=1000)
+    assert opened[2:] == [(route, True)]
 
 
 async def test_a_new_window_never_asks_by_itself() -> None:

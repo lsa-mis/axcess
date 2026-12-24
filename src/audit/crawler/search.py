@@ -17,7 +17,7 @@ from audit.analyzer.alfa import AlfaError
 from audit.analyzer.alfa_states import AlfaPageChecks, AlfaStateCheck
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
 from audit.analyzer.interaction import DEFAULT_BLOCKED_LABELS, RevealedViolation
-from audit.analyzer.interaction.safety import mark_operated
+from audit.analyzer.interaction.safety import mark_operated, open_page
 from audit.crawler import url_policy
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
 
@@ -271,17 +271,10 @@ class SearchExplorer:
 
     async def _open_results(self, page: Page, result_page: int, *, reset: bool = False) -> None:
         if reset or url_policy.normalize(page.url) != self.entry_url:
-            mark_operated(page)
-            response = await page.goto(
-                self.entry_url, wait_until="load", timeout=self.config.timeout_ms
-            )
-            if response is None:
-                await page.reload(wait_until="load", timeout=self.config.timeout_ms)
+            await open_page(page, self.entry_url, timeout_ms=self.config.timeout_ms)
         if not self.can_visit(page.url):
             raise ValueError("out_of_scope")
         for field in self.config.fields:
-            # Before every step, because the last one can have loaded another page.
-            mark_operated(page)
             locator = search_target(field, page)
             await locator.first.wait_for(state="visible", timeout=self.config.timeout_ms)
             if await locator.count() != 1:
@@ -289,6 +282,7 @@ class SearchExplorer:
             kind = await locator.get_attribute("type")
             if (kind or "").lower() in {"password", "file", "hidden", "submit", "button"}:
                 raise ValueError("unsafe_field")
+            mark_operated(page)  # Not sooner: the page may need to check its session first.
             if field.kind == "select":
                 await locator.select_option(label=field.value, timeout=self.config.timeout_ms)
             else:
@@ -297,7 +291,6 @@ class SearchExplorer:
             submit = search_target(self.config.submit, page, button=True)
             if await submit.count() != 1 or not await self._can_click(submit):
                 raise ValueError("unsafe_submit")
-            mark_operated(page)
             await submit.click(timeout=self.config.timeout_ms)
         for _ in range(result_page):
             await page.locator(self.config.results_selector).first.wait_for(
@@ -312,7 +305,6 @@ class SearchExplorer:
 
     async def _click_and_wait(self, page: Page, locator: Locator) -> None:
         before = await page.evaluate(_STATE_JS)
-        mark_operated(page)
         await locator.click(timeout=self.config.timeout_ms)
         await page.wait_for_function(
             f"previous => ({_STATE_JS})() !== previous",
