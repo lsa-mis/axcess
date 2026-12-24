@@ -129,6 +129,28 @@ async def test_back_forgets_a_link_the_reader_did_not_leave_by(
     await leave_by_a_shortcut_and_go_back()
 
 
+async def test_back_forgets_a_link_opened_in_another_tab(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The reader stayed here, and left later by a shortcut to the same page."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/no-such-page", wait_until="networkidle")
+    heading, main = page.get_by_role("heading", level=1), page.locator("#main")
+    async with page.context.expect_page() as opened:
+        link = main.get_by_role("link", name="reports", exact=True)
+        await link.click(modifiers=["ControlOrMeta"])
+    await (await opened.value).close()
+
+    await page.keyboard.press("Alt+1")
+    await expect(heading).to_have_text("Reports")
+    await page.go_back()
+    await expect(heading).to_have_text("Page not found")
+    # Until the link has been looked for (every 50 ms).
+    await page.wait_for_timeout(300)
+    await expect(main).to_be_focused()
+
+
 async def test_back_does_not_take_focus_from_a_reader_who_has_gone_on(
     live_server: tuple[str, int], new_page: Any
 ) -> None:

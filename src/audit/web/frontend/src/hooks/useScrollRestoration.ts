@@ -51,6 +51,8 @@ export function useScrollRestoration(): void {
     if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
     const onScroll = () => save(keyRef.current, window.scrollY);
     const onClick = (event: MouseEvent) => {
+      // Another tab or window opens then, and the reader is still on this page.
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
       // Not a link outside the main content, such as the navigation's: it stays
       // on the screen, so there is nothing to find again.
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("#main a[href]") : null;
