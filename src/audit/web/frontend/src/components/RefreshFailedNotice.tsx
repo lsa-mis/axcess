@@ -33,7 +33,7 @@ export default function RefreshFailedNotice() {
       id="refresh-failed"
       data-shown={failed || undefined}
       className={cn(
-        "pointer-events-none fixed z-10 max-w-[calc(100vw-2rem)] rounded-b-xs border border-t-0 border-edge bg-sev-major-bg px-2 py-px text-sm text-fg shadow-raised has-[>:empty]:sr-only sm:py-1",
+        "pointer-events-none fixed z-10 rounded-b-xs border border-t-0 border-edge bg-sev-major-bg px-2 py-px text-sm text-fg shadow-raised has-[>:empty]:sr-only sm:py-1",
         // A panel of Compare reports has no top bar.
         FRAMED ? "top-0" : "top-[72px]",
       )}
