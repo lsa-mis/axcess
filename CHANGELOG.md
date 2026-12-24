@@ -470,6 +470,9 @@ merge.
 - Tick boxes with a hint, such as **Remove private details (redact)** in
   **Export report**: a screen reader says the hint once. It was a part of the
   box's name as well.
+- **LSA audit report**: an element deep in a page, which the Alfa check can
+  record twice, is listed once. The counts in **Export report** have it once
+  too, as the ITS technical review did.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
 - New scan: when the site to start at was wrong, **Start scan** works right
