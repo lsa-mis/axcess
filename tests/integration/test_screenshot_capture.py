@@ -335,6 +335,25 @@ async def test_an_element_something_would_cover_is_photographed_where_it_shows( 
     ]
 
 
+async def test_an_element_a_box_cuts_off_is_photographed_where_it_shows(  # type: ignore[no-untyped-def]
+    page, monkeypatch
+) -> None:
+    """To show it, the box scrolls down and the page up by as much: it ends up where it was."""
+    html = _page(
+        _box("first", 80, 1000, "teal"),
+        "<div style='position:absolute;left:400px;top:700px;width:300px;height:200px;"
+        "overflow:auto'>",
+        _box("cut", 20, 300, "olive"),
+        "<div style='height:1000px'></div></div>",
+    )
+
+    alone, shared, taken = await _alone_and_shared(page, monkeypatch, html, ["#first", "#cut"])
+
+    assert taken == ["view", "view"]
+    assert _pixels(shared) == _pixels(alone)
+    assert _inside(shared["#cut"]) == (128, 128, 0)  # olive
+
+
 def _fails() -> bytes:
     raise RuntimeError("no screenshot")
 
@@ -405,6 +424,64 @@ async def test_an_element_that_is_still_changing_waits_for_a_view_of_its_own(  #
 
     assert taken == ["view"] * 4
     assert list(shared) == selectors
+
+
+_PART = "<my-part><template shadowrootmode='open'>{}</template></my-part>"
+_IMAGE = "<img id='late' width='20' height='40'>"
+_MOVES = "<style>@keyframes turn { to { color: navy } }</style>"
+_MOVES += "<b id='late' style='animation:turn 1s infinite'>x</b>"
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        _IMAGE,
+        _PART.format(_IMAGE),
+        _PART.format(_PART.format(_IMAGE)),
+        _PART.format(_MOVES),
+        "<iframe width='20' height='40' srcdoc='words'></iframe>",
+    ],
+    ids=["image", "image in a part", "image in a part of a part", "moves in a part", "frame"],
+)
+async def test_an_element_waits_for_what_its_picture_shows_beside_it(  # type: ignore[no-untyped-def]
+    page, monkeypatch, beside
+) -> None:
+    """The picture of one at the window's edge goes on further than 56 px on its other side."""
+    html = _page(
+        _box("other", 800, 300, "teal"),
+        _box("edge", 10, 300, "olive", width=40),
+        f"<div style='position:absolute;left:120px;top:300px'>{beside}</div>",
+        "<script>for (let root = document; root;) {",
+        "  const late = root.querySelector('img');",
+        "  if (late) Object.defineProperty(late, 'complete', { value: false });",
+        "  root = root.querySelector('my-part')?.shadowRoot;",
+        "}</script>",
+    )
+
+    alone, shared, taken = await _alone_and_shared(page, monkeypatch, html, ["#other", "#edge"])
+
+    assert taken == ["view", "view"]
+    assert [Image.open(io.BytesIO(png)).size for png in shared.values()] == [(232, 152), (152, 152)]
+    assert shared.keys() == alone.keys()
+
+
+@pytest.mark.parametrize("selectors", [["#stays", "#goes"], ["#goes", "#stays"]])
+@pytest.mark.parametrize("how", ["style.display = 'none'", "remove()"])
+async def test_an_element_that_goes_when_the_page_scrolls_gets_no_picture(  # type: ignore[no-untyped-def]
+    page, monkeypatch, selectors, how
+) -> None:
+    """Without a size, its picture would be of the view's top left corner."""
+    html = _page(
+        _box("stays", 80, 1000, "teal"),
+        _box("goes", 400, 1000, "olive"),
+        "<script>const it = document.getElementById('goes');",
+        f"setInterval(() => {{ if (scrollY) it.{how}; }}, 1)</script>",
+    )
+
+    _, shared, taken = await _alone_and_shared(page, monkeypatch, html, selectors)
+
+    assert taken == ["view"]
+    assert list(shared) == ["#stays"]
 
 
 async def test_an_element_taller_than_the_view_shows_its_beginning(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]

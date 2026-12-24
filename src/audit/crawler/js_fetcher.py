@@ -221,10 +221,10 @@ def _clip_around(box: FloatRect, view: ViewportSize) -> FloatRect | None:
 # (``JsFetcher._capture_elements``). Scrolls to the first of them as
 # ``_capture_element`` does and answers, for each selector, the place of its
 # element, or null when it has to wait for another view. Others join only when
-# scrolling to them would leave them where they are: elements side by side, at
-# the top or the end of a page, or in a header that stays in place. So each
-# one stands in the view where it would stand alone, and a header or a cookie
-# banner that covers it here covers it there too.
+# scrolling to them would scroll nothing: elements side by side, at the top or
+# the end of a page, or in a header that is fixed. So each one gets the view it
+# would get alone, and a header or a cookie banner that covers it here covers
+# it there too.
 #
 # Rejected: one screenshot for every element that is whole in the view. It
 # saves another 0.2 seconds a page (27 pages of 11 sites, 2026-12-23), but a
@@ -238,12 +238,12 @@ async ({selectors, pad}) => {
     + _CONTENT_BOX_JS
     + """;
   const box = (el) => el.getBoundingClientRect();
+  const hasSize = (el) => box(el).width >= 2 && box(el).height >= 2;
   const elements = selectors.map((selector) => {
     try { return document.querySelector(selector); } catch (e) { return null; }
   });
   // Not the parts of a drawing (SVG): this box leaves out the lines around them.
-  const found = elements.filter(
-    (el) => el && !el.ownerSVGElement && box(el).width >= 2 && box(el).height >= 2);
+  const found = elements.filter((el) => el && !el.ownerSVGElement && hasSize(el));
   if (!found.length) return elements.map(() => null);
 
   // An element and those around it as the page draws them, shadow roots included.
@@ -264,19 +264,23 @@ async ({selectors, pad}) => {
   // Tries it, then puts everything back: with scroll(), because old libraries
   // (MooTools, Prototype.js) put a scrollTo() of their own on every element.
   // Without a doctype, the page may have scrolled and no element with it.
-  const staysInPlace = (el) => {
-    const before = box(el);
+  // That the element ends up where it was is not enough. A box that scrolls and
+  // the page around it can move by as much, one up and one down, and bring into
+  // sight what the box had cut off.
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const scrollsNothing = (el) => {
     const page = {left: scrollX, top: scrollY, behavior: "instant"};
-    const scrolled = upFrom(el).map((n) => [n, n.scrollLeft, n.scrollTop]);
+    const around = upFrom(el).map((n) => [n, n.scrollLeft, n.scrollTop]);
     bring(el);
-    const after = box(el);
-    for (const [n, left, top] of scrolled) n.scroll({left, top, behavior: "instant"});
+    const still = near(scrollX, page.left) && near(scrollY, page.top)
+      && around.every(([n, left, top]) => near(n.scrollLeft, left) && near(n.scrollTop, top));
+    for (const [n, left, top] of around) n.scroll({left, top, behavior: "instant"});
     if (scrollX !== page.left || scrollY !== page.top) scroll(page);
-    return Math.abs(after.left - before.left) <= 1 && Math.abs(after.top - before.top) <= 1;
+    return still;
   };
   const first = found[0];
   bring(first);
-  const together = found.filter((el) => el === first || staysInPlace(el));
+  const together = found.filter((el) => el === first || scrollsNothing(el));
 
   // Two frames let the page's own code react to the scroll. The timer is for a
   // tab that is not being drawn and so gets no frames.
@@ -286,20 +290,26 @@ async ({selectors, pad}) => {
   });
   // An image that loads or a part that fades in when it comes near needs time.
   // One screenshot after another gave it that, so the elements it shows with,
-  // all but the first, wait for a view of their own.
-  const changing = [
-    ...[...document.images].filter((image) => !image.complete),
-    ...document.getAnimations()
-      .filter((a) => a.playState === "running").map((a) => a.effect.target),
-  ].filter((el) => el && el.checkVisibility()).map(box);
+  // all but the first, wait for a view of their own. The page's own lists leave
+  // out its shadow roots. A frame cannot say that all in it has come, so it
+  // counts as one that loads.
+  const roots = (root) => [root, ...[...root.querySelectorAll("*")]
+    .flatMap((n) => n.shadowRoot ? roots(n.shadowRoot) : [])];
+  const changing = roots(document).flatMap((root) => [
+    ...[...root.querySelectorAll("img, iframe")].filter((n) => !n.complete),
+    ...root.getAnimations().filter((a) => a.playState === "running").map((a) => a.effect.target),
+  ]).filter((el) => el && el.checkVisibility()).map(box);
+  // The picture's edges as in _clip_around: one that would begin outside the
+  // window begins at its edge, and ends further on.
   const ready = (el) => {
-    const r = box(el);
+    const r = box(el), left = Math.max(0, r.left - pad), top = Math.max(0, r.top - pad);
     return upFrom(el).every((n) => getComputedStyle(n).opacity === "1")
-      && !changing.some((a) => a.left < r.right + pad && a.right > r.left - pad
-        && a.top < r.bottom + pad && a.bottom > r.top - pad);
+      && !changing.some((a) => a.right > left && a.left < left + r.width + 2 * pad
+        && a.bottom > top && a.top < top + r.height + 2 * pad);
   };
+  // The page's own code may have taken an element out, or hidden it, since.
   return elements.map((el) => {
-    if (!together.includes(el) || (el !== first && !ready(el))) return null;
+    if (!together.includes(el) || !hasSize(el) || (el !== first && !ready(el))) return null;
     const r = box(el);
     return {x: r.x, y: r.y, width: r.width, height: r.height, mark: contentBox(el)};
   });
