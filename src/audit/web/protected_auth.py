@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import threading
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -60,6 +61,7 @@ def protected_identity_context_fingerprint(identity: ProtectedIdentity, settings
 
 
 _seen_signatures: dict[str, float] = {}
+_seen_signatures_lock = threading.Lock()
 _seen_agent_assertions: dict[str, float] = {}
 
 
@@ -136,19 +138,22 @@ def require_protected_identity(request: Request, settings: Settings) -> Protecte
     # Read-only navigation may legitimately reuse a proxy assertion while the
     # SPA polls scan status.  State-changing browser requests are single-use.
     if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
-        _discard_expired_replays(now)
         replay_key = hashlib.sha256(message + supplied.encode("ascii", errors="ignore")).hexdigest()
-        if replay_key in _seen_signatures:
-            raise HTTPException(
-                status_code=403, detail="Protected identity assertion was already used."
-            )
-        # The nonce comes from the trusted proxy.  Bound this cache anyway so
-        # a misconfigured proxy cannot turn legitimate traffic into process
-        # memory growth.  Evict the earliest-expiring assertion first.
-        while len(_seen_signatures) >= settings.protected_identity_replay_max_entries:
-            oldest = min(_seen_signatures, key=_seen_signatures.__getitem__)
-            del _seen_signatures[oldest]
-        _seen_signatures[replay_key] = now + settings.protected_identity_max_age_s
+        # Some routes run in threads. Without the lock, two copies of one
+        # request could both look before either was remembered, and both pass.
+        with _seen_signatures_lock:
+            _discard_expired_replays(now)
+            if replay_key in _seen_signatures:
+                raise HTTPException(
+                    status_code=403, detail="Protected identity assertion was already used."
+                )
+            # The nonce comes from the trusted proxy.  Bound this cache anyway so
+            # a misconfigured proxy cannot turn legitimate traffic into process
+            # memory growth.  Evict the earliest-expiring assertion first.
+            while len(_seen_signatures) >= settings.protected_identity_replay_max_entries:
+                oldest = min(_seen_signatures, key=_seen_signatures.__getitem__)
+                del _seen_signatures[oldest]
+            _seen_signatures[replay_key] = now + settings.protected_identity_max_age_s
     return ProtectedIdentity(subject=subject, groups=groups)
 
 

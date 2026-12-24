@@ -44,6 +44,14 @@ def test_absolute_data_and_fragment_urls_are_left_alone() -> None:
     assert 'url("https://proto.test/d.png")' in out
 
 
+def test_an_address_that_cannot_be_read_is_left_alone() -> None:
+    """Until 2026-12-23 one of these lost the look of the whole page."""
+    css = "a{background:url(//[site]/a.png)}b{background:url(b.png)}"
+    out = ss.absolutize_urls(css, "https://site.test/css/s.css")
+    assert "url(//[site]/a.png)" in out
+    assert 'url("https://site.test/css/b.png")' in out
+
+
 def test_no_usable_base_leaves_the_text_unchanged() -> None:
     css = "a{background:url(a.png)}"
     assert ss.absolutize_urls(css, None) == css
@@ -382,6 +390,21 @@ def test_a_sheet_of_nothing_but_imports_counts_towards_the_memory_limit() -> Non
 
     asyncio.run(run())
     assert [request.calls.count(url) for url in (base, *urls)] == [1, 1, 2, 2]
+
+
+def test_imports_past_the_size_limit_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """They are counted as they come. Joined first, one sheet of 9 MB that is
+    imported 2,000 times would need 18 GB before it is refused."""
+    monkeypatch.setattr(ss, "MAX_SHEET_BYTES", 1_000)
+    top, big = "https://cdn.test/top.css", "https://cdn.test/big.css"
+    request = _Request(
+        {
+            top: (200, '@import "big.css";@import "big.css";@import "small.css";'),
+            big: (200, "p{}" * 200),
+        }
+    )
+    assert asyncio.run(ss.SheetCache().get(request, top)) is None  # type: ignore[arg-type]
+    assert request.calls == [top, big]
 
 
 def test_a_sheet_that_imports_itself_is_fetched_once() -> None:

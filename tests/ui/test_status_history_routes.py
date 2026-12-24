@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from audit.db import repo
-from audit.db.schema import connect
+from audit.db.schema import MAX_STATUS_CHANGES, connect
 from audit.web.server import create_app
 
 pytestmark = pytest.mark.ui
@@ -168,6 +168,38 @@ def test_decisive_status_routes_require_and_redact_rationale(
     finally:
         conn.close()
     assert count == 1
+
+
+@pytest.mark.parametrize("kind", ["image", "a11y"])
+def test_one_change_names_as_many_as_a_large_rule_has(
+    client: TestClient, seeded_db: tuple[Path, Path, int], kind: FindingKind
+) -> None:
+    """Refused above 500 until 2026-12-24, when the largest rule of 62 real
+    reports had 50,005. Numbers of nothing are passed over, so they stand here
+    for the rest of the rule."""
+    db_path, _, scan_id = seeded_db
+    finding_id = _finding_id(db_path, scan_id, kind)
+    route = _route(kind, finding_id, bulk=True)
+    most = [*range(10**9, 10**9 + MAX_STATUS_CHANGES - 1), finding_id]
+
+    changed = client.post(route, json={"status": "reviewing", "finding_ids": most})
+    assert (changed.status_code, changed.json()["updated"]) == (200, 1)
+
+    refused = client.post(route, json={"status": "new", "finding_ids": [*most, finding_id]})
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == (
+        "No status was changed. Axcess can change 100,000 at once, and this is 100,001."
+    )
+    table = "page_a11y_findings" if kind == "a11y" else "findings"
+    conn = connect(db_path)
+    try:
+        status = conn.execute(
+            f"SELECT status FROM {table} WHERE id = ?",  # noqa: S608 - closed test enum
+            (finding_id,),
+        ).fetchone()["status"]
+    finally:
+        conn.close()
+    assert status == "reviewing"
 
 
 @pytest.mark.parametrize("kind", ["image", "a11y"])

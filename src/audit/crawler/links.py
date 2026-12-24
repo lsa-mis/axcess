@@ -138,6 +138,9 @@ def _get_address(method: str, action: str, pairs: list[tuple[str, str]]) -> str 
     """The address a GET submission of ``pairs`` to ``action`` opens, else None."""
     if method.lower() != "get" or not action:
         return None
+    try:
+        parts = urlsplit(action)
+    except ValueError:  # no address at all, such as "http://[site]/search"
+        return None
     # A GET submission replaces the action's query with the form's fields.
-    parts = urlsplit(action)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))

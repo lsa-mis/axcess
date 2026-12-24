@@ -601,51 +601,9 @@ def bulk_set_findings_status(
     later diff or rollback can reason about transitions correctly even
     when many rows had different starting states.
     """
-    note = normalize_status_rationale(status, rationale)
-    _validate_history_actor(actor)
-    if not finding_ids:
-        return 0
-    # Pull current status for each id so finding_history is accurate
-    # (the bulk UPDATE later loses the prior value).
-    placeholders = ",".join("?" for _ in finding_ids)
-    select_sql = (
-        "SELECT id, scan_id, status FROM findings "  # noqa: S608, placeholders only
-        f"WHERE id IN ({placeholders}) AND status <> ?"
+    return _bulk_set_status(
+        conn, "findings", "finding_history", finding_ids, status, actor, rationale
     )
-    with write_batch(conn, immediate=True):
-        rows = conn.execute(select_sql, (*finding_ids, status)).fetchall()
-        if not rows:
-            return 0
-        history = [
-            (
-                int(row["id"]),
-                int(row["scan_id"]),
-                str(row["status"]),
-                status,
-                actor,
-                note,
-            )
-            for row in rows
-        ]
-        conn.executemany(
-            """
-            INSERT INTO finding_history
-                (finding_id, scan_id, change_type, from_status, to_status, actor, note)
-            VALUES (?, ?, 'status_change', ?, ?, ?, ?)
-            """,
-            history,
-        )
-        changed_ids = [int(row["id"]) for row in rows]
-        changed_placeholders = ",".join("?" for _ in changed_ids)
-        cur = conn.execute(
-            f"""
-            UPDATE findings
-               SET status = ?, updated_at = CURRENT_TIMESTAMP
-             WHERE id IN ({changed_placeholders})
-            """,  # noqa: S608, fixed-shape IN list
-            (status, *changed_ids),
-        )
-        return int(cur.rowcount or 0)
 
 
 def bulk_set_a11y_findings_status(
@@ -662,49 +620,44 @@ def bulk_set_a11y_findings_status(
     pipeline and writes one ``a11y_finding_history`` row per changed finding.
     The status enum is validated; empty input is a no-op.
     """
+    return _bulk_set_status(
+        conn, "page_a11y_findings", "a11y_finding_history", finding_ids, status, actor, rationale
+    )
+
+
+def _bulk_set_status(
+    conn: sqlite3.Connection,
+    table: Literal["findings", "page_a11y_findings"],
+    history: Literal["finding_history", "a11y_finding_history"],
+    finding_ids: list[int],
+    status: str,
+    actor: str,
+    rationale: str | None,
+) -> int:
     note = normalize_status_rationale(status, rationale)
     _validate_history_actor(actor)
     if not finding_ids:
         return 0
-    placeholders = ",".join("?" for _ in finding_ids)
-    select_sql = (
-        "SELECT id, scan_id, status FROM page_a11y_findings "  # noqa: S608, placeholders only
-        f"WHERE id IN ({placeholders}) AND status <> ?"
-    )
+    # One JSON list, not a "?" for each: SQLite takes at most 32,766 of those,
+    # and one rule of a large report can have more occurrences than that.
+    ids = json.dumps(finding_ids)
+    to_change = "id IN (SELECT value FROM json_each(?)) AND status <> ?"
     with write_batch(conn, immediate=True):
-        rows = conn.execute(select_sql, (*finding_ids, status)).fetchall()
-        if not rows:
-            return 0
-        history = [
-            (
-                int(row["id"]),
-                int(row["scan_id"]),
-                str(row["status"]),
-                status,
-                actor,
-                note,
-            )
-            for row in rows
-        ]
-        conn.executemany(
-            """
-            INSERT INTO a11y_finding_history
-                (finding_id, scan_id, change_type, from_status, to_status, actor, note)
-            VALUES (?, ?, 'status_change', ?, ?, ?, ?)
-            """,
-            history,
-        )
-        changed_ids = [int(row["id"]) for row in rows]
-        changed_placeholders = ",".join("?" for _ in changed_ids)
-        cur = conn.execute(
+        # The history first: it reads the status that the UPDATE replaces.
+        conn.execute(
             f"""
-            UPDATE page_a11y_findings
-               SET status = ?, updated_at = CURRENT_TIMESTAMP
-             WHERE id IN ({changed_placeholders})
-            """,  # noqa: S608, fixed-shape IN list
-            (status, *changed_ids),
+            INSERT INTO {history}
+                (finding_id, scan_id, change_type, from_status, to_status, actor, note)
+            SELECT id, scan_id, 'status_change', status, ?, ?, ? FROM {table} WHERE {to_change}
+            """,  # noqa: S608, fixed table names
+            (status, actor, note, ids, status),
         )
-        return int(cur.rowcount or 0)
+        return conn.execute(
+            f"""
+            UPDATE {table} SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE {to_change}
+            """,  # noqa: S608, fixed table names
+            (status, ids, status),
+        ).rowcount
 
 
 def upsert_axe_violation(

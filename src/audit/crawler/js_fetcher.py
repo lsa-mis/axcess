@@ -25,8 +25,10 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
+from weakref import WeakSet
 
 from PIL import Image, ImageDraw
+from playwright.async_api import TimeoutError as BrowserTimeout
 
 from audit import check_log
 from audit.analyzer.alfa import AlfaError
@@ -67,6 +69,7 @@ if TYPE_CHECKING:
     from playwright.async_api import (
         Browser,
         BrowserContext,
+        FloatRect,
         HttpCredentials,
         Page,
         Playwright,
@@ -141,7 +144,7 @@ async def settle_dom(
     return str(result)
 
 
-# Per-page cap on outlined element screenshots. Each capture costs a
+# Per-page cap on outlined element screenshots. Each capture costs at most a
 # scroll + a screenshot (~50-150 ms); capping the count bounds the
 # crawl-time and storage cost on pathological findings-dense pages. One
 # hundred covers the ordinary "one image per issue instance" case while
@@ -177,11 +180,14 @@ _MARKER_RED = (190, 0, 30, 255)
 _MARKER_WHITE = (255, 255, 255, 255)
 
 # True when the element is the topmost thing at the centre of its box: not
-# clipped away by a closed menu, nor covered by another element.
+# clipped away by a closed menu, nor covered by another element. One taller
+# than the view is looked for at the middle of the view: its own centre is
+# below it, since it shows from its beginning (``_BRING_JS``).
 _ON_TOP_JS = """
 el => {
   const r = el.getBoundingClientRect();
-  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const middle = r.height > innerHeight ? innerHeight / 2 : r.top + r.height / 2;
+  const top = document.elementFromPoint(r.left + r.width / 2, middle);
   return top !== null && (top === el || el.contains(top));
 }
 """
@@ -209,6 +215,163 @@ _CONTENT_BOX_JS = """
   return {x: left, y: top, width: right - left, height: bottom - top};
 }
 """
+
+# Page shown on every side of an element in its picture, and the most the
+# picture is high.
+_PICTURE_PAD_PX = 56
+_PICTURE_HEIGHT_PX = 700
+
+# Scrolls the page to an element for its picture: to the middle of the view.
+# One too tall for that begins below most headers instead, as in the page
+# inspector (toCentre() in Inspector.tsx): its picture shows its beginning,
+# not whichever part the page was at. A low window has no room for the header:
+# the picture needs all of it. With ``stay``, a view that stands further on in
+# an element larger than itself stays there.
+_BRING_JS = (
+    f"(el, stay, pad = {_PICTURE_PAD_PX}, picture = {_PICTURE_HEIGHT_PX})"
+    """ => {
+  const box = el.getBoundingClientRect(), tall = box.height + 2 * pad > innerHeight;
+  if (stay && box.height > innerHeight && box.top < 0 && box.bottom > 0) return;
+  // "instant" overrides a page's smooth-scroll CSS, which would otherwise
+  // leave the box measured mid-animation.
+  el.scrollIntoView(
+    {block: tall ? "start" : "center", inline: "nearest", behavior: "instant"});
+  const header = Math.max(0, Math.min(130, innerHeight - picture));
+  if (tall) scrollBy({top: el.getBoundingClientRect().top - pad - header, behavior: "instant"});
+}
+"""
+)
+
+
+def _clip_around(box: FloatRect, view: ViewportSize) -> FloatRect | None:
+    """The part of the view an element's picture shows, or ``None`` for no part."""
+    x = max(0, box["x"] - _PICTURE_PAD_PX)
+    y = max(0, box["y"] - _PICTURE_PAD_PX)
+    width = min(box["width"] + 2 * _PICTURE_PAD_PX, view["width"] - x)
+    height = min(box["height"] + 2 * _PICTURE_PAD_PX, _PICTURE_HEIGHT_PX, view["height"] - y)
+    if width < 2 or height < 2:
+        return None
+    return {"x": x, "y": y, "width": width, "height": height}
+
+
+# One view of the page for the pictures of several elements
+# (``JsFetcher._capture_elements``). Scrolls to the first of them as
+# ``_capture_element`` does and answers, for each selector, the place of its
+# element, or null when it has to wait for another view. Others join only when
+# scrolling to them would scroll nothing: elements side by side, at the top or
+# the end of a page, or in a header that is fixed. So each one gets the view it
+# would get alone, and a header or a cookie banner that covers it here covers
+# it there too.
+#
+# Rejected: one screenshot for every element that is whole in the view. It
+# saves another 0.2 seconds a page (27 pages of 11 sites, 2026-12-23), but a
+# header, a banner or a chat button can then cover an element that shows when
+# the page is scrolled to it, and each picture is only as right as the tests
+# that look for that.
+_SHARED_VIEW_JS = (
+    """
+async ({selectors, pad}) => {
+  const contentBox = """
+    + _CONTENT_BOX_JS
+    + """;
+  const bring = """
+    + _BRING_JS
+    + """;
+  const box = (el) => el.getBoundingClientRect();
+  const hasSize = (el) => box(el).width >= 2 && box(el).height >= 2;
+  const elements = selectors.map((selector) => {
+    try { return document.querySelector(selector); } catch (e) { return null; }
+  });
+  // Not the parts of a drawing (SVG): this box leaves out the lines around them.
+  const found = elements.filter((el) => el && !el.ownerSVGElement && hasSize(el));
+  if (!found.length) return elements.map(() => null);
+
+  // An element and those around it as the page draws them, shadow roots included.
+  const upFrom = (el) => {
+    const line = [];
+    for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) line.push(n);
+    return line;
+  };
+  // Tries it, then puts everything back: with scroll(), because old libraries
+  // (MooTools, Prototype.js) put a scrollTo() of their own on every element.
+  // Without a doctype, the page may have scrolled and no element with it.
+  // That the element ends up where it was is not enough. A box that scrolls and
+  // the page around it can move by as much, one up and one down, and bring into
+  // sight what the box had cut off.
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const scrollsNothing = (el) => {
+    const page = {left: scrollX, top: scrollY, behavior: "instant"};
+    const around = upFrom(el).map((n) => [n, n.scrollLeft, n.scrollTop]);
+    bring(el);
+    const still = near(scrollX, page.left) && near(scrollY, page.top)
+      && around.every(([n, left, top]) => near(n.scrollLeft, left) && near(n.scrollTop, top));
+    for (const [n, left, top] of around) n.scroll({left, top, behavior: "instant"});
+    if (scrollX !== page.left || scrollY !== page.top) scroll(page);
+    return still;
+  };
+  const first = found[0];
+  bring(first);
+  const together = found.filter((el) => el === first || scrollsNothing(el));
+
+  // Two frames let the page's own code react to the scroll. The timer is for a
+  // tab that is not being drawn and so gets no frames.
+  await new Promise((done) => {
+    requestAnimationFrame(() => requestAnimationFrame(done));
+    setTimeout(done, 150);
+  });
+  // An image that loads or a part that fades in when it comes near needs time.
+  // One screenshot after another gave it that, so the elements it shows with,
+  // all but the first, wait for a view of their own. The page's own lists leave
+  // out its shadow roots. A frame cannot say that all in it has come, so it
+  // counts as one that loads.
+  const roots = (root) => [root, ...[...root.querySelectorAll("*")]
+    .flatMap((n) => n.shadowRoot ? roots(n.shadowRoot) : [])];
+  const changing = roots(document).flatMap((root) => [
+    ...[...root.querySelectorAll("img, iframe")].filter((n) => !n.complete),
+    ...root.getAnimations().filter((a) => a.playState === "running").map((a) => a.effect.target),
+  ]).filter((el) => el && el.checkVisibility()).map(box);
+  // The picture's edges as in _clip_around: one that would begin outside the
+  // window begins at its edge, and ends further on.
+  const ready = (el) => {
+    const r = box(el), left = Math.max(0, r.left - pad), top = Math.max(0, r.top - pad);
+    return upFrom(el).every((n) => getComputedStyle(n).opacity === "1")
+      && !changing.some((a) => a.right > left && a.left < left + r.width + 2 * pad
+        && a.bottom > top && a.top < top + r.height + 2 * pad);
+  };
+  // The page's own code may have taken an element out, or hidden it, since.
+  return elements.map((el) => {
+    if (!together.includes(el) || !hasSize(el) || (el !== first && !ready(el))) return null;
+    const r = box(el);
+    return {x: r.x, y: r.y, width: r.width, height: r.height, mark: contentBox(el)};
+  });
+}
+"""
+)
+
+
+def _cut_out(view_image: Image.Image, place: Any, view: ViewportSize) -> bytes | None:
+    """One element's picture, cut out of a screenshot of the whole view.
+
+    The same size as a screenshot of that part alone: Playwright rounds the
+    size of a clip down.
+    """
+    clip = _clip_around(place, view)
+    if clip is None:
+        return None
+    x, y = round(clip["x"]), round(clip["y"])
+    right = x + math.floor(clip["width"] + 1e-3)
+    bottom = y + math.floor(clip["height"] + 1e-3)
+    output = io.BytesIO()
+    # The outline is drawn on a copy that is packed again, so pack this lightly.
+    view_image.crop((x, y, right, bottom)).save(output, format="PNG", compress_level=1)
+    mark = place["mark"] or place
+    return _draw_issue_outline(
+        output.getvalue(),
+        left=mark["x"] - x,
+        top=mark["y"] - y,
+        width=mark["width"],
+        height=mark["height"],
+    )
 
 
 def _draw_issue_outline(
@@ -394,6 +557,8 @@ class JsFetcher:
         # When set, capture an outlined screenshot of each live-page
         # finding's element before the context closes (see ``_capture_element``).
         self._capture_screenshots = capture_screenshots
+        # The pages whose last screenshot had no answer in time (``_screenshot``).
+        self._no_screenshots: WeakSet[Page] = WeakSet()
         # Protected scans own one manually-authenticated BrowserContext in the
         # local companion.  Reusing it here keeps cookies/session state in
         # memory without serialising them or creating a fresh anonymous
@@ -806,6 +971,10 @@ class JsFetcher:
                 with live_progress.check("visual"):
                     visual_findings = await self._visual_probe.run(page)
 
+            if self._capture_screenshots:
+                # A sign-in scan's tab may have had such a page before this one.
+                self._no_screenshots.discard(page)
+
             # Interaction probe, clicks controls and re-runs axe on each
             # state a click reveals. Given the load-state violations as a
             # baseline so anything already reported is never reported
@@ -884,9 +1053,8 @@ class JsFetcher:
                         # the probe already photographed them.
                         *interaction.findings,
                     ]
+                    wanted: dict[str, str] = {}
                     for finding in all_findings:
-                        if len(screenshots) >= MAX_SHOTS_PER_PAGE:
-                            break
                         # Every browser finding exposes these two evidence
                         # attributes directly. AxeViolation intentionally does
                         # not implement the probe-specific to_repo_kwargs()
@@ -898,9 +1066,16 @@ class JsFetcher:
                             continue
                         if selector in ("", "body", "html", "(unknown)", "(none)"):
                             continue
-                        png = await self._capture_element(page, selector, center=True)
-                        if png:
-                            screenshots[th] = png
+                        wanted.setdefault(th, selector)
+                    # As many as the cap leaves room for, in the order found.
+                    # One that gives no picture leaves its place to the next.
+                    while wanted and len(screenshots) < MAX_SHOTS_PER_PAGE:
+                        room = MAX_SHOTS_PER_PAGE - len(screenshots)
+                        batch = {th: wanted.pop(th) for th in list(wanted)[:room]}
+                        pictures = await self._capture_elements(page, list(batch.values()))
+                        for th, selector in batch.items():
+                            if selector in pictures:
+                                screenshots[th] = pictures[selector]
                     if alfa_checks is not None:
                         # The page states Click-Through saved, so an
                         # occurrence found after a click is photographed in
@@ -977,7 +1152,11 @@ class JsFetcher:
                     form_results = await self._form_error_probe.run(
                         page,
                         capture=(
-                            (lambda p, selector: self._capture_element(p, selector, center=True))
+                            (
+                                lambda p, selector: self._capture_element(
+                                    p, selector, center=True, stay=True
+                                )
+                            )
                             if self._capture_screenshots
                             else None
                         ),
@@ -1203,12 +1382,71 @@ class JsFetcher:
             log.info("styles.not_saved", url=page.url)
         return snapshot
 
+    async def _screenshot(self, page: Page, **options: Any) -> bytes:
+        """A screenshot of ``page``, unless the last one had no answer in time.
+
+        It waits for every frame, so a frame whose script never ends holds each
+        one for Playwright's full 30 seconds, and then there is no picture: 11
+        minutes for a page with 23 occurrences. So after the first such wait no
+        other is tried on that page. The 30 seconds stay: a page that works can
+        need long on a busy computer.
+        """
+        if page in self._no_screenshots:
+            raise BrowserTimeout("The page's last screenshot had no answer in time.")
+        try:
+            return await page.screenshot(**options)
+        except BrowserTimeout:
+            self._no_screenshots.add(page)
+            log.info(
+                "screenshots.no_answer",
+                **({"protected_context": True} if self._private_context else {"url": page.url}),
+            )
+            raise
+
+    async def _capture_elements(self, page: Page, selectors: list[str]) -> dict[str, bytes]:
+        """Pictures of many elements, each as ``_capture_element`` would take it.
+
+        A screenshot takes about as long for one element as for the whole
+        view, and one for each element took up to half of a page's time in the
+        browser. So the elements that show in one view as they would alone
+        (``_SHARED_VIEW_JS``) are cut out of one screenshot. Every element
+        without a picture after that is taken alone: one the script does not
+        find or measure, and all that still wait when a view or its
+        screenshot fails.
+        """
+        pictures: dict[str, bytes] = {}
+        waiting = list(dict.fromkeys(selectors))
+        view = page.viewport_size or _DEFAULT_VIEWPORT
+        with contextlib.suppress(Exception):
+            while waiting:
+                places = await page.evaluate(
+                    _SHARED_VIEW_JS, {"selectors": waiting, "pad": _PICTURE_PAD_PX}
+                )
+                shown = {s: place for s, place in zip(waiting, places, strict=True) if place}
+                if not shown:
+                    break
+                with Image.open(io.BytesIO(await self._screenshot(page))) as image:
+                    if image.size != (view["width"], view["height"]):
+                        break  # Not one image pixel for each page pixel.
+                    for selector, place in shown.items():
+                        png = _cut_out(image, place, view)
+                        if png:
+                            pictures[selector] = png
+                waiting = [selector for selector in waiting if selector not in shown]
+        for selector in dict.fromkeys(selectors):
+            if selector not in pictures:
+                png = await self._capture_element(page, selector, center=True)
+                if png:
+                    pictures[selector] = png
+        return pictures
+
     async def _capture_element(
         self,
         page: Page,
         selector: str,
         *,
         center: bool = False,
+        stay: bool = False,
         must_be_seen: bool = False,
         focus: bool = False,
     ) -> bytes | None:
@@ -1223,9 +1461,15 @@ class JsFetcher:
 
         ``center`` scrolls the element to the middle of the viewport first,
         so the capture has context on every side even when the element sat
-        at a viewport edge. Only the final capture pass asks for it: the
-        interaction probe photographs revealed states, and a scroll there
-        could close a menu that dismisses itself on scroll.
+        at a viewport edge. One too tall for that shows from its beginning
+        (``_BRING_JS``). The interaction probe does not ask for it: it
+        photographs revealed states, and a scroll there could close a menu
+        that dismisses itself on scroll.
+
+        ``stay``, with ``center``, does not go back to the beginning of an
+        element larger than the viewport when the page stands further on in
+        it. The form check asks for it: after its press the page stands at the
+        button, or at the error it went to, and the picture has to show that.
 
         ``must_be_seen`` photographs the element only when it is the topmost
         thing at its own centre (``_ON_TOP_JS``). An element inside a menu
@@ -1254,16 +1498,10 @@ class JsFetcher:
                 return None
             # Keep enough nearby page context for the marker to be useful.
             # Annotation happens on the PNG, never in the audited page DOM.
-            pad = 56
-            vp = page.viewport_size or {"width": 1440, "height": 900}
+            vp = page.viewport_size or _DEFAULT_VIEWPORT
             with contextlib.suppress(Exception):
-                if center and box["height"] + 2 * pad <= vp["height"]:
-                    # "instant" overrides a page's smooth-scroll CSS, which
-                    # would otherwise leave the box measured mid-animation.
-                    await loc.evaluate(
-                        "el => el.scrollIntoView("
-                        "{block: 'center', inline: 'nearest', behavior: 'instant'})"
-                    )
+                if center:
+                    await loc.evaluate(_BRING_JS, stay)
                 else:
                     await loc.scroll_into_view_if_needed(timeout=1500)
             box = await loc.bounding_box()
@@ -1290,17 +1528,14 @@ class JsFetcher:
                     mark = await loc.evaluate(_CONTENT_BOX_JS)
             if not mark:
                 mark = box
-            x = max(0, box["x"] - pad)
-            y = max(0, box["y"] - pad)
-            width = min(box["width"] + 2 * pad, vp["width"] - x)
-            height = min(box["height"] + 2 * pad, 700.0)
-            if width < 2 or height < 2:
+            clip = _clip_around(box, vp)
+            if clip is None:
                 return None
-            png = await page.screenshot(clip={"x": x, "y": y, "width": width, "height": height})
+            png = await self._screenshot(page, clip=clip)
             return _draw_issue_outline(
                 png,
-                left=mark["x"] - x,
-                top=mark["y"] - y,
+                left=mark["x"] - clip["x"],
+                top=mark["y"] - clip["y"],
                 width=mark["width"],
                 height=mark["height"],
                 gap=_FOCUS_MARKER_GAP_PX if focus else _MARKER_GAP_PX,
