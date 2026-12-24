@@ -19,8 +19,9 @@ that did it right was reported as a failure.
                  (umdearborn.edu: text in a ``span``, for the mouse only)
   ``hidden``     it says pause, but was not visible at that moment, like a
                  control that shows only under the mouse
-  ``shows``      it says pause, but it is made to show another part of the page: a
-                 link to one ("#pause-help"), or a ``summary``
+  ``shows``      it says pause, but it seems made to show another part of the page: a
+                 link to one ("#pause-help"), a ``summary``, or a name that only
+                 talks about it ("How to pause the video")
   ``subject``    its name, its place or what it points to says that it stops
                  something else, or does not say what (olympicfoods.co.uk has
                  "Pause slideshow" on the same background video)
@@ -45,6 +46,10 @@ control ("Pause Café" is a page). One to a part of this page is unclear, also w
 ``role=button`` or ``aria-controls``: they say what it is called or meant for, not
 what it does. On the real pages looked at, a third of the links with that role led
 to another page.
+
+A control that points to the media with ``aria-controls`` can be anywhere, and can
+have a name of its own ("Pause the product walkthrough"). One whose name is about a
+slideshow is unclear all the same.
 
 A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
 it clears it, a slider too. No slider stops a video.
@@ -78,6 +83,8 @@ PAUSE_CONTROL_JS = r"""
   const byIds = (el, ids) => squash(ids).split(' ').filter(Boolean)
     .map(id => el.getRootNode().getElementById?.(id) || document.getElementById(id))
     .filter(Boolean);
+  const labelledBy = el => squash(byIds(el, el.getAttribute('aria-labelledby'))
+    .map(n => n.textContent).join(' '));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
   const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|' +
@@ -98,11 +105,12 @@ PAUSE_CONTROL_JS = r"""
     'background|animations?|animated|motions?|movement|moving').source, 'iu');
   const BARE = ['play', 'start', 'resume', 'unpause', 'toggle', 'click', 'tap', 'press', 'here',
     'to', 'and', 'or', 'the', 'this', 'button'];
-  // These talk about stopping: "How to pause the video", "Stop-motion films".
+  const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+    .every(word => !word || BARE.includes(word) || STOPS.test(word));
+  // These only talk about stopping: "How to pause the video", "Stop-motion films".
   const TALKS = letters('how|why|learn|watch|see|view|about|do|don|not|never|stop[- ]motion');
-  const aboutVideo = name => !TALKS.test(name) && (VIDEO.test(name) ||
-    name.toLowerCase().split(/[^\p{L}\p{N}]+/u)
-      .every(word => !word || BARE.includes(word) || STOPS.test(word)));
+  // A slideshow, as pages call one in a name, a class, an id or a label.
+  const SLIDES = /carousel|slider|slides|slide[ -]show|swiper|slick|splide|marquee|(?<!s)ticker/i;
   // A button that starts and stops can keep one name, whatever the video does.
   // "Toggle navigation" is a menu.
   const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume|un[- ]?pause)([^a-z]|$)|' +
@@ -127,11 +135,11 @@ PAUSE_CONTROL_JS = r"""
   // The parts of a page with their own unnamed icons: menus, search, cookies.
   const APART = 'header, nav, dialog, [role=banner], [role=navigation], [role=dialog], ' +
     '[role=alertdialog], [aria-modal=true]';
-  const SHOW = '[aria-roledescription=carousel i], ' + ['carousel', 'slider', 'slideshow',
-    'swiper', 'slick', 'splide', 'marquee', 'ticker'].map(w => `[class*=${w} i]`).join(', ');
+  // Not the whole page: a theme can say there that the site has a slider somewhere.
+  const isShow = el => !el.matches('html, body') && SLIDES.test([labelledBy(el), el.id,
+    ...['class', 'aria-label', 'aria-roledescription'].map(a => el.getAttribute(a))].join(' '));
 
-  const nameOf = el => squash(byIds(el, el.getAttribute('aria-labelledby'))
-      .map(n => n.textContent).join(' ')) ||
+  const nameOf = el => labelledBy(el) ||
     squash(el.getAttribute('aria-label')) ||
     squash([...(el.labels || [])].map(l => l.innerText).join(' ')) ||
     squash(el.innerText || el.textContent) ||
@@ -205,8 +213,11 @@ PAUSE_CONTROL_JS = r"""
     const stops = STOPS.test(main) || (isAudio && quiets(main));
     const hints = STOPS.test(says) || (isAudio && SOUND.test(says));
     const face = faces(el).find(seen);
+    // Wherever it is and whatever it points to, it may be for help text or a slideshow.
+    const other = showsMore(el) || TALKS.test(says) ? 'shows'
+      : SLIDES.test(says) ? 'subject' : null;
     if (targets.includes(media) && stops) {
-      return !face ? 'hidden' : !reachable(el) ? 'keyboard' : showsMore(el) ? 'shows' : null;
+      return !face ? 'hidden' : !reachable(el) ? 'keyboard' : other;
     }
     // A sound has no place on the page, so nothing can be beside it.
     if (isAudio) {
@@ -234,13 +245,11 @@ PAUSE_CONTROL_JS = r"""
         return mayStop ? 'name' : undefined;
       }
       if (!reachable(el)) return 'keyboard';
-      if (showsMore(el)) return 'shows';
+      if (other) return other;
       if (!aboutVideo(main) || !aboutVideo(title)) return 'subject';
       // "Pause" alone, on a slideshow that lies over the video, or pointing to one
       // that holds it, is the slideshow's.
-      if (!VIDEO.test(main) && [...above(el), ...targets].some(n => n.matches(SHOW))) {
-        return 'subject';
-      }
+      if (!VIDEO.test(main) && [...above(el), ...targets].some(isShow)) return 'subject';
       const here = steps(el, media), room = gap(media, face);
       return others.some(m => {
         const there = steps(el, m);
