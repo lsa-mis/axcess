@@ -367,6 +367,57 @@ def test_rows_the_lookups_cannot_fill_keep_the_exports_text(
             assert ws[f"{col}{r}"].data_type != "f", f"{col}{r}"
 
 
+def _set_wcag_version(conn: sqlite3.Connection, scan_id: int, version: str) -> None:
+    conn.execute(
+        "UPDATE scans SET config_json = json_set(config_json, '$.wcag_version', ?) WHERE id = ?",
+        (version, scan_id),
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "note"),
+    [("2.2", ""), ("2.1", "\n\nBest practice: WCAG 2.1 does not require 2.4.11")],
+)
+def test_a_criterion_new_in_wcag_22_is_no_failure_of_wcag_21(
+    tmp_db: sqlite3.Connection, version: str, note: str
+) -> None:
+    """The row says Critical for both versions, so for 2.1 its notes say why."""
+    scan_id = seed_rich_scan(tmp_db)
+    _set_wcag_version(tmp_db, scan_id, version)
+    page_id = tmp_db.execute("SELECT MIN(id) FROM pages").fetchone()[0]
+    for target, notes in (("#under-the-bar", "The top bar covers it."), ("#under-the-chat", "")):
+        dom_finding(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=page_id,
+            rule_id="focus-not-obscured",
+            help_text="Focused control is hidden",
+            target=target,
+            impact="serious",
+            wcag_sc="2.4.11",
+            wcag_level="AA",
+            pipeline="focus",
+        )
+        _review(tmp_db, scan_id, [_finding_id(tmp_db, scan_id, target)], notes=notes)
+    rows = _issue_rows(_render(tmp_db, scan_id))
+    assert {(r["criterion"], r["severity"]) for r in rows} == {
+        ("2.4.11 \u2013 Focus Not Obscured (Minimum)", "4  Critical")
+    }
+    # A paragraph of its own, after the person's notes or, without any, the issue's name.
+    title = _title(tmp_db, scan_id, "focus:focus-not-obscured")
+    assert sorted(r["notes"] for r in rows) == sorted(
+        [f"The top bar covers it.{note}", f"{title}{note}"]
+    )
+
+
+def test_other_notes_are_the_same_for_both_wcag_versions(tmp_db: sqlite3.Connection) -> None:
+    """With no such problem confirmed, a WCAG 2.1 report's notes are only the person's."""
+    scan_id = _rich(tmp_db)
+    notes = [r["notes"] for r in _issue_rows(_render(tmp_db, scan_id))]
+    _set_wcag_version(tmp_db, scan_id, "2.1")
+    assert [r["notes"] for r in _issue_rows(_render(tmp_db, scan_id))] == notes
+
+
 def test_one_row_per_element(tmp_db: sqlite3.Connection) -> None:
     """Several occurrences on one element, reviewed together, are one row."""
     scan_id = seed_rich_scan(tmp_db)

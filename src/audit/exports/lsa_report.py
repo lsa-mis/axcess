@@ -1099,17 +1099,10 @@ def _help_url(issue: _Issue) -> str:
 
 
 def _level_words(issue: _Issue) -> str:
-    """The WCAG level, or "Best practice", with why when the row names a criterion.
-
-    A WCAG 2.1 scan can find a problem with a criterion that is new in WCAG
-    2.2. Its row names the criterion and can say Critical, so without the
-    reason it reads as a failure of the version the scan checked.
-    """
+    """The WCAG level, or "Best practice", with why when the row names a criterion."""
     if issue.level:
         return f"WCAG {issue.level}"
-    if issues_mod.wcag21_note(issue.row):
-        return f"Best practice: WCAG 2.1 does not require {issue.row.wcag_sc}"
-    return "Best practice"
+    return issues_mod.wcag21_short_note(issue.row) or "Best practice"
 
 
 def _what_is_wrong(issue: _Issue) -> str:

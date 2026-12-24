@@ -473,6 +473,9 @@ merge.
   browser, in one for some pages only (and how many), or without one. It used to
   say "in a Chromium browser" for every scan, also for a **Fast scan**. The LSA
   audit report now counts the pages in the same way.
+- ITS technical review: when a scan checked WCAG 2.1, a problem with 2.4.11
+  (a focused control hidden behind something else) now says that WCAG 2.1 does
+  not require it. That criterion is new in WCAG 2.2.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.

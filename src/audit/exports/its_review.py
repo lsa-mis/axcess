@@ -78,7 +78,9 @@ What each sheet receives:
   the team tracks, fixes and verifies each barrier on its own row. Issue
   notes are the notes the auditor saved in Axcess, as written; a reported
   element saved without notes gets the issue's plain-language title, so no
-  row is blank. An element carrying several occurrences of one issue (the
+  row is blank. When the scan checked WCAG 2.1 and the criterion is new in
+  WCAG 2.2, a second paragraph says that WCAG 2.1 does not require it.
+  An element carrying several occurrences of one issue (the
   inspector saves one review for all of them) is one row. An issue's rows
   sit together, in the app's priority order, and each row's Test is the
   page or page state it is in. Category, Criterion, Impact and "Most
@@ -1121,7 +1123,12 @@ def _fill_findings(
         sc = row.wcag_sc or ""
         _put_text(ws, f"B{r}", names[(item.place.page_id, item.place.state_key)])
         # The auditor's own notes, as saved; with none, what the problem is.
-        _put_text(ws, f"C{r}", item.notes.strip() or plain_text(row.title))
+        # The LSA audit report's words for a criterion that WCAG 2.1 does not
+        # have follow them, in a paragraph of their own, so nobody takes them
+        # for the auditor's. Rejected: the Severity or Criterion cell. The
+        # Summary's counts and the row's formulas look for their exact text.
+        notes = item.notes.strip() or plain_text(row.title)
+        _put_text(ws, f"C{r}", "\n\n".join(filter(None, (notes, issues.wcag21_short_note(row)))))
         _put_text(ws, f"D{r}", ref.category.get(sc) or _EXTRA_CATEGORY.get(sc))
         criterion = _criterion_text(row, ref)
         _put_text(ws, f"E{r}", criterion)
