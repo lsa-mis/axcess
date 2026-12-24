@@ -132,7 +132,7 @@ def _missing(what: str, *, from_source: str) -> AlfaAvailability:
     the app again puts them back. ``make`` and a Node.js of your own help a
     copy run from source; until 2026-12-23 the app gave those steps too.
     """
-    step = from_source if installed_app.find() is None else "Install Axcess again."
+    step = "Install Axcess again." if installed_app.packaged() else from_source
     return AlfaAvailability(False, f"{what} {step}")
 
 

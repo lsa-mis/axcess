@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,11 +110,11 @@ def test_a_missing_part_comes_with_a_step_that_works_where_the_person_is(
 ) -> None:
     """New scan and the terminal show the reason as it is. The installed app
     ships every part Alfa needs, so there only installing it again helps; it
-    used to tell people to run `make alfa-install`, which they cannot."""
-    app = installed_app.InstalledApp(
-        resources=tmp_path, program=tmp_path / "Axcess", programs=tmp_path, appimage=None
-    )
-    monkeypatch.setattr(installed_app, "find", lambda: app if in_the_app else None)
+    used to tell people to run `make alfa-install`, which they cannot. Its own
+    program is the Node.js it uses, so here that one is missing too, and
+    ``installed_app.find`` finds no app."""
+    monkeypatch.setattr(sys, "frozen", in_the_app, raising=False)
+    assert installed_app.find() is None
     runner = tmp_path / "alfa_runner"
     runner.mkdir()
     monkeypatch.setattr(alfa, "_RUNNER_DIR", runner)
