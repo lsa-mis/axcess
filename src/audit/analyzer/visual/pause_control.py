@@ -1,0 +1,250 @@
+"""Whether a page gives people a way to stop a video or a sound that starts by itself.
+
+Used by the motion check (``probe.py``), inside the page. The check used to know
+one kind of button only, one that points to the video with ``aria-controls``. No
+page of the labelled set (``tests/real_pages/motion_pages.py``) has one of those:
+their buttons lie on the video or beside it and point to nothing, so each page
+that did it right was reported as a failure.
+
+``PAUSE_CONTROL_JS`` defines ``pauseControl(media, others, all)``. Its answer:
+
+- ``clear``: a button that says pause or stop, that people can see and the
+  keyboard can reach, and that points to the media or lies on or beside it.
+  Nothing is reported.
+- ``none``: nothing on the page looks like a way to stop it. A failure.
+- ``unclear``: something may be the way to stop it, and only pressing it would
+  tell. Reported Not sure, with ``why`` and the control's name:
+
+  ``keyboard``   it says pause, but the keyboard cannot reach it
+                 (umdearborn.edu: text in a ``span``, for the mouse only)
+  ``hidden``     it says pause, but was not visible at that moment, like a
+                 control that shows only under the mouse
+  ``subject``    its name or its place says that it stops something else, or does
+                 not say what (olympicfoods.co.uk has "Pause slideshow" on the
+                 same background video)
+  ``other``      another moving video is nearer to it
+  ``name``       it is on or beside the video and has no name, or a name such
+                 as "Play" that does not say it can pause
+  ``elsewhere``  it is somewhere else on the page (pinecast.com has one
+                 "Pause animations" button, in the header, for every movement)
+
+Why "unclear" and not "none" for all of these: a wrong failure costs trust in
+every other result, and a person answers the question with one press. Why the
+check does not press the button itself: it would change the page for the checks
+that run after it.
+
+What it does not rule out: a cookie banner or a chat button over the control.
+Both go away or move, and on olympicfoods.co.uk both cover the video's button
+when the page opens.
+
+A link counts only when it leads nowhere ("#"): "Pause Café" is a page, not a
+control. Names are read in English and in the main words of a few other
+languages; only the English ones have been seen on a real page.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# Statements for the inside of a script's own function, so the page never gets
+# a global of Axcess's. Looks through open shadow roots, where web components
+# keep their buttons.
+PAUSE_CONTROL_JS = r"""
+  const squash = s => (s || '').replace(/\s+/g, ' ').trim();
+  const up = n => n.assignedSlot || n.parentElement || n.getRootNode().host || null;
+  const above = el => { const out = []; for (let n = el; n; n = up(n)) out.push(n); return out; };
+  const everything = (root, out = []) => {
+    for (const el of root.querySelectorAll('*')) {
+      out.push(el);
+      if (el.shadowRoot) everything(el.shadowRoot, out);
+    }
+    return out;
+  };
+  const byIds = (el, ids) => squash(ids).split(' ').filter(Boolean)
+    .map(id => el.getRootNode().getElementById?.(id) || document.getElementById(id))
+    .filter(Boolean);
+
+  const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
+  const STOPS = letters('pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|stoppen|' +
+    'arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|pys[äa]yt[äa]|' +
+    'keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
+  const SILENCES = letters('mute|unmute|sound|audio|music|volume');
+  // What a name must say, next to pause or stop, to be about a video: one of
+  // these, or nothing else at all ("Pause", "Play/Pause"). "Pause slideshow" and
+  // "Pause announcements" are about something else.
+  const VIDEO = new RegExp('[vw][ií]d[eé]o|' + letters('film|movie|clip|media|playback|autoplay|' +
+    'background|animations?|animated|motions?|movement|moving').source, 'iu');
+  const BARE = ['play', 'toggle', 'and', 'or', 'the', 'this', 'button'];
+  const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}]+/u)
+    .every(word => !word || BARE.includes(word) || STOPS.test(word));
+  // A button that starts and stops can keep one name, whatever the video does.
+  // "Toggle navigation" is a menu.
+  const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume)([^a-z]|$)|^toggle$|' +
+    '^(toggle )?(background |hero )?(video|animation|motion)s?' +
+    '( (controls?|button|toggle|on|off))?$', 'i');
+  // Developers name these in English on sites in any language. Not "paused",
+  // which says what a video is doing, nor "display" or "player".
+  const CODE = /[Pp]ause(?!d)|(^|[^A-Za-z])play(?!er|list|ground)|Play(?!er|list|ground)/;
+  const codeOf = el => el.id + ' ' + (el.getAttribute('class') || '');
+
+  const REAL = 'button, summary, input[type=button], input[type=submit], input[type=image], ' +
+    'input[type=checkbox], [role=button], [role=switch], [role=checkbox]';
+  const leadsAway = el => el.matches('a[href]') &&
+    !/^\s*(#|javascript:|$)/i.test(el.getAttribute('href'));
+  const isReal = el => !leadsAway(el) && el.matches(REAL + ', a[href]');
+  // The parts of a page with their own unnamed icons: menus, search, cookies.
+  const APART = 'header, nav, dialog, [role=banner], [role=navigation], [role=dialog], ' +
+    '[role=alertdialog], [aria-modal=true]';
+  const SHOW = '[aria-roledescription=carousel i], ' + ['carousel', 'slider', 'slideshow',
+    'swiper', 'slick', 'splide', 'marquee', 'ticker'].map(w => `[class*=${w} i]`).join(', ');
+
+  const nameOf = el => squash(byIds(el, el.getAttribute('aria-labelledby'))
+      .map(n => n.textContent).join(' ')) ||
+    squash(el.getAttribute('aria-label')) ||
+    squash([...(el.labels || [])].map(l => l.innerText).join(' ')) ||
+    squash(el.innerText || el.textContent) ||
+    squash(el.matches('input[type=button], input[type=submit]') ? el.value : '') ||
+    squash(el.getAttribute('alt')) ||
+    squash([...el.querySelectorAll('img[alt], svg title')]
+      .map(n => n.getAttribute('alt') || n.textContent).join(' ')) ||
+    squash(el.getAttribute('title'));
+  // A checkbox is often hidden, with its label drawn as the control.
+  const faces = el => [el, ...(el.labels || [])];
+  const drawn = el => faces(el).some(n => n.checkVisibility());
+  const seen = el => {
+    if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    if (r.width <= 1 || r.height <= 1 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) {
+      return false;
+    }
+    return !(s.clip === 'rect(0px, 0px, 0px, 0px)' || s.clipPath === 'inset(50%)');
+  };
+  const reachable = el => el.tabIndex >= 0 && el.checkVisibility({visibilityProperty: true}) &&
+    !el.matches(':disabled, [aria-disabled=true]') &&
+    !above(el).some(n => n.matches('[inert]'));
+
+  // Pixels between two elements; 0 when they touch or overlap.
+  const gap = (a, b) => {
+    const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
+    return Math.hypot(Math.max(p.left - q.right, q.left - p.right, 0),
+      Math.max(p.top - q.bottom, q.top - p.bottom, 0));
+  };
+  // Room for a row of controls under a video. The farthest real one seen is 37
+  // pixels away (github.com).
+  const NEAR = 64;
+  // How far up from a control the first box is that also holds the media.
+  const steps = (el, media) => {
+    const line = above(media);
+    return above(el).findIndex(n => line.includes(n));
+  };
+
+  // Everything a person might press to stop something: the real buttons, and what
+  // only looks like one (it says pause and shows the hand under the mouse).
+  const pressable = () => everything(document).filter(el => {
+    if (isReal(el)) return true;
+    const own = squash([...el.childNodes].filter(n => n.nodeType === 3)
+      .map(n => n.textContent).join(' '));
+    const says = [own.length <= 60 ? own : '', el.getAttribute('aria-label'),
+      el.getAttribute('title')].join(' ');
+    return (STOPS.test(says) || /[Pp]ause(?!d)/.test(codeOf(el))) &&
+      getComputedStyle(el).cursor === 'pointer' &&
+      !above(el).some(n => leadsAway(n) || isReal(n)) &&
+      !everything(el).some(isReal);
+  });
+
+  const RANK = ['keyboard', 'hidden', 'subject', 'other', 'name', 'elsewhere'];
+  // Why this control does not clear the media: null when it does, undefined when
+  // it has nothing to do with it.
+  const doubt = (media, el, others, everyMedia) => {
+    // What it points to: the media itself, or a box that holds it.
+    const targets = byIds(el, el.getAttribute('aria-controls'));
+    const line = above(media);
+    const linked = targets.some(t => line.includes(t));
+    if (!linked && targets.some(t => everyMedia.some(m => above(m).includes(t)))) return undefined;
+    const name = nameOf(el);
+    const says = name + ' ' + (el.getAttribute('title') || '');
+    const isAudio = media.tagName === 'AUDIO';
+    const stops = STOPS.test(says) || (isAudio && SILENCES.test(says));
+    const face = faces(el).find(seen);
+    if (targets.includes(media) && stops) {
+      return !face ? 'hidden' : reachable(el) ? null : 'keyboard';
+    }
+    // A sound has no place on the page, so nothing can be beside it.
+    if (isAudio) return stops && drawn(el) ? 'elsewhere' : linked && face ? 'name' : undefined;
+
+    if (!drawn(el)) {
+      // Not laid out, so nowhere: the media's own only if they share a box that
+      // holds no other media.
+      const box = above(el)[steps(el, media)];
+      const own = box && !box.matches('html, body, main') &&
+        !everyMedia.some(m => m !== media && above(m).includes(box));
+      return stops && own ? 'hidden' : undefined;
+    }
+    if (linked || gap(media, face || el) <= NEAR) {
+      const code = [el, ...el.querySelectorAll('*')].map(codeOf).join(' ');
+      if (!stops) {
+        const mayStop = MAY_STOP.test(name) || CODE.test(code) ||
+          (!name && !above(el).some(n => n.matches(APART)));
+        return face && mayStop ? 'name' : undefined;
+      }
+      if (!face) return 'hidden';
+      if (!reachable(el)) return 'keyboard';
+      if (!aboutVideo(name)) return 'subject';
+      // "Pause" alone, on a slideshow that lies over the video, is the slideshow's.
+      if (!VIDEO.test(says) && above(el).some(n => n.matches(SHOW))) return 'subject';
+      const here = steps(el, media), room = gap(media, face);
+      return others.some(m => {
+        const there = steps(el, m);
+        if (there !== here) return there < here;
+        // One button for videos that lie on one another is a button for both.
+        return gap(m, face) < room || (gap(m, face) === room && gap(m, media) > 0);
+      }) ? 'other' : null;
+    }
+    // Far from this video, a name must say what it stops, and no other video may
+    // be beside it.
+    return stops && VIDEO.test(says) && !others.some(m => gap(m, face || el) <= NEAR)
+      ? 'elsewhere' : undefined;
+  };
+  const pauseControl = (media, others, everyMedia, controls) => {
+    let best = {answer: 'none'};
+    for (const el of controls) {
+      const why = doubt(media, el, others, everyMedia);
+      if (why === undefined) continue;
+      const found = {name: nameOf(el).slice(0, 80), code: el.outerHTML.slice(0, 200)};
+      if (why === null) return {answer: 'clear', ...found};
+      if (best.answer === 'none' || RANK.indexOf(why) < RANK.indexOf(best.why)) {
+        best = {answer: 'unclear', why, ...found};
+      }
+    }
+    return best;
+  };
+"""
+
+
+_WHY = {
+    "keyboard": "{it} seems to be for the {thing}, but the Tab key does not reach it.",
+    "hidden": (
+        "{it} seems to be for the {thing}, but it was not visible when the page was checked. "
+        "It may show under the mouse, or when the Tab key reaches it."
+    ),
+    "subject": "{it} is on or beside the {thing}, but it may stop something else.",
+    "other": "{it} is near the {thing}, but nearer to another one that moves.",
+    "name": (
+        "{it} is on or beside the {thing}, but its name does not say that it can stop the {thing}."
+    ),
+    "elsewhere": "{it} is somewhere else on the page. It may stop the {thing} too.",
+}
+
+
+def what_was_found(kind: str, control: dict[str, Any]) -> str:
+    """What may stop this video or sound, and what a person does to find out."""
+    thing = "sound" if kind == "audio" else kind
+    name = str(control.get("name") or "").strip()
+    it = f"A control named \u201c{name}\u201d" if name else "A control with no name"
+    why = "{it} is on or beside the {thing}."
+    if name or control.get("why") != "name":
+        why = _WHY.get(str(control.get("why")), why)
+    return (
+        f"{why.format(it=it, thing=thing)} Press it, with the mouse and then with the "
+        f"keyboard alone, and see whether the {thing} stops."
+    )

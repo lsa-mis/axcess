@@ -18,8 +18,10 @@ from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.visual import VisualProbe
 from audit.analyzer.visual.base import (
     RULE_AUTOPLAY_AUDIO_NO_CONTROL,
+    RULE_AUTOPLAY_AUDIO_UNCLEAR,
     RULE_MEANINGFUL_SEQUENCE,
     RULE_MOTION_NO_PAUSE,
+    RULE_MOTION_UNCLEAR,
     VisualFinding,
 )
 
@@ -178,6 +180,11 @@ async def test_motion_flags_autoplay_and_marquee(page) -> None:  # type: ignore[
 _ASSETS = Path(__file__).parents[1] / "fixtures" / "tool_comparison" / "assets"
 
 
+def _clip(tag: str, name: str) -> str:
+    data = base64.b64encode((_ASSETS / name).read_bytes()).decode()
+    return f"data:{tag}/{Path(name).suffix[1:]};base64,{data}"
+
+
 @pytest.mark.parametrize(
     ("tag", "clip", "button", "rule_id"),
     [
@@ -192,9 +199,7 @@ async def test_media_whose_button_points_to_it_is_left_out(  # type: ignore[no-u
 ) -> None:
     """It was reported like media with no control: Python made a backspace
     character of each ``\\b`` in the script, so no button's name matched."""
-    data = base64.b64encode((_ASSETS / clip).read_bytes()).decode()
-    source = f"data:{tag}/{Path(clip).suffix[1:]};base64,{data}"
-    media = f'{tag} autoplay {"muted" if tag == "video" else ""} src="{source}"'
+    media = f'{tag} autoplay {"muted" if tag == "video" else ""} src="{_clip(tag, clip)}"'
     await page.set_content(
         f"""<!doctype html><html lang=en><body>
         <{media} id="has-button"></{tag}>
@@ -207,6 +212,75 @@ async def test_media_whose_button_points_to_it_is_left_out(  # type: ignore[no-u
     )
     found = (await VisualProbe(provider=None).run(page)).findings
     assert [(f.rule_id, f.target_selector) for f in found] == [(rule_id, f"{tag}#has-none")]
+
+
+_BOX = "position:relative;width:400px;height:200px;margin:80px"
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_each_video_is_judged_by_its_own_pause_button(page) -> None:  # type: ignore[no-untyped-def]
+    """Three videos with no name of their own. Reported as "video", only the first
+    of them would be in the report."""
+    video = f'<video autoplay muted loop src="{_clip("video", "tide-gauge.webm")}"'
+    video += ' style="width:400px;height:200px"></video>'
+    on_it = "position:absolute;right:8px;bottom:8px"
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body style="display:flex">
+        <div style="{_BOX}">{video}
+          <button type="button" style="{on_it}">Pause background video</button></div>
+        <div style="{_BOX}">{video}
+          <span style="{on_it};cursor:pointer">Pause background video</span></div>
+        <div style="{_BOX}">{video}</div>
+        </body></html>"""
+    )
+    await page.set_viewport_size({"width": 1800, "height": 400})  # out of view, none plays
+    await page.wait_for_function(
+        "() => [...document.querySelectorAll('video')].every(m => m.currentTime > 0)"
+    )
+    unclear, clear = (await VisualProbe(provider=None).run(page)).findings
+    assert (unclear.rule_id, clear.rule_id) == (RULE_MOTION_UNCLEAR, RULE_MOTION_NO_PAUSE)
+    assert "div:nth-of-type(2)" in unclear.target_selector
+    assert "div:nth-of-type(3)" in clear.target_selector
+    # What the person who checks it needs: which control, and what to do with it.
+    assert (
+        "\u201cPause background video\u201d seems to be for the video, but the Tab key does "
+        "not reach it. Press it" in unclear.failure_summary
+    )
+    for finding in (unclear, clear):
+        assert finding.failure_summary.startswith("Runtime playback measurement:")
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_button_that_says_it_stops_the_sound_makes_the_sound_unclear(page) -> None:  # type: ignore[no-untyped-def]
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body>
+        <audio autoplay src="{_clip("audio", "harbor-chime.wav")}"></audio>
+        <button type="button">Stop the music</button></body></html>"""
+    )
+    await page.wait_for_function("() => document.querySelector('audio').currentTime > 0")
+    (found,) = (await VisualProbe(provider=None).run(page)).findings
+    assert (found.rule_id, found.criterion_sc) == (RULE_AUTOPLAY_AUDIO_UNCLEAR, "1.4.2")
+    assert "\u201cStop the music\u201d is somewhere else on the page." in found.failure_summary
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_clip_that_starts_again_while_it_is_measured_counts(page) -> None:  # type: ignore[no-untyped-def]
+    """Its time went back, from the end to the start, so it seemed to stand still."""
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body>
+        <video autoplay muted loop src="{_clip("video", "tide-gauge.webm")}"></video>
+        </body></html>"""
+    )
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
+    await page.evaluate(
+        """() => new Promise((resolve) => {
+          const video = document.querySelector('video');
+          video.addEventListener('seeked', resolve, {once: true});
+          video.currentTime = video.duration - 0.1;
+        })"""
+    )
+    (found,) = (await VisualProbe(provider=None).run(page)).findings
+    assert found.rule_id == RULE_MOTION_NO_PAUSE
 
 
 class _RuntimeMediaPage:

@@ -702,7 +702,7 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     // Why flashing is named and sound is not: SWITCHES.motion in
     // components/newScan/copy.ts.
     points: [
-      "Finds video that plays on its own without controls Axcess can recognize, and scrolling text.",
+      "Finds video that plays on its own with no pause button the keyboard can reach, and scrolling text.",
       "Does not look for flashing, which can cause seizures.",
       "AI compares the on-screen order with the page-code order. Needs Ollama.",
     ],

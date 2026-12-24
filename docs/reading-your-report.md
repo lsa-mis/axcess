@@ -29,14 +29,14 @@ it never proves [WCAG](glossary.md#wcag) conformance or legal compliance.
 
 ## The report groups at a glance
 
-![Diagram of the four report groups in the How sure column. Mostly sure holds rule failures from axe-core and Siteimprove Alfa, including axe-core failures found after clicking or after a configured search, clear form errors, where a field is marked in error with no text that says what is wrong, fields named only by their placeholder text, and labels tied to no field; confirm them on the page, fix, and rescan. Measured holds what the browser measured with no AI: keyboard traps, sideways scrolling at phone width (reflow), a changed Tab order, and video, moving text, and sound with no way to stop them; check it on the page before you report it. Not sure holds text cut off when zoomed or spaced out, focus hidden behind a bar, form errors that are unclear, text in images whose alt text is missing or does not match, text that looks like a heading, AI checks, and axe-core and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches, titles that repeat the visible text, and older records kept for history; no action is needed.](images/diagrams/report-groups.png)
+![Diagram of the four report groups in the How sure column. Mostly sure holds rule failures from axe-core and Siteimprove Alfa, including axe-core failures found after clicking or after a configured search, clear form errors, where a field is marked in error with no text that says what is wrong, fields named only by their placeholder text, and labels tied to no field; confirm them on the page, fix, and rescan. Measured holds what the browser measured with no AI: keyboard traps, sideways scrolling at phone width (reflow), a changed Tab order, and video, moving text, and sound with no way to stop them; check it on the page before you report it. Not sure holds text cut off when zoomed or spaced out, focus hidden behind a bar, form errors and pause buttons that are unclear, text in images whose alt text is missing or does not match, text that looks like a heading, AI checks, and axe-core and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches, titles that repeat the visible text, and older records kept for history; no action is needed.](images/diagrams/report-groups.png)
 
 Each [issue type](glossary.md#issue-type) lands in one report group,
 based on the check that found it and its result. Only rule-engine failures,
 the form error check's clear failures, and the page code check's facts (such as
 a field named only by its placeholder text) are marked Mostly sure. Most
 browser checks that measure the page with no AI are marked
-[Measured](glossary.md#measured); the glossary names the three that are not.
+[Measured](glossary.md#measured); the glossary names the ones that are not.
 Anything a model or a person has to judge is marked Not sure. The Issues table
 opens showing every issue type; a line over the table counts each kind, and
 **Show only Mostly sure and Measured** narrows it. The app

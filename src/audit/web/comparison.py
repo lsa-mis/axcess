@@ -18,7 +18,13 @@ from pydantic import BaseModel, Field
 
 from audit.analyzer.alfa_evidence import parse_evidence
 from audit.analyzer.forms import base as forms_base
-from audit.analyzer.visual.base import RULE_MEANINGFUL_SEQUENCE
+from audit.analyzer.visual.base import (
+    RULE_AUTOPLAY_AUDIO_NO_CONTROL,
+    RULE_AUTOPLAY_AUDIO_UNCLEAR,
+    RULE_MEANINGFUL_SEQUENCE,
+    RULE_MOTION_NO_PAUSE,
+    RULE_MOTION_UNCLEAR,
+)
 from audit.crawler import url_policy
 from audit.labels import CHECK_TYPES, CLICK_THROUGH_STATES
 from audit.wcag_version import stored_wcag_version
@@ -318,25 +324,27 @@ class _Group:
         )
 
 
-# The form error check's rule before the Mostly sure / Not sure split
-# (2026-11-05) and its clear rule after it are one issue across reports.
-_FORMS_LEGACY_KEY = f"forms:{forms_base.RULE_LEGACY}"
-_FORMS_CLEAR_KEY = f"forms:{forms_base.RULE_CLEAR}"
+# Two rules that are one issue across reports: the form error check's rule from
+# before the Mostly sure / Not sure split (2026-11-05) and its clear rule after
+# it, and the motion check's two rules for one video. Between them the video is
+# as it was, or it got a button nobody has pressed yet: not a problem that is gone.
+_ONE_ISSUE = {
+    f"forms:{forms_base.RULE_LEGACY}": f"forms:{forms_base.RULE_CLEAR}",
+    f"visual:{RULE_MOTION_UNCLEAR}": f"visual:{RULE_MOTION_NO_PAUSE}",
+    f"visual:{RULE_AUTOPLAY_AUDIO_UNCLEAR}": f"visual:{RULE_AUTOPLAY_AUDIO_NO_CONTROL}",
+}
 
 
 def _group_key(row: issues.IssueRow | issues.IssueCount) -> str:
     """One Alfa or axe rule is one group whichever outcome it had, so a finding
     that moves between failed and cannot-tell is a change, not a new issue. The
-    form error check's old rule and its clear rule are one group, so an old
-    report and a new one compare as the same issue."""
+    two rules of a pair in ``_ONE_ISSUE`` are one group too."""
     key = row.issue_key
     if row.pipeline == "alfa" and key.rsplit(":", 1)[-1] in {"failed", "cant_tell"}:
         key = key.rsplit(":", 1)[0]
     if row.pipeline == "axe":
         key = key.removesuffix(issues.AXE_CANT_TELL_SUFFIX)
-    if key == _FORMS_LEGACY_KEY:
-        key = _FORMS_CLEAR_KEY
-    return key
+    return _ONE_ISSUE.get(key, key)
 
 
 def _compared_rows(conn: sqlite3.Connection, scan_id: int) -> list[issues.IssueRow]:

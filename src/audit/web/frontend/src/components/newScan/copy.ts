@@ -234,9 +234,13 @@ export const SWITCHES = {
   // hurt someone (AGENTS.md, Interface language rule 4: never drop a safety
   // fact); and a list of every movement it misses, too long to be read. The
   // two examples are the ones many sites have.
-  // "That Axcess can recognize", because a pause button the site made itself
-  // can be missed (analyzer/visual/probe.py), and the video is then reported
-  // as one without controls.
+  // "That the keyboard can reach" is the button the check looks for
+  // (analyzer/visual/pause_control.py). One that only a mouse can press does
+  // not count, because WCAG 2.2 SC 2.1.1 Keyboard, Level A, asks for more. The
+  // check never presses a button, since that would change the page for the
+  // checks after it, so it cannot tell a broken one from a good one. The hint
+  // says so. Rejected: "without controls that Axcess can recognize", the words
+  // until 2026-12-24, which left people to guess what Axcess recognizes.
   // Sound that starts by itself is not named: the check measures it, but the
   // scan's browser blocks sound until a page gets a key press or a click, so
   // most of it is missed.
@@ -248,7 +252,7 @@ export const SWITCHES = {
   motion: {
     label: "Check motion and animation",
     hint:
-      "Finds video that plays by itself (autoplay) without controls that Axcess can recognize, and scrolling text (marquee). It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
+      "Finds video that plays by itself (autoplay) with no pause button that the keyboard can reach, and scrolling text (marquee). It does not press the button, so check that it works. It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
   },
   static_only: {
     label: "Fast scan",

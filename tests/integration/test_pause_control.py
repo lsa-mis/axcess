@@ -1,0 +1,555 @@
+"""Which control counts as a way to pause a video that plays by itself (``pause_control``).
+
+The script decides from the page's layout and names, so nothing has to play
+here: each case is a still page, and every video drawn on it is taken for one
+that moves. ``test_visual_probe.py`` plays a real clip.
+
+The "real pages" cases are cut-down copies of the pages in the labelled set
+(``tests/real_pages/motion_pages.py``), with their own markup and names, and the
+sizes and places the browser gave them at 1440 x 900. The check these replaced
+knew only a button with ``aria-controls``. No real page seen has one, so it reported
+every one of them, the right ones too.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING
+
+import pytest
+import pytest_asyncio
+
+from audit.analyzer.visual.pause_control import PAUSE_CONTROL_JS, what_was_found
+
+if TYPE_CHECKING:
+    from playwright.async_api import Browser, Page
+
+pytest.importorskip("playwright.async_api")
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="module")]
+
+# Each video that is drawn, then each sound, in page order: "clear", "none", or why
+# it is unclear.
+_JUDGE = (
+    "() => {"
+    + PAUSE_CONTROL_JS
+    + """
+  const every = [...document.querySelectorAll('video, audio')];
+  const moving = every.filter(m => m.tagName === 'VIDEO' && m.getBoundingClientRect().width > 2);
+  return [...moving, ...every.filter(m => m.tagName === 'AUDIO')].map(m => {
+    const found = pauseControl(m, moving.filter(o => o !== m), every, pressable());
+    return [found.why || found.answer, found.name || ''];
+  });
+}"""
+)
+
+FILL = "position:absolute;inset:0;width:100%;height:100%"
+HIDDEN_TEXT = (
+    "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"
+)
+
+
+def _hero(inside: str, *, video: str = "autoplay muted loop playsinline", height: int = 500) -> str:
+    """A video that fills the top of the page, with ``inside`` lying on it."""
+    return (
+        f'<section style="position:relative;height:{height}px">'
+        f'<video {video} style="{FILL}"></video>{inside}</section>'
+    )
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def page(browser: Browser) -> AsyncIterator[Page]:
+    context = await browser.new_context(viewport={"width": 1440, "height": 900})
+    page = await context.new_page()
+    yield page
+    await context.close()
+
+
+async def _judge(page: Page, body: str) -> list[list[str]]:
+    await page.set_content(
+        "<!doctype html><html lang=en><head><style>body{margin:0}</style></head>"
+        f"<body>{body}</body></html>"
+    )
+    found: list[list[str]] = await page.evaluate(_JUDGE)
+    return found
+
+
+# ---------------------------------------------------------- real pages, the ones that do it right
+
+KITE_SURFERS = f"""
+<div class="hero-section desktop" style="position:relative;height:500px;margin-top:100px">
+  <video autoplay loop muted playsinline data-object-fit="cover" style="{FILL}"></video>
+  <button type="button" class="video-pause" aria-label="Pause background video"
+    data-state="playing" style="position:absolute;right:16px;bottom:16px;width:44px;height:44px">
+  </button>
+</div>
+<div class="hero-section mobile" style="display:none">
+  <video autoplay loop muted playsinline data-object-fit="cover"></video>
+  <button type="button" class="video-pause" aria-label="Play background video"
+    data-state="paused"></button>
+</div>
+"""
+
+SC_EMPLOYMENT = f"""
+<section><header class="video-bg-wrapper js-video-bg" style="position:relative;height:884px">
+  <video class="video-bg" id="player1" autoplay loop playsinline muted
+    aria-describedby="bg-video-description" style="position:absolute;top:74px;width:1440px;
+    height:810px"></video>
+  <button class="video_btn js-video-btn" style="position:absolute;top:179px;right:25px;opacity:.85">
+    <svg width="45" height="45" viewBox="0 0 45 45" role="img">
+      <g fill="#ECECEC" class="play-icon" style="display:none"><path d="M20 33V15l12 9z"/></g>
+      <g fill="#ECECEC" class="pause-icon"><path d="M22 32h-4V16h4v16zm8 0h-4V16h4v16z"/></g>
+    </svg><span class="visuallyhidden" style="{HIDDEN_TEXT}">Pause Background Video</span></button>
+</header></section>
+"""
+
+# The cookie bar and the video's own button at the same place: people send the
+# bar away, and the button is there.
+OLYMPIC_FOODS_SLIDES = """
+  <div class="hero-inner" style="position:absolute;left:400px;top:200px;width:640px">
+    <div class="promo-carousel" role="region" aria-label="Olympic Foods product showcase">
+      <div class="promo-footer" style="padding-top:532px;text-align:right">
+        <button class="promo-pause" id="promoPause" aria-label="Pause slideshow"
+          title="Pause slideshow" style="width:30px;height:30px">
+          <svg width="10" height="12" aria-hidden="true"><rect width="3" height="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+"""
+OLYMPIC_FOODS_BUTTON = """
+  <button class="hero-vid-pause" id="heroVidPause" aria-label="Pause background video"
+    aria-pressed="false" style="position:absolute;right:20px;top:842px;width:38px;height:38px">
+    <svg class="hvp-pause" width="11" height="13" aria-hidden="true"><rect width="3" height="12"/>
+    </svg>
+    <svg class="hvp-play" width="12" height="13" aria-hidden="true" hidden><path d="M1 1v9z"/></svg>
+  </button>
+"""
+OLYMPIC_FOODS_COOKIES = """
+<div id="ck-banner" aria-hidden="false" role="dialog" aria-label="Cookie consent"
+  style="position:fixed;left:0;right:0;bottom:0;height:74px;background:#fff">
+  <p id="ck-desc">We use analytics cookies. <a href="/cookie-policy/">Cookie Policy</a></p>
+  <button id="ck-accept" type="button">Accept all</button>
+  <button id="ck-manage" type="button">Manage preferences</button>
+  <button id="ck-decline" type="button">Decline all</button>
+</div>
+"""
+
+LEHIGH = f"""
+<section class="homepage_hero left"><div class="hero_video"><div id="video"
+  style="position:relative;margin-left:720px;width:720px;height:405px">
+  <video id="bgvid" autoplay loop muted playsinline style="{FILL}"></video>
+  <div class="video-controls" style="position:absolute;top:25px;right:24px">
+    <button id="pause-btn" aria-pressed="false">
+      <i class="fa fa-play" aria-hidden="true"></i>
+      <i class="fa fa-pause" aria-hidden="true"></i>
+      <span class="sr-only" style="{HIDDEN_TEXT}">Pause Video</span>
+    </button>
+  </div>
+</div></div></section>
+"""
+
+NASA = f"""
+<figure class="hds-media-inner hds-media-ratio-cover hds-background-video is-playing"
+  style="position:relative;width:608px;height:342px;margin:80px auto">
+  <video class="hds-video-background" autoplay loop muted playsinline preload="metadata"
+    style="{FILL}"></video>
+  <button type="button" class="hds-background-video__toggle" aria-pressed="true"
+    aria-label="Pause background video"
+    style="position:absolute;right:32px;bottom:40px;width:50px;height:50px">
+    <svg class="hds-background-video__icon--play" aria-hidden="true"><path d="m2 1v22h7z"/></svg>
+    <svg class="hds-background-video__icon--pause" aria-hidden="true"><path d="m2 1v22h7z"/></svg>
+  </button>
+</figure>
+"""
+
+# ---------------------------------------------------------- real pages, a control to press first
+
+# Mouse only: people pressed Tab 58 times on the live page and never came to it.
+DEARBORN = f"""
+<main id="main" role="main" tabindex="-1"><div class="l-lead-region"><div>
+  <div class="big-banner-hero banner-size--tall" style="position:relative;height:630px">
+    <video playsinline autoplay muted loop style="{FILL}"></video>
+    <span class="button-video"
+      style="position:absolute;right:30px;bottom:40px;cursor:pointer;padding:10px 28px">
+      <span class="pause">Pause Background Video</span>
+      <span class="play" style="display:none">Play Background Video</span>
+    </span>
+  </div>
+</div></div></main>
+"""
+
+# Two videos of one page. The first has a row of controls 37 pixels under it, and
+# a button that does not say "video". The second shows its button under the mouse.
+GITHUB = f"""
+<div class="Product__media" style="position:relative;width:1138px;margin:0 auto;height:880px">
+  <video class="HeroSequence__video" autoplay muted playsinline
+    style="position:absolute;top:0;width:1138px;height:767px"></video>
+  <div class="HeroPagination" style="position:absolute;top:804px;left:130px">
+    <button type="button" class="HeroPagination__chapters_button">Review changes</button>
+    <button type="button" class="HeroPagination__chapters_button" aria-current="step">
+      Direct the fix</button>
+    <button type="button" class="PlayButton HeroPagination__playback"
+      aria-label="Pause the product walkthrough">
+      <svg aria-hidden="true" width="16" height="16"><path d="M5 2H6z"/></svg></button>
+  </div>
+</div>
+<div class="Showcase__videoContainer" style="position:relative;width:1054px;height:500px;
+  margin:700px auto 0">
+  <video class="Showcase__video" autoplay loop muted playsinline style="{FILL}"></video>
+  <div class="Showcase__playback" style="position:absolute;right:16px;bottom:16px;opacity:0">
+    <button type="button" class="PlayButton" aria-label="Pause video">
+      <svg aria-hidden="true" width="16" height="16"><path d="M5 2H6z"/></svg></button>
+  </div>
+</div>
+"""
+
+# One button in the header for every movement on the site, far from the video.
+PINECAST = f"""
+<header data-above-overlay="true" style="height:120px">
+  <button type="button" aria-pressed="false" style="margin:21px 96px;width:36px;height:78px">
+    <span style="{HIDDEN_TEXT}">Pause animations</span>
+    <svg aria-hidden="true" width="16" height="16"><rect x="6" y="4" width="4" height="16"/></svg>
+  </button>
+</header>
+<div style="height:1200px"></div>
+<video muted autoplay loop playsinline style="width:1433px;height:892px"></video>
+"""
+
+# ---------------------------------------------------------- real pages, the ones that fail
+
+SILMAASEMA = """
+<header style="height:149px"><nav style="padding-top:70px">
+  <a href="javascript:void(0);" id="tietoa-silmista" class="nav-link dropdown-toggle" role="button"
+    data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Tietoa silmistä</a>
+  <input class="header-search search-field" type="text" name="q" role="combobox"
+    aria-label="Syötä avainsana tai tuote nro.">
+  <button type="submit" name="search-button" class="fa fa-search pull-right"
+    aria-label="Lähetä hakusanat" style="width:15px;height:16px"></button>
+  <button class="minicart-total minicart-link minicart-button" title="Ostoskorissa 0 tuotetta"
+    aria-haspopup="true"><svg class="silmaasemaminicart-icon fa" width="24" height="32"></svg>
+  </button>
+</nav></header>
+<div role="main" id="maincontent"><div class="hero-section">
+  <video class="header-video" loop autoplay muted playsinline preload="metadata"
+    style="display:block;margin-left:570px;width:855px;height:481px"></video>
+</div></div>
+<div id="onetrust-banner-sdk" role="region" aria-label="Eväste banneri"
+  style="position:fixed;left:395px;top:90px;width:650px;height:241px;background:#fff">
+  <div class="ot-sdk-container" role="dialog" aria-label="Tietoa evästeistä">
+    <button id="onetrust-pc-btn-handler">Evästeasetukset</button>
+    <button id="onetrust-reject-all-handler">Hyväksy välttämättömät</button>
+    <button id="onetrust-accept-btn-handler">Hyväksy kaikki</button>
+  </div>
+</div>
+"""
+
+GOBELINS = f"""
+<header id="header" class="header-site" style="position:relative;height:70px">
+  <a href="/cinema-animation" style="position:absolute;left:268px;top:14px">
+    Cinéma<br>d'animation</a>
+  <div class="header-search" role="search" style="position:absolute;left:1281px;top:16px">
+    <button id="toggle-search" class="btn-search" type="button" title="Rechercher">
+      <span class="sr-only" style="{HIDDEN_TEXT}">Rechercher</span></button>
+  </div>
+  <button type="button" class="header-burger" style="position:absolute;right:0;height:70px">
+    Menu</button>
+</header>
+<div id="hero" class="hero"><div class="hero__visual" style="position:relative;height:740px">
+  <video loop="loop" muted="muted" autoplay data-once="video-switcher" style="{FILL}"></video>
+</div></div>
+"""
+
+# "Kontakt aufnehmen" is a chat button 23 pixels under the video.
+AV360 = f"""
+<header style="position:fixed;top:0;z-index:2;height:60px"><nav>
+  <a class="site-header__logo" href="/"><img alt="AV Software Solutions 360°" width="60"
+    height="24"></a>
+  <a href="/loesungen/">Lösungen <svg class="submenu-caret" width="14" height="14"
+    aria-hidden="true"></svg></a>
+</nav></header>
+<main id="main"><section class="hero hero--media hero--video-first">
+  <div class="hero-media-bg is-playing" data-hero-video="startseite"
+    style="position:relative;height:785px">
+    <video loop autoplay playsinline muted aria-hidden="true" tabindex="-1" style="{FILL}"></video>
+  </div></section></main>
+<button id="fab-toggle" type="button" class="fab" aria-label="Kontakt aufnehmen"
+  aria-expanded="false" aria-controls="fab-panel"
+  style="position:fixed;right:28px;top:808px;width:64px;height:64px">
+  <svg width="28" height="28"></svg></button>
+"""
+
+# The header lies over the video, and its logo and its icons say nothing.
+OLD_VIC = f"""
+<header class="header" role="banner" style="position:absolute;top:0;z-index:2;width:100%">
+  <div class="inner-header inner-res">
+    <div id="logo"><a href="https://oldvic.ac.uk" rel="nofollow"
+      data-title="Bristol Old Vic Theatre School"><img width="186" height="22" alt=""></a></div>
+    <nav id="menu" role="navigation"><a href="https://oldvic.ac.uk/shows/">What&rsquo;s On</a></nav>
+    <a href="https://www.youtube.com/channel/x/" target="_blank" aria-label="Youtube">
+      <svg class="svg-inline--fa fa-youtube" width="20" height="24" aria-hidden="true"></svg></a>
+  </div>
+</header>
+<section class="hero no-padding"><div class="ratio-cover"
+  style="position:relative;height:803px"><div class="looping-vid">
+  <video autoplay loop muted style="{FILL};z-index:-1"></video></div></div></section>
+"""
+
+NANOCENTRE = f"""
+<header><nav style="height:132px">
+  <a href="#" title="Zoek knop" data-event="prevent-default" role="search" aria-label="Zoek knop"
+    class="anchor" style="position:absolute;left:1336px;top:72px">
+    <i class="far fa-search"></i></a></nav></header>
+<section style="position:relative;height:700px">
+  <video loop muted autoplay playsinline class="background-video" style="{FILL}"></video>
+  <a href="https://nanocentre.tno.nl/nl/wat-zijn-nanomaterialen/" class="btn btn-secondary local"
+    style="position:absolute;left:72px;top:423px">Meer informatie over nanomaterialen</a>
+</section>
+<div role="dialog" tabindex="-1" aria-modal="true" id="coi-banner-wrapper"
+  aria-label="Cookie Information banner" style="position:fixed;left:445px;top:20px;width:550px">
+  <button id="coi-details-toggle" type="button" aria-expanded="false"
+    aria-controls="coiConsentBannerCategoriesWrapper">Details weergeven</button>
+  <button id="declineButton" class="coi-banner__decline">Alles afwijzen</button>
+  <button class="coi-banner__close"><svg width="12" height="12" aria-hidden="true"></svg></button>
+</div>
+"""
+
+# The dots beside the page have no name, and "videovigilancia" is what is for sale.
+MAVERSYSTEM = f"""
+<nav class="side-dots" aria-hidden="true" style="position:fixed;right:20px;top:390px;z-index:3">
+  <a href="#hero" data-dot class="active" style="display:block;width:9px;height:9px"></a>
+  <a href="#elige" data-dot style="display:block;width:6px;height:6px"></a></nav>
+<main id="main" tabindex="-1"><section class="hero" id="hero"
+  style="position:relative;height:836px">
+  <video class="hero-video" id="heroVideo" autoplay muted loop playsinline style="{FILL}"></video>
+  <a href="maversystem-sistemas-videovigilancia.html" style="position:absolute;left:772px;
+    top:37px">Sistemas de videovigilancia</a>
+  <a class="btn-primary btn-uc" href="#formulario" style="position:absolute;left:141px;top:632px">
+    Quiero mi presupuesto gratis</a>
+</section></main>
+<button class="ai-chat-toggle" type="button" id="aiChatToggle"
+  aria-label="Abrir el asistente virtual Eli" aria-expanded="false"
+  style="position:fixed;left:26px;top:816px;width:58px;height:58px"></button>
+"""
+
+REAL_PAGES = [
+    pytest.param(KITE_SURFERS, ["clear"], id="kite-surfers.de"),
+    pytest.param(SC_EMPLOYMENT, ["clear"], id="sc.edu"),
+    pytest.param(
+        _hero(OLYMPIC_FOODS_SLIDES + OLYMPIC_FOODS_BUTTON, height=914) + OLYMPIC_FOODS_COOKIES,
+        ["clear"],
+        id="olympicfoods.co.uk",
+    ),
+    pytest.param(LEHIGH, ["clear"], id="lehigh.edu"),
+    pytest.param(NASA, ["clear"], id="nasa.gov"),
+    pytest.param(DEARBORN, ["keyboard"], id="umdearborn.edu"),
+    pytest.param(
+        _hero(OLYMPIC_FOODS_SLIDES, height=914),
+        ["subject"],
+        id="olympicfoods.co.uk without its own button",
+    ),
+    pytest.param(GITHUB, ["subject", "hidden"], id="github.com"),
+    pytest.param(PINECAST, ["elsewhere"], id="pinecast.com"),
+    pytest.param(SILMAASEMA, ["none"], id="silmaasema.fi"),
+    pytest.param(GOBELINS, ["none"], id="gobelins.fr"),
+    pytest.param(AV360, ["none"], id="av360.io"),
+    pytest.param(OLD_VIC, ["none"], id="oldvic.ac.uk"),
+    pytest.param(NANOCENTRE, ["none"], id="nanocentre.tno.nl"),
+    pytest.param(MAVERSYSTEM, ["none"], id="maversystem.com"),
+]
+
+
+@pytest.mark.parametrize(("body", "expected"), REAL_PAGES)
+async def test_a_copy_of_a_real_page(page: Page, body: str, expected: list[str]) -> None:
+    assert [answer for answer, _name in await _judge(page, body)] == expected
+
+
+# ---------------------------------------------------------- pages we wrote, one per rule
+
+_ON_IT = "position:absolute;right:16px;bottom:16px"
+
+
+def _button(name: str, attributes: str = "", style: str = _ON_IT) -> str:
+    return f'<button type="button" {attributes} style="{style}">{name}</button>'
+
+
+_FAR = '<div style="height:900px"></div>'
+
+WRITTEN = [
+    # --- the button says which video it is for
+    pytest.param(
+        _hero("", video='id="v" autoplay muted loop')
+        + _FAR
+        + '<button aria-controls="v">Pause</button>',
+        ["clear"],
+        id="points to the video from far away",
+    ),
+    pytest.param(
+        f'<div id="box">{_hero("")}</div>{_FAR}<button aria-controls="box">Pause</button>',
+        ["clear"],
+        id="points to a box that holds only this video",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'aria-controls="other"'))
+        + _FAR
+        + '<video id="other" autoplay muted style="width:300px;height:200px"></video>',
+        ["none", "clear"],
+        id="lies on one video and points to another",
+    ),
+    pytest.param(
+        _hero(_button("Pause video", 'aria-controls="v" disabled'), video='id="v" autoplay muted'),
+        ["keyboard"],
+        id="points to the video and is switched off",
+    ),
+    # --- on or beside the video
+    pytest.param(
+        _hero("") + _button("Pause", style="margin:60px"), ["clear"], id="60 pixels under"
+    ),
+    pytest.param(_hero("") + _button("Pause", style="margin:70px"), ["none"], id="70 pixels under"),
+    pytest.param(
+        _hero("") + _button("Pause video", style="margin:70px"),
+        ["elsewhere"],
+        id="70 pixels under and says video",
+    ),
+    # --- the keyboard and the eye
+    pytest.param(_hero(_button("Pause", 'tabindex="-1"')), ["keyboard"], id="Tab skips it"),
+    pytest.param(
+        _hero(f"<div inert>{_button('Pause')}</div>"), ["keyboard"], id="in a part that is inert"
+    ),
+    pytest.param(
+        _hero(f'<div role="button" tabindex="0" style="{_ON_IT}">Pause</div>'),
+        ["clear"],
+        id="a div that is a button",
+    ),
+    pytest.param(
+        _hero(f'<div title="Pause video" style="{_ON_IT};width:20px;height:20px;cursor:pointer">')
+        + "</div>",
+        ["keyboard"],
+        id="a div for the mouse only",
+    ),
+    pytest.param(_hero(_button("Pause", style=HIDDEN_TEXT)), ["hidden"], id="only for the ear"),
+    pytest.param(
+        _hero(_button("Pause", style=f"{_ON_IT};visibility:hidden")),
+        ["hidden"],
+        id="shown only later",
+    ),
+    # --- the name
+    pytest.param(_hero(_button("")), ["name"], id="no name"),
+    pytest.param(_hero(_button("Play")), ["name"], id="Play"),
+    pytest.param(_hero(_button("Background video")), ["name"], id="the name is the video"),
+    pytest.param(
+        _hero(_button("&#9208;", 'class="btn-pause"')), ["name"], id="only its code says it"
+    ),
+    pytest.param(_hero(_button("Play/Pause")), ["clear"], id="Play or pause"),
+    pytest.param(_hero(_button("Pausar vídeo")), ["clear"], id="Portuguese"),
+    pytest.param(_hero(_button("Hintergrundvideo anhalten")), ["clear"], id="German"),
+    pytest.param(
+        _hero(_button('<img alt="Pause video" width="20" height="20">')),
+        ["clear"],
+        id="the name is a picture's",
+    ),
+    pytest.param(
+        _hero(
+            f'<input type="checkbox" id="c" style="{HIDDEN_TEXT}">'
+            f'<label for="c" style="{_ON_IT}">Pause video</label>'
+        ),
+        ["clear"],
+        id="a checkbox drawn as its label",
+    ),
+    # --- it stops something else
+    pytest.param(_hero(_button("Pause announcements")), ["subject"], id="Pause announcements"),
+    pytest.param(
+        _hero(f'<div class="swiper">{_button("Pause")}</div>'),
+        ["subject"],
+        id="a slideshow's Pause",
+    ),
+    pytest.param(
+        _hero(f'<div class="swiper">{_button("Pause background video")}</div>'),
+        ["clear"],
+        id="a slideshow's button that says video",
+    ),
+    # --- more than one video
+    pytest.param(
+        '<div style="display:flex;gap:40px">'
+        '<div><video autoplay muted style="width:300px;height:200px"></video></div>'
+        '<div><video autoplay muted style="width:300px;height:200px"></video>'
+        "<br><button>Pause</button></div></div>",
+        ["other", "clear"],
+        id="between two videos, in the box of one",
+    ),
+    pytest.param(
+        _hero(f'<video autoplay muted style="{FILL}"></video>{_button("Pause")}'),
+        ["clear", "clear"],
+        id="two videos that lie on each other",
+    ),
+    # --- what is no control at all
+    pytest.param(
+        _hero(f'<a href="/pause-cafe" style="{_ON_IT}">Pause Café</a>'), ["none"], id="Pause Café"
+    ),
+    pytest.param(
+        _hero(f'<a href="/one-stop" class="menu__link" style="{_ON_IT}">Student One-Stop</a>'),
+        ["none"],
+        id="Student One-Stop",
+    ),
+    pytest.param(
+        _hero(_button("Toggle navigation", 'class="navbar-toggle"')), ["none"], id="a menu button"
+    ),
+    pytest.param(
+        _hero(f"<header>{_button('')}</header>"), ["none"], id="no name, in the page's header"
+    ),
+    # --- sound: it has no place on the page, so only a link says what stops it
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Mute</button>',
+        ["clear"],
+        id="sound with its own button",
+    ),
+    pytest.param(
+        "<audio autoplay></audio><button>Stop the music</button>",
+        ["elsewhere"],
+        id="sound with a button nobody linked",
+    ),
+    pytest.param(
+        "<audio autoplay></audio><button>Search</button>", ["none"], id="sound with no button"
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "expected"), WRITTEN)
+async def test_each_rule(page: Page, body: str, expected: list[str]) -> None:
+    assert [answer for answer, _name in await _judge(page, body)] == expected
+
+
+async def test_a_button_inside_a_web_component_counts(page: Page) -> None:
+    found = await _judge(
+        page,
+        _hero("<video-controls></video-controls>")
+        + """<script>
+        document.querySelector('video-controls').attachShadow({mode: 'open'}).innerHTML =
+          '<button style="position:absolute;right:16px;bottom:16px">Pause</button>';
+        </script>""",
+    )
+    assert found == [["clear", "Pause"]]
+
+
+async def test_an_unclear_result_names_the_control_nearest_to_a_sure_answer(page: Page) -> None:
+    """The one that says pause, not the one with no name that comes first."""
+    found = await _judge(page, _hero(_button("") + _button("Pause video", 'tabindex="-1"')))
+    assert found == [["keyboard", "Pause video"]]
+
+
+async def test_the_page_gets_nothing_of_ours(page: Page) -> None:
+    before = await page.evaluate("Object.keys(window).length")
+    await _judge(page, _hero(_button("Pause")))
+    assert await page.evaluate("Object.keys(window).length") == before
+
+
+async def test_the_words_for_every_reason() -> None:
+    """Every reason has a sentence that names the control and says what to do."""
+    for why in ("keyboard", "hidden", "subject", "other", "name", "elsewhere"):
+        text = what_was_found("video", {"why": why, "name": "Pause clip"})
+        assert text.startswith("A control named \u201cPause clip\u201d ")
+        assert text.endswith("see whether the video stops.")
+    assert "with no name is on or beside the video." in what_was_found("video", {"why": "name"})
+    assert "whether the sound stops" in what_was_found(
+        "audio", {"why": "elsewhere", "name": "Mute"}
+    )

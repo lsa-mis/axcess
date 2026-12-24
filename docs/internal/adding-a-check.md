@@ -530,7 +530,7 @@ also corrects the places where they have drifted.
 | Keyboard | `DEFAULT_STUCK_THRESHOLD` 4, `DEFAULT_MAX_FOCUSABLE` 50 | `src/audit/analyzer/keyboard/probe.py`; `keyboard_probe_max_focusable` in `CrawlConfig`. No option. |
 | Focus | `MAX_FOCUSABLE` 150, `_WALK_BUDGET_MS` 15,000 for both walks through the page, `_OVERLAY_SETTLE_MS` 600 for a bar that is still moving | `src/audit/analyzer/focus/probe.py` |
 | Responsive | `_REFLOW_VIEWPORT` 320 x 900, `_ZOOM_VIEWPORT` 640 x 450, `_OVERFLOW_TOLERANCE_PX` 8, clipping over 4 px in `_CLIP_HELPERS_JS`, `_MAX_ELEMENTS_SCANNED` 2000, `_MAX_CLIP_CANDIDATES` 200, `_MAX_OFFENDERS_PER_CHECK` 5, spacing values in `_TEXT_SPACING_CSS` | `src/audit/analyzer/responsive/probe.py` |
-| Visual | 350 ms sample, playback advance over 0.05 s, audio over 3 s, video over 5 s (all in `_MOTION_JS`); `_MAX_BLOCKS` 60 for reading order | `src/audit/analyzer/visual/probe.py` |
+| Visual | 350 ms sample, playback advance over 0.05 s, audio over 3 s, video over 5 s (all in `_MOTION_JS`); a pause button up to 64 px from its video (`NEAR` in `pause_control.py`); `_MAX_BLOCKS` 60 for reading order | `src/audit/analyzer/visual/` |
 | Interaction | `DEFAULT_MAX_CLICKS` 100, `DEFAULT_MAX_REPEATED` 20, `DEFAULT_MAX_DEPTH` 5, `DEFAULT_TIMEOUT_S` 120 | `src/audit/analyzer/interaction/probe.py`; `interaction_max_*` in `CrawlConfig`. No option. |
 | Page code | `MAX_ELEMENTS` 5000, `MAX_RESULTS_PER_RULE` 50, `MAX_STYLED_HEADINGS` 20 | `src/audit/analyzer/markup/probe.py` and `base.py` |
 | Form errors | `DEFAULT_MAX_FORMS` 5, `DEFAULT_SETTLE_MS` 1200, `DEFAULT_TIMEOUT_S` 30, `DEFAULT_MAX_SENDS` 25 | `src/audit/analyzer/forms/probe.py` |

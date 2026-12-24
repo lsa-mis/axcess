@@ -190,9 +190,11 @@ criteria:
     confidence: medium
     automated_check: >-
       The visual probe measures actual playback advancement and flags audible
-      audio longer than three seconds when no native or explicitly associated
-      custom control is detected. axe separately flags autoplaying audio or
-      video markup that lacks controls or a short duration (no-autoplay-audio).
+      audio longer than three seconds when it has no native controls and no
+      button linked to it that says pause, stop or mute. It names any other
+      control that may stop it, for a person to press. axe separately flags
+      autoplaying audio or video markup that lacks controls or a short
+      duration (no-autoplay-audio).
     manual_check: >-
       Confirm every audible autoplay source can be paused, stopped, or volume
       controlled independently; test custom controls and browser autoplay policy.
@@ -345,8 +347,9 @@ criteria:
     confidence: medium
     automated_check: >-
       The visual probe measures actual playback advancement for visible video
-      longer than five seconds without a detected control. It also records
-      <marquee> as an expert-review lead.
+      longer than five seconds, and looks for a pause button on it, beside it
+      or linked to it. It names a control that may be one, for a person to
+      press. It also records <marquee> as an expert-review lead.
     manual_check: >-
       CSS animations, auto-advancing carousels, and auto-updating regions
       aren't auto-detected, confirm any content that moves >5s can be paused,

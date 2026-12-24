@@ -52,6 +52,7 @@ blocker:
   - axe:no-autoplay-audio              # Sound starts by itself with no way to stop it
   - alfa:sia-r50                       # Sound starts by itself with no way to stop it
   - visual:visual-autoplay-audio-no-control  # Sound starts by itself with no way to stop it
+  - visual:visual-autoplay-audio-no-control-unclear  # The same, where the check was less sure
   - semantic:1.4.2                     # Audio may play by itself with no stop control
   # Takes the page away before people finish
   - axe:meta-refresh                   # The page reloads or moves on after a timer
@@ -233,4 +234,5 @@ major:
 # - axe:blink                          # The page uses the old blink tag
 # - axe:marquee                        # Scrolling text made with the old marquee element
 # - visual:visual-motion-no-pause      # Moving content may have no way to pause it
+# - visual:visual-motion-no-pause-unclear  # The same, where the check was less sure
 # - semantic:2.2.2                     # Moving content may have no way to pause it

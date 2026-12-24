@@ -43,8 +43,8 @@ test the fix, then [rescan](#rescan-comparison) to see if it is still found.
 A result where a [browser check](#browser-check) measured the page itself and
 no AI was used: the [keyboard trap](#keyboard-trap) check, the
 [reflow](#reflow) check at phone width, the check for a changed Tab order (positive tabindex), and the
-[motion check](#motion-check). The measurement is repeatable, but it can miss
-how a person uses the page. For example, focus that looks stuck may leave
+[motion check](#motion-check) when it finds no pause button. The measurement
+is repeatable, but it can miss how a person uses the page. For example, focus that looks stuck may leave
 with a key the check did not press. Check each occurrence on the page before
 you report it.
 
@@ -71,10 +71,11 @@ it; if not, mark it as a [false positive](#false-positive) with a short note.
 - Found by: the reading-order check, the three browser checks that are not
   yet trusted (text cut off at 200% zoom, text cut off with wider text
   spacing, and a focused control hidden behind a sticky bar), the
-  [form error check](#form-error-check) when its result is unclear, image
-  text whose [alt text](#alt-text) is missing or does not match, a
-  [local AI model](#local-ai-model) (such as for link text, headings, or form
-  labels), an [axe-core](#axe-core) "needs review" result, a
+  [form error check](#form-error-check) when its result is unclear, the
+  [motion check](#motion-check) when it cannot tell whether a button pauses
+  the video, image text whose [alt text](#alt-text) is missing or does not
+  match, a [local AI model](#local-ai-model) (such as for link text, headings,
+  or form labels), an [axe-core](#axe-core) "needs review" result, a
   [Siteimprove Alfa](#siteimprove-alfa) "cannot tell" result, or the
   [page code check](#page-code-check)'s guess that text styled like a heading
   should be one.
@@ -581,21 +582,30 @@ to phone width or pressing Tab through it. Most of its results are marked
 reading-order check, because a vision model judges it, and the three checks
 named under [Measured](#measured) that are not yet trusted. The
 [form error check](#form-error-check)'s clear failures are
-[Mostly sure](#mostly-sure), and its unclear ones Not sure.
+[Mostly sure](#mostly-sure), and its unclear ones Not sure. The
+[motion check](#motion-check) marks a video Not sure when it cannot tell
+whether a button pauses it.
 
 ### Motion check
 
 A check for video that plays by itself, and for scrolling text (marquee), with
-no way to pause it (WCAG 2.2.2). Its results are marked [Measured](#measured),
-and in the app it runs only when you turn on **Check motion and animation**.
+no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
+**Check motion and animation**.
 
+- A video with a pause button is not reported. The button must say pause or
+  stop, and people must be able to see it and reach it with the Tab key. It
+  must be on or beside the video, or linked to it in the page code
+  (`aria-controls`). Axcess does not press it, so check that it works.
+- A video with no such button is marked [Measured](#measured).
+- Sometimes something else on the page may pause the video. Then the result is
+  marked [Not sure](#not-sure) and names it. For example, the Tab key does not
+  reach it, or its name does not say pause. Press it to find out.
+- Scrolling text is marked [For information](#for-information), because Axcess
+  does not measure how long it moves. Check it yourself.
 - It does not look for flashing. Content that flashes more than three times in
   a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
 - It misses other movement, such as a carousel, an animated picture (GIF), an
   embedded YouTube video, or a video that a script starts.
-- It can report a video that has a pause button, when the site made the button
-  itself and the page code does not say which video it is for
-  (`aria-controls`). Look for one on the page.
 - It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
   browser blocks sound until a page gets a key press or a click.
   [axe-core](#axe-core) looks for it in the page code.
