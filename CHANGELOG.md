@@ -748,8 +748,7 @@ merge.
   check, and so do its redacted summary and the helper app's last message. They
   give the number of pages for each reason, such as a page that is too large,
   Alfa that could not run, or no AI help. Before, nothing said that a page was
-  missing. For the last message, and to count pages that answered with an error or
-  opened a file, update the helper app too.
+  missing.
 - Hosted Axcess behind a sign-in proxy: a problem with WCAG 1.4.10, 1.4.12 or
   2.4.11 no longer ends the whole scan as failed. For this, update the helper app
   too. The redacted summary now names 1.4.10 to 1.4.13 and 2.4.11 in its list of

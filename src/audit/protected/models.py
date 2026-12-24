@@ -481,14 +481,15 @@ class ProtectedAuditEvent(BaseModel):
 
 
 #: A companion takes work only from a service that has this same number. Raise it
-#: for an event that is new in ``CompanionEvent``, because an older service refuses
-#: that event, which ends the scan. Raise it too when an older companion must not
-#: scan any more.
+#: for an event that is new in ``CompanionEvent`` and for a field that is new in
+#: ``ProtectedPageIndex``, because an older service refuses them, which ends the
+#: scan. Raise it too when an older companion must not scan any more.
 #:
 #: 2 (2026-12-24): the companion leaves out the links that
 #: ``url_policy.link_refusal`` names. One from before opens delete links as the
 #: person who signed in. It does not know this field, so it refuses the work.
-COMPANION_VERSION = 2
+#: 3 (2026-12-24): ``PAGE_ERROR``, ``PAGE_NOT_HTML`` and ``ai_unanswered``.
+COMPANION_VERSION = 3
 
 
 class CompanionEvent(Enum):
@@ -524,7 +525,8 @@ class CompanionEvent(Enum):
     PAGE_GIVEN_UP = ("companion.page_skipped", None, {"reason": "page_stopped_answering"})
     #: The site answered with an error, such as "not found".
     PAGE_ERROR = ("companion.page_skipped", None, {"reason": "error_status"})
-    #: A file that the browser shows, such as a PDF.
+    #: A file that the browser shows, such as a PDF. Its address did not name it,
+    #: or the companion would not have opened it (``url_policy.link_refusal``).
     PAGE_NOT_HTML = ("companion.page_skipped", None, {"reason": "not_html"})
     ALFA_UNAVAILABLE = ("companion.alfa_unavailable", None, {"page": "omitted"})
     AI_NOT_ON_THIS_COMPUTER = ("companion.local_ai_disabled", None, {"reason": "loopback_required"})

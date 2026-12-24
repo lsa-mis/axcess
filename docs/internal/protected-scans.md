@@ -353,21 +353,21 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    session, and requires a new manual sign-in before any continuation.
 
    The run goes on without a page that is too large, crashes, stops answering,
-   answers with an error, or is a file that the browser shows, such as a PDF. It
-   also goes on without Alfa on a page where Alfa cannot run, and without AI help
-   when the auditor's computer has no local AI service. The same goes when that
-   service gives no usable answer about an image: it is not running, does not have
-   the model, takes too long, or answers in another form. The report, its redacted
-   summary and the companion's last message count these pages for each reason. They
-   never name one.
+   answers with an error, or is a file that the browser shows, such as a PDF at an
+   address that does not name it. It also goes on without Alfa on a page where Alfa
+   cannot run, and without AI help when the auditor's computer has no local AI
+   service. The same goes when that service gives no usable answer about an image:
+   it is not running, does not have the model, takes too long, or answers in another
+   form. The report, its redacted summary and the companion's last message count
+   these pages for each reason. They never name one.
 
    After a new sign-in the run starts over at the first page and comes to the same
    pages again. So the report counts the pages that could not be checked in the
    latest run only, and the companion's last message is about its own run.
 
    Every other page that does not load counts as an ended sign-in, and stops the
-   run. That includes a link to a file that the browser downloads, such as a Word
-   file.
+   run. That includes a file that the browser downloads from an address that does
+   not name it. An address that names a document is not opened at all.
 7. Review the protected report through the proxy-authorized UI. Public list,
    token-only, normal export, diff, MCP/chat, webhook, and external-model paths
    must not be used for protected evidence. After a report is completed and
