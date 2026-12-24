@@ -732,6 +732,9 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a signed request that changes something
   works once, also when two copies of it arrive at the same moment. Both could
   be accepted.
+- Hosted Axcess behind a sign-in proxy: scans with the helper app start. They
+  stopped before the sign-in window opened, because the helper app refused what
+  the server sent it.
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.

@@ -881,7 +881,10 @@ def build_protected_router(
             "index_hmac_key": work_spec.index_hmac_key,
             "config": work_spec.config,
             "run_lease_id": run_lease_id,
-            "protection": _record_payload(record),
+            # The record alone. ``_record_payload`` adds a field for the browser,
+            # and the companion refuses a field that the record does not have
+            # (``CompanionWork``): until 2026-12-24 no hosted scan could start.
+            "protection": jsonable_encoder(record),
         }
 
     @router.post("/agents/{enrollment_id}/heartbeat")
