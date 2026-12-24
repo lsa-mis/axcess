@@ -666,6 +666,9 @@ merge.
   and Axcess cannot tell, the result is now marked Not sure and names it. For
   example, a pause button that works with the mouse, but that the Tab key does
   not reach.
+- Motion check: a video at the top of a long page is no longer missed. The
+  keyboard check runs first and leaves the page scrolled down, and the browser
+  stops a silent video that is out of view. The check now looks from the top.
 - Motion check: of two videos on one page, each now has its own element locator.
   Before, both could be called "video", so only one was reported. It also no
   longer misses a video that starts again from the beginning just while Axcess

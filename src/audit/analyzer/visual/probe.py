@@ -78,6 +78,23 @@ async () => {
     return document.querySelectorAll(short).length === 1 ? short : elementPath(el, true);
   };
   const everyMedia = [...document.querySelectorAll('video, audio')];
+  // Look at the page from its top, as it opens, and put it back afterwards. A scan
+  // gets here after the keyboard check, which leaves the page at its last Tab stop,
+  // and a browser stops a silent video that is out of view: on oldvic.ac.uk nothing
+  // moved any more. scroll(), because old libraries put their own scrollTo() on
+  // every element.
+  const byItself = everyMedia.filter((media) => media.hasAttribute('autoplay'));
+  const scrolled = [...new Set(byItself.flatMap(above))].filter((box) => box.scrollTop > 0)
+    .map((box) => [box, box.scrollTop]);
+  for (const [box] of scrolled) box.scroll({top: 0, behavior: 'instant'});
+  const stopped = (media) => {
+    const rect = media.getBoundingClientRect();
+    return media.paused && !media.ended && media.readyState >= 2 && rect.width > 2 &&
+      rect.bottom > 0 && rect.top < innerHeight;
+  };
+  for (let i = 0; i < 20 && byItself.some(stopped); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   const start = new Map(everyMedia.map((media) => [media, Number(media.currentTime || 0)]));
   await new Promise((resolve) => setTimeout(resolve, 350));
   // A clip that repeats may have gone back to its start in between.
@@ -124,6 +141,7 @@ async () => {
         'or repeats, and that no custom pause, stop, or hide control is available',
     });
   }
+  for (const [box, top] of scrolled) box.scroll({top, behavior: 'instant'});
   return out;
 }
 """

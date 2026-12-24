@@ -8791,9 +8791,10 @@ semantic_criteria:
       control, try that one. Using only the keyboard, Tab to the pause control
       and press Enter or Space. The motion should stop and stay stopped until
       you start it again. It is not a problem if nothing else is shown with
-      the motion, or if the motion is essential to the activity. Axcess does
-      not check animations made with CSS, carousels, animated GIFs, or videos
-      started by a script, so look for those too.
+      the motion, or if the motion is essential to the activity. Look for other
+      motion too. Axcess does not check animations made with CSS, carousels,
+      animated GIFs, videos started by a script, or a silent video further down
+      the page.
     verify_automated: >-
       Scan again with Check motion and animation turned on, and see if the
       video or marquee is still found.

@@ -606,6 +606,9 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
   a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
 - It misses other movement, such as a carousel, an animated picture (GIF), an
   embedded YouTube video, or a video that a script starts.
+- It misses a silent video further down a page. The browser plays one only
+  while it is in view, and the check looks at the page from its top. Scroll
+  down and look for yourself.
 - It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
   browser blocks sound until a page gets a key press or a click.
   [axe-core](#axe-core) looks for it in the page code.

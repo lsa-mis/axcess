@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from audit.analyzer.keyboard import KeyboardProbe
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.visual import VisualProbe
 from audit.analyzer.visual.base import (
@@ -281,6 +282,33 @@ async def test_a_clip_that_starts_again_while_it_is_measured_counts(page) -> Non
     )
     (found,) = (await VisualProbe(provider=None).run(page)).findings
     assert found.rule_id == RULE_MOTION_NO_PAUSE
+
+
+@pytest.mark.parametrize("scrolls", ["the page", "a box"])
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_video_is_found_after_the_keyboard_check_left_it_behind(  # type: ignore[no-untyped-def]
+    page, scrolls: str
+) -> None:
+    """In a scan the keyboard check comes first, and leaves the page at its last Tab
+    stop. The browser stops a silent video that is out of view, so the one at the top
+    of oldvic.ac.uk, with no way to pause it, was not reported."""
+    box = "height:100vh;overflow:auto" if scrolls == "a box" else ""
+    links = "".join(f'<p style="margin:90px"><a href="#{n}">Show {n}</a></p>' for n in range(30))
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body><main style="{box}">
+        <video autoplay muted loop src="{_clip("video", "tide-gauge.webm")}"
+          style="width:400px;height:200px"></video>{links}</main></body></html>"""
+    )
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
+    await KeyboardProbe(max_focusable=10).run(page)
+    await page.wait_for_function("() => document.querySelector('video').paused")
+    where = "() => [scrollY, document.querySelector('main').scrollTop]"
+    before = await page.evaluate(where)
+    assert max(before) > 1000
+    (found,) = (await VisualProbe(provider=None).run(page)).findings
+    assert found.rule_id == RULE_MOTION_NO_PAUSE
+    # The checks that come next find the page as they did before.
+    assert await page.evaluate(where) == before
 
 
 class _RuntimeMediaPage:
