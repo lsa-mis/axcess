@@ -13,9 +13,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import parse_qsl, quote, unquote_plus, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
-from audit.secrets_in_links import LINK_ATTRIBUTES, SecretsInLinks, each_attribute
+from audit.secrets_in_links import SecretsInLinks, each_attribute, has_user, hide_in_links
 
 _SENSITIVE_KEY = re.compile(
     r"(?:^|[_-])(?:authorization|auth|cookie|csrf|xsrf|password|passwd|pwd|"
@@ -24,20 +24,32 @@ _SENSITIVE_KEY = re.compile(
     re.IGNORECASE,
 )
 _URL_PATTERN = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+# The space in front of a name is on its own line. With "\s", the lines of a
+# text with many empty ones would be read again and again.
 _HEADER_PATTERN = re.compile(
-    r"(?im)^(\s*(?:authorization|proxy-authorization|cookie|set-cookie|"
+    r"(?im)^([^\S\n]*(?:authorization|proxy-authorization|cookie|set-cookie|"
     r"x-api-key|x-auth-token|x-csrf-token|access[_-]?token|refresh[_-]?token|"
     r"id[_-]?token|token|session(?:[_-]?id|[_-]?token)?|password|secret|otp)"
     r"\s*[:=]\s*)([^\r\n]+)$"
 )
 _BEARER_PATTERN = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]+=*")
-# Not "%3Credacted%3E@example.org": that is our own marker, where a link had a
-# user name.
-_EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@(?<!%3E@)[A-Z0-9.-]+\.[A-Z]{2,}\b")
+#: From the first character an email address can have, not again from each "."
+#: or "-" in it, so a long value without an "@" is read once. Addresses joined
+#: by such a character ("a@x.org+b@x.org") are one match. A sign before the first
+#: one is not a part of it. Neither is "//%3Credacted%3E@example.org": that is our
+#: own marker, where a link had a user name.
+EMAIL = re.compile(
+    r"(?i)(?<![A-Z0-9._%+-])([.%+-]*+)"
+    r"(?:[A-Z0-9._%+-]+@(?<!(?://|2F)%3Credacted%3E@)[A-Z0-9.-]+\.[A-Z]{2,}\b)+"
+)
 _SSN_PATTERN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+?1[ .-]?)?(?:\(?\d{3}\)?[ .-]?)\d{3}[ .-]\d{4}(?!\d)")
 
+# Between two values of a link. In element code, "&" is written as "&amp;".
+_AND = re.compile(r"(&(?:amp;)*)", re.IGNORECASE)
+
 REDACTED_VALUE = "<redacted>"
+_EMAIL_MARKER = "<redacted-email>"
 _SENSITIVE_COMPACT_KEYS = frozenset(
     {
         "accesstoken",
@@ -90,7 +102,7 @@ def _redact_patterns(text: str) -> str:
 
     result = _HEADER_PATTERN.sub(lambda match: f"{match.group(1)}{REDACTED_VALUE}", text)
     result = _BEARER_PATTERN.sub("Bearer <redacted>", result)
-    result = _EMAIL_PATTERN.sub("<redacted-email>", result)
+    result = EMAIL.sub(rf"\1{_EMAIL_MARKER}", result)
     result = _SSN_PATTERN.sub("<redacted-ssn>", result)
     return _PHONE_PATTERN.sub("<redacted-phone>", result)
 
@@ -102,41 +114,42 @@ _LINKS = SecretsInLinks(
 )
 
 
-def _redact_url_parts(value: str) -> str:
-    """This redactor's own steps for one link, which leave out its fragment."""
+def _redact_query_part(part: str) -> str:
+    """One part of a query, "name=value", without the secret or the private detail in it."""
 
-    if "&amp;" in value:
-        # A link from element code. Read it as the browser would: "&amp;token="
-        # starts a value with the name "token", not "amp;token".
-        return _redact_url_parts(value.replace("&amp;", "&")).replace("&", "&amp;")
+    name, sep, value = part.partition("=")
+    item = unquote_plus(value)
+    if value and (is_sensitive_key(name) or has_user(value)):
+        safe_item = REDACTED_VALUE
+    elif (address := _redact_patterns(unquote(value))) == _EMAIL_MARKER:
+        # "jane+test@example.org" is one address, although a "+" is a space here.
+        safe_item = address
+    else:
+        safe_item = _redact_patterns(item)
+    # A value with nothing to hide keeps its exact characters.
+    safe_value = value if safe_item == item else quote_plus(safe_item)
+    return f"{_redact_patterns(name)}{sep}{safe_value}"
+
+
+def _redact_url_parts(value: str) -> str:
+    """This redactor's own steps for one link, which leave out its user name and its fragment."""
+
     try:
         parsed = urlsplit(value)
+        if not parsed.scheme or not parsed.netloc:
+            return _redact_patterns(value)
+        _ = parsed.port  # An error, when it is not a number.
     except ValueError:
         return "<redacted-url>"
-    if not parsed.scheme or not parsed.netloc:
-        return _redact_patterns(value)
-
-    try:
-        hostname = parsed.hostname
-        port = parsed.port
-    except ValueError:
+    if parsed.hostname is None:
         return "<redacted-url>"
-    if hostname is None:
-        return "<redacted-url>"
-    host = hostname
-    if ":" in host:  # Re-bracket an IPv6 literal after urlsplit normalization.
-        host = f"[{host}]"
-    netloc = f"{host}:{port}" if port is not None else host
-    query_parts: list[tuple[str, str]] = []
-    for key, item in parse_qsl(parsed.query, keep_blank_values=True):
-        hidden = is_sensitive_key(key) or _LINKS.has_user(item)
-        safe_item = REDACTED_VALUE if hidden else _redact_patterns(item)
-        query_parts.append((key, safe_item))
-    query = urlencode(query_parts, doseq=True)
+    scheme, site = value.partition(":")[0], parsed.netloc.rpartition("@")[2]
+    query = "".join(
+        part if part[:1] == "&" else _redact_query_part(part) for part in _AND.split(parsed.query)
+    )
     # Fragments are client-side and often carry reset or access material; omit
     # them rather than trying to classify individual fragment formats.
-    safe_path = _redact_patterns(parsed.path)
-    return urlunsplit((parsed.scheme.lower(), netloc, safe_path, query, ""))
+    return urlunsplit((scheme, site, _redact_patterns(parsed.path), query, ""))
 
 
 def redact_url(value: str) -> str:
@@ -146,17 +159,17 @@ def redact_url(value: str) -> str:
 
 
 def redact_text(value: str) -> str:
-    """Redact common auth values, URLs, and direct identifiers from text."""
+    """Redact common auth values, URLs, and direct identifiers from text.
+
+    Element code comes first: only its attribute tells that "/reset?token=..."
+    is a link, and a marker in it could hide where the attribute ends.
+    """
 
     def own_steps(text: str) -> str:
         return _redact_patterns(_URL_PATTERN.sub(lambda link: _redact_url_parts(link[0]), text))
 
-    def link_attribute(name: str, link: str) -> str | None:
-        # Only its attribute tells that "/reset?token=..." is a link. The steps
-        # for a whole text come first, so it needs none of its own here.
-        return _LINKS.in_url(link, str) if name.lower() in LINK_ATTRIBUTES else None
-
-    return each_attribute(_LINKS.in_text(value, own_steps), link_attribute)
+    code = each_attribute(value, lambda name, item: hide_in_links(name, item, redact_url))
+    return _LINKS.in_text(code, own_steps)
 
 
 def contains_auth_material(value: str) -> bool:
@@ -191,9 +204,10 @@ def redact_value(value: Any, *, field_name: str | None = None) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        return redact_text(value)
+        link = hide_in_links(field_name, value, redact_url) if field_name is not None else None
+        return redact_text(value) if link is None else link
     if isinstance(value, Mapping):
-        return {str(key): redact_value(item, field_name=str(key)) for key, item in value.items()}
+        return redact_mapping(value)
     if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray, memoryview)):
         return [redact_value(item) for item in value]
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -202,6 +216,19 @@ def redact_value(value: Any, *, field_name: str | None = None) -> Any:
 
 
 def redact_mapping(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Convenience wrapper for a JSON object that will be persisted."""
+    """The same for a JSON object, by the name of each field.
 
-    return {str(key): redact_value(value, field_name=str(key)) for key, value in values.items()}
+    {"name": "href", "value": "..."} is an attribute, so its value is read by the
+    name "href". A field "data" is the text of a node, and no link.
+    """
+
+    attribute = values.get("name")
+
+    def name_of(field: str) -> str | None:
+        if field == "value" and isinstance(attribute, str):
+            return attribute
+        return None if field == "data" else field
+
+    return {
+        str(key): redact_value(value, field_name=name_of(str(key))) for key, value in values.items()
+    }

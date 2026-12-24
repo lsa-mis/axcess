@@ -24,12 +24,16 @@ from __future__ import annotations
 import html
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from urllib.parse import unquote
 
-#: Attributes whose value is a link.
-LINK_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "cite", "data"})
+# Attributes whose value is a link, and those with a list of links:
+# srcset="/small.png 1x, /large.png 2x".
+_LINK_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "cite", "data"})
+_LINK_LISTS = frozenset({"srcset", "imagesrcset"})
+# One link of a list. It can have a comma in it, but none at its end.
+_LISTED_LINK = re.compile(r"[^\s,]++(?:,++[^\s,]++)*+")
 
 # --- Where a link stands in a text -------------------------------------------
 
@@ -47,33 +51,57 @@ _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
 
 # --- What a link holds -------------------------------------------------------
 
-# A user name in an address, with or without a password: "://me:secret@". In an
-# address inside a link, each sign can be encoded, once or more often:
-# "https%3A//me%3Asecret%40example.org/".
+# An address in a link, up to its "//". Each sign of it can be encoded, once or
+# more often: "https%3A%2F%2F", "https%253A%252F%252F". "deep" is what every sign
+# starts with then: "%" or "%25".
 _COLON = "(?::|%(?:25)*3A)"
-_AND = "(?:&|%(?:25)*26)"
 _AT = "(?:@|%(?:25)*40)"
+_ADDRESS = rf"(?P<start>{_COLON}(?://|(?P<deep>%(?:25)*)2F(?P=deep)2F))(?!{_AT})"
 _END = "(?:2F|3F|23)"  # "/", "?" and "#", encoded.
-# "&via=" starts the next value of a link: "?url=https://example.org&via=@name".
-_NEXT = rf"{_AND}(?:[^\s\"<>/?#&=%]|%(?!(?:25)*(?:{_END}|26|3D)))*+(?:=|%(?:25)*3D)"
 # A character of a user name or a password. A "/", "?" or "#" ends them, but not
 # one that is encoded more often than the address: that is a character of the
-# password ("https%3A%2F%2Fme%3Aa%252Fb%40").
+# password ("https%3A%2F%2Fme%3Aa%252Fb%40"). So is an "&" that is encoded as
+# often as the address, or more often. One that is encoded less often belongs to
+# the link around it, and starts the next value there.
 _CHARACTER = (
-    rf"(?:{MARKER}|[^\s\"<>/?#&%]"
-    rf"|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}|%(?!(?:25)*(?:{_END}|26)))"
+    rf"{MARKER}|[^\s\"<>/?#&%]"
+    rf"|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}|(?(deep)(?P=deep)|%)(?:25)*26"
+    rf"|%(?!(?:25)*(?:{_END}|26))"
 )
-# Each step is atomic, "(?>...)", because a marker can also be read as single
-# characters. Without that, a text with many markers takes for ever.
-_USER_INFO = re.compile(
-    rf"(?P<start>{_COLON}(?://|(?P<deep>%(?:25)*)2F(?P=deep)2F))(?!{_AT})"
-    # The user name. Then the password, which can have any "&". A number that
-    # stands before the next value is a port.
-    rf"(?>(?!{_COLON}){_CHARACTER}|(?!{_NEXT}){_AND})*"
-    rf"(?:{_COLON}(?!\d+{_NEXT})(?>{_CHARACTER}|{_AND})*)?"
-    rf"(?P<at>{_AT})",
-    re.IGNORECASE,
-)
+_SPACE = r"(?:\+|%(?:25)*(?:20|0[9AD]|C2%(?:25)*A0))"
+
+
+def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
+    """The user name in an address, with or without a password: "://me:secret@".
+
+    ``site_end`` is what can stand right after an address: a space, or the "&"
+    before the next value. After a whole site, such as "example.org",
+    "localhost:8080" or "[::1]", it ends the address. After anything else it is a
+    character of the password: "https://me:a&b=c@example.org".
+    """
+
+    def up_to(*stops: str) -> str:
+        # Each step is atomic, "(?>...)", because a marker can also be read as
+        # single characters. Without that, a text with many markers takes for ever.
+        return rf"(?>(?!{'|'.join(stops)})(?:{_CHARACTER}|{and_sign}))*"
+
+    dot = r"\."
+    host = rf"(?:localhost|{up_to(dot, _COLON, site_end)}{dot}{up_to(_COLON, site_end)})"
+    # A port, and what can be left of a sentence: "localhost:8080, by @me".
+    port = rf"{_COLON}\d*(?!\w){up_to(site_end)}"
+    site = rf"(?:{host}(?:{port})?|(?:\[|%(?:25)*5B){up_to(site_end)})"
+    user = rf"(?:{up_to(site_end)}|(?!{site}{site_end}){up_to(_AT)})"
+    return re.compile(rf"{_ADDRESS}{user}(?P<at>{_AT})", re.IGNORECASE)
+
+
+# In a path, an "&" is a character like any other, and so is a "+" or a "%20" in
+# an address that is not encoded.
+_USER_IN_PATH = _user_pattern("&", rf"(?(deep){_SPACE}|(?!))")
+# In a query, an "&" can start the next value ("?url=https://example.org&via=@me"),
+# and always does so after an address that is encoded.
+_USER_IN_QUERY = _user_pattern("(?(deep)(?!)|&)", rf"(?:&|{_SPACE})")
+# The path of a link, its query or its fragment, with the sign that starts it.
+_PIECE = re.compile(r"[?#]?[^?#]*")
 # A value's name in one part of an address. It stands at the start of the part,
 # or after a "?", "#", "&", ";" or "/", because a part can hold a route or an
 # address of its own: "next=/me?token=...", "/callback#code=...",
@@ -117,17 +145,22 @@ _ATTRIBUTE = re.compile(
 # one maximal run, so a long text with many "<" is still read once.
 _TAG = re.compile(r"<[A-Za-z](?:\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z)|[^<>\"']++)*+(?:>|\Z)")
 # The same attribute written as a locator-shaped label, as Alfa's structured
-# target is shown: [value="..."], or [@value="..."] in an XPath.
-_BRACKET_ATTRIBUTE = re.compile(
-    r"\[(?P<at>@?)(?P<name>[A-Za-z_:][\w:.-]*)(?P<op>[~|^$*]?=)"
-    r"(?P<q>\\?[\"'])(?P<val>.*?)(?P=q)(?P<end>\s*[iIsS]?\])"
-)
-# An attribute inside structured evidence that is still JSON text: one that
-# was cut short and no longer parses, or one quoted in a sentence.
-_JSON_ATTRIBUTE = re.compile(
-    r"(?P<q>\\?\")name(?P=q)\s*:\s*(?P=q)(?P<name>[^\"\\]{1,80})(?P=q)\s*,\s*"
-    r"(?P=q)value(?P=q)\s*:\s*(?P=q)(?P<val>(?:(?!(?P=q))\\.|(?!(?P=q)).)*)(?P<end>(?P=q)|\Z)",
-    re.DOTALL,
+# target is shown: [value="..."], or [@value="..."] in an XPath. Its value ends at
+# the first quote that closes the bracket too, on the same line.
+_BRACKET_START = re.compile(r"\[@?(?P<name>[A-Za-z_:][\w:.-]*)[~|^$*]?=(?P<q>\\?[\"'])")
+_BRACKET_END = {
+    quote: re.compile(rf"(?P<close>{re.escape(quote)}\s*[iIsS]?\])|\n|\Z")
+    for quote in ('"', "'", '\\"', "\\'")
+}
+# An attribute inside structured evidence that is still JSON text: one that was
+# cut short and no longer parses, or one quoted in a sentence. Its name can also
+# come after its value.
+_JSON_QUOTE = r"(?=(?P<q>\\?\"))"
+_JSON_NAME = r"(?P=q)name(?P=q)\s*:\s*(?P=q)(?P<name>[^\"\\]{1,80})(?P=q)"
+_JSON_VALUE = r"(?P=q)value(?P=q)\s*:\s*(?P=q)(?P<val>(?:(?!(?P=q))(?:\\.|.))*+)"
+_JSON_ATTRIBUTES = (
+    re.compile(rf"{_JSON_QUOTE}{_JSON_NAME}\s*,\s*{_JSON_VALUE}", re.DOTALL),
+    re.compile(rf"{_JSON_QUOTE}{_JSON_VALUE}(?P=q)\s*,\s*{_JSON_NAME}", re.DOTALL),
 )
 
 
@@ -225,7 +258,15 @@ class SecretsInLinks:
         return _each_link(own_steps(_each_link(text, self._without_user)), self._inside)
 
     def _without_user(self, url: str) -> str:
-        return _USER_INFO.sub(rf"\g<start>{self.marker}\g<at>", url)
+        """A link with the marker in the place of each user name and password."""
+
+        def in_piece(piece: re.Match[str]) -> str:
+            # After "#/" or "#!/" comes a path, on a site that keeps its pages there.
+            is_path = piece[0][:1] not in ("?", "#") or piece[0][:2] in ("#/", "#!")
+            users = _USER_IN_PATH if is_path else _USER_IN_QUERY
+            return users.sub(rf"\g<start>{self.marker}\g<at>", piece[0])
+
+        return _PIECE.sub(in_piece, url)
 
     def _inside(self, url: str) -> str:
         """What a path, a value or a fragment holds, without the secrets in it."""
@@ -253,22 +294,35 @@ class SecretsInLinks:
         # is written. Only what it reads as is new.
         if (plain := _decoded(name)) != name and self.hide_patterns(plain) != plain:
             return self.marker
-        if sep and self._is_private(_decoded(value)):
+        if sep and (has_user(value) or self._is_private(_decoded(value))):
             return f"{name}={self.marker}"
         return part
 
-    def has_user(self, value: str) -> bool:
-        """Whether a value is an address with a user name, or has one in it."""
-
-        return bool(_USER_INFO.search(value))
-
     def _is_private(self, value: str) -> bool:
-        """Whether a value is an address with a user name, or has a private detail in it."""
+        """Whether a decoded value has a private detail in it."""
 
         # A "+" is a space in a query, but it can also be a character of a secret.
-        return self.has_user(value) or any(
-            self.hide_patterns(text) != text for text in {value, value.replace("+", " ")}
-        )
+        return any(self.hide_patterns(text) != text for text in {value, value.replace("+", " ")})
+
+
+def has_user(value: str) -> bool:
+    """Whether a value of a link, as it is written there, has an address with a user name."""
+
+    return bool(_USER_IN_QUERY.search(value))
+
+
+def hide_in_links(name: str, value: str, hide: Callable[[str], str]) -> str | None:
+    """An attribute's value with ``hide`` applied to the link in it, or to each of its links.
+
+    ``None`` for an attribute that has no link.
+    """
+
+    name = name.strip().lower()
+    if name in _LINK_ATTRIBUTES:
+        return hide(value)
+    if name in _LINK_LISTS:
+        return _LISTED_LINK.sub(lambda link: hide(link[0]), value)
+    return None
 
 
 def each_attribute(text: str, hide: Callable[[str, str], str | None]) -> str:
@@ -284,9 +338,11 @@ def each_attribute(text: str, hide: Callable[[str, str], str | None]) -> str:
         # query, not an attribute.
         text = _TAG.sub(lambda tag: _ATTRIBUTE.sub(lambda one: _in_code(one, hide), tag[0]), text)
     if "[" in text and "=" in text:
-        text = _BRACKET_ATTRIBUTE.sub(lambda one: _in_quotes(one, hide), text)
+        text = _hide_values(text, _locator_values(text), hide)
     if '"name' in text and '"value' in text:
-        text = _JSON_ATTRIBUTE.sub(lambda one: _in_quotes(one, hide), text)
+        for attribute in _JSON_ATTRIBUTES:
+            found = ((one["name"], *one.span("val")) for one in attribute.finditer(text))
+            text = _hide_values(text, found, hide)
     return text
 
 
@@ -310,12 +366,39 @@ def _in_code(match: re.Match[str], hide: Callable[[str, str], str | None]) -> st
     return f"{name}{eq}{quote}{hidden}{quote}"
 
 
-def _in_quotes(match: re.Match[str], hide: Callable[[str, str], str | None]) -> str:
-    """One attribute of a locator or of structured evidence."""
+def _locator_values(text: str) -> Iterator[tuple[str, int, int]]:
+    """Each value in a locator: its name, and where it starts and ends.
 
-    value = match["val"]
-    hidden = hide(match["name"].strip(), value) if value.strip() else None
-    if hidden is None:
-        return match[0]
-    start, end = match.start(), match.end()
-    return match.string[start : match.start("val")] + hidden + match.string[match.end("val") : end]
+    The end is looked up once for each kind of quote, and not again from every
+    "[" before it. So a long text with many brackets that never close is still
+    read once.
+    """
+
+    position = 0
+    ends: dict[str, re.Match[str] | None] = {}
+    for start in _BRACKET_START.finditer(text):
+        if start.start() < position:
+            continue
+        end = ends.get(start["q"])
+        if end is None or end.start() < start.end():
+            end = ends[start["q"]] = _BRACKET_END[start["q"]].search(text, start.end())
+        if end is not None and end["close"]:
+            yield start["name"], start.end(), end.start()
+            position = end.end()
+
+
+def _hide_values(
+    text: str,
+    values: Iterable[tuple[str, int, int]],
+    hide: Callable[[str, str], str | None],
+) -> str:
+    """A text with ``hide`` applied to each value in quotes: its name, and where it stands."""
+
+    done: list[str] = []
+    position = 0
+    for name, start, end in values:
+        hidden = hide(name.strip(), text[start:end]) if text[start:end].strip() else None
+        if hidden is not None:
+            done += [text[position:start], hidden]
+            position = end
+    return "".join([*done, text[position:]])

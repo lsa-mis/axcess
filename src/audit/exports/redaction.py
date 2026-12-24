@@ -62,8 +62,8 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from audit.protected.redaction import is_sensitive_key
-from audit.secrets_in_links import LINK_ATTRIBUTES, MARKER, SecretsInLinks, each_attribute
+from audit.protected.redaction import EMAIL, is_sensitive_key
+from audit.secrets_in_links import MARKER, SecretsInLinks, each_attribute, hide_in_links
 
 REDACTED = "[redacted]"
 REDACTED_EMAIL = "[redacted email]"
@@ -109,11 +109,6 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 # after a marker, which stands where a user name was. A bracket or a quote can be
 # a part of a URL too: :mod:`audit.secrets_in_links` reads on.
 _URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"'<>()\[\]])+", re.IGNORECASE)
-# From the first character an email address can have, not again from each "."
-# or "-" in it, so a long value without an "@" is read once. Addresses joined
-# by such a character ("a@x.org+b@x.org") are one match. A sign before the first
-# one is not a part of it.
-_EMAIL = re.compile(r"(?i)(?<![A-Z0-9._%+-])([.%+-]*+)(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b)+")
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
     r"(?<![\d.-])(?:\+?1[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d|[.-]\d)"
@@ -214,7 +209,7 @@ def _redact_patterns(text: str) -> str:
     result = _BEARER.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
     result = _HEADER.sub(lambda m: f"{m.group(1)}{REDACTED}", result)
     result = _JWT.sub(REDACTED, result)
-    result = _EMAIL.sub(rf"\1{REDACTED_EMAIL}", result)
+    result = EMAIL.sub(rf"\1{REDACTED_EMAIL}", result)
     result = _UUID.sub(REDACTED_ID, result)
     result = _SSN.sub(REDACTED_ID_NUMBER, result)
     result = _CARD_CANDIDATE.sub(_redact_card, result)
@@ -313,9 +308,7 @@ def _attribute_value(name: str, value: str) -> str | None:
     lowered = name.strip().lower()
     if lowered in _VALUE_ATTRIBUTES or is_sensitive_key(lowered):
         return REDACTED
-    if lowered in LINK_ATTRIBUTES:
-        return redact_url(value)
-    return None
+    return hide_in_links(lowered, value, redact_url)
 
 
 def _redact_textareas(text: str) -> str:

@@ -34,11 +34,13 @@ both_redactors = pytest.mark.parametrize(
         ("/login?next=https://jane:p'ss@localhost/me", "/login?next={}"),
         ("/login?next=https://jane:a&b=c@localhost/me", "/login?next={}"),
         ("/login?next=https%3A%2F%2Fjane%3Aa%26b%40localhost%2Fme", "/login?next={}"),
+        ("/login?next=https%3A%2F%2Fjane%3A123%26b%3Dc%40localhost%2Fme", "/login?next={}"),
         # A "/" in it is encoded once more than those of the address.
         ("/login?next=https%3A%2F%2Fjane%3Aa%252Fb%40localhost%2Fme", "/login?next={}"),
-        # In a path, where it has no name. Its site stays. The second and the
-        # third are encoded only in part.
+        # In a path, where it has no name. Its site stays. The third and the
+        # fourth are encoded only in part.
         ("/go/https://jane:a&b$c@localhost/me", "/go/https://{}@localhost/me"),
+        ("/go/https://jane&b=c:abc@example.org/me", "/go/https://{}@example.org/me"),
         ("/go/https%3A//jane%3Aabc%40localhost/me", "/go/https%3A//{}%40localhost/me"),
         ("/go/https://jane:abc%40localhost/me", "/go/https://{}%40localhost/me"),
         (
@@ -55,6 +57,8 @@ both_redactors = pytest.mark.parametrize(
         ("/page;jsessionid=0A1B?tab=1", "/page;jsessionid={}?tab=1"),
         # A secret of brackets only.
         ("/me?token=()&tab=1", "/me?token={}&tab=1"),
+        # An "&" of element code, escaped again each time the code was copied.
+        ("/me?tab=1&" + "amp;" * 1_100 + "token=abc", "/me?tab=1&" + "amp;" * 1_100 + "token={}"),
     ],
 )
 def test_both_redactors_hide_the_same_in_a_link(
@@ -78,11 +82,18 @@ def test_both_redactors_hide_the_same_in_a_link(
 @pytest.mark.parametrize(
     "link",
     [
+        # A share link has an address, and the name of an account after it.
         "/share?url=https%3A%2F%2Fexample.org&via=%40name",
         "/share?url=https%3A%2F%2Fexample.org%3A8080&via=%40name",
+        "/share?url=https%3A%2F%2F%5B%3A%3A1%5D&via=%40name",
+        "/share?text=See%20https%3A%2F%2Fexample.org%20by%20%40name",
+        "/share?text=See+https%3A%2F%2Flocalhost%3A8080%2C+by+%40name",
+        "/share?text=See+https://example.org+by+@name",
+        "/share?text=https%3A%2F%2Fexample.org%0A%40name",
         "/login?next=https%3A%2F%2Fexample.org%2Fme%3Ftab%3D2",
         "/go/https://example.org:8080/@name/post",
         "/search?q=women%27s+health&page=2",
+        "/list?ids[]=1&ids[]=2&sort=&&next=/me,2:a%2Fb%2B%c3%a9&all",
         "/wiki/Page_(help)",
     ],
 )
@@ -96,9 +107,26 @@ def test_a_harmless_link_stays_as_it_is(redactor: ModuleType, marker: str, link:
 
 @both_redactors
 def test_an_at_sign_in_the_next_value_is_not_a_password(redactor: ModuleType, marker: str) -> None:
-    """A share link has an address, and the name of an account after it."""
-    for site in ("https://example.org", "https://example.org:8080"):
+    for site in ("https://example.org", "https://example.org:8080", "https://[::1]"):
         assert redactor.redact_url(f"/share?url={site}&via=@name") == f"/share?url={site}&via=@name"
+
+
+def test_the_model_is_given_a_harmless_link_letter_for_letter() -> None:
+    link = "HTTPS://Example.ORG:8080/A%2fb?q=a+b"
+    assert model.redact_url(link) == link
+    assert model.redact_text(f"See {link}, please.") == f"See {link}, please."
+
+
+@both_redactors
+def test_an_email_address_is_hidden_from_its_first_character(
+    redactor: ModuleType, marker: str
+) -> None:
+    """Only the marker in front of a site, "//%3Credacted%3E@", is not an address."""
+    for address in ("jane%3E@example.org", "jane+a@example.org", "jane.%3Credacted%3E@example.org"):
+        for text in ("Write to {} now.", "https://example.com/?to={}", "/list?to={}&tab=1"):
+            safe = redactor.redact_text(text.format(address))
+            assert "jane" not in safe
+            assert "example.org" not in safe
 
 
 def test_a_link_with_a_user_name_is_read_to_its_end() -> None:
@@ -135,14 +163,34 @@ def test_a_value_after_a_bracket_is_redacted() -> None:
         ),
         (
             '<a href="/login?next=https://jane:a&amp;b=c@localhost/me">Next</a>',
-            '<a href="/login?next=https://localhost/me">Next</a>',
+            '<a href="/login?next=%3Credacted%3E">Next</a>',
+        ),
+        # A password that is not encoded, in front of what looks like an email address.
+        (
+            '<a href="/login?next=https://jane:abc&#39;x@example.org/">Next</a>',
+            '<a href="/login?next=%3Credacted%3E">Next</a>',
+        ),
+        (
+            '<a href="/list?user=jane&#64;example.org">Jane</a>',
+            '<a href="/list?user=&lt;redacted-email&gt;">Jane</a>',
+        ),
+        # Values without quotes. The one in front of the link has a detail of its own.
+        (
+            "<a title=jane@example.org href=/reset?token=abc>Reset</a>",
+            '<a title=<redacted-email> href="/reset?token=%3Credacted%3E">Reset</a>',
         ),
         ("<img src='/photo?token=abc'>", "<img src='/photo?token=%3Credacted%3E'>"),
+        # More than one link in an attribute, each with its size.
+        (
+            '<img srcset="/a.png?token=abc 1x, /b.png?w=2,h=2 2x,/c.png?token=abc 3x">',
+            '<img srcset="/a.png?token=%3Credacted%3E 1x, /b.png?w=2,h=2 2x,'
+            '/c.png?token=%3Credacted%3E 3x">',
+        ),
         # An audio player on a real page. Its address is encoded in part.
         (
             '<iframe src="https://example.com/player/?url=https%3A//api.example.com/tracks/1'
             '%3Fsecret_token%3Ds-aB1cD&amp;color=f50"></iframe>',
-            '<iframe src="https://example.com/player/?url=https%3A%2F%2Fapi.example.com%2Ftracks%2F1'
+            '<iframe src="https://example.com/player/?url=https%3A//api.example.com/tracks/1'
             '%3Fsecret_token%3D%3Credacted%3E&amp;color=f50"></iframe>',
         ),
         # An element locator, and what a check saved as JSON.
@@ -150,6 +198,10 @@ def test_a_value_after_a_bracket_is_redacted() -> None:
         (
             '{"name":"href","value":"/reset?token=abc"}',
             '{"name":"href","value":"/reset?token=%3Credacted%3E"}',
+        ),
+        (
+            '{"value":"/reset?token=abc","name":"href"}',
+            '{"value":"/reset?token=%3Credacted%3E","name":"href"}',
         ),
         # Cut short, so the quote never closes.
         ('<a href="/reset?token=ab', '<a href="/reset?token=%3Credacted%3E'),
@@ -176,6 +228,23 @@ def test_the_model_is_given_harmless_element_code_as_it_is(code: str) -> None:
     assert safe_markup(code) == code
 
 
+def test_a_link_in_saved_evidence_is_known_by_the_name_of_its_field() -> None:
+    """Only its name tells that "/reset?token=abc" is a link."""
+    link, safe = "/reset?token=abc", "/reset?token=%3Credacted%3E"
+    evidence = {
+        "href": link,
+        "attributes": [{"name": "href", "value": link}, {"name": "title", "value": "Reset"}],
+        "srcset": f"{link} 1x",
+        "data": "Reset: www.example.com",
+    }
+    assert model.redact_value(evidence) == {
+        "href": safe,
+        "attributes": [{"name": "href", "value": safe}, {"name": "title", "value": "Reset"}],
+        "srcset": f"{safe} 1x",
+        "data": "Reset: www.example.com",
+    }
+
+
 def test_the_model_is_not_given_a_password_with_a_closing_bracket() -> None:
     """In brackets, a link seems to end there. This redactor's own step reads on."""
     text = "(see https://example.com/login?next=https://jane:abc)def@localhost/me for more)"
@@ -198,3 +267,12 @@ def test_a_crafted_link_takes_no_time(redactor: ModuleType, marker: str) -> None
             started = time.perf_counter()
             redactor.redact_text(f"See {start}{piece * (4_000 // len(piece))} now.")
             assert time.perf_counter() - started < 2
+
+
+@both_redactors
+def test_a_long_text_that_never_closes_takes_no_time(redactor: ModuleType, marker: str) -> None:
+    """The end of a value is looked for once, and not again from each start before it."""
+    for piece in ('[a="', "[a='", '{"name":"a","value":"', '{"value":"a","name":"', "<a b='", "\n"):
+        started = time.perf_counter()
+        redactor.redact_text(piece * (80_000 // len(piece)))
+        assert time.perf_counter() - started < 2

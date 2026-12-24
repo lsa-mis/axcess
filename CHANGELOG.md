@@ -470,10 +470,11 @@ merge.
 - AI features: Axcess hides secrets in more parts of a link before the AI model
   reads it, by the same rule as **Remove private details**. It missed a password
   or a token in a link that is part of another link, a session in the path, and
-  a secret in a link that starts with "/". The same goes for the notes and
-  reasons you save.
-- AI features: the links in the page code that the AI model reads are right
-  again. An "&" in one could come out as `&amp%3B`, which is another link.
+  a secret in a link that starts with "/" or in a list of image files
+  (`srcset`). The same goes for the notes and reasons you save.
+- AI features: a link with nothing to hide now reaches the AI model letter for
+  letter. An "&" in page code could come out as `&amp%3B`, which is another
+  link.
 - Files with **Remove private details** hide a few more secrets in links, such
   as a password with a bracket or an "&" in it.
 - Scans: one image with an address that cannot be read, such as
