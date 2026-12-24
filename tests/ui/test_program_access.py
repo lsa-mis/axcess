@@ -275,11 +275,15 @@ def test_the_list_says_how_many_are_left_out(case: Case) -> None:
 def test_a_program_cannot_change_one_either(case: Case) -> None:
     occurrence, image = case.ids["a11y_finding"], case.ids["finding"]
     new = {"status": "reviewing"}
+    many = range(10**9, 10**9 + 40_000)
     for method, address, body in [
         ("POST", f"/api/a11y-findings/{occurrence}/status", new),
         ("POST", f"/api/findings/{image}/status", new),
         ("POST", "/api/a11y-findings/bulk-status", {**new, "finding_ids": [occurrence]}),
         ("POST", "/api/findings/bulk-status", {**new, "finding_ids": [image]}),
+        # More than SQLite takes as values of one statement.
+        ("POST", "/api/a11y-findings/bulk-status", {**new, "finding_ids": [*many, occurrence]}),
+        ("POST", "/api/findings/bulk-status", {**new, "finding_ids": [*many, image]}),
         ("POST", f"/api/scans/{HIDDEN_ID}/cancel", None),
         ("POST", f"/api/scans/{HIDDEN_ID}/continue", None),
         ("DELETE", f"/api/scans/{HIDDEN_ID}", None),

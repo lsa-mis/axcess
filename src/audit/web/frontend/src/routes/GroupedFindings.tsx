@@ -14,7 +14,8 @@ import {
   Select,
   SeverityChip,
   StatCard,
-  StatusChip, StatusMessage } from "../components/ui";
+  StatusChip } from "../components/ui";
+import StatusChangeMessage from "../components/StatusChangeMessage";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   FindingStatus,
@@ -332,7 +333,7 @@ function BulkStatusBar({
     mutation.reset();
     const rationale = await requestStatusRationale(
       target,
-      `${findingIds.length === 1 ? "1 image" : `all ${findingIds.length} images`} in “${groupLabel}”`,
+      `${findingIds.length === 1 ? "1 image" : `all ${findingIds.length.toLocaleString()} images`} in “${groupLabel}”`,
       findingIds,
     );
     if (rationale === null) return;
@@ -359,13 +360,14 @@ function BulkStatusBar({
       >
         {mutation.isPending
           ? "Changing…"
-          : `Change status of all ${findingIds.length}`}
+          : `Change status of all ${findingIds.length.toLocaleString()}`}
       </Button>
-      {mutation.isSuccess && (
-        <StatusMessage as="span" className="text-xs text-fg-subtle">
-          Status changed for {mutation.data?.updated ?? 0}
-        </StatusMessage>
-      )}
+      <StatusChangeMessage
+        count={findingIds.length}
+        noun="image"
+        changing={mutation.isPending}
+        changed={mutation.data?.updated}
+      />
       {mutation.isError && (
         <span className="text-xs text-sev-critical" role="alert">
           {mutation.error instanceof Error

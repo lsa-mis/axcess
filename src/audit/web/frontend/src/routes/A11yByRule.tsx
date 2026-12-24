@@ -21,7 +21,8 @@ import {
   PageLink,
   pageEvidencePath,
   Select,
-  StatCard, StatusMessage } from "../components/ui";
+  StatCard } from "../components/ui";
+import StatusChangeMessage from "../components/StatusChangeMessage";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   A11yRuleGroup,
@@ -431,7 +432,7 @@ function RuleBulkBar({
     mutation.reset();
     const rationale = await requestStatusRationale(
       target,
-      `${findingIds.length === 1 ? "1 occurrence" : `all ${findingIds.length} occurrences`} of “${ruleId}”`,
+      `${findingIds.length === 1 ? "1 occurrence" : `all ${findingIds.length.toLocaleString()} occurrences`} of “${ruleId}”`,
       findingIds,
     );
     if (rationale === null) return;
@@ -458,13 +459,14 @@ function RuleBulkBar({
       >
         {mutation.isPending
           ? "Changing…"
-          : `Change status of all ${findingIds.length}`}
+          : `Change status of all ${findingIds.length.toLocaleString()}`}
       </Button>
-      {mutation.isSuccess && (
-        <StatusMessage as="span" className="text-xs text-fg-subtle">
-          Status changed for {mutation.data?.updated ?? 0}
-        </StatusMessage>
-      )}
+      <StatusChangeMessage
+        count={findingIds.length}
+        noun="occurrence"
+        changing={mutation.isPending}
+        changed={mutation.data?.updated}
+      />
       {mutation.isError && (
         <span className="text-xs text-sev-critical" role="alert">
           {mutation.error instanceof Error

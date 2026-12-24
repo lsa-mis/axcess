@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
+from audit.db.schema import MAX_STATUS_CHANGES
 from audit.labels import (
     AI_ISOLATION_REASON_LABEL,
     AI_RUNTIME_START_LABEL,
@@ -448,7 +449,7 @@ class OccurrenceSetStatusMany(ActionInput):
     occurrences: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The occurrences' numbers (occurrence_numbers), from an issue type.",
     )
     reason: str | None = Reason
@@ -697,7 +698,7 @@ class ImageSetStatusMany(ActionInput):
     images: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The images' numbers (image_numbers), from an image issue type.",
     )
     reason: str | None = Reason

@@ -80,7 +80,7 @@ from audit.crawler.search import SearchConfig, search_url_allowed
 from audit.crawler.user_agent import chosen_user_agent
 from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import end_scan, scan_coverage
-from audit.db.schema import connect
+from audit.db.schema import MAX_STATUS_CHANGES, connect
 from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan, collect_scan
 from audit.exports.csv_export import render_csv
@@ -4259,20 +4259,13 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         return JSONResponse({"status": status, "updated": updated})
 
-    @app.post("/api/findings/bulk-status")
-    async def api_bulk_set_finding_status(
-        request: Request,
-        body: Annotated[dict[str, Any], Body()],
+    def _set_many_statuses(
+        request: Request, body: dict[str, Any], *, table: occurrence_reviews.StatusTable
     ) -> JSONResponse:
-        """Update many image-of-text findings at once.
+        """Give every occurrence, or image, that ``body`` names one status, or none of them.
 
-        Body: ``{"finding_ids": [1, 2, 3], "status": "accepted_risk"}``.
-
-        Designed for the grouped-by-issue view: every finding in a group
-        shares one remediation hint, so the natural operator move is
-        "all 96 of these are accepted_risk." A loop of per-row POSTs
-        works but burns a request per finding and produces N rerenders;
-        one transaction here is the right shape.
+        Its routes are not ``async``, so FastAPI runs them in a thread: the
+        largest rules take a second, and a running scan needs the event loop.
         """
         status = str(body.get("status") or "")
         if status not in _STATUS_OPTIONS:
@@ -4285,57 +4278,20 @@ def create_app(
             finding_ids = [int(x) for x in raw_ids]
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="finding_ids must be integers") from exc
-        if len(finding_ids) > 500:
+        if len(finding_ids) > MAX_STATUS_CHANGES:
             raise HTTPException(
-                status_code=400, detail="At most 500 findings can be updated at once"
+                status_code=400,
+                detail=f"No status was changed. Axcess can change {MAX_STATUS_CHANGES:,} "
+                f"at once, and this is {len(finding_ids):,}.",
             )
         with get_conn() as conn:
-            _require_protected_bulk_access(conn, request, settings, finding_ids, table="findings")
-            _refuse_sign_in_occurrences(conn, request, finding_ids, table="findings")
+            _require_protected_bulk_access(conn, request, settings, finding_ids, table=table)
+            _refuse_sign_in_occurrences(conn, request, finding_ids, table=table)
             try:
                 security_log.note(status=status, numbers=finding_ids, count=len(finding_ids))
                 updated = occurrence_reviews.set_status(
                     conn,
-                    table="findings",
-                    finding_ids=finding_ids,
-                    status=status,
-                    rationale=rationale,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return JSONResponse({"status": status, "updated": updated})
-
-    @app.post("/api/a11y-findings/bulk-status")
-    async def api_bulk_set_a11y_finding_status(
-        request: Request,
-        body: Annotated[dict[str, Any], Body()],
-    ) -> JSONResponse:
-        """Update many WCAG axe findings at once. See bulk-findings doc."""
-        status = str(body.get("status") or "")
-        if status not in _STATUS_OPTIONS:
-            raise HTTPException(status_code=400, detail="Unknown status value")
-        rationale = body.get("rationale")
-        raw_ids = body.get("finding_ids") or []
-        if not isinstance(raw_ids, list):
-            raise HTTPException(status_code=400, detail="finding_ids must be a list")
-        try:
-            finding_ids = [int(x) for x in raw_ids]
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail="finding_ids must be integers") from exc
-        if len(finding_ids) > 500:
-            raise HTTPException(
-                status_code=400, detail="At most 500 findings can be updated at once"
-            )
-        with get_conn() as conn:
-            _require_protected_bulk_access(
-                conn, request, settings, finding_ids, table="page_a11y_findings"
-            )
-            _refuse_sign_in_occurrences(conn, request, finding_ids, table="page_a11y_findings")
-            try:
-                security_log.note(status=status, numbers=finding_ids, count=len(finding_ids))
-                updated = occurrence_reviews.set_status(
-                    conn,
-                    table="page_a11y_findings",
+                    table=table,
                     finding_ids=finding_ids,
                     status=status,
                     rationale=rationale,
@@ -4350,6 +4306,31 @@ def create_app(
                     detail="Database migrations are incomplete. Run `make migrate` and retry.",
                 ) from exc
         return JSONResponse({"status": status, "updated": updated})
+
+    @app.post("/api/findings/bulk-status")
+    def api_bulk_set_finding_status(
+        request: Request,
+        body: Annotated[dict[str, Any], Body()],
+    ) -> JSONResponse:
+        """Update many image-of-text findings at once.
+
+        Body: ``{"finding_ids": [1, 2, 3], "status": "accepted_risk"}``.
+
+        Designed for the grouped-by-issue view: every finding in a group
+        shares one remediation hint, so the natural operator move is
+        "all 96 of these are accepted_risk." A loop of per-row POSTs
+        works but burns a request per finding and produces N rerenders;
+        one transaction here is the right shape.
+        """
+        return _set_many_statuses(request, body, table="findings")
+
+    @app.post("/api/a11y-findings/bulk-status")
+    def api_bulk_set_a11y_finding_status(
+        request: Request,
+        body: Annotated[dict[str, Any], Body()],
+    ) -> JSONResponse:
+        """Update many WCAG axe findings at once. See bulk-findings doc."""
+        return _set_many_statuses(request, body, table="page_a11y_findings")
 
     @app.post("/api/a11y-findings/{finding_id:int}/status")
     async def api_set_a11y_finding_status(

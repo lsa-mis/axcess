@@ -930,7 +930,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -940,7 +940,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -2088,7 +2088,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -2098,7 +2098,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -3232,7 +3232,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -3242,7 +3242,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -4390,7 +4390,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -4400,7 +4400,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null

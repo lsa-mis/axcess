@@ -470,6 +470,10 @@ merge.
   you typed is there when you choose the same status again.
 - After you change a status, keyboard focus stays on its menu or button. It was
   lost while the status was saved.
+- **Change status of all** works for more than 500 occurrences or images at once,
+  up to 100,000. Before, a larger rule could not be changed there at all. It also
+  says how many it is changing. The commands `axcess occurrence set-status-many`
+  and `axcess image set-status-many` take as many.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
