@@ -203,17 +203,27 @@ def test_a_password_in_a_link_without_its_https_is_hidden(
 
 
 @both_redactors
-@pytest.mark.parametrize("name", ["/reset?token", "reset;code"])
-def test_a_link_in_a_drawing_is_redacted_like_any_other(
-    redactor: ModuleType, marker: str, name: str
+@pytest.mark.parametrize(
+    ("link", "safe"),
+    [
+        ("/account/reset?token=abc", "/account/reset?token={}"),
+        ("/me?tab=2&amp;session_id=abc", "/me?tab=2&amp;session_id={}"),
+        ("//jane:pa&lt;ss@example.org/me", "//{}@example.org/me"),
+        ("//jane:pa&quot;ss@example.org/me", "//{}@example.org/me"),
+    ],
+)
+def test_a_link_in_a_drawing_shows_no_secret(
+    redactor: ModuleType, marker: str, link: str, safe: str
 ) -> None:
-    """A drawing (SVG) can write "xlink:href". The code that the link check keeps has it."""
-    for secret in ("abc", "abc def"):
-        page = f'<svg><a xlink:href="{name}={secret}"><text>Reset</text></a></svg>'
-        (link,) = extract_links(page.encode())
-        assert redactor.redact_text(link.snippet) == (
-            f'<a xlink:href="{name}={marker}"><text>Reset</text></a>'
-        )
+    """The link check keeps its code as it is, and a drawing (SVG) can write "xlink:href".
+
+    No list has that name, so its value is read as it is written first. An ordinary link
+    is not, and shows the start of the last two passwords.
+    """
+    (kept,) = extract_links(f'<svg><a xlink:href="{link}"><text>Me</text></a></svg>'.encode())
+    assert redactor.redact_text(kept.snippet) == (
+        f'<a xlink:href="{safe.format(marker)}"><text>Me</text></a>'
+    )
 
 
 @both_redactors
