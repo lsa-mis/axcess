@@ -472,6 +472,9 @@ merge.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.
+- The `axcess` command: `axcess report export` now saves every kind of report
+  file. It stopped each time with "file: Field required". AI agents that use
+  `axcess mcp` could already save them.
 - Reports: the table's columns keep their widths from one page of sites to
   the next. They moved by up to 35px when a page had a longer address or a
   different rule check. The table also no longer has a scroll bar of its

@@ -284,7 +284,8 @@ finds reports through the `scans` table.
 To add an action, describe it in `src/audit/actions/catalogue.py` and write its
 plain lines in `plain.py`. The command's arguments, options and help come from
 its input model. Name every result field that holds text from scanned pages in
-`page_text`, and print such text only through `plain.text`.
+`page_text`, and print such text only through `plain.text`. Give the action an
+example in the table above: `tests/unit/test_actions.py` types each one.
 
 ## Common extension tasks
 
