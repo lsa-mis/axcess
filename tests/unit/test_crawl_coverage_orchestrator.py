@@ -19,12 +19,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 from urllib.parse import urljoin
 
+import httpx
 import pytest
 
-from audit.crawler import orchestrator, url_policy
-from audit.crawler.fetcher import FetchResult
+from audit.crawler import fetcher, orchestrator, url_policy
+from audit.crawler.fetcher import FetchError, FetchResult, StaticFetcher
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
 from audit.db import crawl_coverage, queue
+from audit.html_tree import as_utf_8
 from audit.suggest import context
 
 SEED = "https://x.test/docs/"
@@ -100,6 +102,9 @@ class _Limiter:
     @asynccontextmanager
     async def throttle(self, _url: str) -> AsyncIterator[None]:
         yield
+
+    async def pace(self, _url: str) -> None:
+        return None
 
 
 def _site(
@@ -350,7 +355,7 @@ async def test_a_file_that_its_server_calls_a_page_is_checked_as_it_was_sent(
     given: list[tuple[bytes, bool]] = []
 
     async def fetch(url: str) -> FetchResult:
-        return _html(url, sent).in_utf_8()
+        return _html(url, sent)
 
     async def record_response(*, body: bytes, complete: bool, **_more: Any) -> None:
         given.append((body, complete))
@@ -368,3 +373,62 @@ async def test_a_file_that_its_server_calls_a_page_is_checked_as_it_was_sent(
     await _learn(ctx, "report", via="link")
     await _visit_next(ctx)
     assert given == [(sent, True)]
+
+
+class _Browser:
+    """The scan's browser, which opens every page or none."""
+
+    def __init__(self, *, works: bool) -> None:
+        self.works = works
+
+    async def fetch(self, url: str, **_options: Any) -> FetchResult:
+        if not self.works:
+            raise FetchError("the page crashed")
+        return _html(url, b"<title>From the browser</title>")
+
+
+# "Map", in Russian.
+_FROM_THE_SERVER = "\u041a\u0430\u0440\u0442\u0430"
+
+
+@pytest.mark.parametrize(
+    ("config", "browser", "title"),
+    [
+        # A default scan keeps the browser's copy, so nothing reads the server's.
+        ({}, _Browser(works=True), "From the browser"),
+        # Where the browser fails, it keeps the server's.
+        ({}, _Browser(works=False), _FROM_THE_SERVER),
+        ({"skip_static_when_rendering": True}, _Browser(works=False), _FROM_THE_SERVER),
+        # A Fast scan reads the server's, and tries the browser too for a page this empty.
+        ({"js_eager": False}, _Browser(works=False), _FROM_THE_SERVER),
+        ({"js_eager": False}, None, _FROM_THE_SERVER),
+    ],
+)
+async def test_a_page_goes_into_utf_8_once_and_only_where_it_is_read(
+    tmp_db: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, Any],
+    browser: _Browser | None,
+    title: str,
+) -> None:
+    """PR #167 review: a default scan did it to every page, for a copy that nothing
+    read. A long page held up the other workers and the app's own window."""
+    converted: list[bytes] = []
+
+    def convert(page: bytes, content_type: str) -> bytes:
+        converted.append(page)
+        return as_utf_8(page, content_type)
+
+    monkeypatch.setattr(fetcher, "as_utf_8", convert)
+    sent = f"<title>{_FROM_THE_SERVER}</title>".encode("cp1251")
+    headers = {"content-type": "text/html; charset=windows-1251"}
+    answer = httpx.Response(200, content=sent, headers=headers)
+    ctx = _site(tmp_db, {})
+    ctx.config = replace(ctx.config, **config)
+    ctx.js = _LazyJs(user_agent="test", injected=cast(Any, browser)) if browser else None
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: answer)) as client:
+        ctx.static = StaticFetcher(client)
+        await _learn(ctx, "map", via="link")
+        await _visit_next(ctx)
+    assert [row["title"] for row in tmp_db.execute("SELECT title FROM pages")] == [title]
+    assert converted == ([sent] if title == _FROM_THE_SERVER else [])

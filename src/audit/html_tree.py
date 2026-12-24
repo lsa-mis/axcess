@@ -4,8 +4,8 @@ Import :class:`HTMLParser` and :class:`Node` from here, never from selectolax.
 The engine is Lexbor, which builds the tree a browser builds from the same
 code. This keeps the four things Axcess relies on that it leaves to its caller:
 
-* a page is read in the encoding it is written in (:func:`as_utf_8` when it
-  arrives, :func:`as_text` once it is saved);
+* a page is read in the encoding it is written in (:func:`as_utf_8` for a page
+  as its server sent it, :func:`as_text` once it is saved);
 * what a ``<template>`` holds is searched like the rest of the page;
 * matches can be listed selector by selector (:func:`css_in_turn`), the order
   that the numbers in stored reports count in;

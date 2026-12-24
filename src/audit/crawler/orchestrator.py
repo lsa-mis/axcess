@@ -2378,6 +2378,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     return
                 render_mode = "static"
 
+    # The server's copy of a page goes into UTF-8 before anything reads it. A
+    # default scan replaces that copy with the browser's, so it does this only
+    # where the browser fails (below).
+    if render_mode != "js" and (ctx.js is None or not ctx.config.js_eager):
+        result = result.in_utf_8()
+
     # Already rendered above (browser-only, or the direct-render path) means
     # there is nothing to escalate.
     if render_mode != "js" and ctx.js is not None and _should_escalate_to_js(ctx, result):
@@ -2394,6 +2400,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
+            result = result.in_utf_8()
 
     duplicate_of = _fetched_duplicate(ctx, url, result)
     if duplicate_of is not None:

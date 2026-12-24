@@ -209,11 +209,16 @@ class FetchResult:
     def in_utf_8(self) -> FetchResult:
         """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives.
 
+        For a static fetcher's answer, where the scan is going to read it. The
+        fetcher does not do it itself: a default scan opens the page in the
+        browser too, and never reads the server's copy. A second time changes
+        nothing.
+
         It can be longer than ``max_body_bytes``, which counts what the server
         sent: a letter of one byte there can take three here. It is not cut a
         second time, or a long page would lose its end.
         """
-        if not self.is_html:
+        if not self.is_html or self.sent is not None:
             return self
         return replace(self, body=as_utf_8(self.body, self.content_type), sent=self.body)
 
@@ -244,7 +249,7 @@ class StaticFetcher:
             content_type=resp.headers.get("content-type", ""),
             body=body,
             retry_after=_parse_retry_after(resp.headers.get("retry-after")),
-        ).in_utf_8()
+        )
 
 
 class PageFetcher(Protocol):
@@ -311,7 +316,7 @@ class AuthenticatedStaticFetcher:
                     content_type=headers.get("content-type", ""),
                     body=body,
                     retry_after=_parse_retry_after(headers.get("retry-after")),
-                ).in_utf_8()
+                )
             except FetchError:
                 raise
             except Exception as exc:

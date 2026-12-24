@@ -99,6 +99,8 @@ it accepts requests.
    login scan is browser-only, except when it loads pages without running
    scripts: then the plain fetch goes through the signed-in browser's own
    request client (`AuthenticatedStaticFetcher`), never an anonymous one.
+   Where the plain copy is the one used, it is first put into UTF-8
+   (`FetchResult.in_utf_8`).
    A page that fails to load is not recorded yet: the connection watch
    (`src/audit/crawler/connection.py`) first checks that the site still
    answers. If it does not, the page goes back to the queue without using a

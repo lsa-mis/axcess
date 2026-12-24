@@ -71,14 +71,14 @@ async def test_fetch_html_with_charset_param_is_html() -> None:
     assert result.is_html
 
 
-async def _fetched(signed_in: bool, content: bytes, content_type: str) -> bytes:
-    """What a scan keeps of this answer, with and without a sign-in."""
+async def _fetched(signed_in: bool, content: bytes, content_type: str) -> FetchResult:
+    """This answer, fetched with a sign-in or without one."""
     url = "https://example.com/"
     headers = {"content-type": content_type}
     if not signed_in:
         respx.get(url).mock(return_value=httpx.Response(200, content=content, headers=headers))
         async with httpx.AsyncClient() as client:
-            return (await StaticFetcher(client).fetch(url)).body
+            return await StaticFetcher(client).fetch(url)
 
     async def give(value: Any = None) -> Any:
         return value
@@ -88,7 +88,7 @@ async def _fetched(signed_in: bool, content: bytes, content_type: str) -> bytes:
     )
     context: Any = SimpleNamespace(get=lambda *_args, **_options: give(answer))
     fetcher = AuthenticatedStaticFetcher(context, validate_url=lambda address: address)
-    return (await fetcher.fetch(url)).body
+    return await fetcher.fetch(url)
 
 
 @pytest.mark.asyncio
@@ -97,12 +97,18 @@ async def _fetched(signed_in: bool, content: bytes, content_type: str) -> bytes:
 async def test_a_page_is_kept_in_utf_8_and_a_file_as_it_is(signed_in: bool) -> None:
     text = "<p>\u041f\u0440\u0438\u0432\u0435\u0442</p>"
     sent = text.encode("cp1251")
-    # Only the server names the encoding.
-    assert await _fetched(signed_in, sent, "text/html; charset=windows-1251") == text.encode()
-    assert await _fetched(signed_in, sent, "application/pdf; charset=windows-1251") == sent
-    # Nothing does, so its letters decide. A file's bytes are never touched.
-    assert await _fetched(signed_in, sent, "text/html") == text.encode()
-    assert await _fetched(signed_in, sent, "application/pdf") == sent
+    for content_type, kept in (
+        # Only the server names the encoding.
+        ("text/html; charset=windows-1251", text.encode()),
+        ("application/pdf; charset=windows-1251", sent),
+        # Nothing does, so its letters decide. A file's bytes are never touched.
+        ("text/html", text.encode()),
+        ("application/pdf", sent),
+    ):
+        result = await _fetched(signed_in, sent, content_type)
+        # As it was sent, until the scan is going to read it.
+        assert result.body == sent
+        assert result.in_utf_8().body == kept
 
 
 def test_the_same_file_is_one_page_whatever_encoding_the_server_names() -> None:
@@ -179,7 +185,8 @@ async def test_the_size_limit_counts_what_the_server_sent(limit: int) -> None:
     )
     async with httpx.AsyncClient() as client:
         result = await StaticFetcher(client, max_body_bytes=limit).fetch("https://example.com/")
-    assert result.body == page[:limit].encode()
+    assert result.body == sent[:limit]
+    assert result.in_utf_8().body == page[:limit].encode()
 
 
 def test_parse_retry_after_none() -> None:
