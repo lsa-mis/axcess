@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.image_addresses import address_sql, fill_report
 from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
@@ -109,6 +110,9 @@ class ExportA11yFinding:
     # into a reproduction step: a developer who cannot reach the barrier
     # closes the ticket as invalid.
     revealed_by: str | None = None
+    # Every control to operate, in order, ending with that one. ``None`` when
+    # the scan did not save them (``audit.click_paths``).
+    click_path: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -264,8 +268,9 @@ def _collect_a11y_findings(
     # stored row and default that field below so older public reports can still
     # be exported while forward migrations are pending.
     rows = conn.execute(
-        """
-        SELECT a.*, p.id AS page_id, p.url_normalized AS page_url,
+        f"""
+        SELECT a.*, {click_paths.saved_sql(conn)} AS click_path,
+               p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
@@ -279,7 +284,7 @@ def _collect_a11y_findings(
               ELSE 4
             END,
             p.url_normalized, a.rule_id, a.id
-        """,
+        """,  # noqa: S608, a fixed string
         (scan_id,),
     ).fetchall()
     spa_base = ui_base_url.rstrip("/")
@@ -314,6 +319,7 @@ def _collect_a11y_findings(
                 target_display=r.get("target_display"),
                 manual_review_hint=r.get("manual_review_hint"),
                 revealed_by=(str(r["revealed_by"]) if r.get("revealed_by") else None),
+                click_path=click_paths.read(r["click_path"]),
             )
         )
     return out

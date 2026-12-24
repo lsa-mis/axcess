@@ -45,7 +45,7 @@ from html import unescape
 from typing import Any
 from urllib.parse import urljoin
 
-from audit import coverage_matrix, evaluation
+from audit import click_paths, coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import (
     STRUCTURED_TARGET_LABEL,
     bounded_summary,
@@ -273,6 +273,9 @@ class IssueLocation:
     # instance a reader can reproduce and one they cannot: "open the Account
     # menu, then look at the field" versus "load the page".
     revealed_by: str | None = None
+    # Every control to operate, in order, ending with that one. None when the
+    # scan did not save them (``audit.click_paths``).
+    click_path: tuple[str, ...] | None = None
     # The occurrence's own record and review status, for exports that list
     # one row per occurrence (the ITS technical review).
     finding_id: int | None = None
@@ -310,6 +313,11 @@ class IssueLocation:
     # export that shows the picture. None when the scan saved none. Never an
     # evidence screenshot, which shows the page around the element.
     image_file: str | None = None
+
+    @property
+    def clicks(self) -> tuple[str, ...]:
+        """What to click to see it, in order, as far as the scan saved it."""
+        return click_paths.known(self.click_path, self.revealed_by)
 
 
 @dataclass(frozen=True)
@@ -1644,6 +1652,7 @@ def _locations_for_ids(
             SELECT p.url_normalized AS page_url, p.title AS page_title,
                    COALESCE(NULLIF(p.final_url, ''), p.url_normalized) AS read_at,
                    a.target_selector, a.html_snippet, a.failure_summary, a.revealed_by,
+                   {click_paths.saved_sql(conn)} AS click_path,
                    a.pipeline, a.engine_outcome, a.engine_evidence_json,
                    a.page_id AS page_id, a.id AS finding_id, a.status AS status
               FROM page_a11y_findings a
@@ -1692,6 +1701,7 @@ def _locations_for_ids(
                     )
                     or None,
                     revealed_by=str(r["revealed_by"] or "") or None,
+                    click_path=click_paths.read(r["click_path"]),
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
                     html_snippet=(
@@ -1923,11 +1933,8 @@ def _format_location(loc: IssueLocation) -> str:
     detail = f" **Observed evidence:** {loc.detail}" if loc.detail else ""
     # Without this, a click-revealed instance reads as if it were on the page
     # at load, and whoever checks it reports "not reproducible".
-    seen = (
-        f' **Seen after:** activating "{_md_escape(loc.revealed_by)}" on this page.'
-        if loc.revealed_by
-        else ""
-    )
+    clicks = _md_literal(click_paths.in_a_sentence(loc.clicks))
+    seen = f" **Seen after:** activating {clicks} on this page." if clicks else ""
     return f"- **Page:** {page}. **Location on page:** {loc.description}.{target}{seen}{detail}"
 
 
@@ -2202,6 +2209,19 @@ def plain_text(text: str) -> str:
 def _md_escape(text: str) -> str:
     """Minimal Markdown table-cell escaping (pipe + newline → spaces)."""
     return text.replace("|", "\\|").replace("\n", " ").strip()
+
+
+# What Markdown reads as emphasis, code, a link, a tag, a strike-through, a
+# table's edge or a character's name (``&amp;``). The "&" of "Q&A" is none.
+_MD_MARKUP = re.compile(r"[\\`*_\[\]<~|]|&(?=#?\w+;)")
+
+
+def _md_literal(text: str) -> str:
+    """Text a scanned page wrote, on one line, so that Markdown shows it as it is.
+
+    Redact it first: a backslash inside an address hides a part of the address.
+    """
+    return _MD_MARKUP.sub(r"\\\g<0>", " ".join(text.split()))
 
 
 def _short(text: str, limit: int) -> str:

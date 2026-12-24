@@ -1649,6 +1649,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
+                # An Axcess older than this command (``--server``) does not send it.
+                "click_path": row.get("click_path"),
                 "has_screenshot": row["screenshot_hash"] is not None,
                 "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),
@@ -2736,6 +2738,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].html_snippet",
             "occurrences[].engine_evidence_json",
             "occurrences[].revealed_by",
+            "occurrences[].click_path",
             "occurrences[].page_url",
             "occurrences[].page_title",
         ),
@@ -2872,6 +2875,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].target_selector",
             "occurrences[].failure_summary",
             "occurrences[].revealed_by",
+            "occurrences[].click_path",
             "occurrences[].revealed_state_key",
             "images[].src_url_canonical",
             "images[].alt_text",

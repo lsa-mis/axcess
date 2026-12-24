@@ -4632,8 +4632,9 @@ def create_app(
             )
         elif fmt == "its":
             # The ITS team's own template. A redacted copy goes through the
-            # same workbook pass as the LSA audit report, below.
-            rendered = render_its_review(scan, conn=conn)
+            # same workbook pass as the LSA audit report, below. ``redact``
+            # here too, because it cuts the names of the clicked controls.
+            rendered = render_its_review(scan, conn=conn, redact=redact)
         elif fmt == "brief":
             # Redacted while it is built (scanned values only), so it skips
             # the whole-file pass below.

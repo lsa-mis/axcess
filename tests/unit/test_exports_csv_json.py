@@ -214,7 +214,7 @@ def test_json_matches_golden(tmp_db: sqlite3.Connection, scan_fixture: int) -> N
     assert payload["scan"]["by_severity"]["critical"] + payload["scan"]["by_severity"]["major"] >= 1
     # v2 schema additions — the a11y section is present but empty on a
     # legacy fixture scan (no axe pages run).
-    assert payload["schema_version"] == 5
+    assert payload["schema_version"] == 6
     # An older report recorded no axe-core version.
     assert payload["scan"]["axe_core_version"] is None
     assert payload["a11y_findings"] == []

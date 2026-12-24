@@ -21,7 +21,12 @@ from audit.exports.collector import ExportScan
 # Version 5 adds ``scan.axe_core_version``: the axe-core release whose rules
 # produced the axe findings (null for an older report or a scan without
 # axe), so a finding's ``rule_id`` can be read against the right rule set.
-SCHEMA_VERSION = 5
+#
+# Version 6 adds ``click_path`` on each a11y finding: the names of every
+# control to operate, in order, ending with ``revealed_by``. After two clicks
+# or more, that last control is not on the page at load. Null when nothing had
+# to be operated, and when the scan did not save them.
+SCHEMA_VERSION = 6
 
 
 def render_json(scan: ExportScan, *, indent: int | None = 2) -> str:

@@ -290,6 +290,12 @@ at, which can be on another site. The address to show is the page's own,
 `page_images.src_url` (`0054`). Read it through `audit/image_addresses.py`,
 which also says what is shown when it is not known.
 
+`page_dom_states.path_labels` names every control clicked to reach a page
+state, in order. `page_a11y_findings.revealed_by` holds only the last one.
+After two clicks or more, that control is not on the page when it loads. Read
+the clicks through `audit/click_paths.py`, which also says what is shown when
+the scan did not save the page state.
+
 `scans.config_json` snapshots the crawl settings, including which checks were
 on. It does not record model names, the vision prompt, OCR thresholds, or the
 AI language criteria.

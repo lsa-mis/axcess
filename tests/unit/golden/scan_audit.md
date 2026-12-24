@@ -67,7 +67,7 @@ _A “n/a” means this method produced no findings on this scan, it may have be
 Click-Through reached 0 page states opened by clicking across 0 page(s). Per-page control coverage was not recorded for this scan, so the share of controls operated is unknown.
 
 - Hover-only content, gestures, operating-system menus, closed shadow DOM, cross-origin embeds, and states with no observable DOM change are outside what Click-Through can reach and still require manual testing.
-- Click-Through findings are not yet compared across scans. If one is absent from a later report, confirm the fix directly, absence is not proof of repair.
+- If a problem behind a click is absent from a later report, confirm the fix directly, absence is not proof of repair.
 
 
 _The next section breaks this down to every WCAG 2.2 A/AA success criterion, what was automated, what was AI-assisted, and the full list of what still needs manual testing._
