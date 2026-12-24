@@ -4,6 +4,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { getPreferences } from "./hooks/usePreferences";
+import { keepOpenReports } from "./hooks/reportRefresh";
 import { applyPreferences } from "./lib/preferences";
 import { installPaneHistory } from "./lib/framed";
 import "./styles.css";
@@ -36,6 +37,7 @@ const queryClient = new QueryClient({
     },
   },
 });
+keepOpenReports(queryClient);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root container");

@@ -553,6 +553,10 @@ merge.
   its header row. Now its top comes into view, just under the top bar. A
   table that fits the screen is no longer a tab stop of its own, so Tab goes
   straight to its links.
+- An open report stays on screen when Axcess cannot load it again for a moment,
+  for example when the computer wakes up. A short message says that Axcess tries
+  again. Before, an error took the place of the page, and you lost your place
+  and any issue notes that were not saved yet.
 - Inspector: an element with no box of its own is marked where the reader
   can see it. The numbered box used to jump to the top left of the saved
   copy. Now an element styled `display: contents` is marked around what it
