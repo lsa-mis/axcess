@@ -2314,7 +2314,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         "Browser-only crawling requires an injected browser fetcher."
                     )
                 try:
-                    result = await (await ctx.js.get()).fetch(url)
+                    result = await (await ctx.js.get()).fetch(url, pace=ctx.limiter.pace)
                     render_mode = "js"
                 except FetchError as exc:
                     # A closed browser is not this page failing (_worker),
@@ -2368,7 +2368,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if render_mode != "js" and ctx.js is not None and _should_escalate_to_js(ctx, result):
         try:
             js_fetcher = await ctx.js.get()
-            result = await js_fetcher.fetch(url)
+            result = await js_fetcher.fetch(url, pace=ctx.limiter.pace)
             render_mode = "js"
         except FetchError as exc:
             # A closed browser is not this page failing (_worker). Nor is a

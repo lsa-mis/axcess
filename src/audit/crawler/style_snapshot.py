@@ -38,8 +38,9 @@ Known limits:
   after other rules in the concatenated file is ignored by the browser.
 
 Bounds (AGENTS.md rule 6): at most :data:`MAX_SHEET_BYTES` per sheet,
-:data:`MAX_PAGE_BYTES` per page and :data:`MAX_SHEETS` sheets. Anything over a
-bound is skipped and the snapshot records that it is incomplete. Nothing here
+:data:`MAX_PAGE_BYTES` per page and :data:`MAX_SHEETS` sheets, also for the
+imports of one fetched sheet. Anything over a bound is skipped and the
+snapshot records that it is incomplete. Nothing here
 raises into the crawl: :func:`capture_styles` returns ``None`` on failure.
 
 The same ``page.evaluate`` also records a small fingerprint of computed
@@ -50,7 +51,9 @@ rendering of the saved copy matches what the scan saw at that same moment.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlsplit
@@ -416,13 +419,29 @@ def concatenate(sheets: list[tuple[str, str]]) -> str:
 # ---------------------------------------------------------------------------
 
 
-class SheetCache:
-    """Cross-origin sheet texts fetched during one scan, keyed by URL.
+@dataclass(frozen=True)
+class _Sheet:
+    """One sheet as its site sends it, apart from the sheets it imports."""
 
-    One instance per crawl. Results are processed text (imports inlined, URLs
-    absolute) or ``None`` for an HTTP failure; a request that raised is not
-    kept, because it may have failed only because its page closed. Concurrent
-    callers asking for one URL share a single request.
+    #: Each ``@import``: its absolute address and its conditions, in order.
+    imports: list[tuple[str, list[dict[str, str]]]]
+    #: The other rules, with absolute addresses.
+    rules: str
+
+    @property
+    def size(self) -> int:
+        """Characters kept. A sheet can be nothing but imports."""
+        return len(self.rules) + sum(len(str(item)) for item in self.imports)
+
+
+class SheetCache:
+    """Cross-origin sheets fetched during one scan, keyed by URL.
+
+    One instance per crawl. A sheet is kept by itself, and its imports are put
+    in their place for each page anew: which of them a page gets depends on
+    the sheet that page starts from (``_whole``). ``None`` is kept for an HTTP
+    failure; a request that raised is not kept, because it may have failed
+    only because its page closed.
 
     ``address_rule`` says which addresses the scan may load. These requests
     go through neither the crawl's HTTP client nor a browser page, so they ask
@@ -436,33 +455,82 @@ class SheetCache:
         address_rule: ScanAddressRule | None = None,
     ) -> None:
         self._address_rule = address_rule
-        self._done: dict[str, str | None] = {}
-        self._pending: dict[str, asyncio.Future[str | None]] = {}
+        self._done: dict[str, _Sheet | None] = {}
+        self._pending: dict[str, asyncio.Future[_Sheet | None]] = {}
         self._bytes = 0
         self._max_bytes = max_bytes
 
-    async def get(self, request: APIRequestContext, url: str, depth: int = 0) -> str | None:
+    async def get(self, request: APIRequestContext, url: str) -> str | None:
+        """The sheet at ``url`` with its imports, as a page that links to it gets it."""
+        return await self._whole(request, url, (), itertools.count(1))
+
+    async def _whole(
+        self,
+        request: APIRequestContext,
+        url: str,
+        importers: tuple[str, ...],
+        sheets: Iterator[int],
+    ) -> str | None:
+        """The sheet with each import's text in place of its ``@import``.
+
+        ``importers`` are the sheets whose ``@import`` led here. An import of
+        one of them, or of the sheet itself, is skipped, as in a browser:
+        those rules are already being read, further out. ``sheets`` counts
+        them all: eight that import each other would become 13,700.
+        """
+        if next(sheets) > MAX_SHEETS or (sheet := await self._sheet(request, url)) is None:
+            return None
+        pieces: list[str] = []
+        size = 0
+        for address, conditions in sheet.imports:
+            if address == url or address in importers:
+                continue
+            if len(importers) >= _MAX_IMPORT_DEPTH:
+                return None
+            inner = await self._whole(request, address, (*importers, url), sheets)
+            if inner is None:
+                return None
+            # Before they are joined: one large sheet can be imported often.
+            size += len(inner)
+            if size > MAX_SHEET_BYTES:
+                return None
+            pieces.append(wrap_conditions(inner, conditions))
+        pieces.append(sheet.rules)
+        text = "\n".join(piece for piece in pieces if piece.strip())
+        return text if len(text.encode("utf-8")) <= MAX_SHEET_BYTES else None
+
+    async def _sheet(self, request: APIRequestContext, url: str) -> _Sheet | None:
+        """One sheet by itself. All who need it at one time share a request.
+
+        That request waits for no other sheet. Until 2026-12-23 it waited for
+        the sheet's imports too, so sheets that import each other waited for
+        each other for ever, and their page with them.
+        """
+        while (reading := self._pending.get(url)) is not None:
+            await asyncio.wait([reading])
+            if not reading.cancelled():
+                return reading.result()
         if url in self._done:
             return self._done[url]
-        pending = self._pending.get(url)
-        if pending is not None:
-            return await asyncio.shield(pending)
-        future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
-        self._pending[url] = future
-        keep = True
+        reading = asyncio.get_running_loop().create_future()
+        self._pending[url] = reading
+        sheet: _Sheet | None = None
         try:
-            text = await self._fetch(request, url, depth)
+            sheet = await self._fetch(request, url)
+            size = sheet.size if sheet else 0
+            if self._bytes + size <= self._max_bytes:
+                self._done[url] = sheet
+                self._bytes += size
         except Exception as exc:
-            keep = False
-            text = None
             log.debug("styles.fetch_failed", error_type=type(exc).__name__)
+        except BaseException:
+            # This page was cut off. One that waits asks for the sheet itself.
+            reading.cancel()
+            raise
         finally:
-            self._pending.pop(url, None)
-        if keep and (text is None or self._bytes + len(text) <= self._max_bytes):
-            self._done[url] = text
-            self._bytes += len(text or "")
-        future.set_result(text)
-        return text
+            del self._pending[url]
+        reading.set_result(sheet)
+        return sheet
 
     async def _request(self, request: APIRequestContext, url: str) -> APIResponse | None:
         """The response at the end of ``url``'s redirects, each one checked.
@@ -481,7 +549,7 @@ class SheetCache:
             url = urljoin(url, location)
         return None
 
-    async def _fetch(self, request: APIRequestContext, url: str, depth: int) -> str | None:
+    async def _fetch(self, request: APIRequestContext, url: str) -> _Sheet | None:
         if urlsplit(url).scheme not in {"http", "https"}:
             return None
         response = await self._request(request, url)
@@ -498,21 +566,11 @@ class SheetCache:
             await response.dispose()
         if len(body) > MAX_SHEET_BYTES:
             return None
-        raw = body.decode("utf-8", errors="replace")
-        imports, rest = split_imports(raw)
-        pieces: list[str] = []
-        for href, conditions in imports:
-            if depth >= _MAX_IMPORT_DEPTH:
-                return None
-            inner = await self.get(request, urljoin(url, href), depth + 1)
-            if inner is None:
-                return None
-            pieces.append(wrap_conditions(inner, conditions))
-        pieces.append(absolutize_urls(rest, url))
-        text = "\n".join(piece for piece in pieces if piece.strip())
-        if len(text.encode("utf-8")) > MAX_SHEET_BYTES:
-            return None
-        return text
+        imports, rest = split_imports(body.decode("utf-8", errors="replace"))
+        return _Sheet(
+            [(urljoin(url, href), conditions) for href, conditions in imports],
+            absolutize_urls(rest, url),
+        )
 
 
 # ---------------------------------------------------------------------------

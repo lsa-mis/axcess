@@ -519,6 +519,22 @@ merge.
   keeps that status in the report. The full Chromium that scans now use says
   such a page failed to load, so a sign-in scan saved it with no status, and a
   public scan asked the site for it twice.
+- Sign-in scans: a page could be in the report as the site's sign-in page,
+  with the sign-in form's issues instead of its own. It happened when the
+  site signed out part of the scan. Axcess now loads such a page again with
+  every copy of the sign-in it holds, before it checks the page. If one copy
+  shows the real page, the scan goes on with that copy.
+- A scan no longer waits for ever on a page whose style sheets (CSS) load each
+  other, or on a style sheet that loads itself.
+- One page can no longer hold a scan for ever. A page that crashes, or does not
+  answer for 10 minutes, is given up, and the scan goes on with the next one.
+  When only a part from another site (an iframe) is stuck, the page around it
+  is still checked. **Stop scan** works at once while Axcess waits for such a
+  page.
+- Sign-in scans: after a page that crashed or stopped answering, the report
+  could say that other pages could not be loaded, though nothing was wrong with
+  them. Axcess now scans them. If it cannot open any more signed-in pages, the
+  scan ends early, and a note in the report says why.
 - On a narrow screen or at 400% zoom, moving through the Reports table with the
   Tab key no longer puts the focus behind the Site column. The table scrolls to
   show the whole button or link (WCAG 2.4.11).
