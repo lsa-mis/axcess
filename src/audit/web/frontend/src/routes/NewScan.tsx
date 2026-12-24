@@ -158,6 +158,11 @@ export default function NewScanRoute() {
     // not to work, and it closed the open groups and moved focus to the address
     // box. On a card it goes on, to ask what is waiting (below).
     if (next === mode && !inCard && !inGoogleCard) return;
+    // A report's settings stay in the form that is left here. The other tab has
+    // its own defaults, so its address must not name the report: the line above
+    // that form said "Loading the settings" for ever and, on the way back by a
+    // press, that they had been copied.
+    if (appliedFrom.current === fromScanId) params.delete("from");
     setEndNotice(null);
     if (next === "login") {
       params.set("mode", "login");

@@ -252,10 +252,12 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
     await page.get_by_role("button", name="Pages to scan", exact=True).click()
     await expect(_depth(page)).to_have_value("4")
 
-    # Still there after a look at the other tab, as the text above the form says.
+    # The other tab has its own defaults, so nothing there is about the report's.
     sign_in = page.get_by_role("tab", name=re.compile("^Site with a sign-in"))
     await sign_in.click()
     await expect(sign_in).to_have_attribute("aria-selected", "true")
+    await expect(page.get_by_text(re.compile("settings from scan"))).to_have_count(0)
+    # Back: still there, as the text above the form says.
     await page.go_back()
     await expect(copied).to_be_visible()
     await expect(_depth(page)).to_have_value("4")

@@ -668,7 +668,8 @@ merge.
   setting at its default. Axcess keeps it until you reload or close the window.
   It does not keep an address with a password in it, or a browser name you typed.
   After "Scan again" on a report made with a sign-in, Back returns to the page
-  you came from. It stopped at "Loading the settings…".
+  you came from. It stopped at "Loading the settings…", and the other tab said
+  that too, for as long as you stayed there.
 
 ## 0.60 - 2026-09-26
 
