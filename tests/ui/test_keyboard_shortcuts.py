@@ -4,11 +4,14 @@ Until 2026-12-23 the number keys on an image's page changed its status with
 Settings > Keyboard shortcuts set to Off. A shortcut of one character must be
 possible to turn off (WCAG 2.2 SC 2.1.4 Character Key Shortcuts, Level A).
 And every shortcut acted on the page behind an open dialog (``dialogIsOpen``
-in hooks/useModalDialog.ts says what that did).
+in hooks/useModalDialog.ts says what that did). Alt+1 to 3 also left the page in
+the middle of a note, where a Mac types a character with them (``isTyping`` in
+lib/typing.ts), and a key held down acted again and again.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -112,3 +115,48 @@ async def test_no_shortcut_reaches_behind_an_open_dialog(
     await expect(page.locator(SIDEBAR_BUTTON)).to_have_attribute("aria-expanded", "true")
     await page.keyboard.press("ControlOrMeta+b")
     await expect(page.locator(SIDEBAR_BUTTON)).to_have_attribute("aria-expanded", "false")
+
+
+async def test_no_shortcut_acts_while_you_type(live_server: tuple[str, int], new_page: Any) -> None:
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    search = page.get_by_role("searchbox", name="Search issues", exact=True)
+    await search.focus()
+    for key in ("Alt+Digit1", "Alt+Digit2", "Alt+Digit3", "Shift+?"):
+        await page.keyboard.press(key)
+    await page.wait_for_timeout(300)
+    # What was typed may be in the address as a search; the page is the same.
+    await expect(page).to_have_url(re.compile(rf"/app/scans/{scan_id}/issues(\?|$)"))
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await expect(search).to_be_focused()
+
+    # A radio button takes no text, so there they act.
+    await page.goto(f"{base}/app/settings", wait_until="networkidle")
+    setting = page.get_by_role("radiogroup", name="Keyboard shortcuts")
+    await setting.get_by_role("radio", name="On", exact=True).focus()
+    await page.keyboard.press("Alt+Digit1")
+    await expect(page).to_have_url(f"{base}/app/scans")
+
+
+async def test_a_key_held_down_acts_once(live_server: tuple[str, int], new_page: Any) -> None:
+    base, _ = live_server
+    page, sent = await _open_image(new_page, base)
+
+    async def hold(key: str, modifier: str | None = None) -> None:
+        """The first press, and three repeats: an even number, so on and off again."""
+        if modifier:
+            await page.keyboard.down(modifier)
+        for _press in range(4):
+            await page.keyboard.down(key)
+        await page.keyboard.up(key)
+        if modifier:
+            await page.keyboard.up(modifier)
+
+    await hold("b", "ControlOrMeta")
+    await expect(page.locator(SIDEBAR_BUTTON)).to_have_attribute("aria-expanded", "false")
+    await hold("1")
+    await expect(page.get_by_text("Status changed to Reviewing", exact=True)).to_be_visible()
+    assert len(sent) == 1
+    await hold("k", "ControlOrMeta")
+    await expect(page.get_by_role("dialog", name="Search everything")).to_be_visible()

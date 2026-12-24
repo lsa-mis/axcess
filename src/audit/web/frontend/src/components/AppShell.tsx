@@ -28,6 +28,7 @@ import { setPreference, usePreferences } from "../hooks/usePreferences";
 import PreferenceEffects from "./PreferenceEffects";
 import ShortcutsDialog from "./ShortcutsDialog";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
+import { isTyping } from "../lib/typing";
 
 /**
  * One sidebar entry. ``isActive`` decides whether the item should render
@@ -77,12 +78,6 @@ const PLACE_SHORTCUTS: Record<string, string> = {
   Digit2: "/about",
   Digit3: "/settings",
 };
-
-/** A single-character shortcut must never fire while someone is typing. */
-function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
-}
 
 /**
  * App shell: UMich-Blue sidebar with Maize accent for the active item, the
@@ -135,13 +130,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // and "?" lists them. All of it can be turned off in Settings, for readers
   // whose assistive tech wants the keys. None of it reaches behind a dialog
   // (dialogIsOpen says why). Search is one too: its own key closes it.
+  // A key held down acts once: until 2026-12-23 the sidebar and Search then
+  // came and went many times a second.
   useEffect(() => {
     if (!shortcutsOn || FRAMED) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
         if (!commandOpen && dialogIsOpen()) return;
         event.preventDefault();
-        setCommandOpen((was) => !was);
+        if (!event.repeat) setCommandOpen((was) => !was);
         return;
       }
       if (dialogIsOpen()) return;
@@ -155,6 +152,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         // stands in for it), so the key would flip an invisible setting.
         if (!window.matchMedia("(min-width: 768px)").matches) return;
         event.preventDefault();
+        if (event.repeat) return;
         toggleSidebar();
         // The button says its state through aria-expanded, but a shortcut
         // leaves focus where it was, so nothing else would tell a screen
@@ -165,7 +163,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
         // `code`, not `key`: on a Mac, Alt+1 types "¡".
         const to = PLACE_SHORTCUTS[event.code];
-        if (to) {
+        if (to && !isTyping(event.target)) {
           event.preventDefault();
           navigate(to);
         }

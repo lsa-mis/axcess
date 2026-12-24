@@ -474,6 +474,8 @@ merge.
   change the status on an image's page. No screen names a key that is off.
 - Keyboard shortcuts do nothing while a dialog is open. They acted on the page
   behind it: Ctrl+K opened Search there and left it open.
+- Alt+1 to 3 no longer leave the page while you type. On a Mac they type
+  characters, such as "#" on a British keyboard. A shortcut held down acts once.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it

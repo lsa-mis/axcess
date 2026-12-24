@@ -29,6 +29,7 @@ import { dialogIsOpen } from "../hooks/useModalDialog";
 import { usePreferences } from "../hooks/usePreferences";
 import { messageDuration } from "../lib/preferences";
 import { STATUS_HELP, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
+import { isTyping } from "../lib/typing";
 
 const STATUSES: FindingStatus[] = [
   "new",
@@ -111,18 +112,12 @@ export default function FindingDetailRoute() {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       // Not from behind a dialog: 0 and 1 need no reason, so they would save.
       if (dialogIsOpen()) return;
-      const target = ev.target as HTMLElement | null;
-      if (
-        target &&
-        (/^(input|textarea|select)$/i.test(target.tagName) ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (isTyping(ev.target)) return;
       const mapped = STATUS_KEY_MAP[ev.key];
       if (mapped) {
         ev.preventDefault();
-        attemptSave(mapped);
+        // Held down, a key saves once, not again and again.
+        if (!ev.repeat) attemptSave(mapped);
       }
     };
     document.addEventListener("keydown", onKey);
