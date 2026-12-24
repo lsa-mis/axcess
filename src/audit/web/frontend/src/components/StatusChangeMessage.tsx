@@ -23,7 +23,8 @@ export default function StatusChangeMessage({
   changing,
   changed,
 }: {
-  /** How many the button changes. */
+  /** How many the change under way is for. The button's own list can be
+   *  another by now: a reader may choose another filter while it runs. */
   count: number;
   noun: "occurrence" | "image";
   changing: boolean;

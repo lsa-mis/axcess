@@ -423,9 +423,11 @@ function RuleBulkBar({
 }) {
   const qc = useQueryClient();
   const [target, setTarget] = useState<FindingStatus>("reviewing");
+  // The ids go with the change: these are the ones the dialog named, and the
+  // list can be another by the time it is answered (a new filter, a reload).
   const mutation = useMutation({
-    mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
-      api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
+    mutationFn: ({ ids, next, rationale }: { ids: number[]; next: FindingStatus; rationale: string }) =>
+      api.bulkSetA11yStatus(ids, next, rationale || undefined),
     onSuccess: () => decisionsChanged(qc),
   });
   const onApply = async () => {
@@ -436,7 +438,7 @@ function RuleBulkBar({
       findingIds,
     );
     if (rationale === null) return;
-    mutation.mutate({ next: target, rationale });
+    mutation.mutate({ ids: findingIds, next: target, rationale });
   };
 
   return (
@@ -462,7 +464,7 @@ function RuleBulkBar({
           : `Change status of all ${findingIds.length.toLocaleString()}`}
       </Button>
       <StatusChangeMessage
-        count={findingIds.length}
+        count={mutation.variables?.ids.length ?? 0}
         noun="occurrence"
         changing={mutation.isPending}
         changed={mutation.data?.updated}

@@ -388,6 +388,7 @@ async def test_a_large_rule_is_changed_whole_and_says_how_many(
     seeded_db: tuple[Path, Path, int],
     new_page: Any,
     choose_option: Choose,
+    choose_filter: Callable[..., Awaitable[None]],
 ) -> None:
     """The server took 500 at most until 2026-12-24, so a rule with more could
     not be changed at all. The line that says it is under way is in the page
@@ -395,6 +396,12 @@ async def test_a_large_rule_is_changed_whole_and_says_how_many(
     base, scan_id = live_server
     many = [(f"#n{n}", "<button></button>") for n in range(1_234)]
     seed(seeded_db[0], scan_id, CAPTURE, RULE, many)
+    with sqlite3.connect(seeded_db[0]) as conn:
+        conn.execute(
+            "UPDATE page_a11y_findings SET status = 'reviewing'"
+            " WHERE rule_id = ? AND target_selector IN ('#n0', '#n1')",
+            (RULE,),
+        )
     page = await _open(new_page, f"{base}/app/scans/{scan_id}/a11y/by-rule")
     answer = asyncio.Event()
 
@@ -415,6 +422,13 @@ async def test_a_large_rule_is_changed_whole_and_says_how_many(
     await give_a_reason(page, REASON)
     changing = "Changing the status of 1,234 occurrences…"
     await page.wait_for_function(says, arg=[line, changing])
+    # A filter chosen meanwhile leaves two in the list. The change is for all.
+    await choose_filter(page, "Status", "reviewing", menu="Filter issues")
+    rows = page.locator("table").first.locator("tbody tr")
+    await expect(rows).to_have_count(2)
+    assert await page.evaluate(says, [line, changing])
+    await page.go_back()
+    await expect(rows).not_to_have_count(2)
     answer.set()
     await page.wait_for_function(says, arg=[line, "Status changed for 1,234"])
 
