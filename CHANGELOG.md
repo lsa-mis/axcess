@@ -476,6 +476,8 @@ merge.
 - ITS technical review: when a scan checked WCAG 2.1, a problem with 2.4.11
   (a focused control hidden behind something else) now says that WCAG 2.1 does
   not require it. That criterion is new in WCAG 2.2.
+- ITS technical review: the sentence about the scan in **Testing tools** is no
+  longer a link to axe DevTools, a tool that Axcess does not use.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.

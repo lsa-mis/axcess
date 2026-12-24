@@ -668,8 +668,10 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
 
     The auto-fill replaces Findings Issues' Criterion dropdown and gives the
     Info cells F2's link font (see ``test_every_row_fills_in_from_its_criterion``),
-    and Test Plan's tutorial links move to row 2 (see
-    ``test_test_plan_note_keeps_its_formatting_and_both_tutorial_links``).
+    Test Plan's tutorial links move to row 2 (see
+    ``test_test_plan_note_keeps_its_formatting_and_both_tutorial_links``),
+    and Coversheet's Testing tools are no longer a link, nor look like one (see
+    ``test_coversheet_says_only_what_the_scan_knows``).
 
     The baseline is the template after one openpyxl load and save, so the
     comparison sees what this exporter changed, not openpyxl's own rewrite.
@@ -717,6 +719,9 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
             for cell in row:
                 mine = got[cell.coordinate]
                 if name == "Findings Issues" and cell.column_letter == "F" and cell.row > 1:
+                    assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
+                    continue
+                if name == "Coversheet" and cell.coordinate == "B19":  # only its font differs
                     assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
                     continue
                 if name == "Test Plan" and cell.coordinate in {"A2", "B2", "C2", "A3"}:
@@ -872,6 +877,11 @@ def test_coversheet_says_only_what_the_scan_knows(tmp_db: sqlite3.Connection) ->
     # A sign-in scan is not recorded as one, so Login info is the team's to fill.
     assert cover["B18"].value == _template()["Coversheet"]["B18"].value
     assert "Rule check (axe)" in cover["B19"].value
+    # The form's own link on this cell opens axe DevTools, which Axcess does not use.
+    assert _template()["Coversheet"]["B19"].hyperlink is not None
+    assert cover["B19"].hyperlink is None
+    assert not cover["B19"].font.u
+    assert cover["B19"].font.color.rgb == "FF000000"
 
 
 # One saved page each. A page read without the browser has a title or its code;

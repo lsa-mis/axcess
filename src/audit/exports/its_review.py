@@ -123,6 +123,7 @@ from urllib.parse import quote, urlsplit
 
 import yaml
 from openpyxl import load_workbook
+from openpyxl.cell.cell import Cell
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -206,7 +207,7 @@ _LINK_COLOR = "FF1155CC"
 # wider font and may cut off the note's last lines: LibreOffice with a
 # fallback font needed about 200.
 _PLAN_NOTE_HEIGHT = 150.0
-# Text colour of the note once it is no longer a link: black, as in the
+# Text colour of a cell once it is no longer a link: black, as in the
 # team's Google Sheet.
 _TEXT_COLOR = "FF000000"
 
@@ -379,6 +380,15 @@ def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:
     """Write ``text`` linked to ``url``, in the cell's own template style."""
     _put_text(ws, coordinate, text)
     ws[coordinate].hyperlink = _link_address(url)
+
+
+def _remove_link(cell: Cell) -> None:
+    """Take the template's link off a cell, and its look: blue and underlined."""
+    cell.hyperlink = None
+    font = copy(cell.font)
+    font.u = None
+    font.color = _TEXT_COLOR
+    cell.font = font
 
 
 def _scan_date(scan: ExportScan) -> datetime | None:
@@ -817,6 +827,9 @@ def _fill_coversheet(
     tools = _scan_tools_text(conn, scan, (item.issue.pipeline for item in rows))
     tools += "\nAdd the screen readers, browsers and tools the team used for manual testing."
     _put_text(ws, "B19", tools)
+    # The form suggests tools here, and links the cell to one of them: axe
+    # DevTools. Axcess does not use it, so its own sentence must not open it.
+    _remove_link(ws["B19"])
 
 
 def _places(rows: list[_Row]) -> list[_Place]:
@@ -845,15 +858,11 @@ def _fix_test_plan_note(ws: Worksheet) -> None:
     alone (WCAG 2.2 SC 1.3.3 Sensory Characteristics, Level A).
     """
     note = ws["A3"]
-    note.hyperlink = None
-    # The cell's own font is still the link's (blue, underlined). Google
+    # With the link goes the cell's own font (blue, underlined). Google
     # Sheets gives it to every part of the note that does not set its own
     # colour and underline, so the whole note looked like a link; Excel and
     # LibreOffice ignore it there.
-    cell_font = copy(note.font)
-    cell_font.u = None
-    cell_font.color = _TEXT_COLOR
-    note.font = cell_font
+    _remove_link(note)
     if isinstance(note.value, CellRichText):
         parts: list[str | TextBlock] = []
         for part in note.value:
