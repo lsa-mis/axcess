@@ -454,8 +454,6 @@ merge.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
-- AI features: after **Yes, remove AI features**, keyboard focus always goes to the
-  choice of AI models. Now and then it was lost, and Tab began at the top again.
 - Scans: when a page is both in the sitemap and linked from deep in the site, the
   scan now follows its links. It could take them for too deep.
 - Fix brief: its check no longer says that a page passed when the page sent the
@@ -603,6 +601,8 @@ merge.
 - The breadcrumb's focus ring showed only its sides: the trail clips so a
   shortened name cannot spill, and it cut the ring off at the top and
   bottom. The whole ring now shows around the focused link.
+- AI features: after **Yes, remove AI features**, keyboard focus always goes to the
+  choice of AI models. Now and then it was lost, and Tab began at the top again.
 - An issue's page: the Pages with this issue table was inset from the page
   edges. It now spans the same width as the Issues table, lined up with
   the title.
