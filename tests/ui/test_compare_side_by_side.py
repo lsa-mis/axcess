@@ -264,10 +264,16 @@ async def test_a_panel_goes_back_to_its_place_on_the_page_it_opened_on(
     await expect(left_frame.get_by_role("heading", level=1)).not_to_have_text("Issues")
     await other.evaluate("window.scrollTo(0, 10)")
 
-    await _panel(page, third).get_by_role("button", name=re.compile("^Go back in")).click()
+    back = _panel(page, third).get_by_role("button", name=re.compile("^Go back in"))
+    await back.focus()
+    await page.keyboard.press("Enter")
     await expect(left_frame.get_by_role("heading", name="Issues", level=1)).to_be_visible()
     await inner.wait_for_function(f"Math.abs(window.scrollY - {scrolled}) <= 1")
     assert await other.evaluate("window.scrollY") == 10
+    # The button is outside the panel and keeps focus. In a whole window, focus
+    # would go on to the link that was followed.
+    await page.wait_for_timeout(300)
+    await expect(back).to_be_focused()
 
 
 async def test_report_picker_changes_one_panel_and_the_address(

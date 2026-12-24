@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigationType } from "react-router";
+import { FRAMED } from "../lib/framed";
 
 /**
- * Where the window is scrolled, per history entry: a new page starts at the
- * top, and Back or Forward returns to where the reader was.
+ * Where the reader is, per history entry: a new page starts at the top, and
+ * Back or Forward returns to where they were, both where the window was
+ * scrolled and the link they followed.
  *
  * Every route used to start at the top, Back included: opening a report from
  * far down the Reports table and pressing Back put the reader at the top of
@@ -22,10 +24,20 @@ import { useLocation, useNavigationType } from "react-router";
  *   in the URL) keeps the offset: the reader has not gone anywhere.
  *
  * Offsets are saved as the reader scrolls, under the entry's key, in
- * sessionStorage, so a reload returns to the same place too. Focus is not
- * moved here: AppShell moves it to the main content on every change of
- * page, Back included. (Returning it to the link the reader followed is
- * not done yet.)
+ * sessionStorage, so a reload returns to the same place too.
+ *
+ * Keyboard focus: AppShell moves it to the main content on every change of
+ * page. After Back or Forward it goes on from there to the link the reader
+ * followed, as a browser does for ordinary pages. Until 2026-12-23 it stayed
+ * on the main content: after opening the eighth issue type and going Back,
+ * it took 26 presses of Tab to be on that link again, and the first press
+ * scrolled it out of view (SC 2.4.3 Focus Order, Level A). Rejected: the
+ * table as the place to return to, which still leaves the row to find.
+ *
+ * It moves only while focus is on the main content or on nothing. A reader
+ * who has already gone on is left alone, and so is a page that puts focus
+ * somewhere itself. When the link is no longer there, focus stays on the
+ * main content.
  */
 export function useScrollRestoration(): void {
   const location = useLocation();
@@ -41,8 +53,18 @@ export function useScrollRestoration(): void {
   useEffect(() => {
     if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
     const onScroll = () => save(keyRef.current, window.scrollY);
+    // On the window, so after the router's own handler: a link it follows is
+    // one whose default it prevented. A link opened in a new tab is not.
+    const onClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLElement>("a[href]") : null;
+      if (link && event.defaultPrevented) follow(keyRef.current, link);
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    window.addEventListener("click", onClick);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("click", onClick);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -56,9 +78,9 @@ export function useScrollRestoration(): void {
     if (previousPath === null && openedAfresh()) save(key, 0);
     if (type === "POP") {
       const saved = read(key);
-      if (saved !== null) return restore(saved);
-      if (!samePage) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-      return;
+      if (saved === null && !samePage) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      const stops = [saved === null ? undefined : restore(saved), refocus(key)];
+      return () => stops.forEach((stop) => stop?.());
     }
     if (samePage) {
       // The view changed in place: carry the offset to the new entry.
@@ -130,4 +152,47 @@ function restore(offset: number): () => void {
     window.removeEventListener("keydown", stop);
     window.removeEventListener("touchstart", stop);
   };
+}
+
+/**
+ * The link followed from each entry: its address, and which of the links with
+ * that address it was. In memory only, since a reload starts with the page.
+ */
+const followed = new Map<string, { href: string; nth: number }>();
+
+function linksTo(href: string): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(`#main a[href="${CSS.escape(href)}"]`)];
+}
+
+function follow(key: string, link: HTMLElement): void {
+  const href = link.getAttribute("href") ?? "";
+  const nth = linksTo(href).indexOf(link);
+  followed.delete(key);
+  // Not a link outside the main content, such as the navigation's: it stays
+  // on the screen, so there is nothing to find again.
+  if (nth >= 0) followed.set(key, { href, nth });
+  for (const old of [...followed.keys()].slice(0, Math.max(0, followed.size - MAX_ENTRIES))) followed.delete(old);
+}
+
+/**
+ * Focus the link followed from this entry once it is drawn: tried every 50ms
+ * for up to 1.5s, the first time after AppShell has focused the main content
+ * (one frame). Returns the cleanup that stops trying, for the effect.
+ */
+function refocus(key: string): (() => void) | undefined {
+  const link = followed.get(key);
+  if (!link) return undefined;
+  let tries = 0;
+  const timer = window.setInterval(() => {
+    const at = document.activeElement;
+    // A panel of Compare reports is sent back by a button on the page around
+    // it, and focus stays on that button (AppShell does the same).
+    const elsewhere = (FRAMED && !document.hasFocus()) || (at && at !== document.body && at.id !== "main");
+    const target = elsewhere ? undefined : linksTo(link.href)[link.nth];
+    // The window is already where it was.
+    target?.focus({ preventScroll: true });
+    tries += 1;
+    if (elsewhere || target || tries >= 30) window.clearInterval(timer);
+  }, 50);
+  return () => window.clearInterval(timer);
 }

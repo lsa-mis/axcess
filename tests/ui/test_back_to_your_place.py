@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from .test_accessibility_axe import _render_violations, _run_axe
+
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 playwright_async = pytest.importorskip("playwright.async_api")
 expect = playwright_async.expect
@@ -45,3 +47,74 @@ async def test_each_page_opened_by_its_address_has_its_own_place(
     await page.goto(issues, wait_until="networkidle")
     await page.wait_for_timeout(300)
     assert await page.evaluate("window.scrollY") == 0
+
+
+async def test_back_focuses_the_link_that_was_followed(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Focus went to the start of the page, and Tab had to be pressed row by row (SC 2.4.3)."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 500})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    heading, main = page.get_by_role("heading", level=1), page.locator("#main")
+    table = page.get_by_role("table", name="Accessibility issue types")
+    link = table.get_by_role("rowheader").get_by_role("link").last
+    await link.focus()
+    left = await page.evaluate("window.scrollY")
+    assert left > 0
+    await page.keyboard.press("Enter")
+    await expect(heading).not_to_have_text("Issues")
+    await expect(main).to_be_focused()
+
+    await page.go_back()
+    await expect(link).to_be_focused()
+    assert abs(await page.evaluate("window.scrollY") - left) <= 1
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    # No link was followed from the issue type's page: focus is on its content.
+    await page.go_forward()
+    await expect(heading).not_to_have_text("Issues")
+    await expect(main).to_be_focused()
+
+
+async def test_back_tells_two_links_to_one_address_apart(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Coverage names the page of what Axcess found more than once."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/coverage", wait_until="networkidle")
+    links = page.locator("#main a[href='/app/coverage/found']")
+    assert await links.count() > 1
+    for link in (links.last, links.first):
+        await link.focus()
+        await page.keyboard.press("Enter")
+        await page.wait_for_url("**/coverage/found")
+        await expect(page.locator("#main")).to_be_focused()
+        await page.go_back()
+        await expect(link).to_be_focused()
+
+
+async def test_back_does_not_take_focus_from_a_reader_who_has_gone_on(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    # The link is looked for every 50 ms. Here the reader is quicker.
+    await page.add_init_script(
+        "const every = window.setInterval;"
+        "window.setInterval = (run, ms, ...rest) => every(run, ms === 50 ? 700 : ms, ...rest);"
+    )
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    table = page.get_by_role("table", name="Accessibility issue types")
+    await table.get_by_role("rowheader").get_by_role("link").last.focus()
+    await page.keyboard.press("Enter")
+    await expect(page.get_by_role("heading", level=1)).not_to_have_text("Issues")
+    await page.go_back()
+    await expect(page.locator("#main")).to_be_focused()
+    await page.keyboard.press("Tab")
+    first = page.get_by_role("navigation", name="Report views").get_by_role("link").first
+    await expect(first).to_be_focused()
+    await page.wait_for_timeout(1000)
+    await expect(first).to_be_focused()
