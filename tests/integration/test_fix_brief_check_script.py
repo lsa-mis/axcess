@@ -352,6 +352,20 @@ def test_an_error_page_is_not_checked(
     assert "HTTP status 404" in out
 
 
+def test_a_missing_browser_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The script knows it from Playwright's own words, so this asks Playwright itself."""
+    work = _agent(tmp_path, _brief(tmp_db))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "none"))
+
+    code, out = _run(work, SCANNED, "1")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "is not installed" in out
+    assert f"`{axcess_check.GET_BROWSER}`" in out
+
+
 def _on_three_pages(conn: sqlite3.Connection, rule: str, locator: str) -> tuple[str, list[str]]:
     """The brief of a rule that failed on three pages, and the files of those
     pages in the order the script checks them."""

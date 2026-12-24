@@ -560,7 +560,7 @@ def _how_to_check_section() -> list[str]:
         f"1. Save this brief as `{BRIEF_FILE_NAME}`.",
         f"2. Save the script below as `{CHECK_SCRIPT_NAME}`, exactly as it is, in the same folder.",
         "3. Install Playwright for Python and its Chromium: "
-        "`python -m pip install playwright`, then `python -m playwright install chromium`.",
+        f"`{axcess_check.GET_PLAYWRIGHT}`, then `{axcess_check.GET_BROWSER}`.",
         f"4. Get axe-core {version} as `axe.min.js` in the same folder: "
         f"`npm install axe-core@{version}` and copy "
         "`node_modules/axe-core/axe.min.js`, or download "

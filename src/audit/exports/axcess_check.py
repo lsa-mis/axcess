@@ -30,8 +30,8 @@ block that holds the JSON written by Axcess. Page addresses and element
 locators come from the scanned site, so they are only ever data here: they
 go to Playwright and axe-core as values, never into a shell command.
 
-Needs Python 3.9 or later, ``pip install playwright``,
-``playwright install chromium``, and axe-core's ``axe.min.js``.
+Needs Python 3.9 or later, Playwright and its Chromium (see
+:data:`GET_PLAYWRIGHT` and :data:`GET_BROWSER`), and axe-core's ``axe.min.js``.
 """
 
 from __future__ import annotations
@@ -42,12 +42,15 @@ import json
 import re
 import sys
 from contextlib import suppress
+from io import TextIOWrapper
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 FORMAT = "axcess-fix-brief-checks/1"
 PASSED, FAILED, NOT_CHECKED = 0, 1, 2
+GET_PLAYWRIGHT = "python -m pip install playwright"
+GET_BROWSER = "python -m playwright install chromium"
 
 # The scan waits like this before it checks a page, so that a page that fills itself
 # in after it has loaded is checked when it is full: until the network is quiet, then
@@ -245,6 +248,20 @@ def verdict(
     return PASSED, f"the element on {url}"
 
 
+async def open_browser(playwright: Any) -> Any:
+    """Chromium, or an error that says in plain words why there is none."""
+
+    try:
+        return await playwright.chromium.launch()
+    except Exception as error:
+        browser = "Playwright's browser (Chromium)"
+        if "Executable doesn't exist" not in str(error):
+            raise RuntimeError(f"{browser} could not start. {error}") from error
+        raise RuntimeError(
+            f"{browser} is not installed. With the same Python, run `{GET_BROWSER}`."
+        ) from error
+
+
 async def evaluate(page: Any, script: str, arg: Any, limit: int) -> Any:
     """``page.evaluate()``, but for ``limit`` milliseconds at most.
 
@@ -274,7 +291,7 @@ async def run(args: argparse.Namespace) -> int:
     limit = max(1, args.timeout) * 1000  # to Playwright, 0 would mean no limit
     worst = PASSED
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch()
+        browser = await open_browser(playwright)
         for place in places:
             label = f"check {place['id']} ({place['rule']})"
             if place["after_click"]:
@@ -359,11 +376,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--timeout", type=int, default=30, help="seconds to wait for a page")
     args = parser.parse_args(argv)
+    if isinstance(sys.stdout, TextIOWrapper):
+        # On Windows, the output may not know every character of a locator. It then shows
+        # the character's number: an error here would end the check of every place.
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         return asyncio.run(run(args))
-    except (OSError, ValueError, KeyError) as error:
-        print(f"NOT CHECKED: {error}")
-        return NOT_CHECKED
+    except ModuleNotFoundError:
+        problem = (
+            "Playwright is not installed. With the same Python, run "
+            f"`{GET_PLAYWRIGHT}`, then `{GET_BROWSER}`."
+        )
+    except Exception as error:  # never exit code 1, which means that a rule still fails
+        problem = str(error)
+    print(f"NOT CHECKED: {problem}")
+    return NOT_CHECKED
 
 
 if __name__ == "__main__":

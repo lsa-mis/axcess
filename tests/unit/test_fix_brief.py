@@ -11,10 +11,13 @@ and redaction there.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
-from contextlib import nullcontext
+import sys
+from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -981,29 +984,102 @@ def test_the_check_waits_for_a_page_as_the_scan_does() -> None:
     assert scan.js_idle_timeout_ms == axcess_check._NETWORK_MAX_MS
 
 
+# An error that Python shows by itself ends in exit code 1, which means "failed".
+
+
+def _check_with(
+    launch: AsyncMock, conn: sqlite3.Connection, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> int:
+    """The exit code of a check of two places, with ``launch`` to start the browser."""
+    scan_id = _scan(conn)
+    for path in ("", "about"):
+        page = _page(conn, scan_id, f"https://shop.example/{path}")
+        _finding(conn, scan_id, page, "image-alt", target="img")
+    brief, axe = folder / "fix-brief.md", folder / "axe.min.js"
+    brief.write_text(_brief(conn, scan_id), encoding="utf-8")
+    axe.write_text("", encoding="utf-8")
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: nullcontext(playwright))
+    return axcess_check.main([str(brief), "1", "--axe", str(axe)])
+
+
 def test_a_browser_that_has_ended_is_not_a_failed_check(
     tmp_db: sqlite3.Connection,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An error Python shows by itself ends in exit code 1, which means "failed"."""
-    scan_id = _scan(tmp_db)
-    for path in ("", "about"):
-        page = _page(tmp_db, scan_id, f"https://shop.example/{path}")
-        _finding(tmp_db, scan_id, page, "image-alt", target="img")
-    (tmp_path / "fix-brief.md").write_text(_brief(tmp_db, scan_id), encoding="utf-8")
-    (tmp_path / "axe.min.js").write_text("", encoding="utf-8")
     browser = AsyncMock()
     browser.new_page.side_effect = RuntimeError("Target page, context or browser has been closed")
-    playwright = SimpleNamespace(chromium=AsyncMock(launch=AsyncMock(return_value=browser)))
-    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: nullcontext(playwright))
 
-    code = axcess_check.main(
-        [str(tmp_path / "fix-brief.md"), "1", "--axe", str(tmp_path / "axe.min.js")]
-    )
+    code = _check_with(AsyncMock(return_value=browser), tmp_db, tmp_path, monkeypatch)
 
     assert code == axcess_check.NOT_CHECKED
     printed = capsys.readouterr().out
     assert "NOT CHECKED check 1.1 (image-alt)" in printed
     assert "NOT CHECKED check 1.2 (image-alt)" in printed
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (
+            "BrowserType.launch: Executable doesn't exist at /none",
+            "is not installed. With the same Python, run `python -m playwright install chromium`.",
+        ),
+        (
+            "BrowserType.launch: Host system is missing dependencies",
+            "could not start. BrowserType.launch: Host system is missing dependencies",
+        ),
+    ],
+)
+def test_a_check_without_a_browser_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: str,
+    said: str,
+) -> None:
+    launch = AsyncMock(side_effect=RuntimeError(error))
+
+    assert _check_with(launch, tmp_db, tmp_path, monkeypatch) == axcess_check.NOT_CHECKED
+    assert capsys.readouterr().out == f"NOT CHECKED: Playwright's browser (Chromium) {said}\n"
+
+
+def test_a_check_without_playwright_is_not_a_failed_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "playwright.async_api", None)
+
+    assert axcess_check.main(["fix-brief.md", "1"]) == axcess_check.NOT_CHECKED
+    printed = capsys.readouterr().out
+    assert printed.startswith("NOT CHECKED: Playwright is not installed.")
+    # The commands of the brief's own list.
+    section = "\n".join(fix_brief._how_to_check_section())
+    for command in (axcess_check.GET_PLAYWRIGHT, axcess_check.GET_BROWSER):
+        assert f"`{command}`" in printed
+        assert f"`{command}`" in section
+
+
+def test_checks_that_were_changed_are_not_a_failed_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checks = {"format": axcess_check.FORMAT, "places": [{"id": "1.1"}]}
+    brief = tmp_path / "fix-brief.md"
+    brief.write_text(f"```untrusted-data\n{json.dumps(checks)}\n```\n", encoding="utf-8")
+
+    assert axcess_check.main([str(brief), "1"]) == axcess_check.NOT_CHECKED
+    assert capsys.readouterr().out.startswith("NOT CHECKED: ")
+
+
+def test_a_character_the_output_lacks_is_not_a_failed_check() -> None:
+    """On Windows, a program that reads the output gets it in cp1252."""
+    output = TextIOWrapper(BytesIO(), encoding="cp1252")
+
+    with redirect_stdout(output):
+        code = axcess_check.main(["\u9996.md", "1"])
+
+    assert code == axcess_check.NOT_CHECKED
+    output.seek(0)
+    assert "\\u9996.md" in output.read()
