@@ -338,6 +338,27 @@ def test_pages_are_listed_shown_and_reviewed(
     assert caught.value.problem == Problem.NOT_FOUND
 
 
+def test_an_alfa_issue_type_without_its_outcome_lists_its_problems(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """Its key from before it had one. "issue show" takes that key, and said that
+    nothing was confirmed (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        conn.execute(
+            "UPDATE page_a11y_findings SET pipeline = 'alfa', rule_id = 'sia-r8' WHERE id = ?",
+            (occurrence,),
+        )
+        [page] = conn.execute(
+            "SELECT page_id FROM page_a11y_findings WHERE id = ?", (occurrence,)
+        ).fetchone()
+    these = {"report": scan_id, "page": page, "occurrence": [occurrence]}
+    _do(client, "page review", decision="problem", **these)
+    for issue in ("alfa:sia-r8:failed", "alfa:sia-r8"):
+        shown, _ = _do(client, "issue show", report=scan_id, issue=issue)
+        assert shown["total_confirmed"] == 1, issue
+
+
 def test_a_repeat_is_of_a_problem_that_the_issue_lists(
     client: TestClient,
     seeded_db: tuple[Path, Path, int],

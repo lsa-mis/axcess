@@ -112,7 +112,8 @@ flagged element.
 | **No, not a problem** | You looked at it, and it is fine. | Left out. Nothing in the files mentions it. |
 
 Beside the question are two counts for the page: how many elements are
-**checked** and how many are **to check**.
+**checked** and how many are **to check**. Elements in a page state that Axcess
+has no copy of are not counted, and a line under the question says so.
 
 **Choose what it repeats.** One issue type can hold several problems, such as
 grey links in the menu and a yellow button. **Yes, but a repeat of…** opens a

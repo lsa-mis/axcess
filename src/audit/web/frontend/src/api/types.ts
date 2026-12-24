@@ -1954,6 +1954,8 @@ export interface OccurrenceFacts {
   colors: MeasuredColors | null;
   /** What the element says, or what it is when it says nothing. */
   words: string;
+  /** The check could not tell if it is a problem, so the same kind says little. */
+  cant_tell: boolean;
 }
 
 export interface PageEvidence {

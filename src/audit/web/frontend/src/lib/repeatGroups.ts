@@ -106,8 +106,8 @@ export function pageOccurrences(evidence: PageEvidence | undefined): Map<string,
   const found = new Map<string, PageOccurrence>();
   const add = (one: OccurrenceFacts, a11yIds: number[], imageIds: number[], same?: string) => {
     const [occurrence] = occurrencesOf({ a11yIds, imageIds });
-    const { issue_key, kind, colors, words } = one;
-    found.set(occurrence.key, { occurrence, issue_key, kind, colors, words, same: same ?? occurrence.key });
+    const { issue_key, kind, colors, words, cant_tell } = one;
+    found.set(occurrence.key, { occurrence, issue_key, kind, colors, words, cant_tell, same: same ?? occurrence.key });
   };
   for (const finding of evidence?.a11y_findings ?? []) {
     const code = (finding.html_snippet ?? "").split(/\s+/).filter(Boolean).join(" ");

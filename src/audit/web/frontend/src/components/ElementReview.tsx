@@ -175,6 +175,9 @@ const TYPING_PAUSE_MS = 1000;
  * the count beside the question says so. While other page states are still being
  * read (``counting``), one of them can have more, so an answer waits for them,
  * and the count does not say "All". Until 2026-12-23 it stayed there for good.
+ * Nor does it say "All" when Axcess has no copy of a page state to show
+ * (``uncounted``): Next passes over it, so a line above the answers says that its
+ * elements are not counted (2026-12-24).
  *
  * It has to be easy to repeat. Focus stays on the answer, so a keyboard user
  * reviews a page with Enter (SC 2.4.3 Focus Order, Level A), and the answers
@@ -291,6 +294,7 @@ export default function ElementReview({
   onGo,
   waiting,
   counting,
+  uncounted,
   suggestedNotes,
   counts,
   saved,
@@ -327,6 +331,9 @@ export default function ElementReview({
   waiting: boolean;
   /** Other page states are still being read, and can hold more elements. */
   counting: boolean;
+  /** How many page states have elements that are not among ``elements``, because
+   *  Axcess has no copy of them to show. */
+  uncounted: number;
   /** Issue notes built from the scan (``suggestIssueNotes``); "" when none. */
   suggestedNotes: string;
   /** How many of ``elements`` have an answer, and how many there are. */
@@ -821,7 +828,8 @@ export default function ElementReview({
         : `${itself}${problem.repeats > 0 ? ` and ${counted(problem.repeats, "repeat")}` : ""}.`;
   // Said by that line, so the drop-down's button does not say it too.
   const saidOfWhat = pressed !== null || (!beingTitled && repeats !== null && repeats.ids.includes(outcome?.about ?? -1));
-  const countsText = reviewCountText(counts.checked, counts.total, counting);
+  const more = counting || uncounted > 0;
+  const countsText = reviewCountText(counts.checked, counts.total, more);
   const isIncluded = new Set(included.map(({ key }) => key));
   const leaves =
     counting || elements.some((one) => one.key !== element.key && !isIncluded.has(one.key) && !answered(one));
@@ -857,13 +865,21 @@ export default function ElementReview({
               </p>
               {/* Not a control, and it must not look like one (see above). */}
               <span className="inline-flex items-center gap-1.5 font-semibold">
-                {counts.checked === counts.total && !counting && (
+                {counts.checked === counts.total && !more && (
                   <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden />
                 )}
                 {countsText}
               </span>
             </div>
-            <p id={howId}>{how}</p>
+            <div id={howId}>
+              <p>{how}</p>
+              {uncounted > 0 && !counting && (
+                <p>
+                  Axcess cannot show {counted(uncounted, "page state")}, so {uncounted === 1 ? "its" : "their"}{" "}
+                  elements are not counted.
+                </p>
+              )}
+            </div>
             {/* A target of at least 44px, so it takes the room around its two
                 lines. They keep their room when there is nothing to include. */}
             {many && (

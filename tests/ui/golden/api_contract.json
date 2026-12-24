@@ -1170,6 +1170,7 @@
         {
           "before_screenshot_hash": "null|string",
           "can_suggest": "boolean",
+          "cant_tell": "boolean",
           "colors": {"anyOf": ["null", ["string"]]},
           "criterion_sc": "null|string",
           "element_place": "null",
@@ -1211,6 +1212,7 @@
           "above_fold": "integer",
           "alt_text": "null|string",
           "can_suggest": "boolean",
+          "cant_tell": "boolean",
           "colors": "null",
           "content_hash": "string",
           "context_snippet": "null|string",

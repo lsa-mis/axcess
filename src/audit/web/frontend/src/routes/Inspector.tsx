@@ -391,7 +391,10 @@ export default function InspectorRoute() {
   const [checked, setChecked] = useState<{
     versions: string;
     missing: ReadonlyMap<string, MissingCount>;
-  }>(() => ({ versions: "", missing: new Map() }));
+    /** Page states with the issue that have no copy to look in: the scan saved
+     *  none, or it did not load. Nothing steps to what they hold. */
+    uncounted: number;
+  }>(() => ({ versions: "", missing: new Map(), uncounted: 0 }));
   const missingByState = checked.missing;
   // The flagged elements each page state's saved copy holds, by state key
   // ("" for page load): the stepper goes through all of them, and a person
@@ -506,12 +509,16 @@ export default function InspectorRoute() {
       if (cancelled) return;
       const next = new Map<string, MissingCount>();
       const elements: [string, ReviewElement[]][] = [];
+      let uncounted = 0;
       for (const [key, inspection, failed] of captures) {
         const stateTargets = targets.filter((target) => (target.stateKey ?? "") === key);
         // A state that was never captured has its own message; there is no
         // document to be missing anything from, and nothing to step to.
         if (!inspection?.render.ok || !inspection.render.dom_html || !stateTargets.length) {
-          if (inspection || failed) elements.push([key, []]);
+          if (inspection || failed) {
+            elements.push([key, []]);
+            uncounted += 1;
+          }
           continue;
         }
         const known = countedCopies.current.get(key);
@@ -531,7 +538,7 @@ export default function InspectorRoute() {
         next.set(key, { missing: stateTargets.length - result.found, total: stateTargets.length });
         elements.push([key, result.steps.map((step) => reviewElement(step, stateTargets))]);
       }
-      setChecked({ versions, missing: next });
+      setChecked({ versions, missing: next, uncounted });
       recordElements(scope, elements);
     });
     return () => {
@@ -1257,7 +1264,7 @@ export default function InspectorRoute() {
   // result alone hid the others from the report (2026-12-24). Ticked or not is as
   // they left it, for checks that failed apart from those that could not tell.
   const [includes, setIncludes] = useState({ failed: true, cantTell: false });
-  const ofOutcome = reviewedType?.endsWith(":cant_tell") ? "cantTell" : "failed";
+  const ofOutcome = currentFacts?.cant_tell ? "cantTell" : "failed";
   const including = includes[ofOutcome];
   // The confirmed problem whose elements are ringed, when it is not the one of
   // the answer: pointed at in the list, or having its title changed.
@@ -1878,6 +1885,7 @@ export default function InspectorRoute() {
             onGo={goToElement}
             waiting={arriving}
             counting={counting}
+            uncounted={checked.uncounted}
             suggestedNotes={suggestedNotes}
             counts={reviewCounts}
             saved={storedReview(currentReviewElement)}
@@ -1886,7 +1894,12 @@ export default function InspectorRoute() {
             facts={currentFacts}
             problems={problems}
             elsewhere={
-              confirmed.data?.which ?? (reviewedType === null ? "all" : confirmed.isError ? "failed" : "loading")
+              // First whether the last try failed: the list from before it is still here.
+              confirmed.isError
+                ? confirmed.isFetching
+                  ? "loading"
+                  : "failed"
+                : (confirmed.data?.which ?? (reviewedType === null ? "all" : "loading"))
             }
             onListOpen={() => {
               void readReviews();

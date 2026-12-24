@@ -60,7 +60,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, get_args
 
 from audit.db import repo
-from audit.db.schema import has_column, write_batch
+from audit.db.schema import MAX_STATUS_CHANGES, has_column, write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
@@ -98,9 +98,6 @@ MAX_OCCURRENCES_PER_SAVE = 50
 #: Others on the page that one "yes" may include as repeats. A person saw them
 #: outlined, and left them ticked.
 MAX_REPEATS_PER_SAVE = 500
-#: Reviews that one undo may put back. A "no" changes every repeat of its
-#: problem, and those add up over many saves.
-MAX_CHANGES_PER_UNDO = 10_000
 
 #: The ID of an answer that is being stored: whatever writes one gives it one.
 _NEW_ANSWER = "lower(hex(randomblob(8)))"
@@ -432,8 +429,10 @@ def undo_save(
     more is back to check. A review that is not there itself is left out.
     """
     wanted = {change.review_id: change for change in changed}
-    if len(wanted) > MAX_CHANGES_PER_UNDO:
-        raise ReviewError(f"One undo can put back at most {MAX_CHANGES_PER_UNDO:,} answers.")
+    # A "no" changes every repeat of its problem, and those add up over many saves.
+    # The limit was 10,000, which a "no" can pass: its undo was refused (2026-12-24).
+    if len(wanted) > MAX_STATUS_CHANGES:
+        raise ReviewError(f"One undo can put back at most {MAX_STATUS_CHANGES:,} answers.")
 
     with write_batch(conn, immediate=True):
         now = _numbered(conn, scan_id, wanted)

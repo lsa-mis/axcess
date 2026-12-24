@@ -394,7 +394,12 @@ async def test_an_answer_waits_for_page_states_that_are_still_being_read(
         await expect(no).not_to_have_attribute("aria-disabled", "true")
         await expect(yes).to_be_focused()
         if fail:
-            await expect(_counts(page)).to_have_text("All 2 checked")
+            # Nobody has seen what they hold, so it does not say "All" (2026-12-24).
+            await expect(_counts(page)).to_have_text("2 checked")
+            await expect(_question(page)).to_have_accessible_description(
+                "Choose an answer to save it. Axcess cannot show 2 page states, "
+                "so their elements are not counted."
+            )
             await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
             await expect(yes).to_have_attribute("aria-current", "true")
             return

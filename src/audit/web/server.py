@@ -113,7 +113,12 @@ from audit.protected.repository import (
 )
 from audit.protected.session import ManualAuthenticationSession
 from audit.protected.vaults import resolve_configured_protected_vault
-from audit.repeat_groups import ConfirmedProblem, confirmed_problems, to_choose_from
+from audit.repeat_groups import (
+    ConfirmedProblem,
+    confirmed_problems,
+    to_choose_from,
+    with_words,
+)
 from audit.scan_defaults import SIGN_IN_DEFAULTS
 from audit.suggest import repo as suggestion_repo
 from audit.suggest import service as suggest_service
@@ -322,7 +327,7 @@ class UndoReviewRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: At most ``MAX_CHANGES_PER_UNDO``. ``undo_save`` counts them, so that a
+    #: At most ``MAX_STATUS_CHANGES``. ``undo_save`` counts them, so that a
     #: person who has more reads why.
     changed: list[occurrence_reviews.ReviewChange]
 
@@ -3636,9 +3641,8 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             confirmed = confirmed_problems(conn, scan_id, issue_key)
-        return ConfirmedProblemsResponse(
-            confirmed=to_choose_from(confirmed), total_confirmed=len(confirmed)
-        )
+            listed = with_words(conn, scan_id, to_choose_from(confirmed))
+        return ConfirmedProblemsResponse(confirmed=listed, total_confirmed=len(confirmed))
 
     @app.put(
         "/api/scans/{scan_id:int}/pages/{page_id:int}/review",

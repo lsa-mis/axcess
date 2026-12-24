@@ -54,10 +54,11 @@ import { Button } from "./ui";
  *   the saved page** (``onShow``), so a person sees what they would add to.
  *   Not on a touch screen, where a finger that points also presses.
  * - **The open list can change**, when another window has confirmed a problem
- *   or taken one back: the inspector asks each time it opens. When the one with
- *   the focus goes, the focus moves to the first that is left, or else to the
- *   button. A browser would leave it on the page itself, where the arrow keys
- *   do nothing (SC 2.4.3 Focus Order, Level A).
+ *   or taken one back: the inspector asks each time it opens. If that fails, the
+ *   ones from before stay, and a line says that they may not be the latest. When
+ *   the one with the focus goes, the focus moves to the first that is left, or
+ *   else to the button. A browser would leave it on the page itself, where the
+ *   arrow keys do nothing (SC 2.4.3 Focus Order, Level A).
  */
 export default function ProblemMenu({
   problems,
@@ -133,7 +134,7 @@ export default function ProblemMenu({
   const waiting = elsewhere === "loading" && "Looking for problems confirmed on other pages…";
   const failed =
     elsewhere === "failed" &&
-    "Axcess could not load the problems confirmed on other pages. To try again, close this list and open it again.";
+    "Axcess could not load the latest problems confirmed on other pages. To try again, close this list and open it again.";
   // Which ones, not how many: a person who misses one can tell if it is that.
   const older = elsewhere === "some" && "Older problems without repeats are not listed.";
 

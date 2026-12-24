@@ -22,7 +22,11 @@ import { useDismiss } from "./useDismiss";
  * - It is fixed to the window, so nothing around it cuts it off, and follows
  *   its button as the page scrolls. It opens under the button, or over it when
  *   there is more room above, and never behind the 72px top bar (SC 2.4.11
- *   Focus Not Obscured (Minimum), Level AA). A long list scrolls inside.
+ *   Focus Not Obscured (Minimum), Level AA). A long list scrolls inside, and so
+ *   does any list in a low window, such as one at 400% zoom: it is never taller
+ *   than the room beside its button. Until 2026-12-24 it took at least 132px, and
+ *   the arrow keys could move the focus to an item outside the window (SC 2.4.7
+ *   Focus Visible, Level AA).
  * - It closes as every panel here does (``useDismiss``), never on scroll.
  */
 export function useFloatingList({
@@ -76,7 +80,9 @@ export function useFloatingList({
       const below = window.innerHeight - anchor.bottom - gap - edge;
       const above = anchor.top - gap - topLimit;
       const up = height > below && above > below;
-      const maxHeight = Math.min(tallest, Math.max(132, up ? above : below));
+      // One item always shows. It fits beside a 44px button in a window 256px
+      // high, which is 1024px at 400% zoom.
+      const maxHeight = Math.min(tallest, Math.max(44, up ? above : below));
       const shown = Math.min(height, maxHeight);
       const left = hang === "left" ? anchor.left : anchor.right - width;
       setPlace({

@@ -9,8 +9,8 @@ and the LSA audit report must agree on is worked out here, once:
 * :func:`load_facts`: an occurrence's issue type, its kind, its two colors
   when the problem is contrast, and its own words, which name a confirmed
   problem until a person gives it a title.
-* :func:`confirmed_problems`, and :func:`to_choose_from`: the list a person
-  chooses from.
+* :func:`confirmed_problems`, :func:`to_choose_from` and :func:`with_words`: the
+  list a person chooses from.
 * :func:`doubles` and :func:`count_elements`: which answers count once, because
   they are about one element.
 
@@ -31,11 +31,12 @@ anyone presses anything. What counts as the same:
 An element can have results of several kinds, such as an image with several files.
 Then the inspector offers those with the same ones, no more and no fewer.
 
-A check that could not tell (axe's "needs review", Alfa's "can't tell") says
-less. "The background is a picture, so the contrast is not known" is the same
-message for text on two different pictures, and a person has to look at each. So
-there the inspector offers the same kind without a tick, and a repeat whose
-problem is taken back never moves to another by itself (:attr:`Facts.cant_tell`).
+A check that could not tell (axe's "needs review", Alfa's "can't tell", a form that
+"may show an error without describing it") says less. "The background is a picture,
+so the contrast is not known" is the same message for text on two different pictures,
+and a person has to look at each. So there the inspector offers the same kind without
+a tick, and a repeat whose problem is taken back never moves to another by itself
+(:attr:`Facts.cant_tell`).
 
 Words and page titles here are the page's own text, so they are untrusted.
 """
@@ -48,9 +49,10 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from audit.analyzer.forms.base import RULE_LEGACY, RULE_UNCLEAR
 from audit.db.schema import has_column
 from audit.element_words import element_title, image_title, tag_and_classes
 from audit.logging import get_logger
@@ -87,11 +89,9 @@ class Facts:
     #: What the element says, or what it is when it says nothing, or when somebody
     #: typed what it says. "" when nobody asked for it (:func:`load_facts`).
     words: str
-
-    @property
-    def cant_tell(self) -> bool:
-        """The check could not tell if it is a problem (see "The same kind")."""
-        return (self.issue_key or "").endswith(":cant_tell")
+    #: The check could not tell if it is a problem (see "The same kind"). Its issue
+    #: type does not always say so: the form error check has a rule for each answer.
+    cant_tell: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,7 +108,7 @@ class ConfirmedProblem:
     page_title: str | None
     #: What a person called it, or "" when nobody has.
     title: str
-    #: Its own words, which stand in for a missing title.
+    #: Its own words, which stand in for a missing title. "" until :func:`with_words`.
     words: str
     kind: str
     colors: tuple[str, str] | None
@@ -197,7 +197,8 @@ def _finding_facts(row: Mapping[str, Any], *, words: bool, typed: bool) -> Facts
     else:
         kind = _kind(key, message, *(tag_and_classes(selector, snippet) or (selector, snippet)))
     says = element_title(selector, snippet, typed=typed) if words else ""
-    return Facts(issue_key=key, kind=kind, colors=colors, words=says)
+    unclear = row["engine_outcome"] == "cant_tell" or row["rule_id"] in (RULE_UNCLEAR, RULE_LEGACY)
+    return Facts(issue_key=key, kind=kind, colors=colors, words=says, cant_tell=unclear)
 
 
 def _kind(*parts: str | None) -> str:
@@ -290,13 +291,18 @@ def confirmed_problems(
     One for each element, and for each image file in each of its places
     (:func:`_element`). It reads the answers about this issue type's check and no
     others: the inspector asks again after each answer, and a report can hold
-    thousands.
+    thousands. For the same reason it leaves out their words, which take each page's
+    saved copy: the answers about every image are read, whatever their issue type.
+
+    An Alfa issue type can be named without its outcome, as links from before it had
+    one do. ``axcess issue show`` still takes those.
 
     Reviews are extra to a report, so a database that has none yet, or none with
     these answers (from before migration 0033), gives none.
     """
     pipeline, _, rule = issue_key.partition(":")
-    rule = rule.partition(":")[0]
+    rule, _, outcome = rule.partition(":")
+    any_outcome = pipeline == "alfa" and not outcome
     try:
         reviews = _reviews(
             conn,
@@ -314,13 +320,14 @@ def confirmed_problems(
         scan_id,
         finding_ids=[one["a11y_finding_id"] for one in confirmed if one["a11y_finding_id"]],
         page_image_ids=[one["page_image_id"] for one in confirmed if one["page_image_id"]],
+        words=False,
     )
     again = _said_again(reviews)
     elements: dict[int, list[tuple[sqlite3.Row, Facts]]] = defaultdict(list)
     for row in confirmed:
         finding, image = row["a11y_finding_id"], row["page_image_id"]
         facts = findings.get(finding) if finding is not None else images.get(image)
-        if facts is None or facts.issue_key != issue_key:
+        if facts is None or not (any_outcome or facts.issue_key == issue_key):
             continue
         elements[again.get(row["id"], row["id"])].append((row, facts))
     repeats: dict[int, Counter[int]] = defaultdict(Counter)
@@ -364,3 +371,22 @@ def to_choose_from(problems: list[ConfirmedProblem]) -> list[ConfirmedProblem]:
     without_repeats = [problem.review_id for problem in problems if not problem.repeats]
     left_out = set(without_repeats[: max(0, len(problems) - MAX_CONFIRMED_PROBLEMS)])
     return [problem for problem in problems if problem.review_id not in left_out]
+
+
+def with_words(
+    conn: sqlite3.Connection, scan_id: int, problems: list[ConfirmedProblem]
+) -> list[ConfirmedProblem]:
+    """These problems with their elements' own words, for a list that shows them."""
+    findings, images = load_facts(
+        conn,
+        scan_id,
+        finding_ids=[one.a11y_finding_ids[0] for one in problems if one.a11y_finding_ids],
+        page_image_ids=[one.page_image_ids[0] for one in problems if one.page_image_ids],
+    )
+    facts = [
+        findings.get(one.a11y_finding_ids[0])
+        if one.a11y_finding_ids
+        else images.get(one.page_image_ids[0])
+        for one in problems
+    ]
+    return [replace(one, words=its.words) for one, its in zip(problems, facts, strict=True) if its]

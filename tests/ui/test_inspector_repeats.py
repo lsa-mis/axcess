@@ -28,6 +28,7 @@ from urllib.parse import quote
 import pytest
 
 from audit import repeat_groups
+from audit.analyzer.forms.base import RULE_UNCLEAR
 from audit.db.schema import connect
 from audit.occurrence_reviews import KEEP, Decision, Keep, save_review, set_status
 
@@ -562,19 +563,37 @@ async def test_the_buttons_under_an_answer_work_at_once(
     await expect(_title(page)).to_have_value("Partners")
 
 
+@pytest.mark.parametrize(
+    ("pipeline", "rule", "outcome", "issue"),
+    [
+        ("axe", CONTRAST, "cant_tell", f"axe:{CONTRAST}:cant_tell"),
+        ("forms", RULE_UNCLEAR, "failed", f"forms:{RULE_UNCLEAR}"),
+    ],
+    ids=["contrast", "form"],
+)
 async def test_a_yes_includes_no_others_by_itself_where_the_check_could_not_tell(
-    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+    live_server: tuple[str, int],
+    seeded_db: tuple[Path, Path, int],
+    new_page: Any,
+    pipeline: str,
+    rule: str,
+    outcome: str,
+    issue: str,
 ) -> None:
     """Links over pictures have no measured colors, so all five are alike here,
     and that says little about whether each is hard to read. A person looks at
-    them, or ticks the box, and then it stays ticked (2026-12-23)."""
+    them, or ticks the box, and then it stays ticked (2026-12-23). The form error
+    check has a rule for what it could not tell, and there it was ticked (2026-12-24)."""
     db_path, _, scan_id = seeded_db
     page_id = seed_links(db_path, scan_id)
     conn = connect(db_path)
     conn.execute(
-        "UPDATE page_a11y_findings SET engine_outcome = 'cant_tell', failure_summary = ? "
-        "WHERE rule_id = ?",
+        "UPDATE page_a11y_findings SET pipeline = ?, rule_id = ?, engine_outcome = ?, "
+        "failure_summary = ? WHERE rule_id = ?",
         (
+            pipeline,
+            rule,
+            outcome,
             "Fix any of the following:\n  Element's background color could not be determined "
             "due to a background image",
             CONTRAST,
@@ -582,7 +601,13 @@ async def test_a_yes_includes_no_others_by_itself_where_the_check_could_not_tell
     )
     conn.commit()
     conn.close()
-    page = await _open(new_page, live_server, page_id, f"{CONTRAST}:cant_tell")
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue={issue}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
     include, said = _question(page).get_by_role("checkbox"), _said(page)
     await expect(include).to_have_accessible_name("If yes, include 4 more like this one")
     await expect(include).to_have_accessible_description("Elements 2 to 5")
@@ -1492,7 +1517,7 @@ async def test_a_list_that_could_not_load_other_pages_says_so(
     question, repeat = _question(page), _repeat(page)
     await _press(page, repeat)
     failed = question.get_by_text(
-        "Axcess could not load the problems confirmed on other pages. "
+        "Axcess could not load the latest problems confirmed on other pages. "
         "To try again, close this list and open it again."
     )
     await expect(failed).to_be_visible(timeout=15000)
@@ -1501,3 +1526,44 @@ async def test_a_list_that_could_not_load_other_pages_says_so(
     await _press(page, repeat)
     await expect(_problem(page, "“Team”")).to_be_visible()
     await expect(failed).to_have_count(0)
+    # The ones from before stay when a later try fails. The list says that they
+    # may not be the latest: it said nothing (2026-12-24).
+    await page.keyboard.press("Escape")
+    await page.route(others, lambda route: route.abort())
+    await _press(page, repeat)
+    await expect(failed).to_be_visible(timeout=15000)
+    await expect(_problem(page, "“Team”")).to_be_visible()
+
+
+@pytest.mark.parametrize("size", [(1280, 300), (320, 256)], ids=["low", "400-percent"])
+async def test_the_list_stays_inside_a_low_window(
+    live_server: tuple[str, int],
+    seeded_db: tuple[Path, Path, int],
+    new_page: Any,
+    size: tuple[int, int],
+) -> None:
+    """It took at least 132px, so its last item, and the focus with it, could be
+    outside the window (SC 2.4.7 Focus Visible, Level AA; 2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    for name in ("partners", "map", "contact"):
+        _save(db_path, name, "report")
+    page = await _open(new_page, live_server, page_id)
+    await page.set_viewport_size({"width": size[0], "height": size[1]})
+    repeat = _repeat(page)
+    await repeat.evaluate("button => button.scrollIntoView({ block: 'center' })")
+    await repeat.press("ArrowDown")
+    items = _question(page).get_by_role("listitem").get_by_role("button")
+    await expect(items.first).to_be_focused()
+    await page.keyboard.press("End")
+    await expect(items.last).to_be_focused()
+    inside = await page.evaluate(
+        """() => {
+            const list = document.querySelector('[popover]:popover-open').getBoundingClientRect();
+            const item = document.activeElement.getBoundingClientRect();
+            const middle = (item.top + item.bottom) / 2;
+            return list.top >= 0 && list.bottom <= innerHeight
+                && middle > list.top && middle < list.bottom;
+        }"""
+    )
+    assert inside

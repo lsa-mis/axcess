@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from support.rich_scan import dom_finding
 
+from audit import occurrence_reviews
 from audit.db.schema import connect
 from audit.web import server
 
@@ -164,7 +165,8 @@ def test_the_confirmed_problems_are_read_without_the_rest(
         return client.get(f"/api/scans/{scan}/confirmed-problems", params={"issue_key": issue_key})
 
     answer = read(scan_id).json()
-    assert [one["a11y_finding_ids"] for one in answer["confirmed"]] == [[finding]]
+    [problem] = answer["confirmed"]
+    assert (problem["a11y_finding_ids"], problem["words"]) == ([finding], "Part of the page")
     assert answer["total_confirmed"] == 1
     details = client.get(f"/api/scans/{scan_id}/issues/axe:color-contrast").json()
     assert not details.keys() & answer.keys()
@@ -367,10 +369,11 @@ def test_an_undo_that_is_refused_says_why_and_changes_nothing(
         "changed"
     ]
     undo = f"/api/scans/{scan_id}/reviews/undo"
-    many = [{**change, "review_id": number} for number in range(10_001)]
+    monkeypatch.setattr(occurrence_reviews, "MAX_STATUS_CHANGES", 2)
+    many = [{**change, "review_id": number} for number in range(3)]
     for changed, reason in (
         ([], "There is nothing to undo."),
-        (many, "One undo can put back at most 10,000 answers."),
+        (many, "One undo can put back at most 2 answers."),
     ):
         resp = client.post(undo, json={"changed": changed})
         assert (resp.status_code, resp.json()["detail"]) == (400, reason)

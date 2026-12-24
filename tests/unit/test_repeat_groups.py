@@ -18,11 +18,12 @@ import pytest
 from support.rich_scan import dom_finding, second_result, seed_rich_scan
 
 from audit import evaluation, occurrence_reviews, repeat_groups
+from audit.analyzer.forms.base import RULE_CLEAR, RULE_LEGACY, RULE_UNCLEAR
 from audit.db import repo
+from audit.db.schema import MAX_STATUS_CHANGES
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.occurrence_reviews import (
     KEEP,
-    MAX_CHANGES_PER_UNDO,
     MAX_REPEATS_PER_SAVE,
     Decision,
     Keep,
@@ -39,10 +40,12 @@ from audit.occurrence_reviews import (
     undo_save,
 )
 from audit.repeat_groups import (
+    ConfirmedProblem,
     confirmed_problems,
     finding_issue_key,
     load_facts,
     to_choose_from,
+    with_words,
 )
 from audit.web import issues
 
@@ -180,6 +183,12 @@ class _Report:
 @pytest.fixture
 def report(tmp_db: sqlite3.Connection) -> _Report:
     return _Report(tmp_db)
+
+
+def _listed(report: _Report, issue_key: str = CONTRAST) -> list[ConfirmedProblem]:
+    """The whole list, with the elements' own words."""
+    problems = confirmed_problems(report.conn, report.scan_id, issue_key)
+    return with_words(report.conn, report.scan_id, problems)
 
 
 # --- What is the same kind -------------------------------------------------------
@@ -358,6 +367,10 @@ def test_page_evidence_says_what_kind_each_occurrence_is(tmp_db: sqlite3.Connect
     page = report.page("Home")
     partners, rotary = report.flag(page, "Partners"), report.flag(page, "Rotary")
     outside = report.flag(page, "Hi", rule="region", message="Outside any landmark")
+    clear, unclear = (
+        report.flag(page, "Send", rule=rule, pipeline="forms", message="Red only")
+        for rule in (RULE_CLEAR, RULE_UNCLEAR)
+    )
 
     evidence = evaluation.get_page_evidence(tmp_db, scan_id=report.scan_id, page_id=page)
     assert evidence is not None
@@ -369,6 +382,13 @@ def test_page_evidence_says_what_kind_each_occurrence_is(tmp_db: sqlite3.Connect
     assert seen[partners]["kind"] == seen[rotary]["kind"] != seen[outside]["kind"]
     assert seen[partners]["colors"] == ("#a89b86", "#fcfaf6")
     assert seen[outside]["colors"] is None
+    # The inspector's box starts ticked, but not where the check could not tell.
+    assert [seen[one]["cant_tell"] for one in (partners, outside, clear, unclear)] == [
+        False,
+        False,
+        False,
+        True,
+    ]
 
 
 # --- The list to choose from -----------------------------------------------------
@@ -391,7 +411,7 @@ def test_the_list_holds_this_issue_types_confirmed_problems_oldest_first(
     report.save(home, [outside], "report")
     other.save(other.page("Home"), [theirs], "report")
 
-    listed = confirmed_problems(tmp_db, report.scan_id, CONTRAST)
+    listed = _listed(report)
     assert [
         (one.review_id, one.title, one.words, one.colors, one.page_id, one.repeats)
         for one in listed
@@ -403,8 +423,28 @@ def test_the_list_holds_this_issue_types_confirmed_problems_oldest_first(
     assert (listed[0].a11y_finding_ids, listed[0].page_image_ids) == ((names[0],), ())
     assert listed[0].kind == report.kinds(names[1])[0]
     # The issue type a person has open is the one whose list they get.
-    assert [one.words for one in confirmed_problems(tmp_db, report.scan_id, "axe:region")] == ["Hi"]
-    assert confirmed_problems(tmp_db, report.scan_id, "axe:link-name") == []
+    assert [one.words for one in _listed(report, "axe:region")] == ["Hi"]
+    assert _listed(report, "axe:link-name") == []
+
+
+def test_an_alfa_rule_without_its_outcome_has_its_problems(report: _Report) -> None:
+    """``axcess issue show`` takes such a key, from before Alfa's issue types had an
+    outcome, and it listed none (2026-12-24). An axe rule's is an issue type itself."""
+    home = report.page("Home")
+    alfa = report.flag(home, "A", rule="sia-r69", pipeline="alfa")
+    failed, unsure = report.flag(home, "B"), report.flag(home, "C")
+    report.conn.execute(
+        "UPDATE page_a11y_findings SET engine_outcome = 'cant_tell' WHERE id = ?", (unsure,)
+    )
+    for one in (alfa, failed, unsure):
+        report.save(home, [one], "report")
+
+    def problems(issue_key: str) -> list[int]:
+        return [one.a11y_finding_ids[0] for one in _listed(report, issue_key)]
+
+    assert problems("alfa:sia-r69") == problems("alfa:sia-r69:failed") == [alfa]
+    assert problems("alfa:sia-r69:cant_tell") == problems("alfa:sia-r6") == []
+    assert (problems(CONTRAST), problems(f"{CONTRAST}:cant_tell")) == ([failed], [unsure])
 
 
 def test_two_results_on_one_element_count_once(report: _Report) -> None:
@@ -506,7 +546,7 @@ def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(
         include = [report.flag(home, "Again")] if words == "Second" else []
         report.save(home, [report.flag(home, words)], "report", include=include)
 
-    problems = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    problems = _listed(report)
     assert len(problems) == 5
     assert [one.words for one in to_choose_from(problems)] == ["Second", "Fourth", "Fifth"]
     assert to_choose_from(problems[:3]) == problems[:3]
@@ -548,7 +588,7 @@ def test_answers_from_before_0056_still_show_and_count(report: _Report) -> None:
         "repeat",
         "not_a_problem",
     ]
-    [listed] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    [listed] = _listed(report)
     assert (listed.title, listed.words, listed.repeats) == ("", "Partners", {})
     rows = issues.list_issues(report.conn, report.scan_id)
     counts = issues.review_counts(report.conn, report.scan_id, rows)
@@ -692,7 +732,8 @@ def test_an_image_in_another_place_can_be_the_repeat(tmp_db: sqlite3.Connection)
 
     problem = save(home, first, "report", title="Banner")
     save(about, second, "repeat", repeat_of=problem)
-    [listed] = confirmed_problems(tmp_db, scan_id, "image:essential_missing")
+    problems = confirmed_problems(tmp_db, scan_id, "image:essential_missing")
+    [listed] = with_words(tmp_db, scan_id, problems)
     assert (listed.title, listed.words) == ("Banner", "BUY WIDGETS NOW")
     assert (listed.page_image_ids, listed.a11y_finding_ids) == ((first,), ())
     assert listed.repeats == {about: 1}
@@ -833,7 +874,14 @@ def test_a_save_reads_no_saved_copy_of_a_page(report: _Report) -> None:
         more = {"decision": decision, "include": include}
         assert not reads_a_copy(lambda more=more: saves.append(report.save(home, [first], **more)))
     assert not reads_a_copy(lambda: report.undo(saves[-1].changed))
-    assert reads_a_copy(lambda: confirmed_problems(report.conn, report.scan_id, CONTRAST))
+    # Nor does finding the problems, which reads the answers about every image. Only
+    # the words of the ones that a list shows take their pages.
+    found: list[ConfirmedProblem] = []
+    assert not reads_a_copy(
+        lambda: found.extend(confirmed_problems(report.conn, report.scan_id, CONTRAST))
+    )
+    assert found
+    assert reads_a_copy(lambda: with_words(report.conn, report.scan_id, found))
 
 
 def test_repeats_look_for_a_place_only_among_the_same_check(
@@ -877,7 +925,7 @@ def test_a_title_is_a_persons_words_on_one_line(report: _Report) -> None:
     ]
     # Emptied, and the element's own words stand in for it again.
     assert report.save(home, [first], KEEP, title=" ").title == ""
-    [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    [problem] = _listed(report)
     assert (problem.title, problem.words) == ("", "Partners")
 
 
@@ -1035,13 +1083,27 @@ def test_not_a_problem_in_a_list_moves_the_repeats_on_too(report: _Report) -> No
     assert report.answers() == {first: ("not_a_problem", None), third: ("not_a_problem", None)}
 
 
-def test_repeats_stay_to_check_where_the_check_could_not_tell(report: _Report) -> None:
+@pytest.mark.parametrize(
+    ("pipeline", "rule", "outcome"),
+    [
+        ("axe", "color-contrast", "cant_tell"),
+        ("alfa", "sia-r69", "cant_tell"),
+        ("forms", RULE_UNCLEAR, "failed"),
+        ("forms", RULE_LEGACY, "failed"),
+    ],
+)
+def test_repeats_stay_to_check_where_the_check_could_not_tell(
+    report: _Report, pipeline: str, rule: str, outcome: str
+) -> None:
     """Text over two pictures is the same message, and says nothing of whether
-    both are hard to read. Only a person says that one repeats the other."""
+    both are hard to read. Only a person says that one repeats the other. The form
+    error check says it with a rule of its own, and its repeats moved (2026-12-24)."""
     home = report.page("Home")
     over = "Element's background color could not be determined due to a background image"
-    first, second, third = (report.flag(home, words, message=over) for words in "ABC")
-    report.conn.execute("UPDATE page_a11y_findings SET engine_outcome = 'cant_tell'")
+    first, second, third = (
+        report.flag(home, words, message=over, pipeline=pipeline, rule=rule) for words in "ABC"
+    )
+    report.conn.execute("UPDATE page_a11y_findings SET engine_outcome = ?", (outcome,))
     assert len(set(report.kinds(first, second, third))) == 1
     report.save(home, [first], "report", include=[second])
     other = report.save(home, [third], "report").id
@@ -1345,8 +1407,41 @@ def test_what_cannot_be_undone_changes_nothing(tmp_db: sqlite3.Connection) -> No
         refused(why, replace(noted, before=repeat))
     refused("Only a repeat can name", replace(noted, before=ReviewState("report", "", first)))
     refused("at most 2,000", replace(noted, before=ReviewState(notes="x" * 2001)))
-    many = [replace(noted, review_id=number) for number in range(MAX_CHANGES_PER_UNDO + 1)]
-    refused("at most 10,000 answers", *many)
+    many = [replace(noted, review_id=number) for number in range(MAX_STATUS_CHANGES + 1)]
+    refused("at most 100,000 answers", *many)
+
+
+def test_an_undo_puts_back_every_repeat_that_a_no_changed(report: _Report) -> None:
+    """They add up over many saves. With more than 10,000, the undo was refused, and
+    all of them had to be checked again (2026-12-24)."""
+    home = report.page("Home")
+    first = report.flag(home, "Partners")
+    problem = report.save(home, [first], "report").id
+    report.conn.execute(
+        """
+        WITH RECURSIVE number(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM number WHERE n <= 10000)
+        INSERT INTO page_a11y_findings (page_id, scan_id, pipeline, rule_id, impact, help,
+               target_selector, failure_summary, html_snippet, target_hash)
+        SELECT page_id, scan_id, pipeline, rule_id, impact, help,
+               target_selector || n, failure_summary, html_snippet, target_hash || n
+          FROM page_a11y_findings, number
+        """
+    )
+    report.conn.execute(
+        """
+        INSERT INTO occurrence_reviews
+               (scan_id, page_id, a11y_finding_id, decision, repeat_of, answer_id)
+        SELECT scan_id, page_id, id, 'repeat', ?, 'x' FROM page_a11y_findings WHERE id != ?
+        """,
+        (problem, first),
+    )
+    before = report.answers()
+    assert len(before) == 10_002
+
+    taken_back = report.save(home, [first], "not_a_problem")
+    assert report.answers() == {first: ("not_a_problem", None)}
+    report.undo(taken_back.changed)
+    assert report.answers() == before
 
 
 def test_a_repeat_whose_problem_is_deleted_names_none(report: _Report) -> None:
