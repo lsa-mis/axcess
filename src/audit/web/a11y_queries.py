@@ -31,6 +31,20 @@ from audit.analyzer.alfa_evidence import normalize_finding
 _IMPACT_RANK = {"critical": 0, "serious": 1, "moderate": 2, "minor": 3, None: 4}
 
 
+def outcome_group(pipeline: str, engine_outcome: str) -> str | None:
+    """Which of its rule's groups an occurrence is in: most rules have one.
+
+    Non-Alfa pipelines keep their established per-rule grouping. Alfa's two
+    outcome types have materially different evidentiary meaning and therefore
+    may never share a group or a list of bulk-action ids. The same holds for
+    axe's "needs review" (cant_tell) rows; an axe failure keeps ``None`` so its
+    group, and its ``axe:<rule>`` issue key, are what they were.
+    """
+    if pipeline == "alfa":
+        return engine_outcome
+    return "cant_tell" if engine_outcome == "cant_tell" else None
+
+
 def coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
     """Top-line counts for the per-scan header card."""
     row = conn.execute(
@@ -356,25 +370,14 @@ def grouped_by_rule(
         rule_id = str(r["rule_id"])
         pipeline = str(r["pipeline"])
         raw_outcome = str(r["engine_outcome"] or "failed")
-        # Non-Alfa pipelines keep their established per-rule grouping. Alfa's
-        # two outcome types have materially different evidentiary meaning and
-        # therefore may never share a group or a list of bulk-action ids. The
-        # same holds for axe's "needs review" (cant_tell) rows; an axe failure
-        # keeps ``None`` so its group, and its ``axe:<rule>`` issue key, are
-        # what they were.
-        if pipeline == "alfa":
-            outcome_group: str | None = raw_outcome
-        elif raw_outcome == "cant_tell":
-            outcome_group = "cant_tell"
-        else:
-            outcome_group = None
-        key = (pipeline, rule_id, outcome_group)
+        group = outcome_group(pipeline, raw_outcome)
+        key = (pipeline, rule_id, group)
         entry = groups.setdefault(
             key,
             {
                 "rule_id": rule_id,
                 "pipeline": pipeline,
-                "outcome_group": outcome_group,
+                "outcome_group": group,
                 "impact": r["impact"],
                 "help": str(r["help"] or ""),
                 "help_url": str(r["help_url"] or ""),

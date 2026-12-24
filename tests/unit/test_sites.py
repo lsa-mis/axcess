@@ -9,8 +9,10 @@ from typing import Any
 import pytest
 from support.rich_scan import seed_rich_scan
 
+from audit.analyzer.markup import base as markup_base
 from audit.db import repo
 from audit.db.reports import end_scan
+from audit.labels import REVIEW_LANES
 from audit.web import issues, sites
 from audit.web.comparison import compare_reports, site_history
 from audit.web.sites import group_scans
@@ -249,6 +251,48 @@ def test_counts_match_the_issues_page_totals(tmp_db: sqlite3.Connection) -> None
     assert group.most_recent_report_issue_count == len(rows)
     assert group.most_recent_report_occurrence_count == sum(r.occurrence_count for r in rows)
     assert group.most_recent_report_occurrence_count > group.most_recent_report_issue_count
+
+
+@pytest.mark.parametrize("summary", ["", "Shift+Tab attempts", "Runtime playback measurement:"])
+def test_every_check_is_counted_as_the_issue_list_counts_it(
+    tmp_db: sqlite3.Connection, summary: str
+) -> None:
+    """A count reads less than the list does, so it is held to the list for each kind of row.
+
+    The summary tells the older records of the keyboard and motion checks apart.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    rules = {
+        ("axe", "image-alt"),
+        ("alfa", "sia-r2"),
+        ("semantic", "semantic:2.4.6"),
+        ("keyboard", "keyboard-trap-iframe"),
+        ("focus", "focus-not-obscured"),
+        ("visual", "visual-meaningful-sequence"),
+        ("protected_image", "protected-image-of-text"),
+        ("forms", "form-error-identification"),
+        ("forms", "form-error-not-described"),
+        ("markup", "a rule this version does not know"),
+        *(("markup", rule_id) for rule_id in markup_base.RULES),
+        *issues._MEASURED_RULES,
+    }
+    pages = [row[0] for row in tmp_db.execute("SELECT id FROM pages WHERE scan_id = ?", (scan_id,))]
+    tmp_db.executemany(
+        "INSERT INTO page_a11y_findings (scan_id, page_id, pipeline, rule_id, engine_outcome, "
+        "target_selector, html_snippet, target_hash, failure_summary, help) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')",
+        [
+            (scan_id, page_id, *rule, outcome, *target, f"{outcome} {target}", summary)
+            for rule in rules
+            for outcome in ("failed", "cant_tell")
+            # An element the pages share, and a result about each page itself.
+            for target in (("#menu", "<nav>"), ("html", "<html>"))
+            for page_id in pages
+        ],
+    )
+    counts = issues.issue_counts(tmp_db, scan_id)
+    assert {count.review_lane for count in counts} == set(REVIEW_LANES)
+    assert sorted(counts) == _of_the_list(tmp_db, scan_id)
 
 
 def test_report_counts_reads_only_the_report_asked_for(tmp_db: sqlite3.Connection) -> None:

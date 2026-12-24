@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -1018,9 +1018,36 @@ def issue_counts(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ..
 
 
 def _count_issues(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ...]:
-    return tuple(
-        IssueCount(row.pipeline, row.issue_key, row.review_lane, row.occurrence_count)
-        for row in list_issues(conn, scan_id)
+    """Count the rows of :func:`list_issues` without making them. The order differs.
+
+    Most of a large list's time goes to each occurrence's page, place and
+    texts, and no count needs them. What makes a row there makes one here: the
+    group an occurrence is in, the group's key and level, and which
+    occurrences are one element.
+    """
+    groups: dict[tuple[str, str, str | None], tuple[set[object], set[str | None]]] = {}
+    for row in conn.execute(
+        "SELECT id, pipeline, rule_id, engine_outcome, failure_summary, target_hash, "
+        "target_selector, html_snippet FROM page_a11y_findings WHERE scan_id = ?",
+        (scan_id,),
+    ):
+        outcome = a11y_queries.outcome_group(row["pipeline"], row["engine_outcome"])
+        elements, summaries = groups.setdefault(
+            (row["pipeline"], row["rule_id"], outcome), (set(), set())
+        )
+        # An occurrence that must not merge counts by itself.
+        elements.add(_element_identity(dict(row)) or row["id"])
+        summaries.add(row["failure_summary"])
+    return (
+        *(
+            IssueCount(group[0], _issue_key(*group), _review_lane(*group, summaries), len(elements))
+            for group, (elements, summaries) in groups.items()
+        ),
+        # Images are few. The rules, left out here, give a row its texts, not its count.
+        *(
+            IssueCount(row.pipeline, row.issue_key, row.review_lane, row.occurrence_count)
+            for row in _image_issue_rows(conn, scan_id, {})
+        ),
     )
 
 
@@ -1210,24 +1237,14 @@ def _axe_issue_rows(
         for finding in reported:
             status = str(finding["status"])
             reported_statuses[status] = reported_statuses.get(status, 0) + 1
-        legacy_keyboard_observation = pipeline == "keyboard" and (
-            raw_rule_id in {"keyboard-trap-modal-no-escape", "keyboard-trap-iframe"}
-            or (
-                raw_rule_id == "keyboard-trap-stuck"
-                and not any(
-                    "Shift+Tab attempts" in str(finding.get("failure_summary") or "")
-                    for finding in finding_rows
-                )
-            )
+        outcome_group = g.get("outcome_group")
+        issue_key = _issue_key(pipeline, raw_rule_id, outcome_group)
+        review_lane = _review_lane(
+            pipeline, raw_rule_id, outcome_group, (f.get("failure_summary") for f in finding_rows)
         )
-        legacy_visual_motion_observation = (
-            pipeline == "visual"
-            and raw_rule_id == "visual-motion-no-pause"
-            and not any(
-                "Runtime playback measurement:" in str(finding.get("failure_summary") or "")
-                for finding in finding_rows
-            )
-        )
+        # The only rows of these two checks that are kept as a record.
+        legacy_keyboard_observation = pipeline == "keyboard" and review_lane == "informational"
+        legacy_visual_motion_observation = pipeline == "visual" and review_lane == "informational"
         if pipeline == "semantic":
             sc = raw_rule_id.removeprefix("semantic:")
             meta = semantic_meta.get(sc, {})
@@ -1275,7 +1292,6 @@ def _axe_issue_rows(
         alfa_description: str | None = None
         alfa_why_matters: str | None = None
         alfa_fix_steps: tuple[str, ...] = ()
-        review_lane: ReviewLane = "expert_review"
         evidence_confidence: EvidenceConfidence = "medium"
         evidence_summary = "A check found this, but a person must confirm it on the page."
         # A title that wins over the guidance card's, which is chosen by WCAG
@@ -1284,14 +1300,12 @@ def _axe_issue_rows(
         high_confidence_occurrences = 0
         if pipeline == "semantic":
             sc = raw_rule_id.removeprefix("semantic:")
-            issue_key = f"semantic:{sc}"
             default_title = f"WCAG SC {sc} (LLM-detected)"
             evidence_summary = (
                 "The AI review (a language model on this computer) judged this. "
                 "Check it on the page before you report it."
             )
         elif pipeline == "protected_image":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = "Protected image-of-text review lead"
             alfa_description = (
                 "The helper app found text in an image on a signed-in page. It read the "
@@ -1315,10 +1329,8 @@ def _axe_issue_rows(
                 "Axcess made no WCAG decision about it."
             )
         elif pipeline == "keyboard":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             if legacy_keyboard_observation:
                 default_title = "Legacy keyboard observation, not a confirmed trap"
-                review_lane = "informational"
                 evidence_confidence = "low"
                 evidence_summary = (
                     "An older keyboard check used a test that cannot show a keyboard trap "
@@ -1349,21 +1361,18 @@ def _axe_issue_rows(
                     "Check by hand whether another key, such as Escape, moves focus out."
                 )
         elif pipeline == "responsive":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = f"Responsive failure: {raw_rule_id}"
             evidence_summary = (
                 "Found by measuring the page's layout in a browser. Check it by hand at "
                 "320 pixels wide, at 200% zoom, and with wider text spacing."
             )
         elif pipeline == "focus":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = f"Focus not visible: {raw_rule_id}"
             evidence_summary = (
                 "Found by moving keyboard focus through the page in a browser. Check it "
                 "by hand, including after you open menus and dialogs."
             )
         elif pipeline == "forms":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = forms_base.TITLE_NOT_DESCRIBED
             evidence_summary = (
                 "Found by pressing the form's submit button once, with nothing typed, while "
@@ -1375,7 +1384,6 @@ def _axe_issue_rows(
             # one with an undecided sign Not sure. The old rule, from reports made
             # before the split, keeps Not sure, so an old report reads as it did.
             if raw_rule_id == forms_base.RULE_CLEAR:
-                review_lane = "likely_barrier"
                 evidence_confidence = "high"
                 high_confidence_occurrences = len(reported)
                 evidence_summary = (
@@ -1392,7 +1400,6 @@ def _axe_issue_rows(
                     "get. A person checks it."
                 )
         elif pipeline == "markup":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             # How sure, and what the evidence is, come from the rule itself
             # (``audit.analyzer.markup.base.RULES``), so each rule decides its
             # own lane in one place. A rule this version does not know keeps
@@ -1404,16 +1411,13 @@ def _axe_issue_rows(
                 "Check it on the page."
             )
             if markup_rule is not None:
-                review_lane = markup_rule.review_lane
                 evidence_confidence = markup_rule.evidence_confidence
                 evidence_summary = markup_rule.evidence_summary
                 if review_lane == "likely_barrier":
                     high_confidence_occurrences = len(reported)
         elif pipeline == "visual":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             if legacy_visual_motion_observation:
                 default_title = "Legacy autoplay markup observation, playback not verified"
-                review_lane = "informational"
                 evidence_confidence = "low"
                 evidence_summary = (
                     "An older motion check saw code that starts media on its own, but did not "
@@ -1453,8 +1457,6 @@ def _axe_issue_rows(
                     "code (DOM). Check the reading order by hand."
                 )
         elif pipeline == "alfa":
-            outcome_group = str(g.get("outcome_group") or "failed")
-            issue_key = f"alfa:{raw_rule_id}:{outcome_group}"
             criterion_name = _alfa_criterion_name(g.get("help"))
             diagnostics = _alfa_diagnostics(finding_rows)
             diagnostic_text = "; ".join(diagnostics)
@@ -1474,7 +1476,6 @@ def _axe_issue_rows(
                     f"{criterion_name or 'Rule check (Alfa)'}, {diagnostic_title} "
                     f"(Alfa {raw_rule_id})"
                 )
-                review_lane = "likely_barrier"
                 evidence_confidence = "high"
                 high_confidence_occurrences = alfa_failed
                 evidence_summary = (
@@ -1519,11 +1520,10 @@ def _axe_issue_rows(
                     "ACT outcome is resolved."
                 ),
             )
-        elif g.get("outcome_group") == "cant_tell":
+        elif outcome_group == "cant_tell":
             # axe's "needs review" (incomplete): axe could not decide, so the
             # row stays Not sure at medium confidence, like an Alfa cantTell,
             # and never shares a key, count or bulk action with a failure.
-            issue_key = f"axe:{raw_rule_id}{AXE_CANT_TELL_SUFFIX}"
             meta = _axe_cant_tell_card(meta, g.get("help"))
             default_title = str(meta["title"])
             evidence_summary = (
@@ -1532,17 +1532,10 @@ def _axe_issue_rows(
                 "Check the element on the page."
             )
         else:
-            issue_key = f"axe:{raw_rule_id}"
             default_title = f"axe rule: {raw_rule_id}"
-            review_lane = "likely_barrier"
             evidence_confidence = "high"
             high_confidence_occurrences = len(reported)
             evidence_summary = "The rule check (axe) found the page code breaks this rule."
-        # A browser measurement, with no model: shown by default, one level
-        # under the rule checks.  Never raises a legacy record, which the
-        # branches above already set to ``informational``.
-        if review_lane == "expert_review" and (pipeline, raw_rule_id) in _MEASURED_RULES:
-            review_lane = "measured"
         description = meta.get("what_happening") or alfa_description
         # ``revealed_by`` names the control Click-Through had to operate;
         # NULL means the element was there when the page loaded.
@@ -1630,6 +1623,53 @@ def _axe_issue_rows(
             )
         )
     return out
+
+
+def _issue_key(pipeline: str, rule_id: str, outcome_group: str | None) -> str:
+    """The Issues key of one of a rule's groups (``a11y_queries.outcome_group``)."""
+    if pipeline == "semantic":
+        return f"semantic:{rule_id.removeprefix('semantic:')}"
+    if pipeline == "alfa":
+        return f"alfa:{rule_id}:{outcome_group or 'failed'}"
+    if pipeline == "axe" and outcome_group == "cant_tell":
+        return f"axe:{rule_id}{AXE_CANT_TELL_SUFFIX}"
+    return f"{pipeline}:{rule_id}"
+
+
+def _review_lane(
+    pipeline: str, rule_id: str, outcome_group: str | None, summaries: Iterable[str | None]
+) -> ReviewLane:
+    """How sure Axcess is of one of a rule's groups.
+
+    ``summaries`` is what the check wrote of each of its occurrences. The
+    keyboard and motion checks' older records are known by it: what they wrote
+    before they measured the page is kept as a record.
+    """
+
+    def wrote(words: str) -> bool:
+        return any(words in (summary or "") for summary in summaries)
+
+    if pipeline in {"axe", "alfa"}:
+        return "expert_review" if outcome_group == "cant_tell" else "likely_barrier"
+    if pipeline == "markup":
+        rule = markup_base.rule_for(rule_id)
+        return rule.review_lane if rule is not None else "expert_review"
+    if pipeline == "forms" and rule_id == forms_base.RULE_CLEAR:
+        return "likely_barrier"
+    if pipeline == "keyboard" and (
+        rule_id in {"keyboard-trap-modal-no-escape", "keyboard-trap-iframe"}
+        or (rule_id == "keyboard-trap-stuck" and not wrote("Shift+Tab attempts"))
+    ):
+        return "informational"
+    if (
+        pipeline == "visual"
+        and rule_id == "visual-motion-no-pause"
+        and not wrote("Runtime playback measurement:")
+    ):
+        return "informational"
+    # A browser measurement, with no model: shown by default, one level under
+    # the rule checks.
+    return "measured" if (pipeline, rule_id) in _MEASURED_RULES else "expert_review"
 
 
 # Targets that name the document rather than an element. A page-level result
