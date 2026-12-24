@@ -92,7 +92,7 @@ def _findings(conn: sqlite3.Connection, link: str) -> tuple[int, list[int]]:
 def _save(
     db_path: Path,
     link: str,
-    decision: Decision | Keep,
+    decision: Decision | Keep | None,
     *,
     of: str = "",
     title: str | None = None,
@@ -347,6 +347,29 @@ async def test_an_undo_leaves_what_was_answered_somewhere_else_since(
     await expect(place).to_contain_text("Flagged element 3 of 5")
     await expect(_answer(page, NO)).to_have_attribute("aria-current", "true")
     assert _stored(db_path)["map"] == "not a problem"
+
+
+async def test_an_undo_leaves_a_newer_answer_that_says_the_same(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Another window took it back, confirmed it again, and gave it a repeat. It
+    looked like the answer that was given here, so the undo took it back, and its
+    repeat with it (2026-12-23)."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    await _question(page).get_by_role("checkbox").uncheck()
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    for decision in (None, "report"):
+        _save(db_path, "partners", decision)
+    _save(db_path, "news", "repeat", of="partners")
+    await _press(page, _undo(page))
+    await expect(_said(page)).to_have_text(
+        "Not undone: there is a newer answer. 1 checked, 4 to check."
+    )
+    await expect(element_status(page)).to_contain_text("Flagged element 1 of 5")
+    await expect(_answer(page, YES)).to_have_attribute("aria-current", "true")
+    assert _stored(db_path) == {"partners": "confirmed", "news": "repeats partners"}
 
 
 async def _press_at_once(page: Any, name: str) -> None:
@@ -888,6 +911,77 @@ async def test_an_element_can_be_two_problems(
     await open_manual_review(page)
     await _press(page, _repeat(page))
     await expect(_question(page).get_by_role("listitem")).to_have_text(["“Four”"])
+
+
+async def test_a_row_of_one_rule_opens_the_review_of_that_rule(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Two rules failed on each link. From a list of results, the review was of
+    both, and listed the problems of the first rule only. So a repeat of one of
+    those was saved for the second rule too, of no problem at all (2026-12-23)."""
+    base, _ = live_server
+    db_path, _, scan_id = seeded_db
+    seed_links(db_path, scan_id)
+    second = "link-in-text-block"
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO page_a11y_findings (
+                page_id, scan_id, pipeline, rule_id, wcag_sc, wcag_level, impact, help,
+                target_selector, failure_summary, html_snippet, target_hash
+            )
+            SELECT page_id, scan_id, pipeline, ?, wcag_sc, wcag_level, impact, help,
+                   target_selector, 'The link has no underline', html_snippet, 'b' || target_hash
+              FROM page_a11y_findings WHERE rule_id = ? AND target_selector LIKE '#%'
+            """,
+            (second, CONTRAST),
+        )
+        # The lists show nothing for a scan without a rule check.
+        conn.execute("UPDATE scans SET axe_pages_scanned = 1 WHERE id = ?", (scan_id,))
+        conn.commit()
+        rows = {
+            (str(rule), str(target)[1:]): int(number)
+            for number, rule, target in conn.execute(
+                "SELECT id, rule_id, target_selector FROM page_a11y_findings"
+            )
+        }
+    finally:
+        conn.close()
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    async def open_row(path: str, link: str) -> None:
+        await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
+        group = page.get_by_role("button", name=re.compile(second))
+        if await group.count() and await group.get_attribute("aria-expanded") != "true":
+            await group.click()
+        name = re.compile(rf"opens in the page inspector, occurrence {rows[second, link]}$")
+        await page.get_by_role("link", name=name).click()
+        await open_manual_review(page)
+
+    def answers() -> dict[int, str]:
+        conn = sqlite3.connect(db_path)
+        try:
+            return dict(
+                conn.execute(
+                    "SELECT r.a11y_finding_id, "
+                    "r.decision || coalesce(' of ' || problem.a11y_finding_id, '') "
+                    "FROM occurrence_reviews r "
+                    "LEFT JOIN occurrence_reviews problem ON problem.id = r.repeat_of"
+                )
+            )
+        finally:
+            conn.close()
+
+    await open_row("a11y?wcag_sc=4.1.2", "partners")
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_have_text("Saved as “Partners”. 1 checked.")
+    first = rows[second, "partners"]
+    assert answers() == {first: "report"}
+    await open_row("a11y/by-rule", "news")
+    await _mark_as_repeat(page, "“Partners”")
+    await expect(_said(page)).to_have_text("Saved as a repeat of “Partners”. 1 checked.")
+    assert answers() == {first: "report", rows[second, "news"]: f"repeat of {first}"}
 
 
 async def test_a_slow_undo_says_that_it_is_saving(

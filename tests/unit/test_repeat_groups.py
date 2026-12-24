@@ -133,6 +133,16 @@ class _Report:
             **more,
         )
 
+    def set_status(self, occurrence: int, status: str) -> None:
+        """As the lists of results do."""
+        set_status(
+            self.conn,
+            table="page_a11y_findings",
+            finding_ids=[occurrence],
+            status=status,
+            rationale="Looked at in a list.",
+        )
+
     def undo(self, changed: Collection[ReviewChange]) -> UndoneSave:
         return undo_save(self.conn, scan_id=self.scan_id, changed=changed)
 
@@ -829,18 +839,9 @@ def test_not_a_problem_in_a_list_moves_the_repeats_on_too(report: _Report) -> No
     report.save(home, [first], "report", include=[second])
     other = report.save(home, [third], "report").id
 
-    def say_no(occurrence: int) -> None:
-        set_status(
-            report.conn,
-            table="page_a11y_findings",
-            finding_ids=[occurrence],
-            status="false_positive",
-            rationale="Fine.",
-        )
-
-    say_no(first)
+    report.set_status(first, "false_positive")
     assert report.answers()[second] == ("repeat", other)
-    say_no(third)
+    report.set_status(third, "false_positive")
     assert report.answers() == {first: ("not_a_problem", None), third: ("not_a_problem", None)}
 
 
@@ -916,6 +917,29 @@ def test_an_undo_leaves_every_newer_answer(report: _Report) -> None:
     assert report.notes()[first] == ""
 
 
+def test_an_undo_leaves_a_newer_answer_that_says_the_same(report: _Report) -> None:
+    """Another window took it back, and confirmed it again with a repeat of it.
+    The undo took all of that for its own (2026-12-23). The same in a list."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    saved = report.save(home, [first], "report")
+    report.save(home, [first], None)
+    newer = report.save(home, [first], "report").id
+    report.save(home, [second], "repeat", repeat_of=newer)
+
+    undone = report.undo(saved.changed)
+
+    assert report.answers() == {first: ("report", None), second: ("repeat", newer)}
+    assert undone.changed == ()
+    assert [(one.a11y_finding_id, one.decision) for one in undone.kept] == [(first, "report")]
+
+    saved = report.save(home, [first], "not_a_problem")
+    for status in ("new", "false_positive"):
+        report.set_status(first, status)
+    report.undo(saved.changed)
+    assert report.answers()[first] == ("not_a_problem", None)
+
+
 def test_an_undo_of_the_same_answer_again_takes_back_only_its_notes(report: _Report) -> None:
     """Another window had confirmed it already, and that answer is not this one's."""
     home = report.page("Home")
@@ -953,6 +977,56 @@ def test_a_repeat_that_is_back_finds_a_place_when_its_problem_is_gone(report: _R
     assert report.answers() == {second: ("repeat", other), third: ("report", None)}
 
 
+def test_two_that_would_repeat_each_other_are_back_to_check(report: _Report) -> None:
+    """The second was a repeat of the first until it was confirmed itself, and
+    another window then made the first a repeat of it. With that undone, each was
+    a repeat of the other, and a report had neither (2026-12-23)."""
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+
+    def confirm_the_second() -> SavedReview:
+        report.save(home, [first], "report", include=[second])
+        saved = report.save(home, [second], "report")
+        report.save(home, [first], "repeat", repeat_of=saved.id)
+        return saved
+
+    report.undo(confirm_the_second().changed)
+    assert report.answers() == {}
+    # With another problem of their kind by then, both are repeats of that one.
+    saved = confirm_the_second()
+    other = report.save(home, [third], "report").id
+    report.undo(saved.changed)
+    assert report.answers() == {
+        first: ("repeat", other),
+        second: ("repeat", other),
+        third: ("report", None),
+    }
+
+
+def test_an_undo_does_without_what_is_not_there_any_more(report: _Report) -> None:
+    """One review that was gone, or one problem, refused all of it (2026-12-23)."""
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+
+    def delete(occurrence: int) -> None:
+        report.conn.execute("DELETE FROM page_a11y_findings WHERE id = ?", (occurrence,))
+
+    # The problem that it repeated before.
+    report.save(home, [first], "report", include=[second])
+    saved = report.save(home, [second], "not_a_problem")
+    delete(first)
+    report.undo(saved.changed)
+    assert report.answers() == {}
+    # One of the two that the press answered, then the other one too.
+    saved = report.save(home, [second], "report", include=[third])
+    delete(third)
+    report.undo(saved.changed)
+    assert report.answers() == {}
+    delete(second)
+    with pytest.raises(ReviewError, match="nothing to undo"):
+        report.undo(saved.changed)
+
+
 def test_a_repeat_given_since_goes_when_its_problem_is_undone(report: _Report) -> None:
     home = report.page("Home")
     first, second = report.flag(home, "A"), report.flag(home, "B")
@@ -982,9 +1056,13 @@ def test_what_cannot_be_undone_changes_nothing(tmp_db: sqlite3.Connection) -> No
 
     refused("nothing to undo")
     refused("not part of this report", *confirmed.changed, *theirs.changed)
-    for number in (theirs.id, of_another_type, noted.review_id, 9999):
+    for number, why in (
+        (theirs.id, "not part of this report"),
+        (of_another_type, "another problem of the same issue type"),
+        (noted.review_id, "another problem of the same issue type"),
+    ):
         repeat = ReviewState(decision="repeat", repeat_of=number)
-        refused("another problem of the same issue type", replace(noted, before=repeat))
+        refused(why, replace(noted, before=repeat))
     refused("Only a repeat can name", replace(noted, before=ReviewState("report", "", first)))
     refused("at most 2,000", replace(noted, before=ReviewState(notes="x" * 2001)))
     many = [replace(noted, review_id=number) for number in range(MAX_CHANGES_PER_UNDO + 1)]
@@ -992,7 +1070,8 @@ def test_what_cannot_be_undone_changes_nothing(tmp_db: sqlite3.Connection) -> No
 
 
 def test_a_repeat_whose_problem_is_deleted_names_none(report: _Report) -> None:
-    """A page scanned again loses its old occurrences, and the reviews on them."""
+    """Nothing in Axcess deletes one occurrence today, only whole reports. If
+    something does, no repeat may point at what is not there."""
     home, about = report.page("Home"), report.page("About")
     first, menu = report.flag(home, "A"), report.flag(about, "A")
     problem = report.save(home, [first], "report").id
@@ -1025,7 +1104,7 @@ def test_0056_keeps_every_answer_both_ways(report: _Report) -> None:
     ).fetchall()
     assert [tuple(row) for row in kept] == [(first, "report", "Too pale."), (second, "repeat", "")]
     columns = {row[1] for row in conn.execute("PRAGMA table_info(occurrence_reviews)")}
-    assert not columns & {"title", "repeat_of"}
+    assert not columns & {"title", "repeat_of", "answer_id"}
 
     conn.executescript((MIGRATIONS / "0056_repeat_groups.sql").read_text())
     # What the older table could not hold is gone, and nothing else.

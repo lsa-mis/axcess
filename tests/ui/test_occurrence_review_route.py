@@ -227,6 +227,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         "page_image_id": None,
         "before": nothing,
         "after": {**nothing, "decision": "repeat", "repeat_of": problem["id"]},
+        "answer_id": problem["changed"][1]["answer_id"],
     }
     repeat = {"decision": "repeat", "repeat_of": problem["id"]}
     _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
@@ -288,6 +289,9 @@ def test_an_undo_takes_back_one_save_and_no_newer_answer(
     # Another window answers one of them before the undo.
     _review(client, scan_id, about, a11y_finding_ids=[menu], decision="not_a_problem")
     undo = f"/api/scans/{scan_id}/reviews/undo"
+    # Without an answer's ID nobody can tell it from a newer one that says the same.
+    unnamed = [{**one, "answer_id": None} for one in saved["changed"]]
+    assert client.post(undo, json={"changed": unnamed}).status_code == 422
     resp = client.post(undo, json={"changed": saved["changed"]})
     assert resp.status_code == 200, resp.text
     undone = resp.json()
@@ -448,6 +452,7 @@ def test_a_database_that_is_behind_asks_for_its_migrations(
         "page_image_id": image_id,
         "before": {},
         "after": {"decision": "report"},
+        "answer_id": "",
     }
     resp = client.post(f"/api/scans/{scan_id}/reviews/undo", json={"changed": [change]})
     assert resp.status_code == 503, resp.text

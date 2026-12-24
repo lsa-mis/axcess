@@ -1881,6 +1881,9 @@ export interface ReviewChange extends OccurrenceId {
   page_id: number;
   before: ReviewState;
   after: ReviewState;
+  /** Which answer it has after the save. An undo takes back this one only, and
+   *  not a newer one that says the same. */
+  answer_id: string;
 }
 /** ``PUT /api/scans/{id}/pages/{page}/review``: every occurrence on one element. */
 export interface OccurrenceReviewRequest {

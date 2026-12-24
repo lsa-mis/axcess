@@ -246,6 +246,29 @@ function samePlace(a: ShownPart, b: ShownPart): boolean {
 /** The smallest a press can hit, in pixels: SC 2.5.5 Target Size (Enhanced), Level AAA. */
 const TARGET = 44;
 
+/** What still works in the saved copy, though it runs no scripts: fields, list
+ *  boxes, ``<details>``, players, and what opens a popover. Not a link, which
+ *  would replace the copy with the live site, nor any other button, which does
+ *  nothing there. */
+const WORKS = [
+  "input:not([type=button], [type=submit], [type=reset], [type=image])",
+  "select, textarea, label, summary, audio, video",
+  "[contenteditable]:not([contenteditable=false])",
+  "[popovertarget], [commandfor]",
+].join();
+
+/** The page's own link or control that a press on ``target`` is on, and the same
+ *  as ``working`` when it still works. A link without an address looks like one. */
+function controlAt(target: EventTarget | null): { control: HTMLElement | null; working: HTMLElement | null } {
+  const control = closest(target, `a, ${FOCUSABLE}, ${WORKS}`);
+  return { control, working: control?.matches(WORKS) ? control : null };
+}
+
+/** Whether ``control`` is in ``mark``, and is not ``mark`` itself. */
+function isIn(control: HTMLElement | null, mark: HTMLElement): boolean {
+  return control !== null && control !== mark && mark.contains(control);
+}
+
 /**
  * Which flagged element a press on ``target``, at this point of the frame's
  * view, is for, by its place among them, or null for none. What is drawn round
@@ -253,13 +276,20 @@ const TARGET = 44;
  * takes presses round it too, up to 44px across. Neither takes one that lands on
  * another link or control. Where several could take it, the one it is on wins,
  * then the nearest, then the smallest: the inner one of two that are nested.
+ *
+ * A control that still works in the copy keeps its press when it is in a flagged
+ * part of the page, such as a form, or on one, such as a picture with a search
+ * field over it. One under a smaller flagged element does not: that is a label
+ * that a page lays over its field.
  */
 export function flaggedAt(doc: Document, x: number, y: number, target: EventTarget | null): number | null {
-  // A link without an address still looks like one.
-  const control = closest(target, `a, ${FOCUSABLE}`);
+  const { control, working } = controlAt(target);
+  const room = working?.getBoundingClientRect();
+  const itsSize = room ? room.width * room.height : Infinity;
   const looks = layers.get(doc)?.looks ?? [];
   let best: { index: number; away: number; size: number } | null = null;
   flaggedIn(doc).forEach((mark, index) => {
+    if (isIn(working, mark)) return;
     const out = mark.hasAttribute(CURRENT) ? BOX_OUT + RING_WIDTH : looks[index]?.grouped ? RING_WIDTH + EDGE : 0;
     // Most are nowhere near, and one measurement says so. One without a box of
     // its own is marked somewhere else (``boxPlace``).
@@ -270,6 +300,7 @@ export function flaggedAt(doc: Document, x: number, y: number, target: EventTarg
       const away = reach(part, x, y, out);
       if (away === null || (away > 0 && onAnother)) continue;
       const size = part.width * part.height;
+      if (onAnother && size > itsSize) continue;
       if (!best || away < best.away || (away === best.away && size < best.size)) best = { index, away, size };
     }
   });
@@ -286,10 +317,12 @@ function reach(part: ShownPart, x: number, y: number, out: number): number | nul
 }
 
 /** The flagged element that ``target`` is, or is in: for a press by keyboard.
- *  Not the whole page: it has no outline to press, and everything is in it. */
+ *  Not the whole page: it has no outline to press, and everything is in it. Nor
+ *  one with a control in it that still works, as in ``flaggedAt``. */
 export function flaggedAround(doc: Document, target: EventTarget | null): number | null {
   const mark = closest(target, `.${HIGHLIGHT_CLASS}`);
-  const index = mark && !isWholePage(mark) ? flaggedIn(doc).indexOf(mark) : -1;
+  if (!mark || isWholePage(mark) || isIn(controlAt(target).working, mark)) return null;
+  const index = flaggedIn(doc).indexOf(mark);
   return index === -1 ? null : index;
 }
 
@@ -311,7 +344,11 @@ function closest(target: EventTarget | null, selector: string): HTMLElement | nu
  *   button: focus comes to it from the app (``focusInCopy``). A click made by
  *   keyboard or by a screen reader has no place, so the element it is on counts.
  * - What the page itself would do with the press is left out: following a link
- *   would replace the saved copy with the live site.
+ *   would replace the saved copy with the live site. Not so for a control that
+ *   still works in the copy and is only in, or on, a flagged part of the page
+ *   (``WORKS``): it keeps its press, and Enter. In a flagged form, a press on a
+ *   field and Enter in a text box went to the form's review (2026-12-23). The
+ *   links and the other buttons in such a part still do.
  * - The line under the pointer is thicker and the pointer is a hand, over all
  *   that a press takes, so it shows which one that is. Not on a touch screen.
  *

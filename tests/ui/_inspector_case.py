@@ -69,8 +69,11 @@ def seed_links(
     *,
     nth_page: int = 0,
     style: str = "",
+    around: str = "",
 ) -> int:
-    """A page of links with too little contrast: each one's id, words and color."""
+    """A page of links with too little contrast: each one's id, words and color.
+
+    ``style``: of each link's paragraph. ``around``: of what they are all in."""
     parts = [
         f'<a id="{name}" href="/{name}" style="color:{color}">{words}</a>'
         for name, words, color in links
@@ -79,7 +82,7 @@ def seed_links(
     return seed(
         db_path,
         scan_id,
-        f"<!doctype html><html><body><main>{lines}</main></body></html>",
+        f'<!doctype html><html><body><main style="{around}">{lines}</main></body></html>',
         CONTRAST,
         [(f"#{name}", part) for (name, _, _), part in zip(links, parts, strict=True)],
         nth_page=nth_page,

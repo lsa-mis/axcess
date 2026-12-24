@@ -137,6 +137,8 @@ export default function InspectorRoute() {
   const layout = checkLayout && asChecked ? checkLayout : null;
   const directSelector = params.get("selector");
   const directSnippet = params.get("snippet");
+  // The occurrence that such a link is for: its element can have others.
+  const directOccurrence = params.get("occurrence");
   // Opened from a Documents row: mark the links on this page to that file
   // (the report's Documents tab), not an issue's occurrences.
   const fileParam = params.get("file");
@@ -187,7 +189,10 @@ export default function InspectorRoute() {
   // The findings that belong to the issue being reviewed on this page. For the
   // ?issue= path this is every finding of the issue (an issue can have several
   // occurrences on one page); for a direct selector/snippet it is that one
-  // finding. Only these are highlighted, not other issues on the page.
+  // finding. Only these are highlighted, not other issues on the page: when
+  // several rules failed on the element, the one of the row that was opened. The
+  // review was for all of them and listed the first one's problems, so a repeat
+  // of one was saved for the others too, of no problem at all (2026-12-23).
   const currentFindings = useMemo(() => {
     if (!pageEvidence) return [];
     if (issueKey) {
@@ -195,12 +200,14 @@ export default function InspectorRoute() {
         (f) => findingInIssue(f, issueKey) && (f.target_selector || f.html_snippet),
       );
     }
-    return pageEvidence.a11y_findings.filter(
+    const found = pageEvidence.a11y_findings.filter(
       (f) =>
         (directSelector && f.target_selector === directSelector) ||
         (directSnippet && f.html_snippet === directSnippet),
     );
-  }, [pageEvidence, issueKey, directSelector, directSnippet]);
+    const opened = found.find(({ id }) => String(id) === directOccurrence);
+    return opened ? found.filter((f) => f.issue_key === opened.issue_key) : found;
+  }, [pageEvidence, issueKey, directSelector, directSnippet, directOccurrence]);
 
   // The images to outline on this page, which carry no selector: an Images
   // with text issue's occurrences, or every place one image (``?image=``)
@@ -425,7 +432,7 @@ export default function InspectorRoute() {
             return count != null && count.missing < count.total;
           }) ?? checkedStates[0])
         : undefined;
-  const openingScope = [scan, page, issueKey, directSelector, directSnippet, imageHash].join("\n");
+  const openingScope = [scan, page, issueKey, directSelector, directSnippet, directOccurrence, imageHash].join("\n");
   const [opening, setOpening] = useState<{ scope: string; state: string | null } | null>(null);
   useEffect(() => {
     if (autoState !== undefined && opening?.scope !== openingScope) {
@@ -1492,8 +1499,8 @@ export default function InspectorRoute() {
    *
    * The copy stays where it is, so what was pressed stays under the pointer,
    * and the next one is where the reader saw it. It is centred, as after Next,
-   * only when part of it is out of view, or when Manual review opens above the
-   * copy and moves it down.
+   * only when part of it is out of view, as when Manual review opened above the
+   * copy and pushed it down (the effect after this).
    *
    * A press right after another one is left out. The first can move the copy, and
    * the list in Manual review can lie over it, so the second press of a double
@@ -1502,12 +1509,20 @@ export default function InspectorRoute() {
   const pressOutline = (index: number) => {
     if (Date.now() < quietUntil.current) return;
     quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
-    const review = canBeReviewed(stateElements[index]);
-    goToElement(activeBefore + index, !review || openDrawer === "review");
-    if (!review) return;
+    goToElement(activeBefore + index, true);
+    if (!canBeReviewed(stateElements[index])) return;
     chooseDrawer("review");
     setCame((times) => times + 1);
   };
+  // Manual review opens above the copy and pushes it down, so the element it
+  // asks about could end up below the screen, whichever way it was opened: with
+  // its button, or by a press on the outline. The copy then scrolls to it, as
+  // after Next, and the page itself does not move (keepCentered says why).
+  useEffect(() => {
+    if (openDrawer === "review") goToPageMark(pageMark, true);
+    // Only as it opens: the reader may then scroll the copy away from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDrawer]);
   // With one link to a document, there is nowhere to go.
   pressRef.current = reviewing || highlightedCount > 1 ? pressOutline : null;
   // Arrived, but nothing to open on (highlights hidden, or none found in
@@ -1835,6 +1850,7 @@ export default function InspectorRoute() {
             index={stepIndex}
             onGo={goToElement}
             waiting={arriving}
+            counting={counting}
             suggestedNotes={suggestedNotes}
             counts={reviewCounts}
             saved={storedReview(currentReviewElement)}
@@ -3066,7 +3082,7 @@ function keepCentered(target: HTMLElement): void {
         });
       }
       const rect = boxPlace(target).rect;
-      const band = shownBand(win);
+      const band = shownBand(win, rect.height);
       win.scrollTo({
         top: win.scrollY + toCentre(rect.top - band.start, rect.height, band.size, "top"),
         left: win.scrollX + toCentre(rect.left, rect.width, win.innerWidth, "left"),
@@ -3095,7 +3111,7 @@ function allInView(target: HTMLElement | undefined): boolean {
   const win = target?.ownerDocument.defaultView;
   if (!target || !win) return false;
   const { rect } = boxPlace(target);
-  const { start, size } = shownBand(win);
+  const { start, size } = shownBand(win, rect.height);
   return (
     rect.top - LABEL_ROOM >= start && rect.bottom <= start + size && rect.left >= 0 && rect.right <= win.innerWidth
   );
@@ -3113,13 +3129,17 @@ function allInView(target: HTMLElement | undefined): boolean {
  * reader had to scroll the page to find it. Centring in the part of the
  * frame that shows puts the box where the reader is already looking, and
  * the page still does not move while stepping (keepCentered says why).
- * When less than 160 pixels of the frame show, there is no room to centre
- * anything, and the whole frame is used, as before. Found by the stepping
- * test once the content above the copy grew. The nearest criterion is SC
- * 2.4.11 Focus Not Obscured (Minimum), Level AA (paraphrased: what the
- * reader is on is not hidden from them).
+ * Found by the stepping test once the content above the copy grew. The
+ * nearest criterion is SC 2.4.11 Focus Not Obscured (Minimum), Level AA
+ * (paraphrased: what the reader is on is not hidden from them).
+ *
+ * The whole frame is used only when too little of it shows for the numbered
+ * label and the start of an element this tall (``height``). Until 2026-12-23
+ * that was any part under 160 pixels. With Manual review open, 141 show in a
+ * window 900 high: room for a link and its label, but the link was left below
+ * the screen. Found by the test that presses an outline.
  */
-function shownBand(win: Window): { start: number; size: number } {
+function shownBand(win: Window, height: number): { start: number; size: number } {
   const whole = { start: 0, size: win.innerHeight };
   try {
     const frame = win.frameElement as HTMLElement | null;
@@ -3129,7 +3149,8 @@ function shownBand(win: Window): { start: number; size: number } {
     const reserved = parseFloat(outer.getComputedStyle(outer.document.documentElement).scrollPaddingTop) || 0;
     const top = Math.max(0, reserved - r.top - frame.clientTop);
     const bottom = Math.min(win.innerHeight, outer.innerHeight - r.top - frame.clientTop);
-    return bottom - top < Math.min(160, win.innerHeight) ? whole : { start: top, size: bottom - top };
+    const needed = Math.min(win.innerHeight, LABEL_ROOM + Math.min(height, LABEL_ROOM));
+    return bottom - top < needed ? whole : { start: top, size: bottom - top };
   } catch {
     return whole;
   }
@@ -3138,7 +3159,8 @@ function shownBand(win: Window): { start: number; size: number } {
 /**
  * How far to scroll a view so an element starting ``start`` pixels into it,
  * ``size`` pixels long, is centred; or, when it is longer than the view,
- * so it starts a little way in.
+ * so it starts a little way in. In a view with little room to spare, the
+ * label above the box gets its room first, so the element is a little lower.
  *
  * Centring a flagged ``<main>`` or long form that is taller than the view put
  * its middle on screen and scrolled away its top, where it starts, and the
@@ -3152,7 +3174,9 @@ function shownBand(win: Window): { start: number; size: number } {
  */
 function toCentre(start: number, size: number, view: number, axis: "top" | "left"): number {
   const margin = axis === "top" ? LABEL_ROOM : 16;
-  return size > view ? start - margin : start - (view - size) / 2;
+  if (size > view) return start - margin;
+  const spare = view - size;
+  return start - (axis === "top" ? Math.max(spare / 2, Math.min(margin, spare)) : spare / 2);
 }
 
 /** A state's flagged elements that its capture does not hold, of how many. */

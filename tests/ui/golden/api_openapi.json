@@ -4289,10 +4289,11 @@
           "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
           "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
           "before": {"$ref": "#/components/schemas/ReviewState"},
-          "after": {"$ref": "#/components/schemas/ReviewState"}
+          "after": {"$ref": "#/components/schemas/ReviewState"},
+          "answer_id": {"type": "string", "title": "Answer Id"}
         },
         "type": "object",
-        "required": ["review_id", "page_id", "a11y_finding_id", "page_image_id", "before", "after"],
+        "required": ["review_id", "page_id", "a11y_finding_id", "page_image_id", "before", "after", "answer_id"],
         "title": "ReviewChange",
         "description": "What one save did to one occurrence's review."
       },

@@ -3584,7 +3584,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
             # An older table lacks a column, or refuses "not a problem".
-            names = ("occurrence_reviews", "decision", "title", "repeat_of")
+            names = ("occurrence_reviews", "decision", "title", "repeat_of", "answer_id")
             if not any(name in str(exc) for name in names):
                 raise
             raise HTTPException(

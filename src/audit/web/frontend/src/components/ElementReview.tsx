@@ -171,7 +171,9 @@ const TYPING_PAUSE_MS = 1000;
  * group, and each of those would have been one more press to get past. The
  * line above the answers says which one it is, and when only a "no" would move
  * on, because a "yes" takes the rest. When none is left, the reader stays, and
- * the count beside the question says so.
+ * the count beside the question says so. While other page states are still being
+ * read (``counting``), one of them can have more, so an answer waits for them,
+ * and the count does not say "All". Until 2026-12-23 it stayed there for good.
  *
  * It has to be easy to repeat. Focus stays on the answer, so a keyboard user
  * reviews a page with Enter (SC 2.4.3 Focus Order, Level A), and the answers
@@ -287,6 +289,7 @@ export default function ElementReview({
   index,
   onGo,
   waiting,
+  counting,
   suggestedNotes,
   counts,
   saved,
@@ -321,6 +324,8 @@ export default function ElementReview({
   onGo: (index: number) => void;
   /** The element is in a page state whose copy is still opening. */
   waiting: boolean;
+  /** Other page states are still being read, and can hold more elements. */
+  counting: boolean;
   /** Issue notes built from the scan (``suggestIssueNotes``); "" when none. */
   suggestedNotes: string;
   /** How many of ``elements`` have an answer, and how many there are. */
@@ -374,7 +379,7 @@ export default function ElementReview({
   const firstAnswer = useRef<HTMLButtonElement>(null);
 
   const element = elements[index] ?? NO_ELEMENT;
-  const many = elements.length > 1;
+  const many = elements.length > 1 || counting;
   const decision = saved?.decision ?? null;
   const storedNotes = saved?.notes ?? "";
   // A person who confirmed a problem with an empty box meant it to be empty,
@@ -461,6 +466,7 @@ export default function ElementReview({
     window.clearTimeout(moving.current);
     moving.current = undefined;
     setPressing(null);
+    setLooking(false);
   };
   /** For a press that is about the answer just given: whether it counts. Then
    *  the reader stays with what it changes. */
@@ -469,19 +475,24 @@ export default function ElementReview({
     stay();
     return true;
   };
-  // The next page state takes a moment to open. The answers wait for it, and
-  // the line above them says so when that is long.
-  const waited = useRef(waiting);
+  // The next page state takes a moment to open, and so does reading the others
+  // to find one that has more to check. The answers wait for it, and the line
+  // above them says so when that is long.
+  const [looking, setLooking] = useState(false);
+  const coming = waiting || looking;
   const [opening, setOpening] = useState(false);
   useEffect(() => {
-    if (waited.current && !waiting) settle();
-    waited.current = waiting;
-    if (!waiting) return;
+    if (!coming) return;
     const timer = window.setTimeout(() => setOpening(true), SLOW_MS);
     return () => {
       window.clearTimeout(timer);
       setOpening(false);
     };
+  }, [coming]);
+  const waited = useRef(waiting);
+  useEffect(() => {
+    if (waited.current && !waiting) settle();
+    waited.current = waiting;
   }, [waiting]);
 
   // The reader pressed an outline in the saved page: on to the question about
@@ -496,7 +507,7 @@ export default function ElementReview({
   }, [came]);
 
   // The pressed answer stays where it was on screen (see above).
-  const holdInPlace = useHeldInPlace(roomAbove, waiting);
+  const holdInPlace = useHeldInPlace(roomAbove, coming);
 
   // Saves go one after another, so older notes never land on newer ones.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -554,9 +565,9 @@ export default function ElementReview({
   }
 
   // What the last render had, for a save or a timer that ends after it.
-  const latest = useRef({ elements, onGo, element, draft, storedNotes, answered, problems, came });
+  const latest = useRef({ elements, onGo, element, draft, storedNotes, answered, problems, came, counting });
   useLayoutEffect(() => {
-    latest.current = { elements, onGo, element, draft, storedNotes, answered, problems, came };
+    latest.current = { elements, onGo, element, draft, storedNotes, answered, problems, came, counting };
   });
   const placeOf = (one: ReviewElement) => latest.current.elements.findIndex(({ key }) => key === one.key);
   const go = (one: ReviewElement) => {
@@ -633,27 +644,27 @@ export default function ElementReview({
           emptied: draft?.text.trim() === "",
         },
       });
-      // Not when the reader went somewhere else, or wrote more, in the meantime.
-      // Once they left the page, ``asked`` is empty.
-      const next = () => {
+      const onward = () => {
         const now = latest.current;
-        return asked.current && onScreen.current === element.key && !now.draft && now.came === came
-          ? nextToCheck()
-          : undefined;
+        // Not when the reader went somewhere else, or wrote more, in the
+        // meantime. Once they left the page, ``asked`` is empty.
+        const still = asked.current && onScreen.current === element.key && !now.draft && now.came === came;
+        const to = still ? nextToCheck() : undefined;
+        const shows = since + ANSWER_SHOWS_MS - Date.now();
+        if (to && shows > 0) return soon(shows, onward);
+        if (still && !to && now.counting) {
+          setLooking(true);
+          return soon(DOUBLE_PRESS_MS, onward);
+        }
+        stay();
+        if (!to) return;
+        holdInPlace(button);
+        setOutcome((last) => last && { ...last, at: to.key });
+        go(to);
+        soon(DOUBLE_PRESS_MS);
       };
       // By then the elements that this answered have been drawn as answered.
-      soon(DOUBLE_PRESS_MS, () => {
-        if (!next()) return stay();
-        soon(since + ANSWER_SHOWS_MS - Date.now(), () => {
-          const to = next();
-          stay();
-          if (!to) return;
-          holdInPlace(button);
-          setOutcome((last) => last && { ...last, at: to.key });
-          go(to);
-          soon(DOUBLE_PRESS_MS);
-        });
-      });
+      soon(DOUBLE_PRESS_MS, onward);
     });
   };
 
@@ -809,11 +820,14 @@ export default function ElementReview({
         : `${itself}${problem.repeats > 0 ? ` and ${counted(problem.repeats, "repeat")}` : ""}.`;
   // Said by that line, so the drop-down's button does not say it too.
   const saidOfWhat = pressed !== null || (!beingTitled && repeats !== null && repeats.ids.includes(outcome?.about ?? -1));
-  const countsText = reviewCountText(counts.checked, counts.total);
+  const countsText = reviewCountText(counts.checked, counts.total, counting);
   const isIncluded = new Set(included.map(({ key }) => key));
-  const leaves = elements.some((one) => one.key !== element.key && !isIncluded.has(one.key) && !answered(one));
+  const leaves =
+    counting || elements.some((one) => one.key !== element.key && !isIncluded.has(one.key) && !answered(one));
   const how = opening
-    ? "Opening the next element…"
+    ? waiting
+      ? "Opening the next element…"
+      : "Looking for the next element to check…"
     : leaves
       ? "Choose an answer to save it and move to the next element to check."
       : included.length > 0
@@ -842,7 +856,7 @@ export default function ElementReview({
               </p>
               {/* Not a control, and it must not look like one (see above). */}
               <span className="inline-flex items-center gap-1.5 font-semibold">
-                {counts.checked === counts.total && (
+                {counts.checked === counts.total && !counting && (
                   <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden />
                 )}
                 {countsText}
@@ -988,8 +1002,11 @@ export default function ElementReview({
               </Button>
             </div>
           )}
-          {/* For a screen reader only. The line above says the rest. */}
-          <StatusMessage className="sr-only">{opened?.answer === decision && opened.text}</StatusMessage>
+          {/* For a screen reader only. The line above says the rest, and the one
+              over the answers says to all others what they wait for. */}
+          <StatusMessage className="sr-only">
+            {opening ? how : opened?.answer === decision && opened.text}
+          </StatusMessage>
           <StatusMessage className="sr-only">{titleFailed || titleSaid}</StatusMessage>
         </div>
 

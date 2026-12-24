@@ -126,7 +126,8 @@ merge.
   save in one press and show the next element to check, also from one page
   state to the next. **Undo answer** takes back the last one. Two counts beside
   the question say how many of the page's flagged elements are **checked** and
-  how many are **to check**.
+  how many are **to check**. When it opens, the saved page scrolls to the
+  element it asks about.
 - Page inspector: a repeat says which confirmed problem it is the same as,
   because one issue type can hold several. **Yes, but a repeat of…** opens a
   list of the problems confirmed so far, on this page and on others. When the

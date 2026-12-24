@@ -503,11 +503,12 @@ export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
  * "Manual review" drawer, and ends the message after a save. "Checked" is the
  * word an issue's pages table uses for the same count ("Checked by a person").
  * A count of nothing is left out, so it never says "0 to check": "All 19
- * checked" says the same and that the page is done.
+ * checked" says the same and that the page is done. Not with ``more`` to come:
+ * page states that are still being read.
  */
-export function reviewCountText(checked: number, total: number): string {
+export function reviewCountText(checked: number, total: number, more = false): string {
   const left = total - checked;
-  const all = left === 0 && total > 1 ? "All " : "";
+  const all = left === 0 && total > 1 && !more ? "All " : "";
   return [
     checked > 0 && `${all}${checked.toLocaleString()} checked`,
     left > 0 && `${left.toLocaleString()} to check`,

@@ -1579,7 +1579,8 @@ export function PageLink({
   showUrlBelow?: boolean;
   /** Target selector to outline on the inspected page (when known directly). */
   selector?: string | null;
-  /** The occurrence's ID, where a view lists occurrences (see below). */
+  /** The occurrence's ID, where a view lists occurrences: for the link's name
+   *  (see below), and for the inspector to open that one. */
   occurrenceId?: number | null;
   /** Exact element markup (html_snippet), the most reliable locator. */
   snippet?: string | null;
@@ -1626,6 +1627,8 @@ export function PageLink({
     // The snippet (exact element markup) is the reliable locator; the DB caps
     // it at 4000 chars, so mirror that, no point truncating below the source.
     if (snippet) params.set("snippet", snippet.slice(0, 4000));
+    // Several rules can fail on one element: this is the one that is meant.
+    if (occurrenceId != null) params.set("occurrence", String(occurrenceId));
     if (issue) params.set("issue", issue);
     if (image) params.set("image", image);
     if (origin) params.set("origin", origin);

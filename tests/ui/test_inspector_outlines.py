@@ -5,8 +5,8 @@ one a solid green line with a check mark, so a reviewer who comes back sees what
 is left (the developer's request, 2026-12-23). While Manual review is open, a
 yellow ring marks what goes with the element the reader is on. An outline can be
 pressed, or Enter on it: Manual review opens on that element, with focus on its
-question. The saved copy is evidence, so nothing in it works as on the live page:
-a pressed link is not followed, and a list box stays closed.
+question. So a flagged link is not followed, and a flagged list box stays closed.
+What is only in a flagged part of the page, such as a field in a form, still works.
 
 Which elements belong together is in test_inspector_repeats. How a screen
 reader finds the current one is in test_inspector_screen_reader.
@@ -234,6 +234,36 @@ async def test_the_marks_fit_an_element_at_the_right_edge(
     assert link["x"] < mark["x"] < link["x"] + link["width"], (link, mark)
 
 
+# Whether all of an element of the saved copy, by id, is on the reader's screen,
+# below the sticky top bar, with room for the numbered label over it.
+ON_SCREEN = f"""(id) => {{
+    const copy = document.querySelector('iframe[title^="Saved copy"]').getBoundingClientRect();
+    const at = {DOC}.getElementById(id).getBoundingClientRect();
+    const bar = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+    return copy.top + at.top - 30 >= Math.max(bar, copy.top)
+        && copy.top + at.bottom <= Math.min(innerHeight, copy.bottom);
+}}"""
+
+
+async def test_the_element_stays_on_the_screen_as_manual_review_opens(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Manual review opens above the copy and pushes it down. The element it asks
+    about must not end up below the screen (SC 2.4.11 Focus Not Obscured
+    (Minimum), Level AA, is the nearest criterion)."""
+    base, scan_id = live_server
+    page_id = seed_links(
+        seeded_db[0], scan_id, style="margin:0 0 24px", around="padding:200px 0 900px"
+    )
+    page = await open_inspector(new_page, base, scan_id, page_id, CONTRAST)
+    await settled(page)
+    assert await page.evaluate(ON_SCREEN, "partners")
+    await open_manual_review(page)
+    await settled(page)
+    assert await page.evaluate(ON_SCREEN, "partners")
+    assert await page.evaluate("scrollY") == 0
+
+
 async def test_pressing_an_outline_opens_its_review(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -241,35 +271,38 @@ async def test_pressing_an_outline_opens_its_review(
     request, 2026-12-23). These are links: none is followed."""
     base, scan_id = live_server
     db_path = seeded_db[0]
-    # Longer than the frame, so that the copy can scroll.
-    page_id = seed_links(db_path, scan_id, style="margin:0 0 130px")
+    # Room over the links and under them, so that the copy can scroll to each.
+    page_id = seed_links(db_path, scan_id, style="margin:0 0 24px", around="padding:200px 0 900px")
     page = await open_inspector(new_page, base, scan_id, page_id, CONTRAST)
     await settled(page)
     await page.evaluate(f"() => {{ {DOC}.defaultView.__sameCopy = true; }}")
     copy = _copy(page)
 
     # Every drawer is closed: Manual review opens, on that element. It pushes
-    # the copy down, so the copy scrolls to show the element.
+    # the copy down, so the copy scrolls to keep the element on the screen, also
+    # where little of the copy is left on it, as in this window.
     await copy.locator("#map").click()
     await _is_at(page, 3)
     await _looks(page, "map", "solid", NAVY)
     await settled(page)
+    assert await page.evaluate(ON_SCREEN, "map")
     at = f"() => {DOC}.defaultView.scrollY"
     before = await page.evaluate(at)
     assert before > 0
     # From here the copy stays where it is, so the next one is where the reader
     # saw it. The stepper brings its element to the middle.
-    await copy.locator("#news").click()
-    await _is_at(page, 2)
+    await copy.locator("#contact").click()
+    await _is_at(page, 4)
     await settled(page)
     assert await page.evaluate(at) == before
-    await _step(page, "Previous element").click()
+    await _step(page, "Next element").click()
     await settled(page)
     assert await page.evaluate(at) != before
+    assert await page.evaluate(ON_SCREEN, "hours")
 
     # Tab goes on from the question to its answers.
-    await copy.locator("#news").click()
-    await _is_at(page, 2)
+    await copy.locator("#contact").click()
+    await _is_at(page, 4)
     for control in (_question(page).get_by_role("checkbox"), _answer(page, YES)):
         await page.keyboard.press("Tab")
         await expect(control).to_be_focused()
@@ -380,6 +413,22 @@ async def _left(page: Any) -> list[str]:
     """What was pressed there and left to the page, by id."""
     left: list[str] = await page.evaluate("window.__left")
     return left
+
+
+async def _opens(page: Any, name: str) -> bool:
+    """Whether a press near the lower edge of this list box is left to it. It
+    opens on the press down, before the click."""
+    left_alone: bool = await page.evaluate(
+        f"""(name) => {{
+            const box = {DOC}.getElementById(name);
+            const at = box.getBoundingClientRect();
+            return box.dispatchEvent(new MouseEvent('mousedown', {{
+                bubbles: true, cancelable: true, clientX: at.left + 12, clientY: at.bottom - 2,
+            }}));
+        }}""",
+        name,
+    )
+    return left_alone
 
 
 async def test_enter_on_a_flagged_element_opens_its_review(
@@ -500,17 +549,7 @@ async def test_a_small_one_takes_no_press_meant_for_what_is_beside_it(
     await _copy(page).locator("#site").click(position={"x": 2, "y": 12})
     await _copy(page).locator("#old").click(position={"x": 22, "y": 12})
     assert await _left(page) == ["site", "old"]
-    # A list box opens on the press down, so that is what must be left alone.
-    opens = await page.evaluate(
-        f"""() => {{
-            const box = {DOC}.getElementById('topic');
-            const at = box.getBoundingClientRect();
-            return box.dispatchEvent(new MouseEvent('mousedown', {{
-                bubbles: true, cancelable: true, clientX: at.left + 12, clientY: at.bottom - 2,
-            }}));
-        }}"""
-    )
-    assert opens is True
+    assert await _opens(page, "topic")
     await expect(element_status(page)).to_contain_text("Flagged element 1 of 2")
     review = _drawer_button(page, "Manual review")
     await expect(review).to_have_attribute("aria-expanded", "false")
@@ -519,6 +558,105 @@ async def test_a_small_one_takes_no_press_meant_for_what_is_beside_it(
     await _copy(page).locator("#words").click(position={"x": 12, "y": 2})
     await _is_at(page, 2, 2)
     assert await _left(page) == ["site", "old"]
+
+
+# A heading, and a form with what still works in a copy that runs no scripts, and
+# with a link and a button, which do not.
+FORM = [
+    '<h1 id="title">Ask us</h1>',
+    '<form id="form" action="/send"><p><label id="agree"><input id="yes" type="checkbox"> '
+    'I agree</label></p><p><textarea id="message" rows="3"></textarea></p>'
+    '<p><select id="topic"><option>Any topic</option><option>Jobs</option></select></p>'
+    '<details id="hours"><summary id="more">Hours</summary><p>From nine to five</p></details>'
+    '<p><a id="terms" href="/terms">Terms</a> <button id="send">Send</button></p></form>',
+]
+FORM_CAPTURE = f"<!doctype html><html><body style='margin:40px'>{''.join(FORM)}</body></html>"
+
+
+async def test_a_control_in_a_flagged_part_keeps_its_press(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A press on a field in a flagged form opened the form's review, and so did
+    Enter in its text box (2026-12-23). A link would replace the copy with the
+    live site, and a button does nothing there, so those two do open it."""
+    base, scan_id = live_server
+    findings = [("#title", FORM[0]), ("#form", FORM[1])]
+    page_id = seed(seeded_db[0], scan_id, FORM_CAPTURE, "form-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "form-case")
+    await settled(page)
+    copy, message = _copy(page), _copy(page).locator("#message")
+    await message.click()
+    await page.keyboard.type("One")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("Two")
+    await expect(message).to_have_value("One\nTwo")
+    # By its words, and by keyboard.
+    await copy.locator("#agree").click(position={"x": 40, "y": 8})
+    await expect(copy.locator("#yes")).to_be_checked()
+    await copy.locator("#yes").press("Space")
+    await expect(copy.locator("#yes")).not_to_be_checked()
+    await copy.locator("#more").click()
+    await expect(copy.locator("#hours")).to_have_attribute("open", "")
+    await copy.locator("#more").press("Enter")
+    await expect(copy.locator("#hours")).not_to_have_attribute("open", "")
+    assert await _opens(page, "topic")
+    await page.wait_for_timeout(QUIET_MS)
+    await expect(_drawer_button(page, "Manual review")).to_have_attribute("aria-expanded", "false")
+    await expect(element_status(page)).to_contain_text("Flagged element 1 of 2")
+
+    await copy.locator("#terms").click()
+    await _is_at(page, 2, 2)
+    await _step(page, "Previous element").click()
+    await page.wait_for_timeout(QUIET_MS)
+    await copy.locator("#send").press("Enter")
+    await _is_at(page, 2, 2)
+    await expect(message).to_have_value("One\nTwo")
+
+
+# A picture with a field on it, and a field with its own name on it, as many
+# pages lay them out. The picture and the name are flagged.
+def _over(left: int, top: int, width: int, height: int, more: str = "") -> str:
+    return (
+        f'style="position:absolute;left:{left}px;top:{top}px;width:{width}px;'
+        f'height:{height}px;{more}"'
+    )
+
+
+OVER = [
+    f'<div id="picture" {_over(0, 0, 600, 200, "background:#345")}></div>',
+    f'<label id="name" for="who" {_over(12, 310, 80, 20, "pointer-events:none")}>Your name</label>',
+]
+OVER_CAPTURE = (
+    f"<!doctype html><html><body style='margin:0;height:600px'>{OVER[0]}"
+    f'<input id="find" {_over(100, 80, 300, 40)}><input id="who" {_over(0, 300, 300, 40)}>'
+    f"{OVER[1]}</body></html>"
+)
+
+
+async def test_the_smaller_of_two_that_overlap_takes_the_press(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A press on the field over a flagged picture opened the picture's review
+    (2026-12-23). One on a flagged name that lies on its field is for the name."""
+    base, scan_id = live_server
+    findings = [("#picture", OVER[0]), ("#name", OVER[1])]
+    page_id = seed(seeded_db[0], scan_id, OVER_CAPTURE, "over-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "over-case")
+    await settled(page)
+    copy = _copy(page)
+    await copy.locator("#find").click()
+    await page.keyboard.type("jobs")
+    await expect(copy.locator("#find")).to_have_value("jobs")
+    await expect(_drawer_button(page, "Manual review")).to_have_attribute("aria-expanded", "false")
+    # At the name's own place, where the press lands on the field under it.
+    await copy.locator("#who").click(position={"x": 40, "y": 20})
+    await _is_at(page, 2, 2)
+    await page.wait_for_timeout(QUIET_MS)
+    await copy.locator("#who").click(position={"x": 250, "y": 20})
+    await page.keyboard.type("Ada")
+    await expect(copy.locator("#who")).to_have_value("Ada")
+    await copy.locator("#picture").click(position={"x": 20, "y": 20})
+    await _is_at(page, 1, 2)
 
 
 async def test_a_page_that_is_flagged_as_a_whole_takes_no_press(
