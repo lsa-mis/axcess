@@ -3,6 +3,9 @@
 Redaction is defence in depth, not a licence to store session material.  The
 vault rejects browser state outright; these helpers remove common accidental
 secrets and identifiers from otherwise eligible audit notes and text evidence.
+
+They also serve what the AI model and agents are given (:mod:`audit.suggest`,
+:mod:`audit.image_addresses`) and the notes and reasons that a person saves.
 """
 
 from __future__ import annotations
@@ -10,7 +13,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote_plus, urlencode, urlsplit, urlunsplit
+
+from audit.secrets_in_links import LINK_ATTRIBUTES, SecretsInLinks, each_attribute
 
 _SENSITIVE_KEY = re.compile(
     r"(?:^|[_-])(?:authorization|auth|cookie|csrf|xsrf|password|passwd|pwd|"
@@ -26,7 +31,9 @@ _HEADER_PATTERN = re.compile(
     r"\s*[:=]\s*)([^\r\n]+)$"
 )
 _BEARER_PATTERN = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]+=*")
-_EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+# Not "%3Credacted%3E@example.org": that is our own marker, where a link had a
+# user name.
+_EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+(?<!%3E)@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _SSN_PATTERN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+?1[ .-]?)?(?:\(?\d{3}\)?[ .-]?)\d{3}[ .-]\d{4}(?!\d)")
 
@@ -78,15 +85,36 @@ def is_sensitive_key(key: str) -> bool:
     return bool(_SENSITIVE_KEY.search(normalized)) or compact in _SENSITIVE_COMPACT_KEYS
 
 
-def redact_url(value: str) -> str:
-    """Preserve a useful URL while removing credentials and secret parameters."""
+def _redact_patterns(text: str) -> str:
+    """Redact common auth values and direct identifiers, but no links."""
 
+    result = _HEADER_PATTERN.sub(lambda match: f"{match.group(1)}{REDACTED_VALUE}", text)
+    result = _BEARER_PATTERN.sub("Bearer <redacted>", result)
+    result = _EMAIL_PATTERN.sub("<redacted-email>", result)
+    result = _SSN_PATTERN.sub("<redacted-ssn>", result)
+    return _PHONE_PATTERN.sub("<redacted-phone>", result)
+
+
+#: What a link holds inside it: the rule that a redacted download has too. The
+#: marker is written as a link has it.
+_LINKS = SecretsInLinks(
+    marker=quote(REDACTED_VALUE), is_secret=is_sensitive_key, hide_patterns=_redact_patterns
+)
+
+
+def _redact_url_parts(value: str) -> str:
+    """This redactor's own steps for one link, which leave out its fragment."""
+
+    if "&amp;" in value:
+        # A link from element code. Read it as the browser would: "&amp;token="
+        # starts a value with the name "token", not "amp;token".
+        return _redact_url_parts(value.replace("&amp;", "&")).replace("&", "&amp;")
     try:
         parsed = urlsplit(value)
     except ValueError:
         return "<redacted-url>"
     if not parsed.scheme or not parsed.netloc:
-        return redact_text(value, redact_urls=False)
+        return _redact_patterns(value)
 
     try:
         hostname = parsed.hostname
@@ -101,28 +129,33 @@ def redact_url(value: str) -> str:
     netloc = f"{host}:{port}" if port is not None else host
     query_parts: list[tuple[str, str]] = []
     for key, item in parse_qsl(parsed.query, keep_blank_values=True):
-        safe_item = (
-            REDACTED_VALUE if is_sensitive_key(key) else redact_text(item, redact_urls=False)
-        )
+        safe_item = REDACTED_VALUE if is_sensitive_key(key) else _redact_patterns(item)
         query_parts.append((key, safe_item))
     query = urlencode(query_parts, doseq=True)
     # Fragments are client-side and often carry reset or access material; omit
     # them rather than trying to classify individual fragment formats.
-    safe_path = redact_text(parsed.path, redact_urls=False)
+    safe_path = _redact_patterns(parsed.path)
     return urlunsplit((parsed.scheme.lower(), netloc, safe_path, query, ""))
 
 
-def redact_text(value: str, *, redact_urls: bool = True) -> str:
+def redact_url(value: str) -> str:
+    """Preserve a useful URL while removing credentials and secret parameters."""
+
+    return _LINKS.in_url(value, _redact_url_parts)
+
+
+def redact_text(value: str) -> str:
     """Redact common auth values, URLs, and direct identifiers from text."""
 
-    result = value
-    if redact_urls:
-        result = _URL_PATTERN.sub(lambda match: redact_url(match.group(0)), result)
-    result = _HEADER_PATTERN.sub(lambda match: f"{match.group(1)}{REDACTED_VALUE}", result)
-    result = _BEARER_PATTERN.sub("Bearer <redacted>", result)
-    result = _EMAIL_PATTERN.sub("<redacted-email>", result)
-    result = _SSN_PATTERN.sub("<redacted-ssn>", result)
-    return _PHONE_PATTERN.sub("<redacted-phone>", result)
+    def own_steps(text: str) -> str:
+        return _redact_patterns(_URL_PATTERN.sub(lambda link: _redact_url_parts(link[0]), text))
+
+    def link_attribute(name: str, link: str) -> str | None:
+        # Only its attribute tells that "/reset?token=..." is a link. The steps
+        # for a whole text come first, so it needs none of its own here.
+        return _LINKS.in_url(link, str) if name.lower() in LINK_ATTRIBUTES else None
+
+    return each_attribute(_LINKS.in_text(value, own_steps), link_attribute)
 
 
 def contains_auth_material(value: str) -> bool:

@@ -50,11 +50,9 @@ viewer and disappear, hiding the fact that anything was removed.
 from __future__ import annotations
 
 import csv
-import html
 import io
 import json
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 from typing import Any
@@ -65,6 +63,7 @@ from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit.protected.redaction import is_sensitive_key
+from audit.secrets_in_links import LINK_ATTRIBUTES, SecretsInLinks, each_attribute
 
 REDACTED = "[redacted]"
 REDACTED_EMAIL = "[redacted email]"
@@ -107,22 +106,8 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 
 # A URL ends at whitespace, a quote, an angle bracket, or the brackets that
 # close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". A bracket or
-# a quote can be a part of a URL too: :func:`_redact_whole_links` reads on.
+# a quote can be a part of a URL too: :mod:`audit.secrets_in_links` reads on.
 _URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
-_URL_START = re.compile(r"https?://", re.IGNORECASE)
-# A marker is one piece here, although it has brackets and may have spaces.
-_MARKER = r"\[redacted[A-Za-z ]*\]"
-_URL_STOP = re.compile(rf"{_MARKER}|[\s\"'<>()\[\]]")
-# A text that is a URL and nothing else, such as a cell of a table. The second
-# "+" keeps this to one read: a "[" can match both ways.
-_ONLY_A_URL = re.compile(rf"https?://(?:{_MARKER}|[^\s\"<>])++", re.IGNORECASE)
-_BRACKET = re.compile(r"[()\[\]]")
-_OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
-# What is left of a value once its secret is gone: the marker, and the brackets
-# or quotes around it.
-_NOTHING_LEFT = re.compile(rf"(?:{_MARKER}|[()\[\]'])*+")
-# A user name or a password in a URL that is a part of another one.
-_USER_INFO = re.compile(r"://[^\s\"'<>()\[\]/?#]+@")
 # From the first character an email address can have, not again from each "."
 # or "-" in it, so a long value without an "@" is read once. Addresses joined
 # by such a character ("a@x.org+b@x.org") are one match. A sign before the first
@@ -149,72 +134,16 @@ _TOKEN_CANDIDATE = re.compile(
     r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/-]{32,}={0,2}(?![A-Za-z0-9_+/=-])"
 )
 _ALNUM_RUN = re.compile(r"[A-Za-z0-9]+")
-# A value's name in one part of an address. It stands at the start of the part,
-# or after a "?", "#", "&", ";" or "/", because a part can hold a route or an
-# address of its own: "next=/me?token=...", "/callback#code=...",
-# "page;jsessionid=...". An address inside another one is often encoded, so a
-# "?" is "%3F" there, or "%253F" when it was encoded twice. A link copied out
-# of element code has "&amp;" between its parts, which leaves "amp;" in front
-# of the next name. Each "+" after a repeat keeps this to one read of the text.
-_NAME_IN_ADDRESS = re.compile(
-    r"(?:^|[?#&;/]|%(?:25)*(?:3F|23|26|3B|2F))"
-    r"((?:[^%?#&;/=]++|%(?!(?:25)*(?:3F|23|26|3B|2F|3D)))*+)"
-    r"(?:=|%(?:25)*3D)",
-    re.IGNORECASE,
-)
-# The "%" of a text that was encoded more than once.
-_NESTED_PERCENT = re.compile(r"%(?:25)+")
-# A step of a path, or a value of one: "jsessionid=..." in "/page;jsessionid=...".
-_PATH_PART = re.compile(r"[^/;&]+")
 
 # --- Element code (HTML) patterns --------------------------------------------
 
-# One attribute with a value. The value may be double-quoted, single-quoted,
-# quoted with escaped quotes (HTML inside a JSON string), or bare. The
-# closing quote must match the opening one.
-_ATTRIBUTE = re.compile(
-    r"(?P<name>(?<![\w:-])[A-Za-z_:][\w:.-]*)(?P<eq>\s*=\s*)"
-    r"(?:(?P<q>\\?[\"'])(?P<val>.*?)(?P=q)"
-    # Element code cut short inside a value: the quote never closes, so the
-    # value is everything that is left. The alternative above has already
-    # taken every value whose quote does close, so this one may hold the
-    # other kind of quote (value="Jane's note) without ending early.
-    r"|(?P<oq>\\?[\"'])(?P<open>.*)\Z"
-    r"|(?P<bare>[^\s>\"'\\`]+))",
-    re.DOTALL,
-)
-# An opening tag. A ">" inside a quoted value does not end it
-# (title="a > b"). Element code in a report is often cut short, so a tag may
-# end at the end of the text instead of at ">", and a quote that never closes
-# runs to the end of the text too. The "+" after each repeat (possessive)
-# means the pattern never gives characters back to try again: each piece is
-# one maximal run, so a long text with many "<" is still read once.
-_TAG = re.compile(r"<[A-Za-z](?:\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z)|[^<>\"']++)*+(?:>|\Z)")
 # A text box's typed text. Element code is often cut short, so a text box
 # whose closing tag was cut off runs to the end of the text, and all of it is
 # replaced: without the closing tag there is no telling where the typed text
 # stops, and keeping it would leak it.
 _TEXTAREA = re.compile(r"(?is)(<textarea\b[^>]*>)(.*?)(</textarea\s*>|\Z)")
-# Attributes whose value is a link: keep the link, redact its secrets.
-_URL_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "cite", "data"})
 # Attributes that are filled-in or secret by nature.
 _VALUE_ATTRIBUTES = frozenset({"value", "data-value", "nonce", "integrity"})
-# The same attribute written as a locator-shaped label, as Alfa's structured
-# target is shown: [value="..."], or [@value="..."] in an XPath. A locator the
-# scan recorded is held back before this runs, so what is left is evidence,
-# not a locator.
-_BRACKET_ATTRIBUTE = re.compile(
-    r"\[(?P<at>@?)(?P<name>[A-Za-z_:][\w:.-]*)(?P<op>[~|^$*]?=)"
-    r"(?P<q>\\?[\"'])(?P<val>.*?)(?P=q)(?P<end>\s*[iIsS]?\])"
-)
-# An attribute inside structured evidence that is still JSON text: one that
-# was cut short and no longer parses, or one quoted in a sentence. Parsed
-# JSON is handled with its structure in :meth:`_Redactor.json_value`.
-_JSON_ATTRIBUTE = re.compile(
-    r"(?P<q>\\?\")name(?P=q)\s*:\s*(?P=q)(?P<name>[^\"\\]{1,80})(?P=q)\s*,\s*"
-    r"(?P=q)value(?P=q)\s*:\s*(?P=q)(?P<val>(?:(?!(?P=q))\\.|(?!(?P=q)).)*)(?P<end>(?P=q)|\Z)",
-    re.DOTALL,
-)
 # Where one piece of scanned content stops inside a longer text.
 _FENCE = re.compile(r"^ {0,3}(?:> ?)*(?P<fence>`{3,}|~{3,})")
 # A string in a spreadsheet formula. A quote inside it is written twice.
@@ -318,7 +247,7 @@ def _redact_query(query: str) -> str:
 
 
 def _redact_url_values(url: str) -> str:
-    """The first step of :func:`redact_url`: the host, and each value by itself."""
+    """This redactor's own steps for one link: the host, and each value by itself."""
 
     match = re.match(r"(?i)^(https?://)([^/?#]*)(.*)$", url)
     if match is None:
@@ -342,35 +271,8 @@ def _redact_url_values(url: str) -> str:
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
 
 
-def _redact_part(part: str) -> str:
-    """One part of a URL, such as "next=/me?token=abc", without the secrets inside it.
-
-    A secret goes on to the end of the part, because a "?" or a "#" can be a
-    character of it.
-    """
-
-    name, sep, value = part.partition("=")
-    # As it reads when decoded, also when it was encoded more than once.
-    text = unquote_plus(_NESTED_PERCENT.sub("%", value))
-    if _USER_INFO.search(text) or ("%" in value and _redact_patterns(text) != text):
-        return f"{name}{sep}{REDACTED}"
-    for inner in _NAME_IN_ADDRESS.finditer(part):
-        if is_sensitive_key(_NESTED_PERCENT.sub("%", inner[1])) and not _NOTHING_LEFT.fullmatch(
-            part, inner.end()
-        ):
-            return part[: inner.end()] + REDACTED
-    return part
-
-
-def _redact_inner_secrets(url: str) -> str:
-    """The second step of :func:`redact_url`: what a path, a value or a fragment holds."""
-
-    link, hash_sep, fragment = url.partition("#")
-    path, query_sep, query = link.partition("?")
-    path = _USER_INFO.sub(f"://{REDACTED}@", path)
-    path = _PATH_PART.sub(lambda part: _redact_part(part[0]), path)
-    query, fragment = ("&".join(map(_redact_part, text.split("&"))) for text in (query, fragment))
-    return f"{path}{query_sep}{query}{hash_sep}{fragment}"
+#: What a link holds inside it: the rule that the AI model's redaction has too.
+_LINKS = SecretsInLinks(marker=REDACTED, is_secret=is_sensitive_key, hide_patterns=_redact_patterns)
 
 
 def redact_url(url: str) -> str:
@@ -382,117 +284,22 @@ def redact_url(url: str) -> str:
     callback's ``#access_token=``), and identifiers inside the path, such as
     an email address or a record's UUID (``/orders/[redacted ID]/edit``).
 
-    Then the same inside a part of the link: a secret with a name in the path
-    (``;jsessionid=``) or after a second "#", and what a link has that is a
-    value of this one (``?next=%2Fme%3Ftoken%3Dabc``). This comes second, so it
-    can only hide more.
+    Then the same inside a part of the link (:mod:`audit.secrets_in_links`): a
+    secret with a name in the path (``;jsessionid=``) or after a second "#", and
+    what a link has that is a value of this one
+    (``?next=%2Fme%3Ftoken%3Dabc``).
     """
 
-    return _redact_inner_secrets(_redact_url_values(url))
-
-
-def _count_bracket(bracket: str, opened: Counter[str]) -> bool:
-    """Count a bracket. False when it closes none of those opened so far."""
-
-    if bracket not in _OPENS:
-        opened[bracket] += 1
-    elif opened[_OPENS[bracket]]:
-        opened[_OPENS[bracket]] -= 1
-    else:
-        return False
-    return True
-
-
-def _url_end(text: str, start: int, around: Counter[str]) -> int:
-    """Where the URL that starts at ``start`` ends in a text.
-
-    Whitespace, a double quote or an angle bracket ends it. So does the mark
-    that closes one from before the URL: the ")" of "[text](https://x/?a=1)",
-    where ``around`` counts the brackets that are open, or a single quote when
-    one stands right before the URL. Any other bracket or single quote is a
-    part of it: "?ids[]=1&token=a(b)c", "?q=women's+health".
-    """
-
-    in_quotes = text[max(start - 1, 0) : start] == "'"
-    inside: Counter[str] = Counter()
-    end = len(text)
-    for stop in _URL_STOP.finditer(text, start):
-        mark = stop[0]
-        if len(mark) > 1:
-            continue
-        if _BRACKET.match(mark):
-            ends = not _count_bracket(mark, inside) and around[_OPENS[mark]] > 0
-        else:
-            ends = mark != "'" or in_quotes
-        if ends:
-            end = stop.start()
-            break
-    # A single quote at the end closes one from earlier in the sentence.
-    url = text[start:end].rstrip(".,;:!?")
-    return start + len(url.rstrip("'")) if url.endswith("'") else end
-
-
-def _redact_whole_links(text: str) -> str:
-    """Take the second step of :func:`redact_url` for every link in a text."""
-
-    if _ONLY_A_URL.fullmatch(text):
-        return _redact_inner_secrets(text)
-    done: list[str] = []
-    around: Counter[str] = Counter()
-    position = 0
-    while (link := _URL_START.search(text, position)) is not None:
-        before = text[position : link.start()]
-        for bracket in _BRACKET.findall(before):
-            _count_bracket(bracket, around)
-        end = _url_end(text, link.start(), around)
-        done += [before, _redact_inner_secrets(text[link.start() : end])]
-        position = end
-    return "".join([*done, text[position:]])
+    return _LINKS.in_url(url, _redact_url_values)
 
 
 def _redact_plain(text: str) -> str:
-    """Redact links, then identifiers and secrets, in text that is not code.
+    """Redact links, then identifiers and secrets, in text that is not code."""
 
-    The first step of :func:`redact_url` stops at a bracket or a quote, because
-    a URL in brackets inside another one, "https://a/x(https://me:pw@b/)", has
-    a user name of its own. The second step reads the whole link, and comes
-    last, so it can only hide more.
-    """
+    def own_steps(text: str) -> str:
+        return _redact_patterns(_URL.sub(lambda url: _redact_url_values(url[0]), text))
 
-    result = _URL.sub(lambda url: _redact_url_values(url[0]), text)
-    return _redact_whole_links(_redact_patterns(result))
-
-
-def _redact_attribute(match: re.Match[str]) -> str:
-    name = match.group("name")
-    lowered = name.lower()
-    quote = match.group("q")
-    if match.group("oq") is not None:
-        raw = match.group("open")
-    else:
-        raw = match.group("val") if quote is not None else match.group("bare")
-    if not raw:
-        return match.group(0)
-    if lowered in _VALUE_ATTRIBUTES or is_sensitive_key(lowered):
-        replacement = REDACTED
-    elif lowered in _URL_ATTRIBUTES:
-        # Element code writes "&" as "&amp;". Read the link as the browser
-        # would, so "?tab=2&amp;session_id=..." is seen as two parts, and
-        # write it back escaped. A link with nothing to redact keeps its
-        # exact characters.
-        decoded = html.unescape(raw)
-        replacement = redact_url(decoded)
-        if replacement == decoded:
-            return match.group(0)
-        if decoded != raw:
-            replacement = html.escape(replacement, quote=True)
-    else:
-        return match.group(0)
-    if match.group("oq") is not None:
-        return f"{name}{match.group('eq')}{match.group('oq')}{replacement}"
-    if quote is None:
-        return f'{name}{match.group("eq")}"{replacement}"'
-    return f"{name}{match.group('eq')}{quote}{replacement}{quote}"
+    return _LINKS.in_text(text, own_steps)
 
 
 def _attribute_value(name: str, value: str) -> str | None:
@@ -503,31 +310,11 @@ def _attribute_value(name: str, value: str) -> str | None:
     """
 
     lowered = name.strip().lower()
-    if not value.strip():
-        return value
     if lowered in _VALUE_ATTRIBUTES or is_sensitive_key(lowered):
         return REDACTED
-    if lowered in _URL_ATTRIBUTES:
+    if lowered in LINK_ATTRIBUTES:
         return redact_url(value)
     return None
-
-
-def _redact_bracket_attribute(match: re.Match[str]) -> str:
-    replacement = _attribute_value(match.group("name"), match.group("val"))
-    if replacement is None:
-        return match.group(0)
-    quote = match.group("q")
-    head = f"[{match.group('at')}{match.group('name')}{match.group('op')}"
-    return f"{head}{quote}{replacement}{quote}{match.group('end')}"
-
-
-def _redact_json_attribute(match: re.Match[str]) -> str:
-    replacement = _attribute_value(match.group("name"), match.group("val"))
-    if replacement is None or replacement == match.group("val"):
-        return match.group(0)
-    return (
-        f"{match.group(0)[: match.start('val') - match.start()]}{replacement}{match.group('end')}"
-    )
 
 
 def _redact_textareas(text: str) -> str:
@@ -552,16 +339,7 @@ def redact_text(text: str) -> str:
 
     if not text:
         return text
-    result = _redact_textareas(text)
-    if "<" in result and "=" in result:
-        # Attributes only inside a tag: "?value=x" in a sentence's link is a
-        # query, handled by the link pass, not an attribute.
-        result = _TAG.sub(lambda m: _ATTRIBUTE.sub(_redact_attribute, m.group(0)), result)
-    if "[" in result and "=" in result:
-        result = _BRACKET_ATTRIBUTE.sub(_redact_bracket_attribute, result)
-    if '"name' in result and '"value' in result:
-        result = _JSON_ATTRIBUTE.sub(_redact_json_attribute, result)
-    return _redact_plain(result)
+    return _redact_plain(each_attribute(_redact_textareas(text), _attribute_value))
 
 
 def _is_structured(value: str) -> bool:
