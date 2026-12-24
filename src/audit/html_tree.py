@@ -183,8 +183,8 @@ _LETTER = {
 # the Japanese that follows as plain text.
 _STRAY_ESCAPE = re.compile(rb"\x1b(?!\([BIJ]|\$[@B])|[\x0e\x0f]")
 
-# The escapes that Japanese starts with.
-_JAPANESE_ESCAPE = re.compile(rb"\x1b(?:\([IJ]|\$[@B])")
+# Japanese in ISO-2022-JP: what stands between the escape it starts with and the next.
+_JAPANESE = re.compile(rb"\x1b(?:\([IJ]|\$[@B])([\x21-\x7e]++)(?=\x1b)")
 
 # One parameter of a server's ``Content-Type``. A value in quotes can hold a ``;``.
 _PARAMETER = re.compile(r""";\s*([^\s;=]*)=\s*("(?:\\.|[^"\\])*"?|[^;]*)""")
@@ -252,8 +252,11 @@ def _only_looks_like_utf_8(page: bytes) -> bool:
     """
     if _codec_at_start(page) in _UTF_16:
         return True
-    # Its name alone proves nothing: a page in UTF-8 can still have it.
-    return bool(_JAPANESE_ESCAPE.search(page)) and _codec_in_page(page) == "iso2022_jp_ext"
+    # A page in UTF-8 can still have the name of the encoding it had, and can show such
+    # an escape. So the letters decide: in ISO-2022-JP most stand between two of them.
+    japanese = sum(map(len, _JAPANESE.findall(page)))
+    others = len(page) - len(page.decode("ascii", "ignore"))
+    return japanese > others and _codec_in_page(page) == "iso2022_jp_ext"
 
 
 def _read(page: bytes, codec: str) -> str:

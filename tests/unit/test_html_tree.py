@@ -235,9 +235,12 @@ def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:
     # A page drawn in a browser is saved as UTF-8, and keeps the tag it had.
     for name, text in (
         ("iso-8859-1", "caf\u00e9"),
-        # In this encoding, Japanese starts with an escape that neither page has.
         ("iso-2022-jp", "\u65e5\u672c"),
         ("iso-2022-jp", "\x1b[31mred"),
+        # In this encoding, Japanese stands between two escapes. A page can show one of
+        # them, or a word of it, but most of its letters are in UTF-8.
+        ("iso-2022-jp", "\u65e5\u672c \x1b$B"),
+        ("iso-2022-jp", "\u65e5\u672c \x1b$BF|\x1b(B"),
     ):
         tree = HTMLParser(f'<meta charset="{name}"><p>{text}</p>'.encode())
         assert _texts(tree, "p") == [text]
