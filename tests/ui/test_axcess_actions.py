@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from support.gguf import gguf
@@ -67,7 +68,12 @@ def occurrence(seeded_db: tuple[Path, Path, int]) -> int:
 
 
 def _do(
-    client: TestClient, name: str, *, new_file: Any = None, **given: Any
+    client: TestClient,
+    name: str,
+    *,
+    new_file: Any = None,
+    transport: httpx.BaseTransport | None = None,
+    **given: Any,
 ) -> tuple[Any, list[str]]:
     action = next(action for action in ACTIONS if action.name == name)
     asked = action.input(**given)
@@ -77,7 +83,7 @@ def _do(
         Server(str(client.base_url).rstrip("/"), ""),
         client="command-line",
         new_file=new_file,
-        transport=through(client),
+        transport=transport or through(client),
     )
     return result, list(action.lines(asked, result))
 
@@ -442,6 +448,62 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
     assert [len(part["confirmed"]) for part in (first, rest)] == [1, 1]
     assert len({one["problem"] for part in (first, rest) for one in part["confirmed"]}) == 2
     assert not any("more confirmed problems" in line for line in lines)
+
+
+def test_the_command_works_with_a_server_that_is_older(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """``--server`` can name one from before a repeat named its problem. "page show"
+    and "issue show" gave nothing, and "page review" saved the answer and then ended
+    with an error (2026-12-24)."""
+    scan_id, now = seeded_db[2], through(client)
+
+    def review(stored: dict[str, Any] | None) -> dict[str, Any] | None:
+        return stored and {name: stored[name] for name in ("decision", "notes", "updated_at")}
+
+    def older(request: httpx.Request) -> httpx.Response:
+        """The same answer, without what such a server does not send."""
+        if request.url.path.endswith("/confirmed-problems"):
+            return httpx.Response(404, json={"detail": "Not Found"})
+        answer = now.handler(request)
+        body = answer.json()
+        if request.method == "PUT":
+            body = review(body)
+        found, images = body.get("a11y_findings", []), body.get("image_occurrences", [])
+        for one in (*found, *images):
+            one["review"] = review(one["review"])
+            for name in ("kind", "colors", "words", "cant_tell"):
+                del one[name]
+        for one in found:
+            del one["issue_key"]
+        return httpx.Response(answer.status_code, json=body)
+
+    def do(name: str, **given: Any) -> tuple[Any, list[str]]:
+        given = {"report": scan_id, **given}
+        return _do(client, name, transport=httpx.MockTransport(older), **given)
+
+    page = _do(client, "page list", report=scan_id, sort="occurrences")[0]["pages"][0]["page_id"]
+    image = do("page show", page=page)[0]["images"][0]["image_on_page"]
+    these = {"page": page, "occurrence": [occurrence], "image_on_page": [image]}
+    saved, lines = do("page review", decision="problem", notes="Seen", **these)
+    assert lines[:3] == [
+        f"Occurrence #{occurrence}: Checked: confirmed",
+        f"Image on page #{image}: Checked: confirmed",
+        "Notes: Seen",
+    ]
+    assert [(one["decision"], one["problem"]) for one in saved["answers"]] == [("report", None)] * 2
+    shown, lines = do("page show", page=page)
+    [reviewed] = [one for one in shown["occurrences"] if one["occurrence"] == occurrence]
+    assert (reviewed["review"]["decision"], reviewed["review"]["repeat_of"]) == ("report", None)
+    assert any(line.endswith("Checked: confirmed. Notes: Seen") for line in lines)
+    # It does not say that nothing is confirmed, because it cannot know.
+    issue, lines = do("issue show", issue="axe:label")
+    assert (issue["confirmed"], issue["total_confirmed"]) == ([], None)
+    assert issue["row"]["issue_key"] == "axe:label"
+    assert not any("onfirmed problem" in line for line in lines)
+    with pytest.raises(ActionError, match="no issue type") as caught:
+        do("issue show", issue="axe:not-there")
+    assert caught.value.problem == Problem.NOT_FOUND
 
 
 def test_page_code_comes_from_the_saved_copy(

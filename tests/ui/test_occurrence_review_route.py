@@ -307,7 +307,8 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         "answer_id": problem["changed"][1]["answer_id"],
         "status_change_id": None,
     }
-    repeat = {"decision": "repeat", "repeat_of": problem["id"]}
+    # The inspector names every review on the problem's element. Here that is one.
+    repeat = {"decision": "repeat", "repeat_of": [problem["id"]]}
     _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
     stored = _reviews(client, scan_id, home)[second]
     assert stored is not None and stored["repeat_of"] == problem["id"]
@@ -598,8 +599,8 @@ def test_rejects_requests_it_cannot_bound(
     assert client.put(url, json=too_long).status_code == 422
     long_title = {"page_image_ids": [image_id], "decision": "report", "title": "x" * 61}
     assert client.put(url, json=long_title).status_code == 422
-    many = {"page_image_ids": [image_id], "decision": "report"}
-    for name in ("repeat_a11y_finding_ids", "repeat_page_image_ids"):
+    many = {"page_image_ids": [image_id], "decision": "repeat"}
+    for name in ("repeat_a11y_finding_ids", "repeat_page_image_ids", "repeat_of"):
         assert client.put(url, json={**many, name: list(range(501))}).status_code == 422
     unknown_decision = {"page_image_ids": [image_id], "decision": "maybe", "notes": ""}
     assert client.put(url, json=unknown_decision).status_code == 422

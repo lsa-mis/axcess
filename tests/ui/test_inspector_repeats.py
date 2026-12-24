@@ -1133,6 +1133,66 @@ async def test_an_element_can_be_two_problems(
     await expect(_question(page).get_by_role("listitem")).to_have_text(["“Four”"])
 
 
+async def test_a_repeat_of_an_element_with_two_problems_is_of_both(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Each of its results repeats the one with the same fault. Both were repeats of
+    the first, so they went where that one went, and the other fault was left out of
+    the report, though nobody had said so (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = _seed_buttons(
+        db_path,
+        scan_id,
+        [
+            *(
+                (name, fault)
+                for name in ("one", "two")
+                for fault in ("First fault", "Second fault")
+            ),
+            ("three", "First fault"),
+        ],
+    )
+    _save(db_path, "one", "report")
+    page = await _open(new_page, live_server, page_id, "fault-case")
+    said = _said(page)
+
+    def repeats() -> list[tuple[str, str, str]]:
+        """Each repeat's fault, the element it is a repeat of, and the fault there."""
+        conn = sqlite3.connect(db_path)
+        try:
+            return conn.execute(
+                """
+                SELECT f.failure_summary, substr(its.target_selector, 2), its.failure_summary
+                  FROM occurrence_reviews r
+                  JOIN page_a11y_findings f ON f.id = r.a11y_finding_id
+                  JOIN occurrence_reviews problem ON problem.id = r.repeat_of
+                  JOIN page_a11y_findings its ON its.id = problem.a11y_finding_id
+                 ORDER BY f.id
+                """
+            ).fetchall()
+        finally:
+            conn.close()
+
+    await _step(page, "Next element").click()
+    await _mark_as_repeat(page, "“One”")
+    await expect(said).to_have_text("Saved element 2 as a repeat of “One”. 2 checked, 1 to check.")
+    assert repeats() == [
+        ("First fault", "one", "First fault"),
+        ("Second fault", "one", "Second fault"),
+    ]
+
+    # Only the first fault is confirmed somewhere else, so the element needs a look.
+    _save(db_path, "three", "report")
+    await page.reload(wait_until="networkidle")
+    await open_manual_review(page)
+    await expect(said).to_have_text("Element 1, checked: “One” and 1 repeat.")
+    await _press(page, _answer(page, NO))
+    await expect(said).to_have_text(
+        "Saved element 1 as not a problem. Its 1 repeat is back to check. 2 checked, 1 to check."
+    )
+    assert repeats() == [("First fault", "three", "First fault")]
+
+
 async def test_an_element_with_two_results_counts_once(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:

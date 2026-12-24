@@ -215,6 +215,9 @@ def run_action(
             except RefusedError as exc:
                 said = f"{exc} {hidden_reports(hidden)}" if hidden else str(exc)
                 raise ActionError(_why(exc), said) from exc
+            except ActionError as exc:
+                if not action.fill_may_be_missing or exc.problem is not Problem.NOT_FOUND:
+                    raise
         path, rest = action.request(given)
         missing = action.missing.format(**given.model_dump())
         if action.saves_file:

@@ -120,6 +120,9 @@ class Action(Generic[Given]):
     #: A route to read first, and how its answer completes the input. Not read
     #: when its address needs an input that was left out.
     fill: tuple[str, Callable[[Given, Any], Given]] | None = None
+    #: It can do without that route. An Axcess older than this command
+    #: (``--server``) may not have it, and the result then leaves out what it gives.
+    fill_may_be_missing: bool = False
 
     def as_data(self, result: Any) -> dict[str, Any]:
         """The result for a program: ``--json`` and the MCP tool's answer.
@@ -807,7 +810,7 @@ class PageReview(ActionInput):
         "Excel files list it. repeat: a real problem, but the same as one already confirmed, such "
         "as a menu on another page. not-a-problem: it is fine; its status becomes Not a problem. "
         "not-checked: take an answer back. When a confirmed problem is taken back, or is not one, "
-        "its repeats go to another problem of the same kind, or are not checked again.",
+        "each of its repeats goes to another problem of its own kind, or back to not-checked.",
     )
     occurrence: list[int] | None = Field(
         default=None,
@@ -1655,9 +1658,6 @@ def _page_list(given: PageList, answer: Any) -> Any:
 #: What a page says about an occurrence. Its element code and the rule's own
 #: evidence are in ``occurrence list``.
 _PAGE_OCCURRENCE_FIELDS = (
-    "issue_key",
-    # The same for occurrences of one kind, which are often repeats of one problem.
-    "kind",
     "pipeline",
     "rule_id",
     "wcag_sc",
@@ -1669,17 +1669,16 @@ _PAGE_OCCURRENCE_FIELDS = (
     "revealed_by",
     "revealed_state_key",
     "can_suggest",
-    "review",
 )
-_PAGE_IMAGE_FIELDS = (
-    "issue_key",
-    "kind",
-    "src_url_canonical",
-    "alt_text",
-    "ocr_text",
-    "can_suggest",
-    "review",
-)
+#: The same, but an Axcess older than this command (``--server``) does not send
+#: them. Occurrences of one ``kind`` are often repeats of one problem.
+_NEWER_PAGE_OCCURRENCE_FIELDS = ("issue_key", "kind", "click_path")
+_PAGE_IMAGE_FIELDS = ("issue_key", "src_url_canonical", "alt_text", "ocr_text", "can_suggest")
+
+
+def _review(stored: dict[str, Any]) -> dict[str, Any]:
+    """A review as the server sends it. An older one sends only the answer and the notes."""
+    return {"id": None, "title": "", "repeat_of": None, **stored}
 
 
 def _page(given: PageShow, answer: Any) -> Any:
@@ -1699,8 +1698,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
-                # An Axcess older than this command (``--server``) does not send it.
-                "click_path": row.get("click_path"),
+                **{name: row.get(name) for name in _NEWER_PAGE_OCCURRENCE_FIELDS},
+                "review": row["review"] and _review(row["review"]),
                 "has_screenshot": row["screenshot_hash"] is not None,
                 "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),
@@ -1712,6 +1711,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "image_on_page": image["occurrence_id"],
                 **{name: image[name] for name in _PAGE_IMAGE_FIELDS},
+                "kind": image.get("kind"),
+                "review": image["review"] and _review(image["review"]),
             }
             for image in places[: given.limit]
         ],
@@ -1775,9 +1776,21 @@ def _page_code(given: PageCode, answer: Any) -> Any:
     }
 
 
+def _named(given: PageReview, answer: Any) -> list[dict[str, Any]]:
+    """The review of each occurrence given. An older server sends one, for them all."""
+    if "named" in answer:
+        return list(answer["named"])
+    occurrences = [(one, None) for one in given.occurrence or []]
+    images = [(None, one) for one in given.image_on_page or []]
+    return [
+        {**_review(answer), "a11y_finding_id": occurrence, "page_image_id": image}
+        for occurrence, image in (*occurrences, *images)
+    ]
+
+
 def _page_review(given: PageReview, answer: Any) -> Any:
     went: Counter[tuple[str | None, bool]] = Counter()
-    for repeats in answer["moved"]:
+    for repeats in answer.get("moved", ()):
         went[repeats["decision"], repeats["repeat_of"] is not None] += repeats["elements"]
     return {
         "report": given.report,
@@ -1794,7 +1807,7 @@ def _page_review(given: PageReview, answer: Any) -> Any:
                 "problem": review["id"] if review["decision"] == "report" else None,
                 **{name: review[name] for name in ("decision", "notes", "title", "repeat_of")},
             }
-            for review in answer["named"]
+            for review in _named(given, answer)
         ],
         # What became of the repeats of a problem that is no longer one. Those of
         # one that became a repeat without a problem (no --repeat-of) have none.
@@ -2093,9 +2106,10 @@ def _issue(given: IssueShow, answer: Any) -> Any:
                 "repeats": sum(problem["repeats"].values()),
                 "app_address": inspector_address(given.report, problem["page_id"]),
             }
-            for problem in given._confirmed["confirmed"]
+            for problem in given._confirmed.get("confirmed", ())
         ],
-        "total_confirmed": given._confirmed["total_confirmed"],
+        # None where it is not known (``fill_may_be_missing``).
+        "total_confirmed": given._confirmed.get("total_confirmed"),
         "app_address": issue_address(given.report, given.issue),
     }
 
@@ -2817,6 +2831,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "?issue_key={issue_key}&limit={limit}&offset={offset}",
             _with_confirmed,
         ),
+        fill_may_be_missing=True,
         result=_issue,
         lines=plain.issue,
         page_text=(

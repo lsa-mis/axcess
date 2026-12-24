@@ -169,9 +169,9 @@ Your notes and titles stay each time.
 The line under the answers says what happened to them:
 
 - You answer that the problem repeats another one: its repeats go with it.
-- You answer "No", set its status to Not a problem, or clear the answer: its
-  repeats go to another confirmed problem of the same kind. When there is none,
-  they are to check again.
+- You answer "No", set its status to Not a problem, or clear the answer: each
+  repeat goes to another confirmed problem of its own kind. When there is none,
+  it is to check again.
 
 An older repeat says only **Yes, but a repeat**, because Axcess did not ask of
 what. Press it to choose.

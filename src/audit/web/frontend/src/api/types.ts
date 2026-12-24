@@ -1183,8 +1183,9 @@ export type MeasuredColors = [text: string, background: string];
 
 /** One element a person confirmed as a problem (`src/audit/repeat_groups.py`). */
 export interface ConfirmedProblem {
-  /** What a repeat of it names: the first of `review_ids`. */
+  /** The first of `review_ids`: its number, where one is shown. */
   review_id: number;
+  /** Every review on its element: what a repeat of it names. */
   review_ids: number[];
   page_id: number;
   page_url: string;
@@ -1921,8 +1922,9 @@ export interface OccurrenceReviewRequest {
   notes?: string | null;
   /** What to call a confirmed problem. "" goes back to the element's own words. */
   title?: string;
-  /** With "repeat": the confirmed problem it is the same as. */
-  repeat_of?: number | null;
+  /** With "repeat": the confirmed problem it is the same as, by every review on
+   *  its element. Each occurrence then repeats the one of its own kind. */
+  repeat_of?: number[] | null;
   /** Others on the page that a "yes" includes as repeats, at most 500 of each. */
   repeat_a11y_finding_ids?: number[];
   repeat_page_image_ids?: number[];

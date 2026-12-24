@@ -622,7 +622,7 @@ export default function ElementReview({
         ...occurrenceIds([element]),
         decision: value,
         notes: text,
-        repeat_of: of?.id ?? null,
+        repeat_of: of?.ids ?? null,
         repeat_a11y_finding_ids: includes.a11y_finding_ids,
         repeat_page_image_ids: includes.page_image_ids,
       });

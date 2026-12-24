@@ -4200,7 +4200,14 @@
           },
           "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"},
           "title": {"anyOf": [{"type": "string", "maxLength": 60}, {"type": "null"}], "title": "Title"},
-          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "repeat_of": {
+            "anyOf": [
+              {"type": "integer"},
+              {"items": {"type": "integer"}, "type": "array", "maxItems": 500},
+              {"type": "null"}
+            ],
+            "title": "Repeat Of"
+          },
           "repeat_a11y_finding_ids": {
             "items": {"type": "integer"},
             "type": "array",

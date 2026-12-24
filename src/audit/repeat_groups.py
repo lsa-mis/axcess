@@ -100,10 +100,10 @@ class Facts:
 class ConfirmedProblem:
     """One element a person confirmed, and how many repeats it has."""
 
-    #: What a repeat names (``repeat_of``): the first of ``review_ids``.
+    #: The first of ``review_ids``: its number, where one is shown.
     review_id: int
     #: Every review of this issue type on the element. Nearly always one
-    #: (:func:`_element`).
+    #: (:func:`_element`). A repeat of any of them is a repeat of this problem.
     review_ids: tuple[int, ...]
     page_id: int
     page_url: str
@@ -253,18 +253,19 @@ def count_by_answer(
     """How many elements these reviews are about, by the answer they give: the decision,
     and for a repeat, the problem.
 
-    As the list of problems counts them (:func:`doubles`). An element with two results
-    counts once, also when each of them repeats another result of one confirmed element.
+    An element with two results counts once (:func:`_element`), with the answer to the
+    first of them. When either is not checked yet, neither is the element.
     """
     picked = "r.id IN (SELECT value FROM json_each(?))"
     these = _reviews(conn, picked, json.dumps(list(reviews)))
     problems = {review["repeat_of"] for review in these if review["repeat_of"] is not None}
-    again = _said_again([*_reviews(conn, picked, json.dumps(list(problems))), *these])
-    return Counter(
-        (review["decision"], again.get(review["repeat_of"], review["repeat_of"]))
-        for review in these
-        if review["id"] not in again
-    )
+    again = _said_again(_reviews(conn, picked, json.dumps(list(problems))))
+    said: dict[tuple[Any, ...], tuple[Any, int | None]] = {}
+    for review in these:
+        element, problem = _element(review), review["repeat_of"]
+        if element not in said or review["decision"] is None:
+            said[element] = (review["decision"], again.get(problem, problem))
+    return Counter(said.values())
 
 
 def doubles(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:

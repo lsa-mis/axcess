@@ -47,9 +47,10 @@ export type PageOccurrence = OccurrenceFacts & {
 
 /** A confirmed problem: what others can be a repeat of. */
 export type Problem = {
-  /** What a repeat of it names: the first review on its element. */
+  /** The first review on its element, which stands for it here. */
   id: number;
-  /** Every review on its element. */
+  /** Every review on its element: what a repeat of it names. The server gives
+   *  grey words to the grey one of two, and yellow words to the yellow one. */
   ids: number[];
   pageId: number;
   a11yIds: number[];

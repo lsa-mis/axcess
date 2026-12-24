@@ -455,7 +455,7 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
             f"on {text(problem['page_url'])} {problem['app_address']}"
         )
     yield from _more(
-        given.offset, len(result["confirmed"]), result["total_confirmed"], "confirmed problems"
+        given.offset, len(result["confirmed"]), result["total_confirmed"] or 0, "confirmed problems"
     )
     if result["confirmed"]:
         which = "--image-on-page" if row["pipeline"] == "image" else "--occurrence"
@@ -736,11 +736,14 @@ def _decided(review: dict[str, Any] | None) -> str:
 
 
 def _answer(review: dict[str, Any]) -> str:
-    """What was answered, with the number that --repeat-of takes."""
+    """What was answered, with the number that --repeat-of takes.
+
+    A server older than this command (``--server``) gives a problem no number.
+    """
     said = REVIEW_DECISION_LABEL[review["decision"] or "none"]
     if review["repeat_of"]:
         return f"{said} of problem #{review['repeat_of']}"
-    if review["decision"] != "report":
+    if review["decision"] != "report" or review["id"] is None:
         return said
     title = f", “{text(review['title'])}”" if review["title"] else ""
     return f"{said}, problem #{review['id']}{title}"

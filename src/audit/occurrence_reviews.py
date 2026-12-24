@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, get_args
@@ -237,11 +238,15 @@ def normalize_notes(notes: str) -> str:
 
 
 def normalize_title(title: str) -> str:
-    """A title on one line, trimmed, bounded and redacted as the notes are."""
-    line = " ".join(title.split())
-    if len(line) > MAX_TITLE_LENGTH:
+    """A title on one line, trimmed, bounded and redacted as the notes are.
+
+    Redacted while it still has its lines too: "Cookie: …" is a header only where a
+    line starts, and one on a second line was stored (2026-12-24).
+    """
+    if len(" ".join(title.split())) > MAX_TITLE_LENGTH:
         raise ReviewError(f"A title must be at most {MAX_TITLE_LENGTH} characters.")
-    return redact_text(line)[:MAX_TITLE_LENGTH].rstrip()
+    safe = redact_text("\n".join(title.splitlines()))
+    return redact_text(" ".join(safe.split()))[:MAX_TITLE_LENGTH].rstrip()
 
 
 def _check_scope(
@@ -287,7 +292,7 @@ def save_review(
     decision: Decision | Keep | None,
     notes: str | None,
     title: str | None = None,
-    repeat_of: int | None = None,
+    repeat_of: int | Collection[int] | None = None,
     repeat_a11y_finding_ids: Collection[int] = (),
     repeat_page_image_ids: Collection[int] = (),
 ) -> SavedReview:
@@ -306,7 +311,10 @@ def save_review(
 
     ``repeat_of`` goes with ``"repeat"``: the review of the confirmed problem
     it is the same as, on any page of the report. An occurrence of another
-    issue type on the same element names none.
+    issue type on the same element names none. The inspector shows an element
+    with two problems of one issue type, such as grey and yellow words in one
+    paragraph, as one, and names both. Each occurrence then repeats the one of
+    its own kind, or else the older one.
 
     ``repeat_a11y_finding_ids`` and ``repeat_page_image_ids`` are others on
     this page that a "yes" includes, as repeats of the problem just confirmed,
@@ -330,7 +338,8 @@ def save_review(
         raise ReviewError("Unknown decision.")
     if decision == KEEP and notes is None and title is None:
         raise ReviewError("Give an answer, a title or issue notes to save.")
-    if repeat_of is not None and decision != "repeat":
+    repeated = [repeat_of] if isinstance(repeat_of, int) else list(repeat_of or ())
+    if repeated and decision != "repeat":
         raise ReviewError("Only a repeat can name the problem that it repeats.")
     if others and decision not in ("report", "repeat"):
         raise ReviewError("Only a problem, or a repeat of one, can include repeats.")
@@ -365,11 +374,16 @@ def save_review(
                 "has too many repeats for that. Give some of them another answer first."
             )
         problems: dict[_Occurrence, int] = {}
-        if repeat_of is not None:
-            repeated = _stored(
-                conn, "r.id = ? AND r.scan_id = ? AND r.decision = 'report'", repeat_of, scan_id
+        if repeated:
+            # With the "+", SQLite looks these up, and does not go through the report.
+            confirmed = _stored(
+                conn,
+                "r.id IN (SELECT value FROM json_each(?)) AND +r.scan_id = ? "
+                "AND r.decision = 'report'",
+                json.dumps(repeated),
+                scan_id,
             )
-            problems = dict.fromkeys(repeated, repeat_of)
+            problems = {one: it.id for one, it in confirmed.items()}
             if not problems:
                 raise ReviewError("A repeat must be of a confirmed problem in this report.")
             if not named.isdisjoint(problems):
@@ -384,7 +398,7 @@ def save_review(
         kept = set(others) - included
         new = included | named if decision == "repeat" else included
         repeats = _same_issue_type(conn, scan_id, problems, new)
-        if not included <= repeats.keys() or (repeat_of is not None and named.isdisjoint(repeats)):
+        if not included <= repeats.keys() or (repeated and named.isdisjoint(repeats)):
             raise ReviewError("A repeat must be of a problem of the same issue type.")
         for (column, occurrence), problem in repeats.items():
             conn.execute(
@@ -726,12 +740,15 @@ def _move_repeats_on(conn: sqlite3.Connection, scan_id: int, gone: Collection[in
     """Find a place for the repeats of those of ``gone`` that are not confirmed.
 
     A problem that became a repeat takes its repeats with it (:func:`_ends`).
-    The repeats of one that was taken back, or is no problem, go to the first
-    confirmed problem of the same kind, on the same page if there is one. With
-    none they are back to "not checked yet", because what they were the same as
-    is not there, and a report must not count them. So are those of a check
-    that could not tell, where the same kind says too little
-    (:attr:`Facts.cant_tell`).
+    Each repeat of one that was taken back, or is no problem, goes to the first
+    confirmed problem of its own kind, on that one's page if there is one. With
+    none it is back to "not checked yet", because what it was the same as is
+    not there, and a report must not count it. So is one of a check that could
+    not tell, where the same kind says too little (:attr:`Facts.cant_tell`).
+
+    Its own kind, not that of the problem it was of. A person can call yellow
+    words a repeat of grey ones. Those then went on to another grey problem,
+    which nobody had said (2026-12-24).
     """
     left = _stored(
         conn,
@@ -741,28 +758,34 @@ def _move_repeats_on(conn: sqlite3.Connection, scan_id: int, gone: Collection[in
     )
     if not left:
         return
-    ends = _ends(conn, [was.id for was in left.values()])
-    facts = _facts(conn, scan_id, left)
-    without = [one for one, was in left.items() if was.id not in ends and not facts[one].cant_tell]
-    confirmed = _confirmed_like(conn, scan_id, without)
-    facts |= _facts(conn, scan_id, confirmed)
-    for problem, was in left.items():
-        answer: tuple[Decision | None, int | None]
-        if was.id in ends:
-            answer = ("repeat", ends[was.id])
-        else:
-            same = [
-                now
-                for one, now in confirmed.items()
-                if problem in without and facts[one].kind == facts[problem].kind
-            ]
-            same.sort(key=lambda now: (now.page_id != was.page_id, now.id))
-            answer = ("repeat", same[0].id) if same else (None, None)
+    pages = {was.id: was.page_id for was in left.values()}
+    ends = _ends(conn, pages)
+    repeats = _repeats_of(conn, pages)
+    lost = [one for one, was in repeats.items() if was.state.repeat_of not in ends]
+    confirmed = _confirmed_like(conn, scan_id, lost)
+    facts = _facts(conn, scan_id, [*lost, *confirmed]) if confirmed else {}
+    # Looked up here, once for them all. A list can take back thousands of problems
+    # in one save, and looking through all the others for each took 3 seconds for
+    # 1,000 of them. A running scan waits 5 at most (2026-12-24).
+    first: dict[tuple[str, int | None], int] = {}
+    for one, now in confirmed.items():
+        for page_id in (now.page_id, None):
+            first.setdefault((facts[one].kind, page_id), now.id)
+    moved: dict[tuple[Decision | None, int | None], list[int]] = defaultdict(list)
+    for one, was in repeats.items():
+        problem, its = was.state.repeat_of, facts.get(one)
+        if problem is None:
+            continue  # Never: naming one is how they were found.
+        to = ends.get(problem)
+        if problem not in ends and its is not None and not its.cant_tell:
+            to = first.get((its.kind, pages[problem]), first.get((its.kind, None)))
+        moved["repeat" if to or problem in ends else None, to].append(was.id)
+    for answer, ids in moved.items():
         conn.execute(
             f"UPDATE occurrence_reviews SET decision = ?, repeat_of = ?, "  # noqa: S608
             f"answer_id = {_NEW_ANSWER}, updated_at = CURRENT_TIMESTAMP "
-            f"WHERE repeat_of = ? AND decision = 'repeat'",
-            (*answer, was.id),
+            f"WHERE decision = 'repeat' AND id IN (SELECT value FROM json_each(?))",
+            (*answer, json.dumps(ids)),
         )
 
 
@@ -797,7 +820,7 @@ def _ends(conn: sqlite3.Connection, repeats: Collection[int]) -> dict[int, int |
 def _confirmed_like(
     conn: sqlite3.Connection, scan_id: int, occurrences: Collection[_Occurrence]
 ) -> dict[_Occurrence, _Stored]:
-    """The confirmed problems that can be of one kind with any of these.
+    """The confirmed problems that can be of one kind with any of these, oldest first.
 
     They are of the same check, or the same image. What makes a kind is read
     from the element's code, and a report can hold thousands of other problems.
@@ -808,15 +831,16 @@ def _confirmed_like(
         r.scan_id = ? AND r.decision = 'report' AND (
             EXISTS (SELECT 1
                       FROM page_a11y_findings one
-                      JOIN page_a11y_findings its
-                        ON its.pipeline = one.pipeline AND its.rule_id = one.rule_id
                      WHERE one.id = r.a11y_finding_id
-                       AND its.id IN (SELECT value FROM json_each(?)))
+                       AND (one.pipeline, one.rule_id) IN (
+                               SELECT pipeline, rule_id FROM page_a11y_findings
+                                WHERE id IN (SELECT value FROM json_each(?))))
             OR EXISTS (SELECT 1
                          FROM page_images one
-                         JOIN page_images its ON its.image_id = one.image_id
                         WHERE one.id = r.page_image_id
-                          AND its.id IN (SELECT value FROM json_each(?))))
+                          AND one.image_id IN (
+                                  SELECT image_id FROM page_images
+                                   WHERE id IN (SELECT value FROM json_each(?)))))
         """,
         scan_id,
         json.dumps(_ids("a11y_finding_id", occurrences)),

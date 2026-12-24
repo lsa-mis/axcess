@@ -642,6 +642,36 @@ def test_an_included_element_repeats_the_problem_of_its_kind(report: _Report) ->
     }
 
 
+def test_a_repeat_of_an_element_with_two_problems_is_of_the_one_of_its_kind(
+    report: _Report,
+) -> None:
+    """Grey and yellow words in one paragraph are one element in the inspector. What
+    repeated it was all of the grey ones, so it went where they went (2026-12-24)."""
+    home = report.page("Home")
+
+    def paragraph(words: str) -> list[int]:
+        both = (_contrast(text=color) for color in ("#a89b86", "#ffcc00"))
+        return [report.flag(home, words, message=message) for message in both]
+
+    here, again = paragraph("A"), paragraph("B")
+    blue = report.flag(home, "C", message=_contrast(text="#99ccff"))
+    report.save(home, here, "report")
+    grey, yellow = (report.problem(one) for one in here)
+    report.save(home, again, "repeat", repeat_of=[yellow, grey], include=[blue])
+    assert report.answers() == {
+        here[0]: ("report", None),
+        here[1]: ("report", None),
+        again[0]: ("repeat", grey),
+        again[1]: ("repeat", yellow),
+        # Of neither kind, so it goes with the older one.
+        blue: ("repeat", grey),
+    }
+    # One that another window took back is passed over, while the other is still there.
+    report.save(home, here[:1], None)
+    report.save(home, [blue], "repeat", repeat_of=[grey, yellow])
+    assert report.answers()[blue] == ("repeat", yellow)
+
+
 def test_a_repeat_can_include_others_too(report: _Report) -> None:
     home = report.page("Home")
     first, second, third = (report.flag(home, words) for words in "ABC")
@@ -902,7 +932,7 @@ def test_repeats_look_for_a_place_only_among_the_same_check(
 
     monkeypatch.setattr(occurrence_reviews, "load_facts", noting)
     report.save(home, [first], None)
-    assert set(read) == {first, other}
+    assert set(read) == {second, other}
     assert report.answers()[second] == ("repeat", there)
 
 
@@ -929,9 +959,19 @@ def test_a_title_is_a_persons_words_on_one_line(report: _Report) -> None:
 def test_a_title_is_redacted_as_notes_are(report: _Report) -> None:
     """It goes into a file for a vendor."""
     home = report.page("Home")
-    saved = report.save(home, [report.flag(home, "A")], "report", title="Ask jo@example.org")
+    first = report.flag(home, "A")
+    saved = report.save(home, [first], "report", title="Ask jo@example.org")
     assert "jo@example.org" not in saved.title
     assert saved.title == report.conn.execute("SELECT title FROM occurrence_reviews").fetchone()[0]
+    # A header is one only where a line starts, so it is looked for before the lines
+    # become one. It was stored (2026-12-24).
+    for end in ("\n", "\r\n", "\r", "\u2028"):
+        pasted = f"Menu{end}Authorization: Basic c2VjcmV0"
+        title = report.save(home, [first], KEEP, title=pasted).title
+        assert title.startswith("Menu Authorization: ")
+        assert "c2VjcmV0" not in title
+    # And after: a number can go on in the next line.
+    assert "4567" not in report.save(home, [first], KEEP, title="Call 555 123\n4567").title
 
 
 def test_a_title_waits_for_the_problem_to_be_confirmed_again(report: _Report) -> None:
@@ -1004,6 +1044,30 @@ def test_repeats_move_to_a_problem_of_their_kind_the_same_page_first(report: _Re
     assert report.answers()[second] == ("repeat", elsewhere)
 
 
+def test_a_repeat_goes_on_to_a_problem_of_its_own_kind(report: _Report) -> None:
+    """A person can call yellow words a repeat of grey ones. They went on to another
+    grey problem, which nobody had said (2026-12-24)."""
+    home = report.page("Home")
+    first, second, other = (report.flag(home, words) for words in "ABC")
+    yellow, like_it = (
+        report.flag(home, words, message=_contrast(text="#ffcc00")) for words in "DE"
+    )
+    problem = report.save(home, [first], "report").id
+    report.save(home, [second, yellow], "repeat", repeat_of=problem)
+    there = report.save(home, [other], "report").id
+
+    taken_back = report.save(home, [first], None)
+    assert report.answers() == {second: ("repeat", there), other: ("report", None)}
+    # With yellow words confirmed too, it has a place.
+    report.undo(taken_back.changed)
+    pale = report.save(home, [like_it], "report").id
+    report.save(home, [first], None)
+    assert (report.answers()[second], report.answers()[yellow]) == (
+        ("repeat", there),
+        ("repeat", pale),
+    )
+
+
 def test_a_problem_that_becomes_a_repeat_takes_its_repeats_with_it(report: _Report) -> None:
     home = report.page("Home")
     first, second, third = (report.flag(home, words) for words in "ABC")
@@ -1047,9 +1111,7 @@ def test_a_save_counts_the_elements_that_followed_a_problem(report: _Report) -> 
     assert report.save(home, [first], "repeat").moved == (replace(went, repeat_of=None),)
 
 
-def test_an_element_counts_once_when_each_of_its_results_goes_to_the_same_element(
-    report: _Report,
-) -> None:
+def test_an_element_counts_once_wherever_its_results_go(report: _Report) -> None:
     """Each result went to the one of its own kind, which are two reviews of one
     confirmed element. The save said two repeats, and the list one (2026-12-24)."""
     home = report.page("Home")
@@ -1062,12 +1124,23 @@ def test_an_element_counts_once_when_each_of_its_results_goes_to_the_same_elemen
     first, other, again = twice("A"), twice("B"), twice("C")
     there = report.save(home, other, "report").id
     report.save(home, first, "report", include=again)
-    moved = report.save(home, first, "not_a_problem").moved
+    went = (MovedRepeats(decision="repeat", repeat_of=there, elements=1),)
+    saved = report.save(home, first, "not_a_problem")
     answers = report.answers()
     assert answers[again[0]] != answers[again[1]]
-    assert moved == (MovedRepeats(decision="repeat", repeat_of=there, elements=1),)
+    assert saved.moved == went
     [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
     assert (problem.review_id, problem.repeats) == (there, {home: 1})
+    # With no place for one of them, a person has to look at the element again.
+    report.undo(saved.changed)
+    report.save(home, other[1:], None)
+    saved = report.save(home, first, "not_a_problem")
+    assert again[1] not in report.answers()
+    assert saved.moved == (MovedRepeats(decision=None, repeat_of=None, elements=1),)
+    # And it can repeat two elements. The first says where it went.
+    report.undo(saved.changed)
+    report.save(home, twice("D")[1:], "report")
+    assert report.save(home, first, "not_a_problem").moved == went
 
 
 def test_the_repeats_of_an_element_that_is_two_problems_are_counted_for_each(
@@ -1101,6 +1174,35 @@ def test_not_a_problem_in_a_list_moves_the_repeats_on_too(report: _Report) -> No
     assert report.answers()[second] == ("repeat", other)
     report.set_status(third, "false_positive")
     assert report.answers() == {first: ("not_a_problem", None), third: ("not_a_problem", None)}
+
+
+def test_a_list_can_take_back_many_problems_at_once(report: _Report) -> None:
+    """A running scan waits until all their repeats have a place. Each problem looked
+    through all the others for itself, which took 3 seconds for 1,000 (2026-12-24)."""
+    home = report.page("Home")
+    there = report.save(home, [report.flag(home, "A")], "report").id
+
+    def writes(count: int) -> int:
+        """How often a list that takes back this many moves their repeats on."""
+        problems, repeats = ([report.flag(home, "B") for _ in range(count)] for _ in range(2))
+        for problem, repeat in zip(problems, repeats, strict=True):
+            report.save(home, [problem], "report", include=[repeat])
+        queries: list[str] = []
+        report.conn.set_trace_callback(queries.append)
+        try:
+            set_status(
+                report.conn,
+                table="page_a11y_findings",
+                finding_ids=problems,
+                status="false_positive",
+                rationale="Looked at in a list.",
+            )
+        finally:
+            report.conn.set_trace_callback(None)
+        assert {report.answers()[one] for one in repeats} == {("repeat", there)}
+        return sum("UPDATE occurrence_reviews" in query for query in queries)
+
+    assert writes(12) == writes(2)
 
 
 @pytest.mark.parametrize(
