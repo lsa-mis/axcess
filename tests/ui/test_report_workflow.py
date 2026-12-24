@@ -1068,6 +1068,40 @@ async def test_a_search_keeps_the_table_and_what_each_check_found(
     await playwright_async.expect(checked).not_to_contain_text("could not load")
 
 
+async def test_the_table_stays_when_search_everything_cannot_load_the_list_again(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Search (Cmd+K) asks for the page's own list again once it is 5 seconds old.
+
+    When that failed, an error card took the place of the loaded table.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.clock.install()
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    table = page.get_by_role("table", name="Accessibility issue types")
+    loaded = await table.locator("tbody tr").all_inner_texts()
+    assert loaded
+
+    asked: list[str] = []
+    page.on("requestfinished", lambda request: asked.append(request.url))
+    await _fail_the_list(page, scan_id)
+    await page.clock.fast_forward(6_000)
+    await page.keyboard.press("ControlOrMeta+k")
+    search = page.get_by_role("dialog", name="Search everything")
+    await playwright_async.expect(search).to_be_visible()
+    # It tries twice, a second apart, before it gives up.
+    for tries in (1, 2):
+        while len([url for url in asked if url.endswith(f"/scans/{scan_id}/issues")]) < tries:
+            await page.wait_for_timeout(50)
+        await page.clock.fast_forward(2_000)
+    await page.keyboard.press("Escape")
+
+    await playwright_async.expect(search).to_have_count(0)
+    await playwright_async.expect(page.get_by_text("could not load")).to_have_count(0)
+    assert await table.locator("tbody tr").all_inner_texts() == loaded
+
+
 async def _breadcrumb(page: Any) -> list[dict[str, Any]]:
     """The one visible breadcrumb trail, item by item, as the DOM has it.
 

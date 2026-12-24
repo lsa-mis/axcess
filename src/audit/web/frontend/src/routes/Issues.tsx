@@ -213,17 +213,19 @@ export default function IssuesRoute() {
   });
   const region = useRef<HTMLDivElement>(null);
 
-  const error = scanQuery.error ?? issuesQuery.error;
-  if (error) {
+  // An error takes the page only while there is nothing to show. Search loads
+  // the same list again each time it opens: when that failed, an error card
+  // took the place of the table that was already there.
+  if (!scanQuery.data || !issuesQuery.data) {
+    if (!scanQuery.error && !issuesQuery.error) {
+      return <StatusMessage className="text-sm text-fg-muted">Loading issues…</StatusMessage>;
+    }
     return (
       <Card className="p-4 text-sm text-sev-critical" role="alert">
         The Issues table could not load. Nothing in the saved report has changed.
         Reload the page to try again.
       </Card>
     );
-  }
-  if (!scanQuery.data || !issuesQuery.data) {
-    return <StatusMessage className="text-sm text-fg-muted">Loading issues…</StatusMessage>;
   }
 
   const scan = scanQuery.data;
