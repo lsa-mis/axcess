@@ -180,6 +180,11 @@ def test_a_value_after_a_bracket_is_redacted() -> None:
             '<a title=<redacted-email> href="/reset?token=%3Credacted%3E">Reset</a>',
         ),
         ("<img src='/photo?token=abc'>", "<img src='/photo?token=%3Credacted%3E'>"),
+        # A line that starts with the name of a secret, in a link of two lines.
+        (
+            '<a href="https://example.com/\ntoken: abc">Go</a>',
+            '<a href="https://example.com/token: <redacted>">Go</a>',
+        ),
         # More than one link in an attribute, each with its size.
         (
             '<img srcset="/a.png?token=abc 1x, /b.png?w=2,h=2 2x,/c.png?token=abc 3x">',
@@ -235,14 +240,26 @@ def test_a_link_in_saved_evidence_is_known_by_the_name_of_its_field() -> None:
         "href": link,
         "attributes": [{"name": "href", "value": link}, {"name": "title", "value": "Reset"}],
         "srcset": f"{link} 1x",
+        "action": f"Open {link}, then https://example.com/?code=abc to go on.",
         "data": "Reset: www.example.com",
     }
     assert model.redact_value(evidence) == {
         "href": safe,
         "attributes": [{"name": "href", "value": safe}, {"name": "title", "value": "Reset"}],
         "srcset": f"{safe} 1x",
+        "action": f"Open {safe}, then https://example.com/?code=%3Credacted%3E to go on.",
         "data": "Reset: www.example.com",
     }
+
+
+@both_redactors
+def test_a_list_of_links_is_read_link_by_link(redactor: ModuleType, marker: str) -> None:
+    """And once more as a whole, because a private detail can have spaces in it."""
+    evidence = {"name": "srcset", "value": "/a.png?token=abc 1x, /b.png 2x, 734 555 1234 3x"}
+    hide = download.redact_json_value if redactor is download else model.redact_value
+    safe = hide(evidence)["value"]
+    assert safe.startswith(f"/a.png?token={marker} 1x, /b.png 2x, ")
+    assert "1234" not in safe
 
 
 def test_the_model_is_not_given_a_password_with_a_closing_bracket() -> None:

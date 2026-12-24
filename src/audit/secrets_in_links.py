@@ -33,7 +33,7 @@ from urllib.parse import unquote
 _LINK_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "cite", "data"})
 _LINK_LISTS = frozenset({"srcset", "imagesrcset"})
 # One link of a list. It can have a comma in it, but none at its end.
-_LISTED_LINK = re.compile(r"[^\s,]++(?:,++[^\s,]++)*+")
+_LISTED_LINK = re.compile(r"[^\s,\"<>\\]++(?:,++[^\s,\"<>\\]++)*+")
 
 # --- Where a link stands in a text -------------------------------------------
 
@@ -257,6 +257,25 @@ class SecretsInLinks:
 
         return _each_link(own_steps(_each_link(text, self._without_user)), self._inside)
 
+    def in_attribute(self, name: str, value: str, own_steps: Callable[[str], str]) -> str | None:
+        """An attribute's value without the secrets in its link, or in each of its links.
+
+        ``None`` for an attribute that has no link.
+        """
+
+        name = name.strip().lower()
+        if name in _LINK_ATTRIBUTES:
+            return self.in_url(value, own_steps)
+        if name in _LINK_LISTS:
+            # The patterns once more, for the whole list: a phone number can have spaces.
+            return self.hide_patterns(self.in_list(value, own_steps))
+        return None
+
+    def in_list(self, text: str, own_steps: Callable[[str], str]) -> str:
+        """A list of links, or a text, without the secrets in each word that is a link."""
+
+        return _LISTED_LINK.sub(lambda link: self.in_url(link[0], own_steps), text)
+
     def _without_user(self, url: str) -> str:
         """A link with the marker in the place of each user name and password."""
 
@@ -311,18 +330,10 @@ def has_user(value: str) -> bool:
     return bool(_USER_IN_QUERY.search(value))
 
 
-def hide_in_links(name: str, value: str, hide: Callable[[str], str]) -> str | None:
-    """An attribute's value with ``hide`` applied to the link in it, or to each of its links.
+def has_link(name: str) -> bool:
+    """Whether an attribute of this name has a link, or a list of links."""
 
-    ``None`` for an attribute that has no link.
-    """
-
-    name = name.strip().lower()
-    if name in _LINK_ATTRIBUTES:
-        return hide(value)
-    if name in _LINK_LISTS:
-        return _LISTED_LINK.sub(lambda link: hide(link[0]), value)
-    return None
+    return name.strip().lower() in _LINK_ATTRIBUTES | _LINK_LISTS
 
 
 def each_attribute(text: str, hide: Callable[[str, str], str | None]) -> str:

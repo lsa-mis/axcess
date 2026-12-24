@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
-from audit.secrets_in_links import SecretsInLinks, each_attribute, has_user, hide_in_links
+from audit.secrets_in_links import SecretsInLinks, each_attribute, has_link, has_user
 
 _SENSITIVE_KEY = re.compile(
     r"(?:^|[_-])(?:authorization|auth|cookie|csrf|xsrf|password|passwd|pwd|"
@@ -97,11 +97,16 @@ def is_sensitive_key(key: str) -> bool:
     return bool(_SENSITIVE_KEY.search(normalized)) or compact in _SENSITIVE_COMPACT_KEYS
 
 
+def _redact_headers(text: str) -> str:
+    """Redact the value on a line such as "Authorization: ..." or "token=..."."""
+
+    return _HEADER_PATTERN.sub(lambda match: f"{match.group(1)}{REDACTED_VALUE}", text)
+
+
 def _redact_patterns(text: str) -> str:
     """Redact common auth values and direct identifiers, but no links."""
 
-    result = _HEADER_PATTERN.sub(lambda match: f"{match.group(1)}{REDACTED_VALUE}", text)
-    result = _BEARER_PATTERN.sub("Bearer <redacted>", result)
+    result = _BEARER_PATTERN.sub("Bearer <redacted>", _redact_headers(text))
     result = EMAIL.sub(rf"\1{_EMAIL_MARKER}", result)
     result = _SSN_PATTERN.sub("<redacted-ssn>", result)
     return _PHONE_PATTERN.sub("<redacted-phone>", result)
@@ -134,6 +139,7 @@ def _redact_query_part(part: str) -> str:
 def _redact_url_parts(value: str) -> str:
     """This redactor's own steps for one link, which leave out its user name and its fragment."""
 
+    value = _redact_headers(value)  # First, because ``urlsplit`` joins the lines.
     try:
         parsed = urlsplit(value)
         if not parsed.scheme or not parsed.netloc:
@@ -168,7 +174,9 @@ def redact_text(value: str) -> str:
     def own_steps(text: str) -> str:
         return _redact_patterns(_URL_PATTERN.sub(lambda link: _redact_url_parts(link[0]), text))
 
-    code = each_attribute(value, lambda name, item: hide_in_links(name, item, redact_url))
+    code = each_attribute(
+        value, lambda name, item: _LINKS.in_attribute(name, item, _redact_url_parts)
+    )
     return _LINKS.in_text(code, own_steps)
 
 
@@ -204,8 +212,12 @@ def redact_value(value: Any, *, field_name: str | None = None) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        link = hide_in_links(field_name, value, redact_url) if field_name is not None else None
-        return redact_text(value) if link is None else link
+        text = redact_text(value)
+        if field_name is None or not has_link(field_name):
+            return text
+        # Only its name tells that "/reset?token=..." is a link. Word by word,
+        # because an "action" can be a sentence.
+        return _LINKS.in_list(text, _redact_url_parts)
     if isinstance(value, Mapping):
         return redact_mapping(value)
     if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray, memoryview)):

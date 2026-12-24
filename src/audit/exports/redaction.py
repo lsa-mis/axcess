@@ -63,7 +63,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit.exports.csv_export import add_column
 from audit.protected.redaction import EMAIL, is_sensitive_key
-from audit.secrets_in_links import MARKER, SecretsInLinks, each_attribute, hide_in_links
+from audit.secrets_in_links import MARKER, SecretsInLinks, each_attribute
 
 REDACTED = "[redacted]"
 REDACTED_EMAIL = "[redacted email]"
@@ -308,7 +308,7 @@ def _attribute_value(name: str, value: str) -> str | None:
     lowered = name.strip().lower()
     if lowered in _VALUE_ATTRIBUTES or is_sensitive_key(lowered):
         return REDACTED
-    return hide_in_links(lowered, value, redact_url)
+    return _LINKS.in_attribute(lowered, value, _redact_url_values)
 
 
 def _redact_textareas(text: str) -> str:
