@@ -617,14 +617,12 @@ export default function ElementReview({
       // From the press on: the counts can take a second line.
       holdInPlace(button);
       setPressing({ at: element.key, answer: value, of, offer });
-      const includes = occurrenceIds(others);
       const review = await put({
-        ...occurrenceIds([element]),
+        ...occurrenceIds(element),
         decision: value,
         notes: text,
         repeat_of: of?.ids ?? null,
-        repeat_a11y_finding_ids: includes.a11y_finding_ids,
-        repeat_page_image_ids: includes.page_image_ids,
+        repeat_elements: others.map(occurrenceIds),
       });
       // Not what the reader typed meanwhile, which is still to be saved.
       onDraftChange(element.key, (was) => (was?.text === draft?.text ? undefined : was));
@@ -710,7 +708,7 @@ export default function ElementReview({
   const clearAnswer = () => {
     if (!here()) return;
     return run("Axcess could not clear your answer.", async () => {
-      const { changed, moved: went } = await put({ ...occurrenceIds([element]), decision: null });
+      const { changed, moved: went } = await put({ ...occurrenceIds(element), decision: null });
       const moved = itsRepeats(went);
       setOutcome({
         at: element.key,
@@ -741,7 +739,7 @@ export default function ElementReview({
     const now = latest.current;
     if (now.element.key === key && text.trim() === now.storedNotes && !pending.current) return finish();
     try {
-      const review = await put({ ...occurrenceIds([one]), notes: text });
+      const review = await put({ ...occurrenceIds(one), notes: text });
       // An answer pressed right after says it for both.
       if (!saving.current) {
         setNotesSaved({ at: key, text: `Saved.${leaving ? takenOut(text, review.notes) : ""}` });
@@ -783,7 +781,7 @@ export default function ElementReview({
     const now = latest.current.problems.find(({ id }) => id === of.id) ?? of;
     if (title === now.title && !pending.current) return finish();
     try {
-      const review = await put({ ...occurrenceIds([of]), title }, of.pageId);
+      const review = await put({ ...occurrenceIds(of), title }, of.pageId);
       finish();
       if (leaving) setTitleSaid(`Title saved.${takenOut(title, review.title)}`);
     } catch (error) {

@@ -183,8 +183,10 @@ def test_an_answer_that_includes_repeats_says_which_and_how_many(record: Record)
         "decision": "repeat",
         "a11y_finding_ids": [987654],
         "repeat_of": 321,
-        "repeat_a11y_finding_ids": others,
-        "repeat_page_image_ids": [987100],
+        "repeat_elements": [
+            {"a11y_finding_ids": others[:2], "page_image_ids": [987100]},
+            *({"a11y_finding_ids": [one]} for one in others[2:]),
+        ],
     }
     record.ask("PUT", review, PROGRAM, json=answer)
     title = {"a11y_finding_ids": [987654], "title": "typed-title"}

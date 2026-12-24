@@ -1943,6 +1943,8 @@ export interface MovedRepeats {
   /** How many elements: one with two results counts once. */
   elements: number;
 }
+/** One more element that a "yes" includes, by the occurrences on it. */
+export type ElementToInclude = Pick<OccurrenceReviewRequest, "a11y_finding_ids" | "page_image_ids">;
 /** ``PUT /api/scans/{id}/pages/{page}/review``: every occurrence on one element. */
 export interface OccurrenceReviewRequest {
   a11y_finding_ids: number[];
@@ -1956,16 +1958,16 @@ export interface OccurrenceReviewRequest {
   /** With "repeat": the confirmed problem it is the same as, by every review on
    *  its element. Each occurrence then repeats the one of its own kind. */
   repeat_of?: number[] | null;
-  /** Others on the page that a "yes" includes as repeats, at most 500 of each. */
-  repeat_a11y_finding_ids?: number[];
-  repeat_page_image_ids?: number[];
+  /** Others on the page that a "yes" includes as repeats, with at most 500 occurrences.
+   *  One that has an answer by now, to any of its occurrences, is left as it is. */
+  repeat_elements?: ElementToInclude[];
 }
 /** What a save did in the report, or an undo of one
  *  (``POST /api/scans/{id}/reviews/undo``). */
 export interface ReviewsSaved {
   /** Every review it changed, on this page or another. */
   changed: ReviewChange[];
-  /** Those it left alone: they got an answer in the meantime. */
+  /** Those it left alone, because of an answer given in the meantime. */
   kept: (OccurrenceReview & OccurrenceId)[];
   /** Each occurrence that a save named, as it is stored now. One that said this
    *  already, from another window, is not among the changed ones. */

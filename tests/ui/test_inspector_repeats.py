@@ -179,6 +179,26 @@ def _seed_buttons(
     )
 
 
+def _no_in_a_list(db_path: Path, link: str, results: slice = slice(None)) -> None:
+    """Set "Not a problem" for these results on a link, as a list of results does."""
+    conn = connect(db_path)
+    try:
+        set_status(
+            conn,
+            table="page_a11y_findings",
+            finding_ids=_findings(conn, link)[1][results],
+            status="false_positive",
+            rationale="It is on a dark picture.",
+        )
+    finally:
+        conn.close()
+
+
+def _choices(*problems: str) -> list[str]:
+    """What these are in the open list, for a screen reader: each is the whole answer."""
+    return [f"Yes, but a repeat of {problem}" for problem in problems]
+
+
 async def _open_row(
     page: Any, live_server: tuple[str, int], path: str, rule: str, occurrence: int
 ) -> None:
@@ -296,17 +316,7 @@ async def test_an_included_element_keeps_its_notes_and_its_own_answer(
     await notes.fill("Written before anyone answered.")
     await expect(notes).to_have_accessible_description("Saved.")
     await _step(page, "Previous element").click()
-    conn = connect(db_path)
-    try:
-        set_status(
-            conn,
-            table="page_a11y_findings",
-            finding_ids=_findings(conn, "contact")[1],
-            status="false_positive",
-            rationale="It is on a dark picture.",
-        )
-    finally:
-        conn.close()
+    _no_in_a_list(db_path, "contact")
 
     await _press(page, _answer(page, YES))
     await expect(_said(page)).to_have_text("Saved 2 elements as “Partners”. 3 checked, 2 to check.")
@@ -423,14 +433,14 @@ async def test_the_list_has_what_another_window_confirmed_since(
     listed = _question(page).get_by_role("listitem")
     _save(db_path, "map", "report", title="Yellow links")
     await _press(page, _repeat(page))
-    await expect(listed).to_have_text(["“Yellow links”"])
+    await expect(listed).to_have_text(_choices("“Yellow links”"))
     await page.keyboard.press("Escape")
 
     # And one that is not a problem any more is not in it.
     _save(db_path, "map", "not_a_problem")
     _save(db_path, "contact", "report")
     await _press(page, _repeat(page))
-    await expect(listed).to_have_text(["“Contact”"])
+    await expect(listed).to_have_text(_choices("“Contact”"))
     await _problem(page, "“Contact”").click()
     await expect(_said(page)).to_have_text(
         "Saved 2 elements as repeats of “Contact”. 4 checked, 1 to check."
@@ -459,7 +469,8 @@ async def test_the_list_has_what_another_window_did_on_other_pages(
 
     async def the_list_has(*problems: str) -> None:
         await _press(page, _repeat(page))
-        await expect(listed).to_have_text([f"“{name}”, on /about" for name in problems])
+        names = [f"“{name}”, on /about" for name in problems]
+        await expect(listed).to_have_text(_choices(*names))
         await page.keyboard.press("Escape")
 
     await the_list_has()
@@ -724,7 +735,7 @@ async def test_the_list_saves_nothing_until_one_is_pressed(
     await repeat.focus()
     await page.keyboard.press("ArrowDown")
     items = question.get_by_role("listitem").get_by_role("button")
-    await expect(items).to_have_text(["“Map”", "“Partners”"])
+    await expect(items).to_have_text(_choices("“Map”", "“Partners”"))
     for key, link, ringed in (
         (None, "“Map”", ["map"]),
         ("ArrowDown", "“Partners”", ["partners", "news", "contact"]),
@@ -768,7 +779,7 @@ async def test_the_list_saves_nothing_until_one_is_pressed(
     await _step(page, "Previous element").click()
     await _step(page, "Previous element").click()
     await _press(page, repeat)
-    await expect(items).to_have_text(["“Partners”"])
+    await expect(items).to_have_text(_choices("“Partners”"))
 
 
 async def test_a_repeat_of_a_problem_on_another_page(
@@ -786,7 +797,7 @@ async def test_a_repeat_of_a_problem_on_another_page(
     await _press(page, _repeat(page))
     elsewhere = question.get_by_role("list", name="On other pages")
     await expect(elsewhere.get_by_role("listitem")).to_have_text(
-        ["“Grey links in the menu”, on /about"]
+        _choices("“Grey links in the menu”, on /about")
     )
     await _problem(page, "“Grey links in the menu”").click()
     # A repeat takes the others of its kind with it too.
@@ -807,7 +818,7 @@ async def test_a_repeat_of_a_problem_on_another_page(
     await expect(element_status(page)).to_contain_text("Flagged element 5 of 5")
     await _press(page, _repeat(page))
     on_this_page = question.get_by_role("list", name="On this page")
-    await expect(on_this_page.get_by_role("listitem")).to_have_text(["“Map”"])
+    await expect(on_this_page.get_by_role("listitem")).to_have_text(_choices("“Map”"))
     await expect(elsewhere.get_by_role("listitem")).to_have_count(1)
 
     base, _ = live_server
@@ -835,7 +846,7 @@ async def test_two_problems_of_one_name_keep_their_numbers(
         _save(db_path, name, "report")
     page = await _open(new_page, live_server, page_id)
     listed = _question(page).get_by_role("list", name="On other pages").get_by_role("listitem")
-    grey, yellow = "“Menu”, 1 of 2, on /about", "“Menu”, 2 of 2, on /about"
+    grey, yellow = _choices("“Menu”, 1 of 2, on /about", "“Menu”, 2 of 2, on /about")
     await _press(page, _repeat(page))
     await expect(listed).to_have_text([grey, yellow])
     await page.keyboard.press("Escape")
@@ -862,7 +873,7 @@ async def test_a_very_long_list_starts_with_what_this_page_repeats(
     listed = question.get_by_role("list", name="On other pages").get_by_role("listitem")
     left_out = question.get_by_text("Some older problems are not listed.", exact=True)
     await _press(page, repeat)
-    await expect(listed).to_have_text(["“Team”, on /about", "“Jobs”, on /about"])
+    await expect(listed).to_have_text(_choices("“Team”, on /about", "“Jobs”, on /about"))
     await expect(left_out).to_have_count(0)
     await page.keyboard.press("Escape")
 
@@ -871,7 +882,7 @@ async def test_a_very_long_list_starts_with_what_this_page_repeats(
         lambda route: route.continue_(url=f"{route.request.url}&limit=1"),
     )
     await _press(page, repeat)
-    await expect(listed).to_have_text(["“Jobs”, on /about"])
+    await expect(listed).to_have_text(_choices("“Jobs”, on /about"))
     await expect(left_out).to_be_visible()
 
     _save(db_path, "partners", "repeat", of="team")
@@ -879,7 +890,61 @@ async def test_a_very_long_list_starts_with_what_this_page_repeats(
     await open_manual_review(page)
     await expect(repeat).to_have_accessible_name("Yes, but a repeat of “Team”")
     await _press(page, repeat)
-    await expect(listed).to_have_text(["“Team”, on /about"])
+    await expect(listed).to_have_text(_choices("“Team”, on /about"))
+    await expect(left_out).to_be_visible()
+
+
+async def test_the_list_shows_500_at_most_and_the_one_that_is_chosen(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The server lists no more, and the page's own problems came on top of those, however
+    many (2026-12-24). The oldest are left out, and a line says so. One that is chosen
+    stays, and keeps its name where it is not listed."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "team", "report", title="The oldest")
+    for name in ("jobs", "partners", "map"):
+        _save(db_path, name, "report")
+    _save(db_path, "news", "repeat", of="team")
+
+    async def with_498_more(route: Any) -> None:
+        response = await route.fetch()
+        there = [one for one in (await response.json())["confirmed"] if one["page_id"] != page_id]
+        assert [one["words"] for one in there] == ["Team", "Jobs"]
+        for number in range(1001, 1499):
+            newer = {"review_id": number, "review_ids": [number], "title": f"Newer {number}"}
+            there.append({**there[1], **newer, "repeats": {}})
+        await route.fulfill(json={"confirmed": there, "total_confirmed": len(there)})
+
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.route(re.compile("/confirmed-problems"), with_498_more)
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{CONTRAST}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    listed = _question(page).get_by_role("listitem")
+    left_out = _question(page).get_by_text("Some older problems are not listed.", exact=True)
+
+    # On the one that repeats the oldest: that one, and the 500 latest.
+    await _step(page, "Next element").click()
+    await expect(_repeat(page)).to_have_accessible_name("Yes, but a repeat of “The oldest”")
+    await _press(page, _repeat(page))
+    await expect(listed).to_have_count(501)
+    await expect(_problem(page, "“The oldest”")).to_have_attribute("aria-current", "true")
+    await expect(_problem(page, "“Jobs”")).to_have_count(0)
+    await expect(left_out).to_be_visible()
+
+    # On one that repeats nothing yet.
+    await page.keyboard.press("Escape")
+    for _ in range(2):
+        await _step(page, "Next element").click()
+    await _press(page, _repeat(page))
+    await expect(listed).to_have_count(500)
+    for name, here in (("Partners", 1), ("Newer 1001", 1), ("Jobs", 0), ("The oldest", 0)):
+        await expect(_problem(page, f"“{name}”")).to_have_count(here)
     await expect(left_out).to_be_visible()
 
 
@@ -1215,21 +1280,11 @@ async def test_an_element_can_be_two_problems(
     assert _stored(db_path) == before
 
     # A list can take back one of its two. The other one is still its own.
-    conn = connect(db_path)
-    try:
-        set_status(
-            conn,
-            table="page_a11y_findings",
-            finding_ids=_findings(conn, "one")[1][1:],
-            status="false_positive",
-            rationale="This part is fine.",
-        )
-    finally:
-        conn.close()
+    _no_in_a_list(db_path, "one", slice(1, None))
     await page.reload(wait_until="networkidle")
     await open_manual_review(page)
     await _press(page, _repeat(page))
-    await expect(_question(page).get_by_role("listitem")).to_have_text(["“Four”"])
+    await expect(_question(page).get_by_role("listitem")).to_have_text(_choices("“Four”"))
 
 
 async def test_a_repeat_of_an_element_with_two_problems_is_of_both(
@@ -1395,6 +1450,33 @@ async def test_a_yes_includes_only_elements_with_the_same_results(
         "three": "repeats one",
         "four": "repeats two",
     }
+
+
+async def test_a_yes_leaves_an_element_alone_that_has_an_answer_to_a_part_of_it(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A list can answer for one of its two results. It was included all the same, so its
+    other result was a repeat beside a "no" (2026-12-24). A person has to look at it."""
+    db_path, _, scan_id = seeded_db
+    names, faults = ("one", "two", "three", "four"), ("First fault", "Second fault")
+    page_id = _seed_buttons(db_path, scan_id, [(name, fault) for name in names for fault in faults])
+    _no_in_a_list(db_path, "two", slice(1, None))
+    page = await _open(new_page, live_server, page_id, "fault-case")
+    include = _question(page).get_by_role("checkbox")
+    await expect(include).to_have_accessible_name("If yes, include 2 more like this one")
+    await expect(include).to_have_accessible_description("Elements 3 and 4")
+
+    # And one that gets such an answer while the page is open.
+    _no_in_a_list(db_path, "three", slice(1, None))
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_have_text("Saved 2 elements as “One”. 2 checked, 2 to check.")
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 4")
+    assert [(link, decision) for link, decision, _ in _reviews(db_path)] == [
+        *[("#one", "report")] * 2,
+        ("#two", "not_a_problem"),
+        ("#three", "not_a_problem"),
+        *[("#four", "repeat")] * 2,
+    ]
 
 
 async def test_an_older_link_opens_the_review_of_one_rule(

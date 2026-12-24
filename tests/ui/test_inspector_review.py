@@ -132,14 +132,19 @@ def _answer(page: Any, name: str) -> Any:
 
 
 def _repeat(page: Any) -> Any:
-    """The third answer, whatever problem its name says."""
-    return _question(page).get_by_role("button", name=re.compile("^Yes, but a repeat"))
+    """The third answer, whatever problem its name says.
+
+    It says if its list is open. Each problem in that is the whole answer too.
+    """
+    answers = _question(page).get_by_role("button", name=re.compile("^Yes, but a repeat"))
+    return answers.and_(page.locator("[aria-expanded]"))
 
 
 def _problem(page: Any, name: str) -> Any:
     """One confirmed problem in that answer's open list, by the start of its name."""
     listed = _question(page).get_by_role("listitem")
-    return listed.get_by_role("button", name=re.compile(rf"^{re.escape(name)}"))
+    whole = re.compile(rf"^Yes, but a repeat of {re.escape(name)}")
+    return listed.get_by_role("button", name=whole)
 
 
 def _counts(page: Any) -> Any:

@@ -294,7 +294,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         a11y_finding_ids=[first],
         decision="report",
         title=" Muted  text ",
-        repeat_a11y_finding_ids=[second],
+        repeat_elements=[{"a11y_finding_ids": [second]}],
     )
     assert (problem["title"], problem["moved"]) == ("Muted text", [])
     nothing = {"decision": None, "title": "", "repeat_of": None, "notes": ""}
@@ -354,7 +354,7 @@ def test_an_undo_takes_back_one_save_and_no_newer_answer(
             if review is not None
         }
 
-    yes = {"decision": "report", "repeat_a11y_finding_ids": [second]}
+    yes = {"decision": "report", "repeat_elements": [{"a11y_finding_ids": [second]}]}
     problem = _review(client, scan_id, home, a11y_finding_ids=[first], **yes)["id"]
     repeat = {"decision": "repeat", "repeat_of": problem}
     _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
@@ -451,8 +451,7 @@ def test_a_save_says_how_each_occurrence_is_stored_now(
     body = {
         "a11y_finding_ids": [third],
         "decision": "report",
-        "repeat_a11y_finding_ids": [first],
-        "repeat_page_image_ids": [image_id],
+        "repeat_elements": [{"a11y_finding_ids": [first]}, {"page_image_ids": [image_id]}],
     }
     saved = client.put(url, json=body).json()
     assert [one["a11y_finding_id"] for one in saved["named"]] == [third]
@@ -502,7 +501,7 @@ def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
         json={
             "a11y_finding_ids": [first],
             "decision": "report",
-            "repeat_a11y_finding_ids": [theirs],
+            "repeat_elements": [{"a11y_finding_ids": [theirs]}],
         },
     )
     assert resp.status_code == 404
@@ -602,9 +601,18 @@ def test_rejects_requests_it_cannot_bound(
     assert client.put(url, json=too_long).status_code == 422
     long_title = {"page_image_ids": [image_id], "decision": "report", "title": "x" * 61}
     assert client.put(url, json=long_title).status_code == 422
-    many = {"page_image_ids": [image_id], "decision": "repeat"}
-    for name in ("repeat_a11y_finding_ids", "repeat_page_image_ids", "repeat_of"):
-        assert client.put(url, json={**many, name: list(range(501))}).status_code == 422
+    one, many = {"page_image_ids": [image_id], "decision": "repeat"}, list(range(501))
+    for too_many in (
+        {"repeat_of": many},
+        {"repeat_elements": [{"a11y_finding_ids": [number]} for number in many]},
+        {"repeat_elements": [{"a11y_finding_ids": many}]},
+        {"repeat_elements": [{"page_image_ids": many}]},
+    ):
+        assert client.put(url, json={**one, **too_many}).status_code == 422
+    # The bound is on all of them together too.
+    halves = {"a11y_finding_ids": many[:250], "page_image_ids": many[250:]}
+    resp = client.put(url, json={**one, "repeat_elements": [halves]})
+    assert (resp.status_code, "at most 500 repeats" in resp.text) == (400, True)
     unknown_decision = {"page_image_ids": [image_id], "decision": "maybe", "notes": ""}
     assert client.put(url, json=unknown_decision).status_code == 422
     unknown_field = {"page_image_ids": [image_id], "decision": "report", "sql": "1"}

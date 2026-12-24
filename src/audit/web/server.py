@@ -257,6 +257,19 @@ _PAGE_SIZE = 50
 _CONTENT_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+class ElementToInclude(BaseModel):
+    """The occurrences on one more element of the page, which a "yes" includes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    a11y_finding_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
+    page_image_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
+
+
 class OccurrenceReviewRequest(BaseModel):
     """A person's review of the occurrences on one circled element."""
 
@@ -284,10 +297,7 @@ class OccurrenceReviewRequest(BaseModel):
         int | Annotated[list[int], Field(max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE)] | None
     ) = None
     #: Others on this page that a "yes" includes, as repeats of the problem.
-    repeat_a11y_finding_ids: list[int] = Field(
-        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
-    )
-    repeat_page_image_ids: list[int] = Field(
+    repeat_elements: list[ElementToInclude] = Field(
         default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
     )
 
@@ -306,7 +316,7 @@ class OccurrenceReviewResponse(BaseModel):
     updated_at: str
     #: Each occurrence that the save named, as it is stored now, changed or not.
     named: list[occurrence_reviews.ReviewedOccurrence]
-    #: Those it was asked to include that had an answer by then: they keep it.
+    #: Those it was asked to include and left alone: their element had an answer by then.
     kept: list[occurrence_reviews.ReviewedOccurrence]
     #: Every review in the report that this save changed, the ones it named
     #: included.
@@ -3680,16 +3690,19 @@ def create_app(
             decision: occurrence_reviews.Decision | occurrence_reviews.Keep | None = (
                 body.decision if "decision" in body.model_fields_set else occurrence_reviews.KEEP
             )
+            others = [(one.a11y_finding_ids, one.page_image_ids) for one in body.repeat_elements]
+            repeats = [number for findings, _ in others for number in findings]
+            repeat_images = [number for _, images in others for number in images]
             # An answer can change a status too, so what was answered is recorded.
             security_log.note(
                 decision=decision,
                 occurrences=body.a11y_finding_ids,
                 images_on_page=body.page_image_ids,
                 repeat_of=body.repeat_of,
-                repeats=body.repeat_a11y_finding_ids,
-                repeat_images_on_page=body.repeat_page_image_ids,
+                repeats=repeats,
+                repeat_images_on_page=repeat_images,
                 # The record keeps only the first 50 numbers of a list.
-                repeat_count=len(body.repeat_a11y_finding_ids) + len(body.repeat_page_image_ids),
+                repeat_count=len(repeats) + len(repeat_images),
             )
             saved = occurrence_reviews.save_review(
                 conn,
@@ -3701,8 +3714,7 @@ def create_app(
                 notes=body.notes,
                 title=body.title,
                 repeat_of=body.repeat_of,
-                repeat_a11y_finding_ids=body.repeat_a11y_finding_ids,
-                repeat_page_image_ids=body.repeat_page_image_ids,
+                repeat_elements=others,
             )
         return OccurrenceReviewResponse(**asdict(saved))
 

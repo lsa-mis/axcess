@@ -3,7 +3,7 @@ import { Check, ChevronDown, Repeat2 } from "lucide-react";
 import { useFloatingList } from "../hooks/useFloatingList";
 import { cn } from "../lib/cn";
 import { ONE_PRESS } from "../lib/onePress";
-import { problemName, type Elsewhere, type Problem } from "../lib/repeatGroups";
+import { listedAtOnce, problemName, type Elsewhere, type Problem } from "../lib/repeatGroups";
 import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_REPEAT_OF } from "../lib/terms";
 import BreakableUrl from "./BreakableUrl";
 import { Button } from "./ui";
@@ -43,6 +43,12 @@ import { Button } from "./ui";
  *   element, then the others, then those on other pages under a heading of
  *   their own, each with its page's address. Not the page's title: many sites
  *   give their pages the same one, so it would not say which page.
+ * - **To a screen reader each one is the whole answer**: "Yes, but a repeat of
+ *   “Partners”". "Partners" alone does not say that a press saves an answer
+ *   (AGENTS.md, "Interface language", rule 8; WCAG technique C7). On screen the
+ *   button beside the list says it, once for all of them.
+ * - **At most 500, the latest**, and the one chosen. The server never sends more,
+ *   but a page can have more of its own. A line says when some are left out.
  * - **"Aa" shows the two colors** when the problem is their contrast, because
  *   color is what tells such problems apart. It is hidden from a screen
  *   reader and never the only sign: the name says it in words, and two with
@@ -119,7 +125,8 @@ export default function ProblemMenu({
     setFocused(null);
   }, [open]);
 
-  const choices = problems.filter((problem) => problem !== itself);
+  const all = problems.filter((problem) => problem !== itself);
+  const choices = listedAtOnce(all, chosen);
   const focusLost = open && focused !== null && !choices.some((problem) => problem.id === focused);
   useEffect(() => {
     if (!focusLost) return;
@@ -136,7 +143,7 @@ export default function ProblemMenu({
     elsewhere === "failed" &&
     "Axcess could not load the latest problems confirmed on other pages. To try again, close this list and open it again.";
   // Which ones, not how many: a person who misses one can tell if it is that.
-  const older = elsewhere === "some" && "Some older problems are not listed.";
+  const older = (elsewhere === "some" || choices.length < all.length) && "Some older problems are not listed.";
 
   const list = (key: string, heading: string | null, some: Problem[]) =>
     some.length > 0 && (
@@ -178,6 +185,7 @@ export default function ProblemMenu({
                   />
                 )}
                 <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="sr-only">{REVIEW_REPEAT_OF} </span>
                   {names.get(problem.id)}
                   {problem.page && (
                     <>
@@ -246,7 +254,8 @@ export default function ProblemMenu({
       >
         {list("here", others.length > 0 ? "On this page" : null, here)}
         {list("others", "On other pages", others)}
-        {say(waiting || failed || none || older)}
+        {say(waiting || failed || none)}
+        {say(older)}
       </div>
     </div>
   );

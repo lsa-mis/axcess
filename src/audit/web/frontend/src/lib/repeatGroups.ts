@@ -16,10 +16,10 @@
 
 import type {
   ConfirmedProblem,
+  ElementToInclude,
   MeasuredColors,
   OccurrenceFacts,
   OccurrenceId,
-  OccurrenceReviewRequest,
   PageEvidence,
   ReviewChange,
   ReviewState,
@@ -81,6 +81,9 @@ export type Elsewhere = "all" | "some" | "loading" | "failed";
 export const MAX_TITLE = 60;
 /** The most that one "yes" can include (``src/audit/occurrence_reviews.py``). */
 const INCLUDED_AT_ONCE = 500;
+/** The most problems that the list to choose from shows, as in one answer of the server
+ *  (``MAX_CONFIRMED_PROBLEMS`` in ``src/audit/repeat_groups.py``). */
+const LISTED_AT_ONCE = 500;
 
 export function occurrenceKey(kind: "a11y" | "image", id: number): string {
   return `${kind}-${id}`;
@@ -274,6 +277,12 @@ export function problemNames(problems: Problem[]): Map<number, string> {
   );
 }
 
+/** As many of these problems as the list shows, in the same order: the latest, and the one chosen. */
+export function listedAtOnce(problems: Problem[], chosen: Problem | null): Problem[] {
+  const latest = new Set([...problems].sort((a, b) => b.id - a.id).slice(0, LISTED_AT_ONCE));
+  return problems.filter((problem) => latest.has(problem) || problem.id === chosen?.id);
+}
+
 /** What the elements that a "yes" can include have in common, to say so. */
 export function likeness(facts: OccurrenceFacts | undefined, isImage: boolean): string {
   if (facts?.colors) return "with the same colors";
@@ -294,12 +303,10 @@ export function answerChanged({ before, after }: ReviewChange): boolean {
   return before.decision !== after.decision || before.repeat_of !== after.repeat_of;
 }
 
-/** The occurrences on these elements, as a save names them. */
-export function occurrenceIds(
-  elements: Pick<ReviewElement, "a11yIds" | "imageIds">[],
-): Pick<OccurrenceReviewRequest, "a11y_finding_ids" | "page_image_ids"> {
-  return {
-    a11y_finding_ids: elements.flatMap(({ a11yIds }) => a11yIds),
-    page_image_ids: elements.flatMap(({ imageIds }) => imageIds),
-  };
+/** The occurrences on an element, as a save names them. */
+export function occurrenceIds({
+  a11yIds,
+  imageIds,
+}: Pick<ReviewElement, "a11yIds" | "imageIds">): ElementToInclude {
+  return { a11y_finding_ids: a11yIds, page_image_ids: imageIds };
 }

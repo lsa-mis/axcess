@@ -11,11 +11,13 @@ import gzip
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 from support.rich_scan import dom_finding
 
+from audit import evaluation
 from audit.analyzer.interaction.base import StateCapture
 from audit.crawler.frame_snapshot import SavedFrame
 from audit.db import repo
@@ -25,6 +27,7 @@ from audit.image_addresses import drawing_address, file_address
 from audit.repeat_groups import load_facts
 from audit.typed_text import typed_findings, typed_images
 
+MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
 ADDRESS = "https://a.test/"
 SAYS = "My loan was declined"
 HEADING = f"<h2>{SAYS}</h2>"
@@ -34,6 +37,7 @@ WHAT_IT_IS = "Heading level 2"
 IMAGE = f'<img src="/a.png" alt="{SAYS}">'
 TWO = '<img src="/a.png" alt="Our logo"><img src="/b.png" alt="Our logo">'
 ALFA = json.dumps({"type": "text", "data": SAYS, "path": "/html[1]/body[1]/div[1]/h2[1]/text()[1]"})
+DAMAGED = b"\x1f\x8b damaged"
 
 
 def _page(conn: sqlite3.Connection, copy: str | bytes | None) -> tuple[int, int]:
@@ -287,15 +291,16 @@ def test_the_pages_own_words_name_a_problem_beside_an_editor(
         OTHER_WORDS,
         # Nobody can tell. The element's code in the same report has the words.
         None,
-        b"\x1f\x8b damaged",
+        DAMAGED,
     ],
     ids=["not an editor", "no editor", "no copy", "damaged copy"],
 )
 def test_words_stay_where_nothing_says_that_they_were_typed(
     tmp_db: sqlite3.Connection, copy: str | bytes | None
 ) -> None:
-    assert _title(tmp_db, copy) == SAYS
-    assert _title(tmp_db, copy, "", target=ALFA) == SAYS
+    for frames in ([], [DAMAGED]):
+        assert _title(tmp_db, copy, frames=frames) == SAYS
+        assert _title(tmp_db, copy, "", target=ALFA, frames=frames) == SAYS
 
 
 @pytest.mark.parametrize("in_state", [None, "open"], ids=["the page", "a page state"])
@@ -315,9 +320,16 @@ def test_words_from_before_the_page_was_read_again_may_have_been_typed(
 ) -> None:
     """The editor can be gone. The scan keeps what it found before, and only the last
     copy (2026-12-24)."""
-    assert _title(tmp_db, copy, in_state=in_state, read_again=True) == WHAT_IT_IS
-    assert _title(tmp_db, copy, "", target=ALFA, in_state=in_state, read_again=True) == "Text"
-    assert _title(tmp_db, copy, in_state=in_state) == SAYS
+    state_copy = HEADING if in_state else None
+    for read_again, title, text in ((True, WHAT_IT_IS, "Text"), (False, SAYS, SAYS)):
+        for code, target, expected in ((HEADING, "h2", title), ("", ALFA, text)):
+            assert expected == _title(
+                *(tmp_db, copy, code),
+                target=target,
+                in_state=in_state,
+                state_copy=state_copy,
+                read_again=read_again,
+            )
 
 
 @pytest.mark.parametrize("found", ["+0 seconds", "+1 hour"], ids=["same second", "clock set back"])
@@ -399,7 +411,6 @@ def test_an_element_found_again_is_of_the_second_reading(
         # The frame's own words, beside an editor on the page or in the frame.
         ('<div contenteditable="">Hello</div>', [HEADING], SAYS),
         (OTHER_WORDS, [f'{HEADING}<div contenteditable="">Hello</div>'], SAYS),
-        (OTHER_WORDS, [b"\x1f\x8b damaged"], SAYS),
     ],
     ids=[
         "an editor",
@@ -408,13 +419,12 @@ def test_an_element_found_again_is_of_the_second_reading(
         "nowhere",
         "an editor on the page",
         "beside an editor",
-        "damaged",
     ],
 )
 def test_an_editor_can_be_in_a_frame(
     tmp_db: sqlite3.Connection,
     copy: str | None,
-    frames: list[str | bytes],
+    frames: list[str],
     title: str,
     in_state: str | None,
 ) -> None:
@@ -544,9 +554,33 @@ def test_a_page_state_has_a_copy_of_its_own(tmp_db: sqlite3.Connection) -> None:
     assert _title(tmp_db, HEADING, in_state="open", state_copy=EDITOR) == WHAT_IT_IS
     assert _title(tmp_db, HEADING, state_copy=EDITOR) == SAYS
     assert _title(tmp_db, EDITOR, in_state="open", state_copy=HEADING) == SAYS
-    # Nothing was saved of this one, so what was there as the page loaded has to do.
-    assert _title(tmp_db, EDITOR, in_state="other", state_copy=HEADING) == WHAT_IT_IS
-    assert _title(tmp_db, HEADING, in_state="other", state_copy=EDITOR) == SAYS
+    # Nothing was saved of this one, and another state's copy says nothing about it.
+    assert _title(tmp_db, HEADING, in_state="other", state_copy=HEADING) == WHAT_IT_IS
+
+
+@pytest.mark.parametrize(
+    "state_copy", ['<iframe src="/editor"></iframe>', None], ids=["in a frame", "no copy"]
+)
+@pytest.mark.parametrize("copy", [OTHER_WORDS, HEADING, None, DAMAGED])
+def test_a_click_can_open_an_editor_that_was_not_saved(
+    tmp_db: sqlite3.Connection, copy: str | bytes | None, state_copy: str | None
+) -> None:
+    """The scan saves the frames of a page as it loads, and not the copy of every page
+    state. The page had no editor then, so the words in it named the problem (2026-12-24)."""
+
+    def title(code: str = HEADING, target: str = "h2", frames: Sequence[str] = ()) -> str:
+        return _title(
+            *(tmp_db, copy, code),
+            target=target,
+            frames=frames,
+            in_state="open",
+            state_copy=state_copy,
+        )
+
+    assert title() == title(frames=[OTHER_WORDS]) == WHAT_IT_IS
+    assert title("", ALFA) == "Text"
+    # A frame that the page had as it loaded, with these words outside an editor.
+    assert title(frames=[HEADING]) == SAYS
 
 
 def test_a_page_with_very_many_editors_is_still_read(tmp_db: sqlite3.Connection) -> None:
@@ -562,9 +596,28 @@ def test_a_database_from_before_the_saved_copies_has_none(tmp_db: sqlite3.Connec
     assert _title(tmp_db, EDITOR) == WHAT_IT_IS
     in_editor = f'<div contenteditable="">{IMAGE}</div>'
     assert _image_titles(tmp_db, in_editor, in_editor) == ["Image"]
-    assert (typed_findings(tmp_db, [1]), typed_images(tmp_db, [1])) == ({1}, {1})
-    # The frames came after the page's own copy.
-    tmp_db.execute("DROP TABLE page_frames")
-    assert typed_findings(tmp_db, [1]) == {1}
-    tmp_db.execute("ALTER TABLE pages DROP COLUMN rendered_html")
-    assert (typed_findings(tmp_db, [1]), typed_images(tmp_db, [1])) == (set(), set())
+    for without, findings, images in (
+        ("0031_saved_frames", {1}, {1}),
+        ("0028_page_dom_states", set(), {1}),
+        ("0027_persist_rendered_html", set(), set()),
+    ):
+        tmp_db.executescript((MIGRATIONS / f"{without}.rollback.sql").read_text())
+        assert (typed_findings(tmp_db, [1]), typed_images(tmp_db, [1])) == (findings, images)
+
+
+def test_a_saved_copy_that_cannot_be_read_now_is_an_error(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was taken for one that an older database does not have. What somebody typed
+    then named the problem (2026-12-24)."""
+    in_editor = f'<div contenteditable="">{IMAGE}</div>'
+    assert _title(tmp_db, EDITOR) == WHAT_IT_IS
+    assert _image_titles(tmp_db, in_editor, in_editor) == ["Image"]
+
+    def locked(*_page: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(evaluation, "saved_copy", locked)
+    for typed in (typed_findings, typed_images):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            typed(tmp_db, [1])

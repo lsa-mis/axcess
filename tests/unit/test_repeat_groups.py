@@ -125,10 +125,11 @@ class _Report:
         findings: Collection[int],
         decision: Decision | Keep | None,
         *,
-        include: Collection[int] = (),
+        include: Collection[int | Collection[int]] = (),
         notes: str | None = None,
         **more: Any,
     ) -> SavedReview:
+        """``include``: other elements, each as its occurrence, or all of them."""
         return save_review(
             self.conn,
             scan_id=self.scan_id,
@@ -137,7 +138,7 @@ class _Report:
             page_image_ids=[],
             decision=decision,
             notes=notes,
-            repeat_a11y_finding_ids=include,
+            repeat_elements=[([one] if isinstance(one, int) else one, ()) for one in include],
             **more,
         )
 
@@ -591,7 +592,9 @@ def test_the_list_starts_with_what_a_page_most_likely_repeats(report: _Report) -
 
 
 @pytest.mark.parametrize("state", ["missing", "before 0033"])
-def test_the_list_is_empty_when_answers_cannot_be_read(report: _Report, state: str) -> None:
+def test_the_list_is_empty_in_a_database_from_before_these_answers(
+    report: _Report, state: str
+) -> None:
     home = report.page("Home")
     report.save(home, [report.flag(home, "Partners")], "report")
     if state == "missing":
@@ -599,6 +602,16 @@ def test_the_list_is_empty_when_answers_cannot_be_read(report: _Report, state: s
     else:
         report.conn.executescript((MIGRATIONS / "0033_review_decision.rollback.sql").read_text())
     assert confirmed_problems(report.conn, report.scan_id, CONTRAST) == []
+
+
+def test_a_list_that_cannot_be_read_now_is_an_error(report: _Report) -> None:
+    """It was an empty one, which says that nobody has confirmed anything (2026-12-24)."""
+    home = report.page("Home")
+    report.save(home, [report.flag(home, "Partners")], "report")
+    # Every query stops, as at a lock that lasts, or a disk that fails.
+    report.conn.set_progress_handler(lambda: 1, 1)
+    with pytest.raises(sqlite3.OperationalError):
+        confirmed_problems(report.conn, report.scan_id, CONTRAST)
 
 
 def test_answers_from_before_0056_still_show_and_count(report: _Report) -> None:
@@ -786,6 +799,24 @@ def test_an_answer_someone_gave_is_never_overwritten_by_including_it(report: _Re
         rejected: "not_a_problem",
     }
     assert [one.a11y_finding_id for one in saved.named] == [first]
+
+
+def test_an_element_with_an_answer_to_a_part_of_it_is_not_included(report: _Report) -> None:
+    """A list can answer for one of its two results. The other was made a repeat beside
+    it, so one element was a repeat and "not a problem" (2026-12-24)."""
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    both = [second, second_result(report.conn, second)]
+    report.set_status(both[1], "false_positive")
+
+    saved = report.save(home, [first], "report", include=[both, third])
+
+    assert report.answers() == {
+        first: ("report", None),
+        both[1]: ("not_a_problem", None),
+        third: ("repeat", saved.id),
+    }
+    assert [one.a11y_finding_id for one in saved.kept] == [both[1]]
 
 
 def test_a_repeat_of_no_problem_in_particular_is_still_one(report: _Report) -> None:

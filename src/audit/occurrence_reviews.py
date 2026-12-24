@@ -219,8 +219,8 @@ class SavedReview(OccurrenceReview):
     differ: each confirmed problem has a number of its own, and an answer that
     was already there, given in another window, changes nothing.
 
-    ``kept`` has those it was asked to include as repeats and left alone: they
-    got an answer somewhere else after the screen that asks had opened.
+    ``kept`` has those it was asked to include as repeats and left alone: their
+    element got an answer somewhere else after the screen that asks had opened.
 
     ``changed`` has every review in the report that the save changed. That is
     more than the occurrences it named: those it included as repeats, and the
@@ -327,8 +327,7 @@ def save_review(
     notes: str | None,
     title: str | None = None,
     repeat_of: int | Collection[int] | None = None,
-    repeat_a11y_finding_ids: Collection[int] = (),
-    repeat_page_image_ids: Collection[int] = (),
+    repeat_elements: Iterable[tuple[Collection[int], Collection[int]]] = (),
 ) -> SavedReview:
     """Give every named occurrence this review, all or nothing.
 
@@ -351,18 +350,17 @@ def save_review(
     of its own kind, or else the one named here. The inspector names several for
     an image with several files, which nothing but the page itself shows to be one.
 
-    ``repeat_a11y_finding_ids`` and ``repeat_page_image_ids`` are others on
-    this page that a "yes" includes, as repeats of the problem just confirmed,
-    or of the one ``repeat_of`` names. One that has an answer by now keeps it.
-    One of another issue type is refused: it would be a repeat of nothing, which
-    the Excel files leave out, though nobody has looked at it.
+    ``repeat_elements`` are others on this page that a "yes" includes, as repeats
+    of the problem just confirmed, or of the one ``repeat_of`` names: for each, the
+    rule-check occurrences and the images on it. One that has an answer by now stays
+    as it is, also when that is for one of its occurrences only, as a list can set it.
+    The rest of it was then a repeat, beside a "no" (2026-12-24). One of another issue
+    type is refused: it would be a repeat of nothing, which the Excel files leave out,
+    though nobody has looked at it.
     """
     named = _occurrences(a11y_finding_ids, page_image_ids)
-    others = [
-        one
-        for one in _occurrences(repeat_a11y_finding_ids, repeat_page_image_ids)
-        if one not in named
-    ]
+    elements = [_occurrences(*one) - named for one in repeat_elements]
+    others = {one for element in elements for one in element}
     if not named:
         raise ReviewError("Name at least one occurrence to review.")
     if len(named) > MAX_OCCURRENCES_PER_SAVE:
@@ -414,11 +412,10 @@ def save_review(
         _write(conn, scan_id, page_id, named, decision=decision, notes=safe_notes)
         if decision == "report":
             problems = {one: now.id for one, now in _stored(conn, *_reviews_of(named)).items()}
-        included = {
-            one for one in others if one not in before or before[one].state.decision is None
-        }
+        answered = {one for one, was in before.items() if was.state.decision is not None}
+        included = {one for element in elements if element.isdisjoint(answered) for one in element}
         _write(conn, scan_id, page_id, included, decision="repeat", notes=None)
-        kept = set(others) - included
+        kept = others - included
         new = included | named if decision == "repeat" else included
         repeats = _same_issue_type(conn, scan_id, problems, new)
         if not included <= repeats.keys() or (repeated and named.isdisjoint(repeats)):

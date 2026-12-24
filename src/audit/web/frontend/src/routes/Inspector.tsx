@@ -1302,8 +1302,10 @@ export default function InspectorRoute() {
   // outlines them, so the reader sees what a "yes" would do. Only with the same
   // kinds of results, no more and no fewer: one that this element lacks is no
   // repeat of anything here, and needs a look of its own. Going by the first
-  // result alone hid the others from the report (2026-12-24). Ticked or not is as
-  // they left it, for checks that failed apart from those that could not tell.
+  // result alone hid the others from the report (2026-12-24). Nor one with an
+  // answer to a part of it, which a list can give: the rest was made a repeat
+  // beside a "no" (2026-12-24). Ticked or not is as they left it, for checks that
+  // failed apart from those that could not tell.
   const [includes, setIncludes] = useState({ failed: true, cantTell: false });
   const ofOutcome = currentFacts?.cant_tell ? "cantTell" : "failed";
   const including = includes[ofOutcome];
@@ -1317,7 +1319,10 @@ export default function InspectorRoute() {
     canReview && !answered(currentReviewElement)
       ? includedAtOnce(
           ((arriving ? elementsByState.get(arrival.key) : stateElements) ?? []).filter(
-            (one) => one.key !== currentReviewElement.key && !answered(one) && kindsOn(one) === kinds,
+            (one) =>
+              one.key !== currentReviewElement.key &&
+              reviewedOccurrences(one).every(({ review }) => !review?.decision) &&
+              kindsOn(one) === kinds,
           ),
         )
       : [];

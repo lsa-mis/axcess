@@ -20,6 +20,10 @@ in no page's code.
 A scan can read a page twice. It keeps what it found both times, but only the last
 copy. So what it found before may have been in an editor that is gone.
 
+A database can be from before the saved copies. It is asked for that, and no error is
+taken for an answer: one that is locked gives the same kind of error as one without
+them, and then what somebody typed showed (2026-12-24).
+
 Few pages have an editor (2 in 100 of 11,500 saved copies, 2026-12-24). A copy is read
 as a page only when it has the words that make one, or to look up an image.
 """
@@ -28,8 +32,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Collection, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Collection, Iterable, Mapping
 from itertools import groupby
 from operator import itemgetter
 from typing import Any
@@ -44,9 +47,6 @@ from audit.extractor.html_images import ImageElement
 from audit.extractor.places import in_editor
 from audit.extractor.svg_text import SvgElement
 from audit.image_addresses import file_address
-from audit.logging import get_logger
-
-log = get_logger(__name__)
 
 #: One of these is in the code of every editor (:func:`is_typed_in`). A text area
 #: needs none of them: no element can be in it.
@@ -59,48 +59,46 @@ _LABELLED = "[aria-label], [alt], [title], [placeholder], input[value]"
 def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> set[int]:
     """Those of these rule-check occurrences whose words somebody typed, or may have.
 
-    May have: on a page with an editor, nothing that was saved has its words at all. Or
-    the scan read the page again and has not found the element since. The page can say
-    the words itself by now, and that does not tell whether they were in an editor then
-    (2026-12-24).
+    May have: nothing that was saved has its words, on a page with an editor or in any
+    page state. A click often opens an editor, and one that opens in a frame is not
+    saved. Nor is every page state: never one in a frame, and only so many of a page. The
+    words stayed then, when the page had no editor as it loaded (2026-12-24).
 
-    A page state can have no copy of its own: one in a frame never has. Its words are
-    looked for in what was saved as the page loaded.
+    Or the scan read the page again and has not found the element since. The page can say
+    the words itself by now, and that does not tell whether they were in an editor then.
 
-    Without a saved copy nobody can tell, and the words stay. Nearly all of them
-    are the page's own, a problem needs a name, and the element's code in the same
-    report has them anyway.
+    Without a saved copy of a page nobody can tell, and what was found as it loaded keeps
+    its words. Nearly all of them are the page's own, a problem needs a name, and the
+    element's code in the same report has them anyway.
     """
     # ``evaluation`` imports the modules that import this one.
     from audit.evaluation import saved_copy, saved_frames
 
+    if not has_column(conn, "page_a11y_findings", "revealed_state_key"):
+        return set()
     # Not ``<=``: one occurrence in five is stored in the same second as its page. What
     # only an earlier reading found is dated before that second (``upsert_page``).
     query = """
         SELECT f.id, f.scan_id, f.page_id, f.target_selector, f.html_snippet,
                f.created_at < p.fetched_at AS read_again,
-               COALESCE((SELECT d.state_key FROM page_dom_states d
-                          WHERE d.page_id = f.page_id AND d.state_key = f.revealed_state_key),
-                        '') AS state_key
+               COALESCE(f.revealed_state_key, '') AS state_key
           FROM page_a11y_findings f JOIN pages p ON p.id = f.page_id
          WHERE f.id IN (SELECT value FROM json_each(?))
          ORDER BY f.page_id, state_key
         """
-    typed: set[int] = set()
-    with _older_databases_have_no_copies():
-        found = conn.execute(query, (json.dumps(list(finding_ids)),)).fetchall()
-        typed.update(row["id"] for row in found if row["read_again"])
-        for (scan_id, page_id), on_page in groupby(found, itemgetter("scan_id", "page_id")):
-            frames = saved_frames(conn, scan_id, page_id)
-            in_frames: list[tuple[str, str]] = []
-            for state_key, in_state in groupby(on_page, itemgetter("state_key")):
-                copy = saved_copy(conn, page_id, state_key)
-                page = [copy[0]] if copy else []
-                if not any(map(_can_have_an_editor, (*page, *frames))):
-                    continue
-                in_frames = in_frames or [_said(code) for code in frames]
-                said = [*map(_said, page), *in_frames]
-                typed.update(row["id"] for row in in_state if _is_typed(row, said))
+    found = conn.execute(query, (json.dumps(list(finding_ids)),)).fetchall()
+    typed = {int(row["id"]) for row in found if row["read_again"]}
+    for (scan_id, page_id), on_page in groupby(found, itemgetter("scan_id", "page_id")):
+        frames = saved_frames(conn, scan_id, page_id)
+        in_frames: list[tuple[str, str]] = []
+        for state_key, in_state in groupby(on_page, itemgetter("state_key")):
+            copy = saved_copy(conn, page_id, state_key)
+            page = [copy[0]] if copy else []
+            if not state_key and not any(map(_can_have_an_editor, (*page, *frames))):
+                continue
+            in_frames = in_frames or [_said(code) for code in frames]
+            said = [*map(_said, page), *in_frames]
+            typed.update(row["id"] for row in in_state if _is_typed(row, said))
     return typed
 
 
@@ -123,6 +121,8 @@ def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> s
     """
     from audit.evaluation import images_on_copy, saved_copy
 
+    if not has_column(conn, "pages", "rendered_html"):
+        return set()
     address = "src_url" if has_column(conn, "page_images", "src_url") else "NULL"
     # All images of each page, because two files can have one address at one place.
     # The file changed between two readings, and the copy does not say which it is.
@@ -137,18 +137,17 @@ def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> s
          ORDER BY page_id
         """  # noqa: S608, a fixed expression
     typed: set[int] = set()
-    with _older_databases_have_no_copies():
-        placed = conn.execute(query, (json.dumps(list(page_image_ids)),)).fetchall()
-        for page_id, on_page in groupby(placed, itemgetter("page_id")):
-            rows, copy = list(on_page), saved_copy(conn, page_id)
-            if copy is None:
-                continue
-            if any(row["has_address"] for row in rows) or _can_have_an_editor(copy[0]):
-                typed.update(
-                    row["id"]
-                    for row, element in zip(rows, images_on_copy(*copy, rows), strict=True)
-                    if element is None or element.in_editor or not _same_image(row, element)
-                )
+    placed = conn.execute(query, (json.dumps(list(page_image_ids)),)).fetchall()
+    for page_id, on_page in groupby(placed, itemgetter("page_id")):
+        rows, copy = list(on_page), saved_copy(conn, page_id)
+        if copy is None:
+            continue
+        if any(row["has_address"] for row in rows) or _can_have_an_editor(copy[0]):
+            typed.update(
+                row["id"]
+                for row, element in zip(rows, images_on_copy(*copy, rows), strict=True)
+                if element is None or element.in_editor or not _same_image(row, element)
+            )
     return typed.intersection(page_image_ids)
 
 
@@ -161,15 +160,6 @@ def _same_image(row: Mapping[str, Any], element: ImageElement | SvgElement) -> b
     if isinstance(element, SvgElement):  # It has no address.
         return bool(row["alt_text"] == element.alt_context)
     return bool(row["address"] == file_address(element.url))
-
-
-@contextmanager
-def _older_databases_have_no_copies() -> Iterator[None]:
-    """One whose migrations are still to be applied."""
-    try:
-        yield
-    except sqlite3.OperationalError as exc:
-        log.warning("typed_text.unreadable", error=str(exc))
 
 
 def _can_have_an_editor(code: bytes) -> bool:

@@ -3576,6 +3576,26 @@
         "title": "ElementPlaceModel",
         "description": "The ``index``th of ``total`` elements a plain tag selector matches.\n\nThe inspector's ``ElementPlace``: it outlines that element only when its\nown count of ``selector`` is ``total``."
       },
+      "ElementToInclude": {
+        "properties": {
+          "a11y_finding_ids": {
+            "items": {"type": "integer"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "A11Y Finding Ids"
+          },
+          "page_image_ids": {
+            "items": {"type": "integer"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "Page Image Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ElementToInclude",
+        "description": "The occurrences on one more element of the page, which a \"yes\" includes."
+      },
       "EstimateShare": {
         "properties": {
           "available": {"type": "boolean", "title": "Available"},
@@ -4208,17 +4228,11 @@
             ],
             "title": "Repeat Of"
           },
-          "repeat_a11y_finding_ids": {
-            "items": {"type": "integer"},
+          "repeat_elements": {
+            "items": {"$ref": "#/components/schemas/ElementToInclude"},
             "type": "array",
             "maxItems": 500,
-            "title": "Repeat A11Y Finding Ids"
-          },
-          "repeat_page_image_ids": {
-            "items": {"type": "integer"},
-            "type": "array",
-            "maxItems": 500,
-            "title": "Repeat Page Image Ids"
+            "title": "Repeat Elements"
           }
         },
         "additionalProperties": false,

@@ -55,13 +55,10 @@ from typing import Any
 from audit.analyzer.forms.base import RULE_LEGACY, RULE_UNCLEAR
 from audit.db.schema import has_column
 from audit.element_words import element_title, image_title, tag_and_classes
-from audit.logging import get_logger
 from audit.synthesizer.alt_compare import text_shown
 from audit.typed_text import typed_findings, typed_images
 from audit.web import a11y_queries
 from audit.web.image_findings_queries import issue_keys_for_images
-
-log = get_logger(__name__)
 
 #: The most confirmed problems that one answer of the server lists.
 MAX_CONFIRMED_PROBLEMS = 500
@@ -344,22 +341,21 @@ def confirmed_problems(
     one do. ``axcess issue show`` still takes those.
 
     Reviews are extra to a report, so a database that has none yet, or none with
-    these answers (from before migration 0033), gives none.
+    these answers (from before migration 0033), gives none. One that cannot be read is
+    an error. It gave none too, as if nobody had confirmed anything (2026-12-24).
     """
+    if not has_column(conn, "occurrence_reviews", "decision"):
+        return []
     pipeline, _, rule = issue_key.partition(":")
     rule, _, outcome = rule.partition(":")
     any_outcome = pipeline == "alfa" and not outcome
-    try:
-        reviews = _reviews(
-            conn,
-            "r.scan_id = ? AND r.decision IN ('report', 'repeat') AND CASE WHEN ? = 'image' "
-            "THEN r.page_image_id IS NOT NULL "
-            "ELSE a.pipeline = ? AND a.rule_id IN (?, 'semantic:' || ?) END",
-            *(scan_id, pipeline, pipeline, rule, rule),
-        )
-    except sqlite3.OperationalError as exc:
-        log.warning("repeat_groups.unreadable", error=str(exc))
-        return []
+    reviews = _reviews(
+        conn,
+        "r.scan_id = ? AND r.decision IN ('report', 'repeat') AND CASE WHEN ? = 'image' "
+        "THEN r.page_image_id IS NOT NULL "
+        "ELSE a.pipeline = ? AND a.rule_id IN (?, 'semantic:' || ?) END",
+        *(scan_id, pipeline, pipeline, rule, rule),
+    )
     confirmed = [review for review in reviews if review["decision"] == "report"]
     findings, images = load_facts(
         conn,
