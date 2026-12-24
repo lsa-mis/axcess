@@ -454,6 +454,12 @@ merge.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
+- Scans: one image with an address that cannot be read, such as
+  `http://example.edu:port/logo.png`, no longer costs its page everything else.
+  The report showed the page as loaded, with no issues, and without its links
+  and documents. Now only that image is left out, and the scan's log says why.
+  A form with such an address no longer costs the page its links, nor a
+  background image its saved styles.
 - Scans: when a page is both in the sitemap and linked from deep in the site, the
   scan now follows its links. It could take them for too deep.
 - Fix brief: its check no longer says that a page passed when the page sent the

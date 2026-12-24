@@ -42,6 +42,14 @@ def test_absolute_data_and_fragment_urls_are_left_alone() -> None:
     assert 'url("https://proto.test/d.png")' in out
 
 
+def test_an_address_that_cannot_be_read_is_left_alone() -> None:
+    """Until 2026-12-23 one of these lost the look of the whole page."""
+    css = "a{background:url(//[site]/a.png)}b{background:url(b.png)}"
+    out = ss.absolutize_urls(css, "https://site.test/css/s.css")
+    assert "url(//[site]/a.png)" in out
+    assert 'url("https://site.test/css/b.png")' in out
+
+
 def test_no_usable_base_leaves_the_text_unchanged() -> None:
     css = "a{background:url(a.png)}"
     assert ss.absolutize_urls(css, None) == css
