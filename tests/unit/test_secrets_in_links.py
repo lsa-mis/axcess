@@ -7,6 +7,7 @@ from types import ModuleType
 
 import pytest
 
+from audit.analyzer.semantic.extractor import extract_links
 from audit.db.repo import normalize_status_rationale
 from audit.exports import redaction as download
 from audit.occurrence_reviews import normalize_notes
@@ -199,6 +200,20 @@ def test_a_password_in_a_link_without_its_https_is_hidden(
     assert redactor.redact_url(link) == safe
     for text in ("See {} now.", '<a href="{}">Files</a>', '{{"href":"{}"}}'):
         assert redactor.redact_text(text.format(link)) == text.format(safe)
+
+
+@both_redactors
+@pytest.mark.parametrize("name", ["/reset?token", "reset;code"])
+def test_a_link_in_a_drawing_is_redacted_like_any_other(
+    redactor: ModuleType, marker: str, name: str
+) -> None:
+    """A drawing (SVG) can write "xlink:href". The code that the link check keeps has it."""
+    for secret in ("abc", "abc def"):
+        page = f'<svg><a xlink:href="{name}={secret}"><text>Reset</text></a></svg>'
+        (link,) = extract_links(page.encode())
+        assert redactor.redact_text(link.snippet) == (
+            f'<a xlink:href="{name}={marker}"><text>Reset</text></a>'
+        )
 
 
 @both_redactors

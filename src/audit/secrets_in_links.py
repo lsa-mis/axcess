@@ -29,9 +29,11 @@ from dataclasses import dataclass
 from html.entities import html5
 from urllib.parse import unquote
 
-# Attributes whose value is a link, and those with a list of links:
-# srcset="/small.png 1x, /large.png 2x".
-_LINK_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "cite", "data"})
+# Attributes whose value is a link, "xlink:href" in a drawing (SVG), and those with a
+# list of links: srcset="/small.png 1x, /large.png 2x".
+_LINK_ATTRIBUTES = frozenset(
+    {"href", "xlink:href", "src", "action", "formaction", "poster", "cite", "data"}
+)
 _LINK_LISTS = frozenset({"srcset", "imagesrcset"})
 # One link of a list. It can have a comma in it, but none at its end.
 _LISTED_LINK = re.compile(r"[^\s,\"<>\\]++(?:,++[^\s,\"<>\\]++)*+")
