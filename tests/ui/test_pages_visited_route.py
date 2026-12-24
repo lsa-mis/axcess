@@ -78,6 +78,9 @@ def test_lists_the_reports_pages_with_totals(
         "occurrence_count",
         "image_count",
         "page_state_count",
+        # Why the page was not scanned, and the bot check that stopped it.
+        "reason",
+        "bot_check",
     }
     home = next(p for p in body["pages"] if p["url"] == "http://example.com/")
     # The seed puts two images on the home page.

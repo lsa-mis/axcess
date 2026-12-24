@@ -22,7 +22,7 @@ import {
 } from "../components/DocumentParts";
 import HowSureTag from "../components/HowSureTag";
 import ReportHeader from "../components/ReportHeader";
-import { ContinueMissed } from "../components/ContinueScanButton";
+import { ContinueMissed, showsContinueMissed } from "../components/ContinueScanButton";
 import {
   GlossaryList,
   ReportNote,
@@ -559,7 +559,11 @@ export default function DocumentsRoute() {
               label={LINKED_FILE_STATUS_LABEL[value]}
               note={LINKED_FILE_STATUS_NOTE[value]}
               value={data.counts[value]}
-              after={value === "could_not_check" ? <ContinueMissed scan={scan} part="documents" /> : undefined}
+              after={
+                value === "could_not_check" && showsContinueMissed(scan, "documents") ? (
+                  <ContinueMissed scan={scan} part="documents" />
+                ) : undefined
+              }
             />
           ))}
         </SummaryNumbers>

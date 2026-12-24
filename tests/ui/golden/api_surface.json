@@ -1148,7 +1148,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
@@ -2320,7 +2325,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
@@ -3478,7 +3488,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
@@ -4650,7 +4665,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",

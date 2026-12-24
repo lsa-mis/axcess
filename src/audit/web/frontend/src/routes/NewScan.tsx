@@ -27,7 +27,7 @@ import {
 import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
 import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
-import { startWaitNote } from "../lib/scanQueue";
+import { hasAddressPassword, startWaitNote } from "../lib/scanQueue";
 
 const FIELD_IDS = {
   url: "scan-url",
@@ -274,6 +274,9 @@ export default function NewScanRoute() {
     setCheckSignIn(false);
     const found = waitingSignIn.data?.sign_in;
     if (!found || (found.status !== "opening_browser" && found.status !== "awaiting_authentication")) return;
+    // A sign-in that continues a report waits in that report's Continue scan
+    // dialog, as for Google below.
+    if (found.continues_report != null) return;
     setSearchParams(
       (previous) => {
         const params = new URLSearchParams(previous);
@@ -669,6 +672,9 @@ export default function NewScanRoute() {
               waitNote={startWaitNote(scanQueue.data, {
                 // As publicPayload sends it: no documents, no Google sign-in.
                 signIn: mode === "login" || (!settings.skip_documents && settings.google_sign_in),
+                // A user name and password in the address: never saved, so
+                // forgotten if Axcess quits before the scan starts.
+                addressPassword: hasAddressPassword(settings.url),
               })}
             />
           }

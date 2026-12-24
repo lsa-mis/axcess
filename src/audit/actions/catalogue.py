@@ -2560,6 +2560,10 @@ def _started(_given: ActionInput, answer: Any) -> Any:
     waiting = answer.get("google_sign_in")
     if waiting:
         return {"scan_id": None, "google_sign_in": _sign_in(_given, waiting)}
+    site = answer.get("local_sign_in")
+    if site:
+        # Continue scan of a sign-in scan's report: the person signs in first.
+        return {"scan_id": None, "local_sign_in": _sign_in(_given, site)}
     in_line = answer.get("waiting")
     if in_line:
         # Another scan runs: this one waits, with no report yet
@@ -2692,7 +2696,7 @@ _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
-_REPORT_PAGE_TEXT = ("seed_url", "site_url", "failure_reason", "blocked", "progress")
+_REPORT_PAGE_TEXT = ("seed_url", "address", "site_url", "failure_reason", "blocked", "progress")
 #: What a saved file holds is from the scanned site, and an agent may read it.
 _FILE_PAGE_TEXT = ("what is in the file",)
 _PICTURE_PAGE_TEXT = ("the picture, and any words in it",)
@@ -2706,7 +2710,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         path="/api/scans",
         result=_report_list,
         lines=plain.report_list,
-        page_text=("reports[].seed_url",),
+        page_text=("reports[].seed_url", "reports[].address", "reports[].site_url"),
     ),
     Action(
         name="report show",
@@ -2801,7 +2805,11 @@ ACTIONS: tuple[Action[Any], ...] = (
         page_text=(
             "sites[].site_url",
             "sites[].most_recent.seed_url",
+            "sites[].most_recent.address",
+            "sites[].most_recent.site_url",
             "sites[].most_recent_report.seed_url",
+            "sites[].most_recent_report.address",
+            "sites[].most_recent_report.site_url",
         ),
     ),
     Action(
@@ -3564,7 +3572,7 @@ ACTIONS: tuple[Action[Any], ...] = (
     Action(
         name="sign-in start-scan",
         summary="Start the scan, once the person has said that they are signed in. It makes a new "
-        "report.",
+        "report, or adds to the one that scan continue opened this sign-in for.",
         input=WaitingSignIn,
         method="POST",
         path="/api/local-sign-ins/{sign_in_id}/start",
@@ -3745,7 +3753,9 @@ ACTIONS: tuple[Action[Any], ...] = (
         name="scan continue",
         summary="Continue a scan: visit the pages a report found but did not visit, and check the "
         "documents it did not check (over its limits, or not reached before it ended), and add "
-        "them to the same report. While another scan runs, it waits in line.",
+        "them to the same report. While another scan runs, it waits in line. For a report made "
+        "with a sign-in to the site, it opens the sign-in window again first, and the scan goes on "
+        "once the person has said that they are signed in.",
         input=ContinueScan,
         method="POST",
         path="/api/scans/{scan_id:int}/continue",

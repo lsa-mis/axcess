@@ -20,6 +20,8 @@ from fastapi.testclient import TestClient
 
 from audit.db.schema import connect
 
+from ._fake_sign_in import LOCAL_ORIGIN, local_client, start_sign_in_scan, wait_for_sign_in
+
 SEED = "https://continue.example.test/"
 DOC = "https://docs.google.com/document/d/1ZgSJQ3EuyzIiNEN2C2xdgm_eAQ2sVBkGIBLPiWEBMkE/edit"
 
@@ -270,7 +272,7 @@ def test_the_report_says_what_it_missed(
     scan_id = _interrupted(seeded_db[0], waiting=False)
     _missed(seeded_db[0], scan_id)
     continuing = client.get(f"/api/scans/{scan_id}").json()["continuing"]
-    assert continuing["can_continue"] is True
+    assert continuing["site_sign_in"] is False
     assert continuing["pages_waiting"] == 2
     assert continuing["pages_beyond_depth"] == [{"depth": 5, "pages": 1}]
     assert continuing["documents"]["limit"] == 1
@@ -357,11 +359,98 @@ def test_a_run_limit_out_of_range_is_refused_by_name(
     assert no_crawl == []
 
 
-def test_a_sign_in_report_that_missed_pages_is_not_continued(
+def _sign_in_app(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, list[Any]]:
+    """The app with the fake sign-in window (``fake_sign_in``) and a sign-in
+    crawl that only records its config."""
+    from audit.web import server
+
+    runs: list[Any] = []
+
+    async def _record(_db: object, _blobs: object, config: object, run: object) -> None:
+        runs.append((config, run))
+
+    monkeypatch.setattr(server, "_run_local_login_background", _record)
+    return server.create_app(db_path=seeded_db[0], blob_dir=seeded_db[1]), runs
+
+
+def _scan_count(db_path: Path) -> int:
+    with connect(db_path) as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0])
+
+
+def test_a_sign_in_report_opens_the_sign_in_window_and_then_continues(
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    no_crawl: list[Any],
+    fake_sign_in: Any,
+) -> None:
+    """The developer's request, 2026-12-22. Until then such a report could not
+    be continued: its signed-in browser had closed."""
+    db_path = seeded_db[0]
+    scan_id = _interrupted(db_path, waiting=False, config={"resumable": False})
+    _missed(db_path, scan_id)
+    app, runs = _sign_in_app(seeded_db, monkeypatch)
+    reports = _scan_count(db_path)
+    with local_client(app) as client:
+        assert client.get(f"/api/scans/{scan_id}").json()["continuing"]["site_sign_in"] is True
+        opened = client.post(
+            f"/api/scans/{scan_id}/continue", headers=LOCAL_ORIGIN, json={"max_pages": 7}
+        )
+        assert opened.status_code == 202, opened.text
+        state = opened.json()["local_sign_in"]
+        assert state["continues_report"] == scan_id
+        # Nothing starts, and the report stays as it is, until the person says
+        # that they are signed in.
+        assert runs == []
+        with connect(db_path) as conn:
+            status = conn.execute("SELECT status FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        assert status[0] == "interrupted"
+        wait_for_sign_in(client, state["sign_in_id"])
+        # Pressed again: the same window, not a second one.
+        again = client.post(f"/api/scans/{scan_id}/continue", headers=LOCAL_ORIGIN)
+        assert again.status_code == 202, again.text
+        assert again.json()["local_sign_in"]["sign_in_id"] == state["sign_in_id"]
+        assert len(fake_sign_in.instances) == 1
+
+        started = start_sign_in_scan(client, state["sign_in_id"])
+
+        assert started.status_code == 201, started.text
+        assert (started.json()["scan_id"], started.json()["continued"]) == (scan_id, True)
+    assert _scan_count(db_path) == reports
+    ((config, run),) = runs
+    assert (config.scan_id, config.max_pages) == (scan_id, 7)
+    # Still a report made with a sign-in, in the signed-in browser only.
+    assert (config.resumable, config.browser_only) == (False, True)
+    assert config.documents_signed_in is True
+    assert run.continued is True
+    assert no_crawl == []
+
+
+def test_a_deleted_report_is_not_continued_after_the_sign_in(
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    fake_sign_in: Any,
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=True, config={"resumable": False})
+    app, runs = _sign_in_app(seeded_db, monkeypatch)
+    with local_client(app) as client:
+        opened = client.post(f"/api/scans/{scan_id}/continue", headers=LOCAL_ORIGIN)
+        sign_in_id = opened.json()["local_sign_in"]["sign_in_id"]
+        wait_for_sign_in(client, sign_in_id)
+        with connect(seeded_db[0]) as conn:
+            conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+            conn.commit()
+        refused = start_sign_in_scan(client, sign_in_id)
+    assert refused.status_code == 409
+    assert runs == []
+    assert fake_sign_in.instances[0].closed
+
+
+def test_only_this_computer_may_open_the_sign_in_window(
     client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
 ) -> None:
-    scan_id = _interrupted(seeded_db[0], waiting=False, config={"resumable": False})
-    _missed(seeded_db[0], scan_id)
-    assert client.get(f"/api/scans/{scan_id}").json()["continuing"]["can_continue"] is False
-    assert client.post(f"/api/scans/{scan_id}/continue").status_code == 409
+    scan_id = _interrupted(seeded_db[0], waiting=True, config={"resumable": False})
+    assert client.post(f"/api/scans/{scan_id}/continue").status_code == 403
     assert no_crawl == []

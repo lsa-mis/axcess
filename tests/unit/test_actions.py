@@ -198,6 +198,7 @@ def test_a_scan_started_while_another_runs_waits_in_line() -> None:
         "continues_report": None,
         "place": 2,
         "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": True,
     }
     result = _run(
         "scan start", _answer(202, {"scan_id": None, "waiting": waiting}), address="https://a.test/"
@@ -206,7 +207,37 @@ def test_a_scan_started_while_another_runs_waits_in_line() -> None:
     lines = list(plain.scan_started(None, result))
     assert "It is number 2 in line. It starts when the scans before it end." in lines
     assert "To cancel it: axcess scan cancel-waiting 3" in lines
-    assert plain.WAITING_FORGOTTEN in lines
+    assert plain.WAITING_KEPT in lines
+
+
+def test_a_waiting_scan_with_a_password_in_its_address_says_a_quit_forgets_it() -> None:
+    """Axcess never saves a start address's password (review M5), so that
+    waiting scan is the one a quit forgets (2026-12-22)."""
+    waiting = {
+        "id": 3,
+        "address": "https://a.test/",
+        "continues_report": None,
+        "place": 1,
+        "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": False,
+    }
+    started = {"scan_id": None, "waiting": waiting, "app_address": "/scans"}
+    lines = list(plain.scan_started(None, started))
+    assert plain.WAITING_SIGN_IN_FORGOTTEN in lines
+    assert plain.WAITING_KEPT not in lines
+
+    line = {
+        "running_scan_id": 4,
+        "running_address": "https://r.test/",
+        "running_app_address": "/scans/4",
+        "waiting": [waiting],
+        "max_waiting": 10,
+        "app_address": "/scans",
+    }
+    said = list(plain.scan_line(None, line))
+    assert any("https://a.test/" in text and "forgotten if Axcess quits" in text for text in said)
+    assert plain.WAITING_KEPT in said
+    assert plain.RUNNING_AT_QUIT in said
 
 
 def test_a_refusal_says_everything_that_is_missing() -> None:
@@ -486,6 +517,49 @@ def test_continuing_with_google_waits_for_the_person_to_sign_in() -> None:
     assert lines[-1] == "In the app: /scans/2"
 
 
+def test_continuing_a_sign_in_report_waits_for_the_person_to_sign_in() -> None:
+    """The server opens the site's sign-in window again (2026-12-22)."""
+    waiting = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 2,
+    }
+    action = _action("scan continue")
+    result = _run("scan continue", _answer(202, {"local_sign_in": waiting}), report=2)
+    assert result["scan_id"] is None
+    lines = list(action.lines(action.input(report=2), result))
+    assert (
+        lines[0] == "Report #2 is not continued yet: it waits for a person to sign in to the site."
+    )
+    assert any("axcess sign-in start-scan" in line for line in lines)
+
+
+def test_a_sign_in_that_continued_a_report_says_which() -> None:
+    result = {"scan_id": 2, "status": "running", "continued": True, "app_address": "/scans/2"}
+    lines = list(plain.signed_in_scan_started(None, result))
+    assert lines[0] == "The scan goes on. It adds to report #2."
+
+
+def test_the_line_says_that_a_scan_carried_on_by_itself() -> None:
+    line = {
+        "running_scan_id": 4,
+        "running_address": "https://r.test/",
+        "running_app_address": "/scans/4",
+        "running_carried_on": True,
+        "waiting": [],
+        "max_waiting": 10,
+        "app_address": "/scans",
+    }
+    said = "It carried on by itself after Axcess closed during the scan."
+    assert said in list(plain.scan_line(None, line))
+    assert said not in list(plain.scan_line(None, {**line, "running_carried_on": False}))
+
+
 def test_continuing_with_google_needs_the_documents() -> None:
     with pytest.raises(ValidationError, match="Google sign-in is for documents"):
         _action("scan continue").input(report=2, documents=False, google_sign_in=True)
@@ -557,6 +631,8 @@ def axcess(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Callable[...,
 ROW = {
     "id": 3,
     "seed_url": "https://a.test/\x1b[2J\nReport #4: forged",
+    # The address as typed: what the command names the report by.
+    "address": "https://a.test/\x1b[2J\nReport #4: forged",
     "status": "interrupted",
     "can_continue": True,
     "page_count": 1,
@@ -574,7 +650,11 @@ def test_page_text_cannot_forge_output_and_is_named_as_data(axcess: Callable[...
     assert "\x1b" not in shown
     data = json.loads(shown)
     assert data["result"]["reports"][0]["app_address"] == "/scans/3"
-    assert data["untrusted"]["fields"] == ["reports[].seed_url"]
+    assert data["untrusted"]["fields"] == [
+        "reports[].seed_url",
+        "reports[].address",
+        "reports[].site_url",
+    ]
 
 
 def test_text_is_one_bounded_line() -> None:

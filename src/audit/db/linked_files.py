@@ -324,6 +324,19 @@ def count_needing_google(conn: sqlite3.Connection, scan_id: int) -> int:
     return int(row[0])
 
 
+def downloads_since(conn: sqlite3.Connection, scan_id: int, started_at: object) -> int:
+    """How many files a run that began at ``started_at`` has downloaded or
+    tried to, for what is left of its document limit when it was cut off."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM linked_files WHERE scan_id = ? "
+        "AND datetime(checked_at) >= datetime(?) AND (status IN ('mostly_sure', 'not_sure') "
+        "OR reason IN ('broken_link', 'http_error', 'password', 'too_large', 'timed_out', "
+        "'not_a_pdf', 'damaged'))",
+        (scan_id, str(started_at)),
+    ).fetchone()
+    return int(row[0])
+
+
 def reopen_for_continuing(
     conn: sqlite3.Connection, scan_id: int, *, google_sign_in: bool = False
 ) -> int:

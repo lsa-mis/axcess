@@ -988,11 +988,14 @@ export function ScanStatusBadge({
   value,
   canContinue,
   hold,
+  still = false,
 }: {
   value: ScanStatus;
   canContinue?: boolean;
   /** Running, but held: its site does not answer, or a bot check needs a person (`scanHold`). */
   hold?: ScanHold;
+  /** No pulse, for a badge that stays beside text being read (StillScanningNote). */
+  still?: boolean;
 }) {
   // "Not finished" keeps the interrupted amber: it is the same state seen
   // from the reader's side, one that Continue scan can carry on.
@@ -1008,6 +1011,7 @@ export function ScanStatusBadge({
       className={cn(
         "inline-flex items-center rounded-xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
+        still && "animate-none",
       )}
     >
       {/* Real text, not an `aria-label`: a plain span cannot have a name, and

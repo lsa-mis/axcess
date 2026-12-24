@@ -2,8 +2,12 @@
 
 Until 2026-12-19 a second New scan or Continue scan was refused with "A scan
 is already running." Now it waits, with no report yet, and starts by itself
-when the scan before it ends. These tests hold each fake crawl open until
-the test lets it end, so "when it ends" happens where the test says.
+when the scan before it ends. Since 2026-12-22 the line outlives a quit: the
+first waiting scan starts when Axcess opens again, after the scan that was
+running, which carries on first unless it needs a person to sign in. These tests hold each
+fake crawl open until the test lets it end, so "when it ends" happens where
+the test says. A second ``create_app`` on the same database is Axcess opened
+again.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from audit.db import queue, scan_runs
 from audit.db.schema import connect
 from audit.web.scan_queue import MAX_WAITING
 from audit.web.server import create_app
@@ -203,16 +208,204 @@ def test_a_mistake_in_the_form_is_said_now_not_when_its_turn_comes(
     assert app_client.get("/api/scan-queue").json()["waiting"] == []
 
 
-def test_quitting_axcess_forgets_the_waiting_scans(
+def _saved(
+    db_path: Path,
+    scan_id: int,
+    *,
+    pages: int = 2,
+    waiting: bool = True,
+    max_pages: int = 5,
+    config: dict[str, Any] | None = None,
+) -> None:
+    """What a real crawl would have saved by now; the fake ones save nothing."""
+    with connect(db_path) as conn:
+        scan_runs.begin(conn, scan_id, max_pages=max_pages, max_depth=2, max_documents=10)
+        for number in range(pages):
+            conn.execute(
+                "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode) "
+                "VALUES (?, ?, 200, 'static')",
+                (scan_id, f"{FIRST}{number}"),
+            )
+        if waiting:
+            queue.enqueue(conn, "fetch", {"scan_id": scan_id, "url": f"{FIRST}next", "depth": 1})
+        if config:
+            stored = json.loads(
+                conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()[0]
+            )
+            conn.execute(
+                "UPDATE scans SET config_json = ? WHERE id = ?",
+                (json.dumps({**stored, **config}), scan_id),
+            )
+        conn.commit()
+
+
+def _waiting_rows_text(db_path: Path) -> str:
+    with connect(db_path) as conn:
+        return repr([tuple(row) for row in conn.execute("SELECT * FROM waiting_scans")])
+
+
+def test_waiting_scans_outlive_a_quit_and_the_first_starts_when_axcess_opens(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        first_id = client.post("/api/scans", json=_body(FIRST)).json()["scan_id"]
+        second = client.post("/api/scans", json=_body(SECOND))
+        assert second.status_code == 202
+        assert second.json()["waiting"]["kept_if_axcess_quits"] is True
+        assert client.post("/api/scans", json=_body(THIRD)).status_code == 202
+    # Quitting stopped the running scan; its end started nothing.
+    assert crawls.seeds() == [FIRST]
+    assert SECOND not in _scan_seeds(db_path)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        _until(lambda: crawls.seeds() == [FIRST, SECOND])
+        line = client.get("/api/scan-queue").json()
+        assert line["running_address"] == SECOND
+        assert [(scan["address"], scan["place"]) for scan in line["waiting"]] == [(THIRD, 1)]
+        # The scan running at the quit had saved nothing to carry on from
+        # here (the fake crawl); the tests below are about one that had.
+        assert _status(db_path, first_id) == "interrupted"
+        crawls.end(SECOND)
+        _until(lambda: crawls.seeds() == [FIRST, SECOND, THIRD])
+    assert crawls.seeds().count(FIRST) == 1
+
+
+def test_the_scan_running_at_a_quit_carries_on_first_when_axcess_opens(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    """The developer's choice, 2026-12-22: before the scans that waited, on
+    the same report, with what its page limit of 5 had left."""
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        first_id = client.post("/api/scans", json=_body(FIRST)).json()["scan_id"]
+        assert client.post("/api/scans", json=_body(SECOND)).status_code == 202
+        _saved(db_path, first_id)
+    assert crawls.seeds() == [FIRST]
+    before = _scan_seeds(db_path)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        _until(lambda: crawls.seeds() == [FIRST, FIRST])
+        carried_on = crawls.started[-1]
+        assert (carried_on.scan_id, carried_on.max_pages) == (first_id, 3)
+        assert _scan_seeds(db_path) == before
+        line = client.get("/api/scan-queue").json()
+        assert (line["running_scan_id"], line["running_carried_on"]) == (first_id, True)
+        assert [(scan["address"], scan["place"]) for scan in line["waiting"]] == [(SECOND, 1)]
+        crawls.end(FIRST)
+        _until(lambda: crawls.seeds() == [FIRST, FIRST, SECOND])
+        assert client.get("/api/scan-queue").json()["running_carried_on"] is False
+
+
+@pytest.mark.parametrize(("pages", "carries_on"), [(2, True), (0, False)])
+def test_a_crash_carries_the_scan_on_only_if_it_had_saved_a_page(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls, pages: int, carries_on: bool
+) -> None:
+    """Still "running" in the database: Axcess died. A page that makes it
+    crash must not do it again at every start."""
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        first_id = client.post("/api/scans", json=_body(FIRST)).json()["scan_id"]
+        assert client.post("/api/scans", json=_body(SECOND)).status_code == 202
+        crawls.end(FIRST)
+        _until(lambda: SECOND in crawls.seeds())
+    _saved(db_path, first_id, pages=pages)
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM waiting_scans")
+        conn.execute("UPDATE scans SET status = 'running' WHERE id = ?", (first_id,))
+        conn.execute("UPDATE scans SET status = 'completed' WHERE seed_url = ?", (SECOND,))
+        conn.commit()
+    started = len(crawls.started)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        if carries_on:
+            _until(lambda: len(crawls.started) == started + 1)
+            assert crawls.started[-1].scan_id == first_id
+        else:
+            line = client.get("/api/scan-queue").json()
+            assert (line["running_scan_id"], line["waiting"]) == (None, [])
+            assert _status(db_path, first_id) == "interrupted"
+            assert len(crawls.started) == started
+
+
+def test_a_scan_a_person_stopped_does_not_carry_on(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        first_id = client.post("/api/scans", json=_body(FIRST)).json()["scan_id"]
+        _saved(db_path, first_id)
+        assert client.post(f"/api/scans/{first_id}/cancel").status_code == 200
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        line = client.get("/api/scan-queue").json()
+        assert (line["running_scan_id"], line["waiting"]) == (None, [])
+    assert crawls.seeds() == [FIRST]
+
+
+@pytest.mark.parametrize(
+    ("config", "needed"),
+    [
+        ({"resumable": False}, "site"),
+        ({"google_sign_in": True}, "google"),
+        ({"start_address_sign_in": True}, "address"),
+    ],
+)
+def test_a_cut_off_scan_that_used_a_sign_in_waits_for_the_person(
+    seeded_db: tuple[Path, Path, int],
+    crawls: Crawls,
+    config: dict[str, Any],
+    needed: str,
+) -> None:
+    """Reports then shows why, with Continue scan (``continue_sign_in``). The
+    scans that waited do not wait for it."""
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        first_id = client.post("/api/scans", json=_body(FIRST)).json()["scan_id"]
+        assert client.post("/api/scans", json=_body(SECOND)).status_code == 202
+        _saved(db_path, first_id, config=config)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        _until(lambda: crawls.seeds() == [FIRST, SECOND])
+        assert client.get("/api/scan-queue").json()["running_carried_on"] is False
+        row = next(row for row in client.get("/api/scans").json() if row["id"] == first_id)
+        assert (row["can_continue"], row["continue_sign_in"]) == (True, needed)
+
+
+def test_a_waiting_scan_keeps_its_start_address_sign_in_in_memory_until_it_starts(
+    app_client: TestClient, seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    app_client.post("/api/scans", json=_body(FIRST))
+
+    waiting = app_client.post(
+        "/api/scans", json=_body("https://me:secret@second.example.test/")
+    ).json()["waiting"]
+
+    assert waiting["address"] == SECOND
+    assert waiting["kept_if_axcess_quits"] is False
+    assert "secret" not in _waiting_rows_text(seeded_db[0])
+    crawls.end(FIRST)
+    _until(lambda: crawls.seeds() == [FIRST, SECOND])
+    sign_in = crawls.started[-1].start_sign_in
+    assert sign_in is not None
+    assert (sign_in.username, sign_in.password) == ("me", "secret")
+
+
+def test_a_waiting_scan_with_a_password_in_its_address_is_forgotten_at_a_quit(
     seeded_db: tuple[Path, Path, int], crawls: Crawls
 ) -> None:
     db_path, blob_dir, _ = seeded_db
     with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
         client.post("/api/scans", json=_body(FIRST))
-        assert client.post("/api/scans", json=_body(SECOND)).status_code == 202
-    # Quitting stopped the running scan; its end started nothing.
-    assert crawls.seeds() == [FIRST]
-    assert SECOND not in _scan_seeds(db_path)
+        signed = client.post("/api/scans", json=_body("https://me:secret@second.example.test/"))
+        assert signed.status_code == 202, signed.text
+        assert client.post("/api/scans", json=_body(THIRD)).status_code == 202
+    # The password was in memory only: that scan cannot start any more.
+    assert SECOND not in _waiting_rows_text(db_path)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)):
+        _until(lambda: crawls.seeds() == [FIRST, THIRD])
+    assert "secret" not in _waiting_rows_text(db_path)
 
 
 def _interrupted_with_pages_waiting(db_path: Path) -> int:
@@ -262,6 +455,24 @@ def test_continue_scan_waits_and_the_report_is_untouched_until_its_turn(
     assert _status(db_path, report) == "running"
 
 
+def test_a_waiting_continue_outlives_a_quit(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    report = _interrupted_with_pages_waiting(db_path)
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        client.post("/api/scans", json=_body(FIRST))
+        assert client.post(f"/api/scans/{report}/continue").status_code == 202
+    assert _status(db_path, report) == "interrupted"
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)):
+        _until(lambda: crawls.seeds() == [FIRST, THIRD])
+        # Built again from the report when its turn came, as Continue scan's
+        # route builds it.
+        assert crawls.started[-1].scan_id == report
+        assert _status(db_path, report) == "running"
+
+
 def test_deleting_a_report_cancels_its_waiting_continue(
     app_client: TestClient, seeded_db: tuple[Path, Path, int], crawls: Crawls
 ) -> None:
@@ -300,7 +511,7 @@ def test_the_command_lists_the_line_and_cancels_from_it(
     started = catalogue._started(catalogue.NoInput(), waiting)
     lines = list(plain.scan_started(catalogue.NoInput(), started))
     assert lines[0].startswith("Another scan is running, so this scan waits in line.")
-    assert plain.WAITING_FORGOTTEN in lines
+    assert plain.WAITING_KEPT in lines
     line = catalogue._scan_line(catalogue.NoInput(), app_client.get("/api/scan-queue").json())
     said = list(plain.scan_line(catalogue.NoInput(), line))
     assert any(SECOND in text and "new report" in text for text in said)

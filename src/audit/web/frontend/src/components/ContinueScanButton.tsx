@@ -8,6 +8,7 @@ import type {
   ContinueOptions,
   ContinueScanChoices,
   ContinueScanSignIn,
+  NewScanPayload,
   ScanDetail,
 } from "../api/types";
 import { useModalDialog } from "../hooks/useModalDialog";
@@ -18,13 +19,14 @@ import { startWaitNote } from "../lib/scanQueue";
 import { BOT_CHECK_NAMES, notScannedPhrase } from "../lib/pageLabels";
 import { serverDate } from "../lib/serverTime";
 import { GoogleSignInCard } from "./GoogleSignInCard";
-import type { SignInEnd } from "./LocalLoginScan";
+import { LocalSignInCard, type SignInEnd } from "./LocalLoginScan";
 import {
   ALL_DOCUMENTS,
   ALL_PAGES,
   BROWSER_WINDOW,
   GOOGLE_SIGN_IN_CONTINUE,
   NUMBERS,
+  SIGN_IN_CONTINUE,
   SWITCHES,
   TAB_LOGIN,
 } from "./newScan/copy";
@@ -177,6 +179,19 @@ function missedAnything(options: ContinueOptions): boolean {
   );
 }
 
+/** Whether `ContinueMissed` has a line to show for this part. A screen that
+ *  wraps it in its own element asks first, so that none is left empty: a
+ *  screen reader stops on an empty `<dd>` as on a value (SC 1.3.1 Info and
+ *  Relationships, Level A). */
+export function showsContinueMissed(scan: ScanDetail, part: "pages" | "documents"): boolean {
+  const options = scan.continuing;
+  if (!options || !missedAnything(options)) return false;
+  return (
+    part === "pages" ||
+    documentsNotChecked(options) - options.documents.waiting + googleFilesWaiting(options) !== 0
+  );
+}
+
 /**
  * The line under a report number that says what the report missed, then
  * Continue scan (the developer's placement, 2026-12-18).
@@ -200,19 +215,17 @@ function missedAnything(options: ContinueOptions): boolean {
  * not be loaded has no count here, so its line is "Continue scan" alone.
  *
  * Nothing shows while the scan runs, or when it missed nothing. A report
- * made with a sign-in to the site cannot be continued (its signed-in
- * browser closed with the scan), so its sentence says so in place of the
- * action: a disabled button could not be reached by Tab or say why (SC
- * 2.1.1 Keyboard and SC 3.3.2 Labels or Instructions, Level A).
+ * made with a sign-in to the site has the same action (2026-12-22): the
+ * dialog opens the sign-in window again. Until then the sentence said it
+ * could not be continued.
  */
 export function ContinueMissed({ scan, part }: { scan: ScanDetail; part: "pages" | "documents" }) {
   const options = scan.continuing;
-  if (!options || !missedAnything(options)) return null;
+  if (!options || !showsContinueMissed(scan, part)) return null;
   const pages = pagesNotVisited(options);
   const documents = documentsNotChecked(options);
   const google = googleFilesWaiting(options);
   const couldNotCheck = documents - options.documents.waiting;
-  if (part === "documents" && couldNotCheck + google === 0) return null;
   const facts = (
     part === "documents"
       ? [
@@ -228,25 +241,15 @@ export function ContinueMissed({ scan, part }: { scan: ScanDetail; part: "pages"
         ]
   ).filter((fact): fact is string => fact !== null);
   const said = facts.join(", ");
-  if (!options.can_continue) {
-    return (
-      <span className="block">
-        {said && `${said}. `}
-        <span className="text-fg-muted">
-          A report made with a sign-in to the site cannot be continued. Scan again makes a new report.
-        </span>
-      </span>
-    );
-  }
   return (
     <span className="block">
       {said ? (
         <>
           {said},{" "}
-          <ContinueScanButton scanId={scan.id} site={siteName(scan.seed_url)} inSentence />.
+          <ContinueScanButton scanId={scan.id} site={siteName(scan.address)} inSentence />.
         </>
       ) : (
-        <ContinueScanButton scanId={scan.id} site={siteName(scan.seed_url)} />
+        <ContinueScanButton scanId={scan.id} site={siteName(scan.address)} />
       )}
     </span>
   );
@@ -314,8 +317,23 @@ function ContinueScanDialog({
     staleTime: 0,
     gcTime: 0,
   });
-  const waitingSignIn = googleQuery.data?.sign_in;
-  const waitingHere = waitingSignIn?.continues_report === scanId ? waitingSignIn.sign_in_id : null;
+  // The same for a sign-in to the site (2026-12-22).
+  const siteQuery = useQuery({
+    queryKey: ["local-sign-in", "current"],
+    queryFn: api.getCurrentLocalSignIn,
+    enabled: open,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const waitingGoogle = googleQuery.data?.sign_in;
+  const waitingSite = siteQuery.data?.sign_in;
+  const waitingHere: WaitingSignIn | null =
+    waitingSite?.continues_report === scanId
+      ? { kind: "site", id: waitingSite.sign_in_id, alreadyWaiting: false }
+      : waitingGoogle?.continues_report === scanId
+        ? { kind: "google", id: waitingGoogle.sign_in_id, alreadyWaiting: false }
+        : null;
   const titleId = useId();
   const options = scanQuery.data?.continuing ?? null;
   return (
@@ -344,15 +362,11 @@ function ContinueScanDialog({
                 </Button>
               </div>
             </>
-          ) : !scanQuery.data || googleQuery.isPending ? (
+          ) : !scanQuery.data || googleQuery.isPending || siteQuery.isPending ? (
             <StatusMessage className="text-sm text-fg-muted">Loading the pages and documents left to check…</StatusMessage>
-          ) : !options || !options.can_continue ? (
+          ) : !options ? (
             <>
-              <p className="text-sm">
-                {options
-                  ? "A report made with a sign-in to the site cannot be continued. Scan again makes a new report."
-                  : "This report cannot be continued while it is scanning."}
-              </p>
+              <p className="text-sm">This report cannot be continued while it is scanning.</p>
               <div className="flex justify-end">
                 <Button type="button" variant="secondary" onClick={onClose}>
                   Close continuing
@@ -368,11 +382,15 @@ function ContinueScanDialog({
   );
 }
 
+/** A sign-in this dialog waits for: to the site (then to Google too, when
+ *  the run asks for it) or, for a public scan's report, to Google only. */
+type WaitingSignIn = { kind: "site" | "google"; id: string; alreadyWaiting: boolean };
+
 type Errors = Partial<Record<"max_pages" | "max_depth" | "max_documents" | "choice", string>>;
 
-/** What the dialog says after a Google sign-in ended without a run. */
-function signInEndText(reason: SignInEnd, minutes: number): string {
-  const ended = GOOGLE_SIGN_IN_CONTINUE.ended;
+/** What the dialog says after a sign-in ended without a run. */
+function signInEndText(kind: WaitingSignIn["kind"], reason: SignInEnd, minutes: number): string {
+  const ended = kind === "site" ? SIGN_IN_CONTINUE.ended : GOOGLE_SIGN_IN_CONTINUE.ended;
   return reason === "expired" ? ended.expired(minutes) : ended[reason];
 }
 
@@ -491,7 +509,10 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   the buttons, which is also Continue scan's description, says so
  *   before it is pressed, in New scan's words (`startWaitNote`; SC 3.2.4
  *   Consistent Identification, Level AA), and that a run with a Google
- *   sign-in does not wait. The button keeps its name: the server decides
+ *   sign-in does not wait. A run given the start address's user name and
+ *   password again is forgotten if Axcess quits before it starts, since
+ *   Axcess never saves them; the note says so instead of "keeps" (2026-12-22).
+ *   The button keeps its name: the server decides
  *   when it is pressed, and "Continue scan" is true either way, now or
  *   by itself later. Once in line, the dialog closes and Reports opens,
  *   where the waiting scans are listed (useShowWaitingScan).
@@ -504,8 +525,8 @@ function ContinueScanForm({
 }: {
   scan: ScanDetail;
   options: ContinueOptions;
-  /** A Google sign-in already waiting for this report, to show at once. */
-  waitingSignIn: string | null;
+  /** A sign-in already waiting for this report, to show at once. */
+  waitingSignIn: WaitingSignIn | null;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -518,10 +539,12 @@ function ContinueScanForm({
   const [checkDocuments, setCheckDocuments] = useState(
     options.documents_checked && documentsMissed + googleFiles > 0,
   );
-  const [googleSignIn, setGoogleSignIn] = useState(false);
-  const [signIn, setSignIn] = useState<{ id: string; alreadyWaiting: boolean } | null>(
-    waitingSignIn ? { id: waitingSignIn, alreadyWaiting: false } : null,
+  // On when the report was signed in to Google and has Google files left, so
+  // the run does what the scan did (2026-12-22); the person can turn it off.
+  const [googleSignIn, setGoogleSignIn] = useState(
+    options.google_sign_in_used && (googleFiles > 0 || Boolean(scan.can_continue)),
   );
+  const [signIn, setSignIn] = useState<WaitingSignIn | null>(waitingSignIn);
   const [signInEnded, setSignInEnded] = useState<string | null>(null);
   const [allPages, setAllPages] = useState(options.max_pages === null);
   const [maxPages, setMaxPages] = useState(options.max_pages ?? PUBLIC_DEFAULTS.max_pages);
@@ -536,7 +559,10 @@ function ContinueScanForm({
   // In the order the fields are on screen, for focus on the first problem.
   const ids = { max_pages: useId(), max_depth: useId(), max_documents: useId(), choice: useId() };
   const queue = useScanQueue();
-  const waitNote = startWaitNote(queue.data, { signIn: checkDocuments && googleSignIn });
+  const waitNote = startWaitNote(queue.data, {
+    signIn: options.site_sign_in || (checkDocuments && googleSignIn),
+    addressPassword: Boolean(options.sign_in_needed),
+  });
   const waitNoteId = useId();
   const showWaitingScan = useShowWaitingScan();
 
@@ -551,9 +577,14 @@ function ContinueScanForm({
       api.continueScan(scan.id, sent.signIn, sent.choices),
     onSuccess: async (result) => {
       setPassword("");
-      if (result.google_sign_in) {
+      const opened = result.local_sign_in ?? result.google_sign_in;
+      if (opened) {
         setSignInEnded(null);
-        setSignIn({ id: result.google_sign_in.sign_in_id, alreadyWaiting: result.google_sign_in.already_waiting });
+        setSignIn({
+          kind: result.local_sign_in ? "site" : "google",
+          id: opened.sign_in_id,
+          alreadyWaiting: opened.already_waiting,
+        });
         return;
       }
       if (result.waiting) {
@@ -664,16 +695,17 @@ function ContinueScanForm({
 
   if (signIn) {
     // In place of the form, not inside it: the card's buttons must not send it.
+    const SignInCard = signIn.kind === "site" ? LocalSignInCard : GoogleSignInCard;
     return (
-      <GoogleSignInCard
+      <SignInCard
         key={signIn.id}
         purpose="continue"
         signInId={signIn.id}
         alreadyWaiting={signIn.alreadyWaiting}
         onStarted={() => void started()}
-        onEnded={(reason, _settings, minutes) => {
+        onEnded={(reason: SignInEnd, _settings: NewScanPayload | null, minutes: number) => {
           setSignIn(null);
-          setSignInEnded(signInEndText(reason, minutes));
+          setSignInEnded(signInEndText(signIn.kind, reason, minutes));
         }}
       />
     );
@@ -706,6 +738,7 @@ function ContinueScanForm({
                   {plural(row.pages, "page", "pages")} {notScannedPhrase(row.reason, row.bot_check)}:{" "}
                   {row.tried_again ? "tried again." : "not tried again."}
                   {row.reason === "sign_in" &&
+                    !options.site_sign_in &&
                     ` Continue scan cannot sign in. To check them, start a new scan of the type “${TAB_LOGIN}”.`}
                 </li>
               ))}
@@ -845,6 +878,16 @@ function ContinueScanForm({
             autoComplete="current-password"
           />
         </div>
+      )}
+
+      {options.site_sign_in && (
+        // Said before the button opens a window (SC 3.3.2 Labels or
+        // Instructions, Level A).
+        <p className="text-sm">
+          This report was made with a sign-in to the site, which Axcess does not keep. Continue scan opens a browser
+          window for you to sign in again, with a test account that has only the access it needs. The scan goes on once
+          you say you are signed in.
+        </p>
       )}
 
       <div className="flex flex-col gap-2 text-sm text-fg-muted">

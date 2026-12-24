@@ -9,7 +9,9 @@
     "content_type": "application/json",
     "body": [
       {
+        "address": "string",
         "can_continue": "boolean",
+        "continue_sign_in": "null",
         "dom_state_count": "integer",
         "finding_count": "integer",
         "finished_at": "null|string",
@@ -17,6 +19,7 @@
         "page_count": "integer",
         "rule_checks": ["string"],
         "seed_url": "string",
+        "site_url": "string",
         "start_address_sign_in": "boolean",
         "started_at": "string",
         "status": "string",
@@ -30,7 +33,9 @@
     "body": [
       {
         "most_recent": {
+          "address": "string",
           "can_continue": "boolean",
+          "continue_sign_in": "null",
           "dom_state_count": "integer",
           "finding_count": "integer",
           "finished_at": "null|string",
@@ -38,13 +43,16 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
+          "site_url": "string",
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
           "waiting_for_connection": "boolean"
         },
         "most_recent_report": {
+          "address": "string",
           "can_continue": "boolean",
+          "continue_sign_in": "null",
           "dom_state_count": "integer",
           "finding_count": "integer",
           "finished_at": "null|string",
@@ -52,6 +60,7 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
+          "site_url": "string",
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
@@ -65,7 +74,9 @@
         "scan_count": "integer",
         "scans": [
           {
+            "address": "string",
             "can_continue": "boolean",
+            "continue_sign_in": "null",
             "dom_state_count": "integer",
             "finding_count": "integer",
             "finished_at": "null|string",
@@ -73,6 +84,7 @@
             "page_count": "integer",
             "rule_checks": ["string"],
             "seed_url": "string",
+            "site_url": "string",
             "start_address_sign_in": "boolean",
             "started_at": "string",
             "status": "string",
@@ -87,6 +99,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -95,9 +108,9 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": {
         "browser_window": "string",
-        "can_continue": "boolean",
         "documents": {
           "google_sign_in": "integer",
           "limit": "integer",
@@ -106,6 +119,7 @@
           "waiting": "integer"
         },
         "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
         "max_depth": "integer",
         "max_documents": "integer",
         "max_pages": "integer",
@@ -114,6 +128,7 @@
         "pages_not_scanned": [{"bot_check": "string", "pages": "integer", "reason": "string", "tried_again": "boolean"}],
         "pages_waiting": "integer",
         "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
         "sitemaps_not_read": "integer"
       },
       "coverage": {
@@ -184,6 +199,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -192,6 +208,7 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": "null",
       "coverage": {
         "counts_known_pages": "boolean",
@@ -277,6 +294,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -292,9 +310,9 @@
       },
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": {
         "browser_window": "string",
-        "can_continue": "boolean",
         "documents": {
           "google_sign_in": "integer",
           "limit": "integer",
@@ -303,6 +321,7 @@
           "waiting": "integer"
         },
         "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
         "max_depth": "integer",
         "max_documents": "integer",
         "max_pages": "integer",
@@ -311,6 +330,7 @@
         "pages_not_scanned": [{"bot_check": "string", "pages": "integer", "reason": "string", "tried_again": "boolean"}],
         "pages_waiting": "integer",
         "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
         "sitemaps_not_read": "integer"
       },
       "coverage": {
@@ -364,6 +384,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -372,9 +393,9 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": {
         "browser_window": "string",
-        "can_continue": "boolean",
         "documents": {
           "google_sign_in": "integer",
           "limit": "integer",
@@ -383,6 +404,7 @@
           "waiting": "integer"
         },
         "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
         "max_depth": "integer",
         "max_documents": "integer",
         "max_pages": "integer",
@@ -391,6 +413,7 @@
         "pages_not_scanned": [],
         "pages_waiting": "integer",
         "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
         "sitemaps_not_read": "integer"
       },
       "coverage": {

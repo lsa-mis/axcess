@@ -8,8 +8,9 @@ State machine::
 
     pending -> leased -> completed
                        `-> failed
-    leased  -> pending  (reclaim_expired; release, which gives the try back;
-                         try_later, which keeps the try and sets a wait)
+    leased  -> pending  (reclaim_expired; release and release_scan, which give
+                         the try back; try_later, which keeps the try and sets
+                         a wait)
     failed  -> pending  (retry_failed, when a scan is continued)
 
 A pending job with a ``not_before`` time (migration 0054) is not leased
@@ -190,6 +191,30 @@ def release(conn: sqlite3.Connection, job_id: int, *, now: datetime | None = Non
         """,
         (_iso(_now(now)), job_id),
     )
+
+
+def release_scan(conn: sqlite3.Connection, scan_id: int, *, now: datetime | None = None) -> int:
+    """Return every job one scan had leased to ``pending``, tries given back.
+
+    For a scan that is not running: its workers ended with the crawl, so
+    nobody holds these leases, whatever time they have left. Waiting for
+    them to expire lost the pages: a scan continued within the two minutes
+    after Axcess closed found nothing to lease and ended at once, with the
+    pages its workers had been loading unvisited (scans 109 and 111,
+    2026-12-22). Returns the count.
+    """
+    cur = conn.execute(
+        """
+        UPDATE jobs
+           SET state = 'pending',
+               attempts = MAX(attempts - 1, 0),
+               lease_until = NULL,
+               updated_at = ?
+         WHERE state = 'leased' AND json_extract(payload_json, '$.scan_id') = ?
+        """,
+        (_iso(_now(now)), scan_id),
+    )
+    return int(cur.rowcount)
 
 
 def try_later(

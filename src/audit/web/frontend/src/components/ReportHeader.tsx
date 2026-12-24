@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 import ReportWorkspaceNav from "./ReportWorkspaceNav";
+import StillScanningNote from "./StillScanningNote";
 
 /**
  * The one header every page inside a report wears.
@@ -22,6 +23,9 @@ import ReportWorkspaceNav from "./ReportWorkspaceNav";
  * An issue, its pages and the inspector sit *inside* the report rather than
  * beside those views, so a tab row there claimed a sibling relationship
  * they do not have; the breadcrumb carries the way back instead.
+ *
+ * While the report's scan runs, a note under the tabs says so on every page
+ * but the scan's own (``StillScanningNote``).
  */
 export default function ReportHeader({
   scanId,
@@ -34,6 +38,7 @@ export default function ReportHeader({
   actions,
   tabs = false,
   factTitle = false,
+  progressPage = false,
 }: {
   scanId: number;
   /** Another report of the same site exists, earlier or later, so the tabs
@@ -85,6 +90,8 @@ export default function ReportHeader({
    * Relationships, Level A; SC 2.4.6 Headings and Labels, Level AA).
    */
   factTitle?: boolean;
+  /** The running scan's own page, which needs no note that it runs. */
+  progressPage?: boolean;
 }) {
   const heading = (
     <h1
@@ -106,6 +113,7 @@ export default function ReportHeader({
       {tabs && (
         <ReportWorkspaceNav scanId={scanId} canCompare={canCompare} />
       )}
+      {!progressPage && <StillScanningNote scanId={scanId} />}
       <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           {kicker && <p className="mb-1 text-sm leading-6 text-fg-muted">{kicker}</p>}

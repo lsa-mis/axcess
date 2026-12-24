@@ -1098,7 +1098,7 @@
     "/api/scans/{scan_id}/continue": {
       "post": {
         "summary": "Api Continue Scan",
-        "description": "Continue a report: visit the pages and check the documents it\nmissed, and add them to it (``audit.web.continuing``).\n\nThe same report, with the settings it started with, except the\nlimits ``body`` gives for this run. It visits the pages it found and\ndid not visit, the pages that failed to load, and checks the\ndocuments it did not get to, unless ``body`` leaves pages or\ndocuments out. Refused for a report that missed nothing, and for a\nsign-in report: \"Scan again\" makes a new report. A report whose start\naddress had a ``user:password@`` needs it again in ``body`` (review\nM5).\n\nWith ``google_sign_in`` (2026-12-19) nothing starts yet: the Google\nwindow opens, as for a new scan, and the answer is the Google\nsign-in (``{\"google_sign_in\": ...}``, 202). \"I'm signed in to Google,\ncontinue scan\" (``/api/google-sign-ins/{id}/start``) starts the run.\n\nWhile another scan runs (2026-12-19) the run waits in line\n(``audit.web.scan_queue``; ``WaitingAdded``, 202) and is prepared\nwhen its turn comes, unless it signs in to Google: that is refused.",
+        "description": "Continue a report: visit the pages and check the documents it\nmissed, and add them to it (``audit.web.continuing``).\n\nThe same report, with the settings it started with, except the\nlimits ``body`` gives for this run. It visits the pages it found and\ndid not visit, the pages that failed to load, and checks the\ndocuments it did not get to, unless ``body`` leaves pages or\ndocuments out. Refused for a report that missed nothing. A sign-in\nscan's report opens the sign-in window again (2026-12-22): the answer\nis that sign-in (``{\"local_sign_in\": ...}``, 202), and \"I'm signed\nin, continue scan\" (``/api/local-sign-ins/{id}/start``) starts the\nrun. A report whose start\naddress had a ``user:password@`` needs it again in ``body`` (review\nM5).\n\nWith ``google_sign_in`` (2026-12-19) nothing starts yet: the Google\nwindow opens, as for a new scan, and the answer is the Google\nsign-in (``{\"google_sign_in\": ...}``, 202). \"I'm signed in to Google,\ncontinue scan\" (``/api/google-sign-ins/{id}/start``) starts the run.\n\nWhile another scan runs (2026-12-19) the run waits in line\n(``audit.web.scan_queue``; ``WaitingAdded``, 202) and is prepared\nwhen its turn comes, unless it signs in to Google: that is refused.",
         "operationId": "api_continue_scan_api_scans__scan_id__continue_post",
         "parameters": [
           {
@@ -1164,7 +1164,7 @@
     "/api/scan-queue/{waiting_id}/cancel": {
       "post": {
         "summary": "Api Cancel Waiting Scan",
-        "description": "Take a scan out of the line before it starts. Nothing was saved\nfor it, so nothing else changes. 404 once it has started, or was\ncancelled already.",
+        "description": "Take a scan out of the line before it starts. It has no report\nyet, so nothing else changes. 404 once it has started, or was\ncancelled already.",
         "operationId": "api_cancel_waiting_scan_api_scan_queue__waiting_id__cancel_post",
         "parameters": [
           {
@@ -3948,6 +3948,7 @@
           "forget_in_seconds": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Forget In Seconds"},
           "already_waiting": {"type": "boolean", "title": "Already Waiting", "default": false},
           "settings": {"anyOf": [{"$ref": "#/components/schemas/ScanFormSettings"}, {"type": "null"}]},
+          "continues_report": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Continues Report"},
           "google": {"anyOf": [{"$ref": "#/components/schemas/SignInGoogleStep"}, {"type": "null"}]}
         },
         "type": "object",
@@ -4521,6 +4522,12 @@
         "properties": {
           "running_scan_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Running Scan Id"},
           "running_address": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Running Address"},
+          "running_carried_on": {
+            "type": "boolean",
+            "title": "Running Carried On",
+            "description": "The running scan was cut off when Axcess closed, and carried on by itself when Axcess opened again.",
+            "default": false
+          },
           "waiting": {
             "items": {"$ref": "#/components/schemas/WaitingScanView"},
             "type": "array",
@@ -4878,7 +4885,7 @@
           "address": {
             "type": "string",
             "title": "Address",
-            "description": "The start page, without any user name or password."
+            "description": "The address as it was typed, without any user name or password."
           },
           "continues_report": {
             "anyOf": [{"type": "integer"}, {"type": "null"}],
@@ -4894,11 +4901,16 @@
             "type": "string",
             "title": "Added At",
             "description": "When it was added, in UTC (ISO 8601)."
+          },
+          "kept_if_axcess_quits": {
+            "type": "boolean",
+            "title": "Kept If Axcess Quits",
+            "description": "Whether it still waits after Axcess quits and opens again. False when its start address has a user name and password, which Axcess never saves."
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["id", "address", "continues_report", "place", "added_at"],
+        "required": ["id", "address", "continues_report", "place", "added_at", "kept_if_axcess_quits"],
         "title": "WaitingScanView",
         "description": "One waiting scan, as the app, the command and agents see it."
       }

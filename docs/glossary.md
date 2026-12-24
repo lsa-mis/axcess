@@ -369,12 +369,15 @@ How a scan that did not complete ended, as the Reports list shows it:
 | Status | What happened | What you can do |
 | --- | --- | --- |
 | Stopped | A person pressed Stop. The scan stops visiting pages, and the report keeps what it found. | **Continue scan**, under "Pages visited", visits the pages it found but did not visit. **Scan again** makes a new report. |
-| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report. The Reports list shows it in the report's row. |
+| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | Usually nothing: the scan carries on by itself when you open Axcess (since 2026-12-22). If it does not, **Continue scan** carries on the same report. |
+
+A scan that used a sign-in does not carry on by itself, because Axcess
+never keeps your sign-in. The Reports page shows it above the table, with
+**Continue scan**: sign in again, and the scan goes on. A scan also stays
+"Not finished" when Axcess crashed before that run had finished a page.
 
 Both are still reports when they saved a page. **Scan again** always makes
-a new report: it never continues an older one (since 2026-11-20). A
-sign-in scan cannot be continued, because its signed-in browser closed
-when the scan ended. When a report is continued, Axcess also checks the
+a new report: it never continues an older one (since 2026-11-20). When a report is continued, Axcess also checks the
 files it had not finished checking, and files the version that started the
 report could not open yet (such as Google Docs before 2026-11-18).
 
@@ -413,8 +416,9 @@ this run: with a window, the scan waits for you to pass a
 [bot check](#bot-check). Every
 other setting stays the report's own (its checks,
 WCAG version, scope and browser name), because the report's evidence so
-far was gathered with them. A report made with a sign-in to the site
-cannot be continued. The command is `axcess scan continue`, with
+far was gathered with them. For a report made with a sign-in to the site,
+Continue scan opens the sign-in window again first (since 2026-12-22).
+Before that, such a report could not be continued. The command is `axcess scan continue`, with
 `--google-sign-in` for the Google sign-in and `--browser-window` for the
 window.
 
@@ -445,9 +449,17 @@ Axcess refused the second scan.
   the order they will start, each with **Cancel scan**. A running scan's
   page names the scan that starts next.
 - Up to 10 scans can wait at once.
-- Waiting scans are kept only while Axcess runs. If you quit Axcess, it
-  forgets them, and they do not start the next time it opens.
-- Stopping the running scan starts the next waiting scan.
+- If you quit Axcess, it keeps the waiting scans, and the first one starts
+  when you open Axcess again (since 2026-12-22). The one exception is a
+  scan with a user name and password in its start address: Axcess never
+  saves the password, so it forgets that scan if you quit before it starts.
+  Its bar says so.
+- A scan that is running when you quit carries on first when you open
+  Axcess again, in the same report. If it uses a sign-in, it waits for you
+  instead (see [When a scan does not
+  complete](#when-a-scan-does-not-complete)).
+- Stopping the running scan starts the next waiting scan. The stopped scan
+  does not carry on by itself.
 
 The commands are `axcess scan waiting` and `axcess scan cancel-waiting`.
 
@@ -548,6 +560,10 @@ and `[12]` for one character from a set.
 Write out the organization's name: `bus*` or `*.edu` alone would match
 websites run by anyone, so Axcess does not accept them. Wildcards go in the
 site name only, not in the rest of the address.
+
+The report is listed and named by the address with wildcards, such as
+`*.bus.umich.edu`, as a site of its own. Compare reports compares it only
+with other reports of that same address.
 
 ### Site to start at
 

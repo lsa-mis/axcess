@@ -1,4 +1,4 @@
-import type { ScanProgress, ScanSummary } from "../api/types";
+import type { ScanCoverage, ScanProgress, ScanSummary } from "../api/types";
 
 /**
  * What a running scan is held by, or null: its site does not answer, or a
@@ -87,6 +87,19 @@ export interface CheckedShare {
   found: number;
   /** The page limit is the total: it is smaller than the pages found. */
   limited: boolean;
+}
+
+/**
+ * The report's page count at which the running scan stops. A run's page
+ * limit counts only the pages that run adds, and the counts on screen are
+ * the whole report's, so a continued scan stops at its limit plus the pages
+ * the report already had: "3 of 7 pages (the page limit)" was a scan with 7
+ * more to go (2026-12-22). A run that visits no page has no such count.
+ */
+export function pageLimitOf(coverage: ScanCoverage | undefined): number | null {
+  const run = coverage?.runs?.at(-1);
+  if (!run || run.page_limit === 0) return coverage?.page_limit ?? null;
+  return run.page_limit == null ? null : run.pages_at_start + run.page_limit;
 }
 
 export function checkedShare(

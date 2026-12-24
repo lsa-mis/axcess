@@ -9,13 +9,44 @@
  * the `axcess` command use them too ("waits in line").
  */
 import type { ScanQueue, WaitingScan } from "../api/types";
-import { siteLabel } from "../components/ReportCrumb";
+import { siteLabel, withoutUserinfo } from "../components/ReportCrumb";
 
 /**
- * The limitation the line carries: it lives in memory only, so quitting
- * Axcess forgets it (docs/plain-language.md rule 12: never drop a limit).
+ * What quitting does to the line (the developer's request, 2026-12-22): it
+ * is kept, so a person can quit with scans waiting and lose nothing. Said
+ * wherever a scan is put in line, so nobody keeps Axcess open just in case
+ * (docs/plain-language.md rule 12: say what happens, and its limits).
  */
-export const WAITING_FORGOTTEN = "If you quit Axcess, it forgets the scans that are waiting.";
+export const WAITING_KEPT =
+  "If you quit Axcess, it keeps the scans that are waiting and starts them when you open it again.";
+
+/**
+ * The one exception: Axcess never saves a password in a start address
+ * (review M5), so a scan whose address has one cannot wait across a quit.
+ * Said on its own bar and before it is put in line, never left out.
+ */
+export const WAITING_SIGN_IN_FORGOTTEN =
+  "If you quit Axcess before this scan starts, Axcess forgets it, because it never saves the password in a start address.";
+
+/**
+ * The scan that is running when Axcess quits goes first in line and carries
+ * on when Axcess opens (the developer's choice, 2026-12-22), except one that
+ * used a sign-in: a person must sign in again, with Continue scan.
+ */
+export const RUNNING_AT_QUIT =
+  "A scan that is running when you quit carries on first. If it uses a sign-in, it waits for you: select Continue scan to sign in again.";
+
+/** Why an unfinished scan waits for a person, on its bar on Reports. */
+export const NEEDS_SIGN_IN = {
+  site: "Axcess closed before this scan finished. Sign in to the site again to continue it.",
+  google: "Axcess closed before this scan finished. Sign in to Google again to continue it.",
+  address: "Axcess closed before this scan finished. Enter the user name and password again to continue it.",
+} as const;
+
+/** Whether a start address has a user name and password in it. */
+export function hasAddressPassword(url: string): boolean {
+  return withoutUserinfo(url.trim()) !== url.trim();
+}
 
 /** Where a waiting scan stands: "starts next" or "number 3 in line". */
 export function waitingPlace(place: number): string {
@@ -40,10 +71,14 @@ export function waitingAddedText(scan: WaitingScan): string {
  * What a scan form says beside its start button while a scan runs or
  * waits: what pressing it will do now. `signIn`: the scan uses a sign-in
  * (a sign-in scan, or "Sign in to Google for Google files"), which does
- * not wait in line. Null when nothing runs or waits: the button starts the
- * scan at once, as it always did.
+ * not wait in line. `addressPassword`: its start address has a user name
+ * and password, so it waits only until Axcess quits. Null when nothing
+ * runs or waits: the button starts the scan at once, as it always did.
  */
-export function startWaitNote(queue: ScanQueue | undefined, { signIn = false } = {}): string | null {
+export function startWaitNote(
+  queue: ScanQueue | undefined,
+  { signIn = false, addressPassword = false } = {},
+): string | null {
   if (!queue || (queue.running_scan_id === null && queue.waiting.length === 0)) return null;
   const running = queue.running_address ? `A scan of ${siteLabel(queue.running_address)} is running` : "A scan is running";
   const others = queue.waiting.length;
@@ -56,5 +91,5 @@ export function startWaitNote(queue: ScanQueue | undefined, { signIn = false } =
   }
   return `${now} This scan will wait in line and start by itself ${
     others > 0 ? "after them" : "when that one ends"
-  }. ${WAITING_FORGOTTEN}`;
+  }. ${addressPassword ? WAITING_SIGN_IN_FORGOTTEN : WAITING_KEPT}`;
 }

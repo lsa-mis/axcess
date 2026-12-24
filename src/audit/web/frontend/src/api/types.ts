@@ -23,7 +23,23 @@ export type ScanStatus = "running" | "completed" | "failed" | "interrupted";
 
 export interface ScanSummary {
   id: number;
+  /** Where the scan started. Scan again and Continue scan use it. For an
+   *  address with wildcards it is one site of many: name the report by
+   *  `address`. */
   seed_url: string;
+  /** The address as it was typed, for every place that names the report:
+   *  `https://*.mheducation.com/` for an address with wildcards, the start
+   *  address for every other report (audit/web/server.py,
+   *  _scan_row_to_summary). Every screen names a report by this, so a
+   *  report has one name everywhere and matches its row in Reports (WCAG
+   *  2.2 SC 3.2.4 Consistent Identification, Level AA). Rejected: naming
+   *  it by `seed_url`, which called a scan of every site under
+   *  mheducation.com "mheducation.com", a different scan (the developer,
+   *  2026-12-21). */
+  address: string;
+  /** The site this report is of: the `site_url` of its row in Reports. An
+   *  address with wildcards is its pattern's site (comparison.site_scope). */
+  site_url: string;
   status: ScanStatus;
   page_count: number;
   /** DOM states reached by operating controls, menus opened, dialogs shown,
@@ -50,6 +66,10 @@ export interface ScanSummary {
    *  after a scan, so Continue scan asks for it again (review M5).
    *  Absent from an older server: read as false. */
   start_address_sign_in?: boolean;
+  /** What a person signs in to before Continue scan can carry this
+   *  unfinished report on: the site or Google, in a window, or the start
+   *  address. Null when nothing; absent from an older server. */
+  continue_sign_in?: "site" | "google" | "address" | null;
 }
 
 /** `POST /api/scans/{id}/continue`: the start address's sign-in, given again
@@ -112,23 +132,28 @@ export interface NotScannedCount {
 /** `POST /api/scans/{id}/continue`: the run started, or, with
  *  `google_sign_in`, the Google sign-in to finish first. */
 export type ContinueScanResult =
-  | { scan_id: number; google_sign_in?: undefined; waiting?: undefined }
-  | { scan_id?: undefined; google_sign_in: GoogleSignInState; waiting?: undefined }
+  | { scan_id: number; google_sign_in?: undefined; local_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState; local_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in?: undefined; local_sign_in: LocalSignInState; waiting?: undefined }
   | ScanWaitingResult;
 
 /** One scan waiting to start after the running one (`WaitingScanView` in
  *  audit/web/scan_queue.py). It has no report yet: it gets one when it
- *  starts. The line is kept in memory only, so quitting Axcess forgets it. */
+ *  starts. The line is kept when Axcess quits, and its first scan starts
+ *  when Axcess opens again. */
 export interface WaitingScan {
   /** The waiting scan's own number, for cancelling it. Not a report number. */
   id: number;
-  /** The start page, without any user name or password. */
+  /** The address as it was typed, without any user name or password. */
   address: string;
   /** The report a Continue scan adds to; null for a new report. */
   continues_report: number | null;
   /** 1 starts next, when the running scan ends. */
   place: number;
   added_at: string;
+  /** False when its start address has a user name and password: Axcess
+   *  never saves those (review M5), so it forgets this scan if it quits. */
+  kept_if_axcess_quits: boolean;
 }
 
 /** `GET /api/scan-queue` (`ScanQueueView`): the scan running now and the
@@ -136,6 +161,9 @@ export interface WaitingScan {
 export interface ScanQueue {
   running_scan_id: number | null;
   running_address: string | null;
+  /** The running scan was cut off when Axcess closed, and carried on by
+   *  itself when Axcess opened again. */
+  running_carried_on?: boolean;
   waiting: WaitingScan[];
   max_waiting: number;
 }
@@ -145,6 +173,7 @@ export interface ScanQueue {
 export interface ScanWaitingResult {
   scan_id: null;
   google_sign_in?: undefined;
+  local_sign_in?: undefined;
   waiting: WaitingScan;
 }
 
@@ -157,8 +186,8 @@ export interface DepthCount {
 /** What Continue scan can add to one report, and the limits it starts from
  *  (`ContinueOptions` in audit/web/continuing.py). */
 export interface ContinueOptions {
-  /** False for a report made with a sign-in: its signed-in browser closed. */
-  can_continue: boolean;
+  /** Made by a sign-in scan: Continue scan opens the sign-in window again. */
+  site_sign_in: boolean;
   /** Found within the link depth and not visited: over the page limit, or
    *  not reached before the scan ended. */
   pages_waiting: number;
@@ -192,6 +221,8 @@ export interface ContinueOptions {
   };
   /** Whether the report checked documents at all. */
   documents_checked: boolean;
+  /** The report was signed in to Google for its Google files. */
+  google_sign_in_used: boolean;
   /** The report's latest limits; null means no limit. */
   max_pages: number | null;
   max_depth: number;
@@ -412,8 +443,6 @@ export interface ScanDetail extends ScanSummary {
   /** Another report of the same site exists, earlier or later, so this
    *  report offers Compare reports. */
   has_other_reports: boolean;
-  /** The site this report is of: the `site_url` of its row in Reports. */
-  site_url: string;
   /** How much of the site this scan covered, as facts rather than a
    *  "partial" or "full" label (src/audit/db/reports.py, ScanCoverage). */
   coverage: ScanCoverage;
@@ -881,6 +910,8 @@ export interface LocalSignInState {
   already_waiting: boolean;
   /** The settings this sign-in will scan with, to refill New scan. */
   settings: NewScanPayload | null;
+  /** The report this sign-in continues; null for a new scan. */
+  continues_report?: number | null;
   /** The Google step of a sign-in with "Sign in to Google for Google files",
    *  once "next: sign in to Google" was pressed; null before that. */
   google: SignInGoogleStep | null;

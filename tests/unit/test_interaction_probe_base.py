@@ -10,7 +10,8 @@ from audit.analyzer.interaction import (
     InteractionResult,
     RevealedViolation,
 )
-from audit.analyzer.interaction.probe import _signature
+from audit.analyzer.interaction.probe import _diagnosed_state, _signature
+from audit.analyzer.interaction.safety import RefusedRequest
 
 
 def _violation(rule_id: str = "label", selector: str = "input#x") -> AxeViolation:
@@ -202,3 +203,68 @@ def test_every_probe_is_built_with_an_explicit_capture_decision() -> None:
         "InteractionProbe built without an explicit capture_states decision at: "
         + ", ".join(missing)
     )
+
+
+PAGE = "https://newconnect.example.edu/student/class/1"
+
+
+def _refused(*items: tuple[str, str, str]) -> list[RefusedRequest]:
+    return [RefusedRequest(kind=k, method=m, url=u) for k, m, u in items]
+
+
+def test_a_sign_in_scan_logs_where_a_refused_request_went_without_its_address() -> None:
+    """The log of a sign-in scan names no address, only how it relates to the page."""
+    probe = InteractionProbe(axe=None, log_addresses=False)
+    fields = probe._refused_fields(
+        _refused(
+            ("send", "POST", "https://newconnect.example.edu/api/launch?token=secret"),
+            ("new_tab", "GET", "https://homework.example.edu/start?code=secret"),
+            ("other_site", "GET", "https://analytics.example.com/hit"),
+            ("browser_dialog", "confirm", ""),
+        ),
+        PAGE,
+    )
+    assert fields == {
+        "refused": [
+            "send POST this_host",
+            "new_tab GET same_site",
+            "other_site GET other_site",
+            "browser_dialog confirm",
+        ]
+    }
+    assert "example" not in str(fields)
+
+
+def test_a_public_scan_logs_the_address_without_its_query_or_sign_in() -> None:
+    probe = InteractionProbe(axe=None)
+    fields = probe._refused_fields(
+        _refused(("new_tab", "GET", "https://me:pw@homework.example.edu:8443/start?code=secret")),
+        PAGE,
+    )
+    assert fields == {"refused": ["new_tab GET https://homework.example.edu:8443/start"]}
+
+
+def test_a_click_line_lists_each_refusal_once_and_at_most_eight() -> None:
+    probe = InteractionProbe(axe=None)
+    same = _refused(*[("send", "POST", "https://newconnect.example.edu/beacon")] * 5)
+    assert probe._refused_fields(same, PAGE) == {
+        "refused": ["send POST https://newconnect.example.edu/beacon"]
+    }
+    many = _refused(*[("send", "POST", f"https://newconnect.example.edu/{n}") for n in range(20)])
+    assert len(probe._refused_fields(many, PAGE)["refused"]) == 8
+    assert probe._refused_fields([], PAGE) == {}
+
+
+def test_a_lost_control_is_summed_up_in_one_word() -> None:
+    def found(at: int, at_state: str, named: int, named_state: str) -> dict[str, object]:
+        return {
+            "at_locator": at,
+            "at_locator_state": at_state,
+            "same_name": named,
+            "same_name_state": named_state,
+        }
+
+    assert _diagnosed_state(found(1, "aria_hidden", 1, "aria_hidden")) == "aria_hidden"
+    assert _diagnosed_state(found(0, "gone", 1, "usable")) == "usable"
+    assert _diagnosed_state(found(0, "gone", 0, "gone")) == "gone"
+    assert _diagnosed_state(found(2, "usable", 3, "usable")) == "several"

@@ -2725,8 +2725,11 @@ def test_a_sign_in_makes_no_scan_row_and_no_report(
         # The Google step's state, None without "Sign in to Google for
         # Google files" (2026-11-26); never session data.
         "google",
+        # The report a Continue scan adds to; None for a new sign-in scan.
+        "continues_report",
     }
     assert state["google"] is None
+    assert state["continues_report"] is None
 
 
 def test_starting_creates_the_scan_row_and_starts_the_crawl(

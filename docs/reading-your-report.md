@@ -190,6 +190,16 @@ that could not be loaded reads "Not checked" in those columns, because no
 check ran on it. An element that repeats on many pages, such as a menu,
 counts on each page in this table, but only once in the Issues table.
 
+### While the scan still runs
+
+A report whose scan is running opens on the scan's progress page. Once a
+page is saved, **See the issues found so far** there opens the report. While
+the scan runs, every page of the report has a **Scanning** label and the note
+"This scan is still running, so these numbers will change." **View
+progress** goes back to the progress page. The numbers do not move while you
+read. When the scan ends, the page loads the final results once and says so.
+An export made before then holds only what was found so far.
+
 ### Continue scan: visit the pages and check the documents left
 
 When the scan found pages it did not visit, or documents it did not check,
@@ -236,9 +246,10 @@ scan. Sign in, then press **I'm signed in to Google, continue scan**. If you
 close the dialog, the Google window stays open; open the dialog again to
 return to it.
 
-A report made with a sign-in to the site cannot be continued: its signed-in
-browser closed when the scan ended. The line says so, and **Scan again**
-makes a new report. A report whose start address held a password asks for it again.
+For a report made with a sign-in to the site, **Continue scan** opens the
+sign-in window again, because Axcess never keeps your sign-in. Sign in, then
+press **I'm signed in, continue scan**. A report whose start address held a
+password asks for it again.
 The command is `axcess scan continue`.
 
 Each time Continue scan runs, the report gets a new run. When it has more

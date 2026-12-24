@@ -51,9 +51,10 @@ export const SUBMIT_WAIT_ID = "scan-submit-wait";
  * While another scan runs or waits (2026-12-19), a public scan waits in
  * line instead of being refused (audit/web/scan_queue.py), and a sentence
  * over Start says so before it is pressed: which scan runs, that this one
- * will wait and start by itself, and that quitting Axcess forgets it; or,
- * for a scan that uses a sign-in, that it does not wait
- * (`startWaitNote`). It is Start's first description, so a screen reader
+ * will wait and start by itself, and what quitting Axcess does to it (kept
+ * and started when Axcess opens again, since 2026-12-22; forgotten when
+ * its start address has a password, which Axcess never saves); or, for a
+ * scan that uses a sign-in, that it does not wait (`startWaitNote`). It is Start's first description, so a screen reader
  * hears it with the button (SC 3.3.2 Labels or Instructions, Level A).
  * Start keeps its name: the server decides when it is pressed, and a scan
  * that ends meanwhile makes a label such as "Add to the line" wrong,

@@ -533,6 +533,8 @@ export const ERRORS = {
     `${label} can be at most ${max.toLocaleString()} for a ${mode === "login" ? "sign-in" : "public website"} scan.`,
 } as const;
 
+const PROGRESS_HERE = "Keep Axcess running. Progress appears on this page.";
+
 /**
  * The sign-in card: what New scan says while someone signs in, before any
  * scan exists. "Sign-in", not "Sign-in scan #N": there is no scan, and so no
@@ -541,6 +543,7 @@ export const ERRORS = {
  * in docs/plain-language.md).
  */
 export const SIGN_IN = {
+  progress: PROGRESS_HERE,
   eyebrow: "Sign-in",
   scanEyebrow: (scanId: number) => `Sign-in scan #${scanId}`,
   site: (host: string) => `You have a sign-in in progress for ${host}.`,
@@ -602,7 +605,7 @@ export const SIGN_IN = {
       "It checks the site’s pages with your sign-in to the site, never with your Google sign-in.",
       "If “Show the scanning browser window” is off, Axcess moves your sign-in to the site to a hidden browser and closes the site’s window.",
       "If it is on, the scan runs in the site’s window. Leave it open. Closing it ends the scan.",
-      "Keep Axcess running. Progress appears on this page.",
+      PROGRESS_HERE,
       "When the scan ends, Axcess signs out of Google and deletes both browsers’ data.",
     ],
     start: GOOGLE_SIGN_IN.start,
@@ -621,6 +624,44 @@ export const SIGN_IN = {
       "Axcess could not open the sign-in window. Check the website address and that Chromium for Playwright is installed, then try again.",
     gone:
       "This sign-in has ended. Axcess keeps a sign-in only in memory, so it ends when Axcess quits. Sign in again to start a scan.",
+  },
+} as const;
+
+const PROGRESS_ON_REPORT = "Keep Axcess running. The report’s page opens and shows the progress.";
+
+/** The same card in Continue scan's dialog: "continue" for "start". */
+export const SIGN_IN_CONTINUE = {
+  ...SIGN_IN,
+  // Its dialog closes when the scan goes on, and the report's page opens.
+  progress: PROGRESS_ON_REPORT,
+  closed: {
+    title: SIGN_IN.closed.title,
+    detail: "Axcess has kept your sign-in, so you can continue the scan or reopen the window.",
+  },
+  keep: (minutes: number) =>
+    `Axcess keeps your sign-in in memory only. If you do not continue the scan or reopen the window within ${minutes} minutes, Axcess forgets it.`,
+  keepOpen: (minutes: number) =>
+    `If you close the sign-in window before you continue, Axcess keeps your sign-in for ${minutes} minutes, in memory only.`,
+  start: "I’m signed in, continue scan",
+  starting: GOOGLE_SIGN_IN_CONTINUE.starting,
+  nextSteps: [
+    SIGN_IN.nextSteps[0],
+    "Leave the site’s window as it is. You continue the scan after you sign in to Google.",
+  ],
+  google: {
+    ...SIGN_IN.google,
+    steps: SIGN_IN.google.steps.map((line) => (line === PROGRESS_HERE ? PROGRESS_ON_REPORT : line)),
+    open: { title: SIGN_IN.google.open.title, detail: GOOGLE_SIGN_IN_CONTINUE.open.detail },
+    closed: GOOGLE_SIGN_IN_CONTINUE.closed,
+    start: GOOGLE_SIGN_IN_CONTINUE.start,
+  },
+  ended: {
+    expired: (minutes: number) =>
+      `Your sign-in was kept for ${minutes} minutes without use, so Axcess forgot it. Your choices are still filled in. Continue the scan to sign in again.`,
+    cancelled:
+      "You cancelled the sign-in. Axcess closed the sign-in window and forgot your sign-in. Your choices are still filled in.",
+    failed: "Axcess could not open the sign-in window. Check that Chromium for Playwright is installed, then try again.",
+    gone: "This sign-in has ended. Axcess keeps a sign-in only in memory, so it ends when Axcess quits. Continue the scan to sign in again.",
   },
 } as const;
 

@@ -14,7 +14,7 @@ recorded (``audit.db.scan_runs``), because each has its own limits.
 Since 2026-12-19 (the developer's choice) a run can sign in to Google for
 Google files, as New scan's "Sign in to Google for Google files" does: the
 continue route opens the Google window and keeps the run waiting
-(:class:`ContinueWithGoogle`), and "I'm signed in to Google, continue
+(:class:`ContinueAfterSignIn`), and "I'm signed in to Google, continue
 scan" starts it with that sign-in. The run then also checks the Google
 files that needed a sign-in (``linked_files.count_needing_google``). The
 report is from then on one made with a sign-in, for programs
@@ -49,18 +49,30 @@ A scan ends ``interrupted`` in two ways, and they mean different things:
 - **Not finished.** Axcess closed (or crashed) mid-scan. The addresses it
   had still to visit stay in the queue, so the same report can carry on.
 
-The queue is what tells them apart (``WORK_WAITING_SQL``). A report that
-is not finished is continued only when someone asks for it with **Continue
-scan** (``POST /api/scans/{id}/continue``). Until
+The queue is what tells them apart (``WORK_WAITING_SQL``).
+
+Since 2026-12-22 (the developer's choice) a scan cut off when Axcess closed
+carries on by itself when Axcess opens, before the scans waiting in line
+(:func:`carry_on`, ``audit.web.scan_queue``). Quitting is not how a scan is
+stopped, and the scans behind it start by themselves. Three kinds need a
+person and wait for **Continue scan** (:func:`sign_in_needed`): a sign-in
+scan and one signed in to Google, whose window opens again, and one whose
+start address had a password, which is asked for again.
+
+No other scan continues a report without being asked. Until
 2026-11-20, starting any new scan of the same address quietly continued
 the last unfinished report instead of making a new one: "Scan again" from
 report #70 gave back report #71, three days old and made by an older
 build. A new scan now always makes a new report (the developer's decision,
 2026-11-20).
 
-A report cut off by Axcess closing during a sign-in scan cannot be
-continued: its signed-in browser died with the process (``resumable:
-false`` in its settings, and the protected workflow's own reports).
+A sign-in scan's signed-in browser closes with it (``resumable: false`` in
+its settings), so until 2026-12-22 its report could not be continued. Now
+Continue scan opens the sign-in window again, and the run starts once the
+person has signed in (the developer's request). The scan stays
+``resumable: false``: that says no crawl may take the report over without a
+sign-in, and marks it as made with one (``program_access``). A report of the
+protected workflow still cannot be continued.
 
 A report whose start address had a ``user:password@`` can be continued, but
 Axcess does not keep that password after a scan (review M5, 2026-12-04;
@@ -85,7 +97,6 @@ from audit.crawler.load_problems import (
     page_reason,
 )
 from audit.crawler.orchestrator import (
-    RESUMABLE_SCAN_SQL,
     WORK_WAITING_SQL,
     CrawlConfig,
     queue_missed_pages,
@@ -93,8 +104,13 @@ from audit.crawler.orchestrator import (
 )
 from audit.crawler.render_detect import BotCheckService
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
-from audit.db import crawl_coverage, scan_runs, sitemap_places
-from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
+from audit.db import crawl_coverage, queue, scan_runs, sitemap_places
+from audit.db.linked_files import (
+    MISSED_REASONS,
+    count_needing_google,
+    downloads_since,
+    reopen_for_continuing,
+)
 from audit.db.reports import scan_coverage
 from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_from_config
 
@@ -102,12 +118,21 @@ from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_fr
 #: scanPolicy.ts).
 BrowserWindow = Literal["hidden", "shown", "minimized"]
 
-_CONTINUABLE_SQL = f"status = 'interrupted' AND {RESUMABLE_SCAN_SQL} AND {WORK_WAITING_SQL}"
+_CONTINUABLE_SQL = f"status = 'interrupted' AND {WORK_WAITING_SQL}"
 
 
 def _has_protected_scans(conn: sqlite3.Connection) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'protected_scans'"
+    ).fetchone()
+    return row is not None
+
+
+def _can_run_here(conn: sqlite3.Connection) -> bool:
+    """Whether the database has what a Continue scan needs (migration 0054).
+    A database from before it can still be read, and its reports open."""
+    row = conn.execute(
+        "SELECT 1 FROM pragma_table_info('pages') WHERE name = 'load_problem'"
     ).fetchone()
     return row is not None
 
@@ -313,6 +338,26 @@ def had_start_sign_in(config_json: str | bytes | None) -> bool:
     return isinstance(stored, dict) and stored.get("start_address_sign_in") is True
 
 
+#: What a person must sign in to before a report can be continued.
+SignInNeeded = Literal["site", "google", "address"]
+
+
+def made_with_site_sign_in(config_json: str | bytes | None) -> bool:
+    """Whether a sign-in scan made the report (its browser closed with it)."""
+    return _stored(config_json).get("resumable", True) is False
+
+
+def sign_in_needed(config_json: str | bytes | None) -> SignInNeeded | None:
+    """Why a cut-off scan cannot carry on by itself: a sign-in to the site,
+    or to Google, in a window, or the start address's user name and
+    password. None when it can."""
+    if made_with_site_sign_in(config_json):
+        return "site"
+    if _stored(config_json).get("google_sign_in") is True:
+        return "google"
+    return "address" if had_start_sign_in(config_json) else None
+
+
 def sign_in_to_continue(
     seed_url: str, config_json: str | bytes | None, request: ContinueScanRequest | None
 ) -> StartSignIn | None | str:
@@ -371,9 +416,9 @@ class NotScannedCount(BaseModel):
 class ContinueOptions(BaseModel):
     """What Continue scan can add to one report, and its starting limits."""
 
-    #: False for a report made with a sign-in: its signed-in browser closed
-    #: with the scan, so it cannot be carried on (``resumable: false``).
-    can_continue: bool
+    #: Made by a sign-in scan: its signed-in browser closed with it, so the
+    #: run opens the sign-in window again before it starts.
+    site_sign_in: bool
     #: Found within the link depth and not visited: over the page limit, or
     #: not reached before the scan ended.
     pages_waiting: int
@@ -398,6 +443,8 @@ class ContinueOptions(BaseModel):
     documents: MissedDocuments
     #: Whether the report checked documents at all.
     documents_checked: bool
+    #: Whether the report was signed in to Google for its Google files.
+    google_sign_in_used: bool
     #: Where the dialog's limits start. None: no limit. The page limit is
     #: the report's latest, raised to the pages waiting
     #: (:func:`starting_page_limit`); the others are the report's latest.
@@ -537,9 +584,10 @@ def _browser_window(show_browser: bool, minimize_browser: bool) -> BrowserWindow
 
 def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> ContinueOptions | None:
     """What Continue scan can add to ``scan``; None while it runs, for a
-    protected report, and for a report that has not ended."""
+    protected report, for a report that has not ended, and in a database
+    too old to continue one in."""
     scan_id = int(scan["id"])
-    if str(scan["status"]) not in _ENDED or _is_protected(conn, scan_id):
+    if str(scan["status"]) not in _ENDED or not _can_run_here(conn) or _is_protected(conn, scan_id):
         return None
     config_json = scan.get("config_json")
     settings = snapshot_from_config(
@@ -548,7 +596,7 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
     waiting, beyond = _missed_pages(conn, scan_id, settings.max_depth)
     failed = _pages_tried_again(conn, scan_id)
     return ContinueOptions(
-        can_continue=_stored(config_json).get("resumable", True) is not False,
+        site_sign_in=made_with_site_sign_in(config_json),
         pages_waiting=waiting,
         pages_failed=failed,
         pages_not_scanned=_not_scanned(conn, scan_id),
@@ -557,6 +605,7 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         pages_beyond_depth=beyond,
         documents=_missed_documents(conn, scan_id),
         documents_checked=not settings.skip_documents,
+        google_sign_in_used=settings.google_sign_in,
         max_pages=starting_page_limit(
             None if settings.all_pages else settings.max_pages, waiting + failed
         ),
@@ -568,18 +617,93 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
 
 def can_continue_report(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> bool:
     """Whether Continue scan may carry ``scan`` on: it is not finished, or it
-    missed pages or documents and was not made with a sign-in."""
+    missed pages or documents."""
     if can_continue(conn, int(scan["id"])):
         return True
     options = continue_options(conn, scan)
-    return options is not None and options.can_continue and options.missed() > 0
+    return options is not None and options.missed() > 0
+
+
+def _pages_finished_since(conn: sqlite3.Connection, scan_id: int, started_at: object) -> int:
+    """How many pages a run that began at ``started_at`` finished.
+
+    A page is saved before its last checks, so one still in the queue was
+    cut off: the next run visits it again and counts it then. Counted here
+    as well, it took two places in the page limit, and was never finished
+    when it was the limit's last page.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) FROM pages WHERE scan_id = ? "
+        "AND datetime(fetched_at) >= datetime(?) AND url_normalized NOT IN ("
+        "SELECT json_extract(payload_json, '$.url') FROM jobs "
+        "WHERE state IN ('pending', 'leased') AND json_extract(payload_json, '$.scan_id') = ?)",
+        (scan_id, str(started_at), scan_id),
+    ).fetchone()
+    return int(row[0])
+
+
+def carry_on(
+    conn: sqlite3.Connection,
+    scan: Mapping[str, Any],
+    *,
+    check_documents: bool = True,
+    crashed: bool = False,
+) -> ContinueScanRequest | None:
+    """What the scan cut off when Axcess closed does when it carries on by
+    itself: the rest of the run that was cut off, within what that run's
+    limits had left. None when it must not: it needs a person
+    (:func:`sign_in_needed`), or has nothing left within its limits.
+
+    ``check_documents``: whether the run was checking documents; a person
+    can leave them out of a Continue scan. ``crashed``: Axcess did not quit
+    but died. A run that finished no page before that does not carry on, so a
+    page that makes Axcess crash cannot do it again at every start.
+    """
+    scan_id = int(scan["id"])
+    config_json = scan.get("config_json")
+    if (
+        str(scan["status"]) != "interrupted"
+        or _is_protected(conn, scan_id)
+        or sign_in_needed(config_json) is not None
+    ):
+        return None
+    runs = scan_runs.rows(conn, scan_id)
+    if not runs:
+        return None
+    run = runs[-1]
+    finished = _pages_finished_since(conn, scan_id, run["started_at"])
+    if crashed and finished == 0:
+        return None
+    # A run's limit is null for no limit, and 0 when it visits no page.
+    pages_left = None if run["max_pages"] is None else int(run["max_pages"]) - finished
+    visit = can_continue(conn, scan_id) and (pages_left is None or pages_left > 0)
+    documents = check_documents and _stored(config_json).get("linked_files_enabled") is True
+    documents_left = None
+    if documents and run["max_documents"] is not None:
+        documents_left = int(run["max_documents"]) - downloads_since(
+            conn, scan_id, run["started_at"]
+        )
+        documents = documents_left > 0
+    if not visit:
+        missed = _missed_documents(conn, scan_id)
+        if not documents or missed.waiting + missed.not_checked == 0:
+            return None
+    return ContinueScanRequest(
+        visit_pages=visit,
+        check_documents=documents,
+        all_pages=visit and pages_left is None,
+        max_pages=pages_left if visit else None,
+        max_depth=run["max_depth"] if visit else None,
+        all_documents=documents and documents_left is None,
+        max_documents=documents_left if documents else None,
+    )
 
 
 @dataclass(frozen=True)
-class ContinueWithGoogle:
-    """A continued run waiting for its Google sign-in: what the Google
-    sign-in keeps (``PendingSignIn.payload``) in place of a new scan's
-    ``CrawlConfig``, until "I'm signed in to Google, continue scan".
+class ContinueAfterSignIn:
+    """A continued run waiting for its sign-in, to the site or to Google:
+    what the sign-in keeps (``PendingSignIn.payload``) in place of a new
+    scan's ``CrawlConfig``, until "I'm signed in, continue scan".
     """
 
     scan_id: int
@@ -589,7 +713,7 @@ class ContinueWithGoogle:
     @classmethod
     def waiting(
         cls, scan_id: int, request: ContinueScanRequest | None, config: CrawlConfig
-    ) -> ContinueWithGoogle:
+    ) -> ContinueAfterSignIn:
         """Kept without the start address's user name and password, which
         only ``config`` needs, for the crawl."""
         kept = request and request.model_copy(update={"user_name": None, "password": None})
@@ -600,6 +724,8 @@ class RunPrepared(BaseModel):
     """What was put back in the queue for a continued run (for the log)."""
 
     run: int
+    #: Pages the crawl was loading when Axcess closed (``queue.release_scan``).
+    pages_released: int
     pages_queued: int
     failed_pages_retried: int
     documents_reopened: int
@@ -632,6 +758,10 @@ def prepare_run(
         )
     ended = coverage.runs[-1].ended if coverage.runs else coverage.ended
     scan_runs.close_latest(conn, scan_id, ended="stopped" if ended == "running" else ended)
+    # Before anything is queued, and also when the run visits no page: the
+    # report has ended, so no worker holds these pages any more, and a page
+    # left leased cannot be queued again (its dedupe key is taken).
+    released = queue.release_scan(conn, scan_id)
     pages = failed = documents = 0
     if config.visit_pages:
         failed = retry_failed_pages(conn, scan_id)
@@ -645,5 +775,9 @@ def prepare_run(
     )
     run = len(scan_runs.rows(conn, scan_id)) + 1
     return RunPrepared(
-        run=run, pages_queued=pages, failed_pages_retried=failed, documents_reopened=documents
+        run=run,
+        pages_released=released,
+        pages_queued=pages,
+        failed_pages_retried=failed,
+        documents_reopened=documents,
     )
