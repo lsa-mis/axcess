@@ -4,7 +4,7 @@ import { Navigate, useParams } from "react-router";
 import { api } from "../api/client";
 import { useProtectedIdentityContext } from "../hooks/useProtectedIdentityContext";
 import { scanQueryKey } from "../hooks/useScanQuery";
-import { Card } from "./ui";
+import { Card, StatusMessage } from "./ui";
 
 /**
  * Keep protected reports on their separate, permission-aware workflow.
@@ -49,6 +49,7 @@ export default function ProtectedReportGate({ children }: { children: ReactNode 
   // ahead of time. It loads screens a reader may never open, and when the
   // code is the slower of the two, both messages and the wait are back.
   const mayOpen = useDeferredValue(isKnownPublicReport);
+  const loading = <StatusMessage className="text-sm text-fg-muted">Loading report…</StatusMessage>;
 
   if (!validId) return <>{children}</>;
   // A background identity refresh must continue to hide an authorized
@@ -56,7 +57,7 @@ export default function ProtectedReportGate({ children }: { children: ReactNode 
   // as public. Unmounting every public report on the 15-second identity poll
   // collapsed long issue tables and reset the reader's scroll position.
   if (scan.isLoading || (protectedIdentity.isChecking && !isKnownPublicReport)) {
-    return <p className="text-sm text-fg-muted" aria-live="polite">Loading report…</p>;
+    return loading;
   }
   if (scan.error) {
     return (
@@ -79,6 +80,6 @@ export default function ProtectedReportGate({ children }: { children: ReactNode 
     }
     return <Navigate to={`/scans/${id}/protected`} replace />;
   }
-  if (!mayOpen) return <p className="text-sm text-fg-muted" aria-live="polite">Loading report…</p>;
+  if (!mayOpen) return loading;
   return <>{children}</>;
 }
