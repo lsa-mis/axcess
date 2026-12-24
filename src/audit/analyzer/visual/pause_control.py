@@ -24,13 +24,13 @@ that did it right was reported as a failure.
   ``subject``    its name, its place or what it points to says that it stops
                  something else, or does not say what (olympicfoods.co.uk has
                  "Pause slideshow" on the same background video). A name that
-                 holds the video's own does say it: "Pause the product
-                 walkthrough" is for the video that github.com names "Product
-                 walkthrough" for screen readers.
+                 holds the video's own does say it, if the rest of it raises no
+                 doubt: "Pause the product walkthrough" is for the video that
+                 github.com names "Product walkthrough" for screen readers.
   ``other``      another moving video is nearer to it
-  ``name``       it is on or beside the video and has no name, or a name such
-                 as "Play" that does not say it can pause. For a sound: it
-                 points to it, with a name such as "Unmute"
+  ``name``       it is on or beside the video, or linked to it in the page code,
+                 and has no name, or a name such as "Play" or "Unmute" that does
+                 not say it can stop it
   ``elsewhere``  it is somewhere else on the page (pinecast.com has one
                  "Pause animations" button, in the header, for every movement)
 
@@ -45,11 +45,16 @@ when the page opens.
 
 A link clears a video only when it leads nowhere ("#"). One to another page is no
 control ("Pause Café" is a page). One to a part of this page is unclear, also with
-``role=button``: the role says what it is called, not where it goes. On the real
-pages looked at, a third of the links with that role led to another page.
+``role=button`` or ``aria-controls``: they say what it is called or meant for, not
+what it does. On the real pages looked at, a third of the links with that role led
+to another page.
 
 A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
 it clears it, a slider too. No slider stops a video.
+
+The name is worked out much as a browser does it. A ``title`` next to a name can add
+a doubt, and never take one away: a button named "Unmute" with the title "Mute" says
+both. The title decides only when the name has no letters, such as "❚❚".
 
 Names are read in English and in the main words of a few other languages; only the
 English ones have been seen on a real page.
@@ -78,38 +83,51 @@ PAUSE_CONTROL_JS = r"""
     .filter(Boolean);
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
-  const STOPS = letters('pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|stoppen|' +
-    'arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|pys[äa]yt[äa]|' +
-    'keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
+  const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|' +
+    'stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|' +
+    'pys[äa]yt[äa]|keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
   // About a sound. Only some of these say that it can be stopped or turned down:
-  // "Unmute" (or "Un-mute"), "Play audio" and "Sound" do not.
+  // "Unmute" (or "Un-mute"), "Volume up", "Play audio" and "Sound" do not.
   const SOUND = letters('mute|unmute|sound|audio|music|volume');
   const QUIETS = letters('(?<!un[- ])mute|volume');
+  const LOUDER = letters('up|louder|increase|raise');
   const OFF = letters('off');
-  const quiets = says => QUIETS.test(says) || (OFF.test(says) && SOUND.test(says));
+  const quiets = says => (QUIETS.test(says) && !LOUDER.test(says)) ||
+    (OFF.test(says) && SOUND.test(says));
   // What a name must say, next to pause or stop, to be about a video: one of
   // these, or nothing else at all ("Pause", "Play/Pause"). "Pause slideshow" and
   // "Pause announcements" are about something else.
   const VIDEO = new RegExp('[vw][ií]d[eé]o|' + letters('film|movie|clip|media|playback|autoplay|' +
     'background|animations?|animated|motions?|movement|moving').source, 'iu');
-  const BARE = ['play', 'toggle', 'and', 'or', 'the', 'this', 'button'];
-  const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}]+/u)
-    .every(word => !word || BARE.includes(word) || STOPS.test(word));
+  const BARE = ['play', 'start', 'resume', 'unpause', 'toggle', 'click', 'tap', 'press', 'here',
+    'to', 'and', 'or', 'the', 'this', 'button'];
+  // These talk about stopping: "How to pause the video", "Stop-motion films".
+  const TALKS = letters('how|why|learn|watch|see|view|about|do|don|not|never|stop[- ]motion');
+  const aboutVideo = name => !TALKS.test(name) && (VIDEO.test(name) ||
+    name.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+      .every(word => !word || BARE.includes(word) || STOPS.test(word)));
   // The name a page gives the media itself. Not its text, which is for browsers
   // that cannot play it.
   const titleOf = media => squash(byIds(media, media.getAttribute('aria-labelledby'))
       .map(n => n.textContent).join(' ')) ||
     squash(media.getAttribute('aria-label')) || squash(media.getAttribute('title'));
   const words = s => ` ${s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
-  const saysItsName = (says, media) => {
+  const saysItsName = (text, media) => {
     const title = words(titleOf(media));
-    return title.trim() !== '' && words(says).includes(title);
+    return title.trim() !== '' && words(text).includes(title);
   };
+  // "Pause the product walkthrough" is about the video of that name: "pause the" is
+  // left without it. "How to pause the product walkthrough" still only talks.
+  const aboutThis = (text, media) => aboutVideo(text) || (saysItsName(text, media) &&
+    aboutVideo(words(text).replace(words(titleOf(media)), ' ')));
   // A button that starts and stops can keep one name, whatever the video does.
   // "Toggle navigation" is a menu.
-  const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume)([^a-z]|$)|^toggle$|' +
+  const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume|un[- ]?pause)([^a-z]|$)|' +
+    '^toggle$|' +
     '^(toggle )?(background |hero )?(video|animation|motion)s?' +
     '( (controls?|button|toggle|on|off))?$', 'i');
+  // The signs for play, pause and stop, as a name of their own.
+  const SIGN = /^[^\p{L}]*([\u23ef\u23f8\u23f9\u25b6\u25ba\u275a\u2016]|\|\|)[^\p{L}]*$/u;
   // Developers name these in English on sites in any language. Not "paused",
   // which says what a video is doing, nor "display" or "player".
   const CODE = /[Pp]ause(?!d)|(^|[^A-Za-z])play(?!er|list|ground)|Play(?!er|list|ground)/;
@@ -163,6 +181,8 @@ PAUSE_CONTROL_JS = r"""
   // Room for a row of controls under a video. The farthest real one seen is 37
   // pixels away (github.com).
   const NEAR = 64;
+  const beside = (media, el) => media.tagName === 'VIDEO' &&
+    gap(media, faces(el).find(seen) || el) <= NEAR;
   // How far up from a control the first box is that also holds the media.
   const steps = (el, media) => {
     const line = above(media);
@@ -192,22 +212,24 @@ PAUSE_CONTROL_JS = r"""
     const line = above(media);
     const linked = targets.some(t => line.includes(t));
     if (!linked && targets.some(t => everyMedia.some(m => above(m).includes(t)))) return undefined;
-    const name = nameOf(el);
-    const says = name + ' ' + (el.getAttribute('title') || '');
+    // The title can add a doubt. It decides only for a name without words.
+    const name = nameOf(el), title = el.getAttribute('title') || '', says = name + ' ' + title;
+    const wordless = !/\p{L}/u.test(name), main = wordless ? says : name;
     const isAudio = media.tagName === 'AUDIO';
     // A slider can set a sound's volume. One that says something else ("Seek") is
     // not for that.
-    if (el.matches(SLIDER) && !(isAudio && (!name || SOUND.test(says)))) return undefined;
-    const stops = STOPS.test(says) || (isAudio && quiets(says));
-    const named = saysItsName(says, media);
+    if (el.matches(SLIDER) && !(isAudio && (wordless || SOUND.test(says)))) return undefined;
+    const stops = STOPS.test(main) || (isAudio && quiets(main));
+    const hints = STOPS.test(says) || (isAudio && SOUND.test(says));
+    const names = text => VIDEO.test(text) || saysItsName(text, media);
     const face = faces(el).find(seen);
     if (targets.includes(media) && stops) {
-      return !face ? 'hidden' : reachable(el) ? null : 'keyboard';
+      return !face ? 'hidden' : !reachable(el) ? 'keyboard' : showsMore(el) ? 'shows' : null;
     }
     // A sound has no place on the page, so nothing can be beside it.
     if (isAudio) {
       if (linked && face && !stops) return 'name';
-      return (stops || SOUND.test(says)) && drawn(el) ? 'elsewhere' : undefined;
+      return hints && drawn(el) ? 'elsewhere' : undefined;
     }
 
     if (!drawn(el)) {
@@ -216,26 +238,25 @@ PAUSE_CONTROL_JS = r"""
       const box = above(el)[steps(el, media)];
       const own = box && !box.matches('html, body, main') &&
         !everyMedia.some(m => m !== media && above(m).includes(box));
-      return stops && own ? 'hidden' : undefined;
+      return hints && own ? 'hidden' : undefined;
     }
-    if (linked || gap(media, face || el) <= NEAR) {
-      const code = [el, ...el.querySelectorAll('*')].map(codeOf).join(' ');
-      if (!stops) {
-        const mayStop = MAY_STOP.test(name) || CODE.test(code) ||
-          (!name && !above(el).some(n => n.matches(APART)));
-        return face && mayStop ? 'name' : undefined;
-      }
+    if (linked || beside(media, el)) {
       // It points to something else, with no video in it: what the page says counts
       // for more than how near it is.
-      if (targets.length && !linked) return 'subject';
-      if (!face) return 'hidden';
+      if (hints && targets.length && !linked) return 'subject';
+      if (!face) return hints ? 'hidden' : undefined;
+      if (!stops) {
+        const code = [el, ...el.querySelectorAll('*')].map(codeOf).join(' ');
+        const mayStop = hints || MAY_STOP.test(name) || SIGN.test(name) || CODE.test(code) ||
+          (!name && !above(el).some(n => n.matches(APART)));
+        return mayStop ? 'name' : undefined;
+      }
       if (!reachable(el)) return 'keyboard';
       if (showsMore(el)) return 'shows';
-      if (!named && !aboutVideo(name)) return 'subject';
+      if (!aboutThis(main, media) || !aboutThis(title, media)) return 'subject';
       // "Pause" alone, on a slideshow that lies over the video, or pointing to one
       // that holds it, is the slideshow's.
-      if (!named && !VIDEO.test(says) &&
-          [...above(el), ...targets].some(n => n.matches(SHOW))) {
+      if (!names(main) && [...above(el), ...targets].some(n => n.matches(SHOW))) {
         return 'subject';
       }
       const here = steps(el, media), room = gap(media, face);
@@ -248,7 +269,7 @@ PAUSE_CONTROL_JS = r"""
     }
     // Far from this video, a name must say what it stops, and no other video may
     // be beside it.
-    return stops && (named || VIDEO.test(says)) && !others.some(m => gap(m, face || el) <= NEAR)
+    return hints && names(says) && !others.some(m => beside(m, el))
       ? 'elsewhere' : undefined;
   };
   const pauseControl = (media, others, everyMedia, controls) => {
@@ -256,7 +277,8 @@ PAUSE_CONTROL_JS = r"""
     for (const el of controls) {
       const why = doubt(media, el, others, everyMedia);
       if (why === undefined) continue;
-      const found = {name: nameOf(el).slice(0, 80), code: el.outerHTML.slice(0, 200)};
+      const found = {name: nameOf(el).slice(0, 80), code: el.outerHTML.slice(0, 200),
+        beside: beside(media, el)};
       if (why === null) return {answer: 'clear', ...found};
       if (best.answer === 'none' || RANK.indexOf(why) < RANK.indexOf(best.why)) {
         best = {answer: 'unclear', why, ...found};
@@ -291,11 +313,16 @@ def what_was_found(kind: str, control: dict[str, Any]) -> str:
     thing = thing_of(kind)
     name = str(control.get("name") or "").strip()
     it = f"A control named \u201c{name}\u201d" if name else "A control with no name"
-    # A sound has no place on the page, and for WCAG 1.4.2 turning it down is enough.
-    if kind == "audio":
-        where, use, stops = f"points to the {thing}", "Use it", "stops or gets quieter"
+    # One that is linked to a video can be far from it, and a sound has no place at all.
+    if control.get("beside"):
+        where = f"is on or beside the {thing}"
     else:
-        where, use, stops = f"is on or beside the {thing}", "Press it", "stops"
+        where = f"is linked to the {thing} in the page code"
+    # For WCAG 1.4.2, turning a sound down is enough.
+    if kind == "audio":
+        use, stops = "Use it", "stops or gets quieter"
+    else:
+        use, stops = "Press it", "stops"
     why = "{it} {where}."
     if name or control.get("why") != "name":
         why = _WHY.get(str(control.get("why")), why)

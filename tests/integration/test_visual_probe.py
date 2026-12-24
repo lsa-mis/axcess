@@ -256,6 +256,26 @@ async def test_each_video_is_judged_by_its_own_pause_button(page) -> None:  # ty
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_a_link_to_help_text_makes_the_video_unclear(page) -> None:  # type: ignore[no-untyped-def]
+    """It points to the video in the page code, so it was taken for its button."""
+    clip = _clip("video", "tide-gauge.webm")
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body>
+        <video id="v" autoplay muted loop width="400" src="{clip}"></video>
+        <div style="height:600px"></div>
+        <a href="#help" aria-controls="v">Pause video</a>
+        <p id="help">Press the space bar.</p></body></html>"""
+    )
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
+    (found,) = (await VisualProbe(provider=None).run(page)).findings
+    assert (found.rule_id, found.target_selector) == (RULE_MOTION_UNCLEAR, "video#v")
+    assert (
+        "\u201cPause video\u201d is linked to the video in the page code, but it may only "
+        "show another part of the page. Press it" in found.failure_summary
+    )
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_a_button_that_says_it_stops_the_sound_makes_the_sound_unclear(page) -> None:  # type: ignore[no-untyped-def]
     await page.set_content(
         f"""<!doctype html><html lang=en><body>
