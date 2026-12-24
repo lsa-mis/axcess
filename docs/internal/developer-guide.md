@@ -400,21 +400,24 @@ covers those.
 
 ### Add a migration
 
-The newest migration is `0029`, so the next one is `0030`. Every migration is
-a pair of files, as [AGENTS.md](../../AGENTS.md) requires:
+Every migration is a pair of files, as [AGENTS.md](../../AGENTS.md) requires:
 
 ```text
-src/audit/db/migrations/0030_<description>.sql
-src/audit/db/migrations/0030_<description>.rollback.sql
+src/audit/db/migrations/<number>_<description>.sql
+src/audit/db/migrations/<number>_<description>.rollback.sql
 ```
 
+Take the number after the newest one in that folder. Look at the open pull
+requests too, because they may already use it.
+
 Write standard SQLite in both. If you need to widen the
-`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in
-`0012_protected_image_pipeline.sql`, which lists every current value, because
-SQLite cannot alter a CHECK in place. Drop and recreate both indexes on
-`pipeline` around it (`idx_a11y_pipeline` and `idx_a11y_rule_lookup`), or the
-rebuild fails. [Adding a check](adding-a-check.md#checklist-a-new-browser-probe)
-has the full recipe.
+`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in the
+newest migration that did so, today `0038_markup_pipeline.sql`. It lists every
+current value, because SQLite cannot alter a CHECK in place. Drop and recreate
+both indexes on `pipeline` around it (`idx_a11y_pipeline` and
+`idx_a11y_rule_lookup`), or the rebuild fails.
+[Adding a check](adding-a-check.md#checklist-a-new-browser-probe) has the full
+recipe.
 
 Apply it with `make migrate`. The Makefile describes `make migrate-rollback`
 as rolling back the last migration, so try it on a scratch database rather
