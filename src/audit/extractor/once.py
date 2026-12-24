@@ -20,8 +20,10 @@ V = TypeVar("V")
 
 #: How many answers of one kind a scan keeps. Past that the oldest goes, and is
 #: worked out again if another page needs it. The largest real report (2,222
-#: pages) has 2,549 image addresses. 10,000 downloads, 10,000 readings and
-#: 10,000 questions with their answers take about 17 MB together.
+#: pages) has 2,549 image addresses. An answer holds no image, and nothing of a
+#: page but the image's address: 10,000 downloads, 10,000 readings and 10,000
+#: answers of the model take 16 to 25 MB together, at the sizes in seven real
+#: reports.
 KEPT_ANSWERS = 10_000
 
 
@@ -38,8 +40,8 @@ class OncePerScan(Generic[K, V]):
 
     Pages that ask while one is doing the work wait for it, and get the same
     answer, or the same failure. Only an answer is kept, so the next page that
-    asks after a failure tries again. When the page doing the work is stopped,
-    one of the waiting pages does it instead.
+    asks after a failure tries again. When the page doing the work ends before
+    the work is done, one of the waiting pages does it instead.
 
     Rejected: letting each waiting page try again itself after a failure. An
     image that never answers then holds every page for two time limits, the

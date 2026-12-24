@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
+from typing import Any
 
 from audit import check_log, image_addresses
 from audit.analyzer.ocr.base import OcrResult
@@ -69,12 +71,9 @@ class VlmConfig:
     """Wiring needed to run the VLM stage against OCR text-candidate images."""
 
     provider: VlmProvider
-    # What the model answered in this scan, by all that it is asked with: the
-    # file, its type, and the text around it. The same image with other alt
-    # text is another question.
-    answers: OncePerScan[tuple[str, str, ClassifyContext], Classification] = field(
-        default_factory=OncePerScan
-    )
+    # What the model answered in this scan, by question (_question). A page that
+    # has the image with other alt text asks another question.
+    answers: OncePerScan[str, Classification] = field(default_factory=OncePerScan)
 
 
 @dataclass
@@ -99,24 +98,58 @@ async def process_page(
     ocr: OcrConfig | None = None,
     vlm: VlmConfig | None = None,
 ) -> PageExtractionResult:
-    """Extract, download, OCR, VLM-classify, and persist every image in ``body``."""
+    """Extract, download, OCR, VLM-classify, and persist every image in ``body``.
+
+    However the page ends, the reads and questions it started end first. One
+    left behind would go on after the scan has ended, and one that waits for
+    another page's read would start its own once that page stops.
+    """
+    started: list[asyncio.Task[Any]] = []
+    try:
+        return await _process_page(
+            conn,
+            started,
+            page_id=page_id,
+            scan_id=scan_id,
+            page_url=page_url,
+            body=body,
+            downloader=downloader,
+            ocr=ocr,
+            vlm=vlm,
+        )
+    finally:
+        for task in started:
+            task.cancel()
+        # A second stop during this wait goes on to the tasks, and does not cut
+        # the wait short.
+        await asyncio.gather(*started, return_exceptions=True)
+
+
+async def _process_page(
+    conn: sqlite3.Connection,
+    started: list[asyncio.Task[Any]],
+    *,
+    page_id: int,
+    scan_id: int,
+    page_url: str,
+    body: bytes,
+    downloader: ImageDownloaderProtocol,
+    ocr: OcrConfig | None,
+    vlm: VlmConfig | None,
+) -> PageExtractionResult:
+    """The work of :func:`process_page`. Each task goes in ``started`` as it starts."""
     result = PageExtractionResult()
     ocr_tasks: list[asyncio.Task[_OcrOutcome]] = []
     # Keep per-image context (ref + download) keyed on image_id so the VLM
-    # stage can fetch the bytes and build the ClassifyContext.
+    # stage can fetch the bytes and build the ClassifyContext. For a file that
+    # is on the page twice this is its last place: ``analyses`` keeps one answer
+    # for a file, so one about the first place would be overwritten at once.
     ctx_by_image: dict[int, _ImageWork] = {}
 
     refs = extract_image_refs(body, page_url)
     for ref in refs:
         try:
             downloaded = await downloader.download(ref.url)
-        except asyncio.CancelledError:
-            # The scan was stopped: the page's reads stop with it. One left
-            # waiting for another page's read would start its own when that
-            # page stops, after the scan has ended.
-            for read in ocr_tasks:
-                read.cancel()
-            raise
         except ImageDownloadError as exc:
             check_log.not_run(
                 "image",
@@ -154,7 +187,9 @@ async def process_page(
 
         if ocr is not None and _should_ocr(downloaded):
             ctx_by_image[image_id] = _ImageWork(ref=ref, downloaded=downloaded)
-            ocr_tasks.append(asyncio.create_task(_ocr_image(ocr, image_id, downloaded)))
+            read = asyncio.create_task(_ocr_image(ocr, image_id, downloaded))
+            started.append(read)
+            ocr_tasks.append(read)
 
     # Inline SVG text hits get positions after any downloaded images so their
     # page_images rows don't collide with the regular ones.
@@ -208,6 +243,7 @@ async def process_page(
         ):
             work = ctx_by_image[outcome.image_id]
             task = asyncio.create_task(_vlm_classify(vlm, ocr, outcome, work))
+            started.append(task)
             vlm_tasks.append((outcome, task))
         else:
             repo.upsert_analysis(
@@ -222,10 +258,6 @@ async def process_page(
     for outcome, task in vlm_tasks:
         try:
             classification = await task
-        except asyncio.CancelledError:
-            for _, question in vlm_tasks:  # as the reads above
-                question.cancel()
-            raise
         except VlmError as exc:
             check_log.not_run(
                 "vision",
@@ -293,7 +325,18 @@ async def _vlm_classify(
         image_bytes = ocr.blob_store.path_for(image.blob_path).read_bytes()
         return await vlm.provider.classify(image_bytes, image.mime, context)
 
-    return await vlm.answers.get((image.content_hash, image.mime, context), ask)
+    return await vlm.answers.get(_question(image, context), ask)
+
+
+def _question(image: DownloadedImage, context: ClassifyContext) -> str:
+    """A digest of all that the model is asked with.
+
+    A scan keeps one for each answer, and nothing limits how long a caption is.
+    It is taken from JSON, where no alt text is not the same as an empty one, and
+    no field can run into the next.
+    """
+    asked = json.dumps([image.content_hash, image.mime, *astuple(context)])
+    return hashlib.sha256(asked.encode()).hexdigest()
 
 
 def _should_ocr(image: DownloadedImage) -> bool:

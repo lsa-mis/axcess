@@ -205,7 +205,8 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   readings by file, and the vision model's answers by file and the text around
   the image. A page that asks while another page is doing the work waits for
   it. A failure is not kept, so the next page tries again. Every page still
-  writes its own rows.
+  writes its own rows. A page that is stopped or fails ends the reads and
+  questions it started, and a page that waited for one does it itself.
 
 ### Analyze layer (`audit.analyzer.ocr` and `audit.analyzer.vlm`)
 

@@ -666,8 +666,8 @@ merge.
   for text, and reviewed by the local image model once, not again on every
   page. On 200 pages of a real report that is 504 downloads instead of 1,301,
   and 8 reviews by the model instead of 412. The report is the same. The model
-  still reviews an image again where its alt text, or the text around it, is
-  different.
+  still reviews an image again on a page where its alt text, or the text around
+  it, is different.
 - New scan: on a narrow screen, the Scan type tabs' highlight covered half of
   the second tab's name. It now fits the selected tab.
 

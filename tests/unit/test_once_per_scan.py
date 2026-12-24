@@ -2,17 +2,20 @@
 
 Until 2026-12-23 every page did it all again for its logo, icons and banners.
 These tests pin what happens when pages ask at the same moment, what is tried
-again, and that each page still gets its own rows in the report.
+again, that nothing goes on after its page has ended, and that each page still
+gets its own rows in the report.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import sqlite3
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -23,6 +26,7 @@ from audit.analyzer.vlm.base import Classification, ClassifyContext, VlmLabel
 from audit.analyzer.vlm.ollama import VlmError
 from audit.blob_store import BlobStore
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
+from audit.db import repo
 from audit.extractor.downloader import (
     AuthenticatedImageDownloader,
     DownloadedImage,
@@ -67,7 +71,18 @@ async def _a_moment() -> None:
 
 
 async def _for_ever() -> None:
-    await asyncio.Event().wait()
+    """Work that ends only when it is stopped. It then takes a while, however often
+    it is stopped, as closing a connection can.
+
+    It waits for a timer, which the loop holds. A task that nothing holds can be
+    thrown away before a test has counted it.
+    """
+    try:
+        await asyncio.sleep(3600)
+    finally:
+        for _ in range(50):
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(0)
 
 
 async def test_one_page_does_the_work_and_the_others_wait_for_it() -> None:
@@ -220,28 +235,37 @@ class _Site:
         if path not in _FILES:
             return httpx.Response(404)
         self.downloads.append(path)
+        await asyncio.sleep(0)
         if path == self._never_sends:
-            await _for_ever()
+            await asyncio.Event().wait()
         status = self._image_answers.pop(0) if self._image_answers else 200
         return httpx.Response(status, headers={"content-type": "image/png"}, content=_FILES[path])
 
 
 class _Vision:
-    """Stands in for the vision model: notes each question, and can fail or never answer."""
+    """Stands in for the vision model: notes the alt text of each question.
+
+    It can fail. It never answers about an image whose alt text is in ``never_answers``.
+    """
 
     model_version = "stub"
     prompt_version = "p"
 
-    def __init__(self, *failures: Exception, never_answers: bool = False) -> None:
+    def __init__(self, *failures: Exception, never_answers: Collection[str] = ()) -> None:
         self._failures = list(failures)
         self._never_answers = never_answers
+        self._contexts: list[weakref.ref[ClassifyContext]] = []
         self.asked: list[str | None] = []
+        #: At each question, how many of all so far still have their texts in memory.
+        self.in_memory: list[int] = []
 
     async def classify(
         self, image_bytes: bytes, mime: str, context: ClassifyContext
     ) -> Classification:
         self.asked.append(context.alt_text)
-        if self._never_answers:
+        self._contexts.append(weakref.ref(context))
+        self.in_memory.append(sum(one() is not None for one in self._contexts))
+        if context.alt_text in self._never_answers:
             await _for_ever()
         await asyncio.sleep(0)
         if self._failures:
@@ -375,15 +399,56 @@ async def test_a_question_that_failed_is_asked_again_by_the_next_page(
     assert (summary.vlm_errors, summary.vlm_classified) == (1, 3)
 
 
-async def _stop(scan: asyncio.Task[CrawlSummary], when: Callable[[], bool]) -> int:
-    """Stop the scan once ``when`` is true, and count what still runs after it."""
+async def test_the_same_words_in_another_place_are_another_question(
+    tmp_db: sqlite3.Connection, ocr_reads: list[bytes]
+) -> None:
+    """No alt text is not an empty one, and a caption is not alt text."""
+    logo = '<img src="/logo.png" alt="">'
+    pages = {
+        "/words": '<img src="/logo.png" alt="Our shop">',
+        "/empty": logo,
+        "/none": '<img src="/logo.png">',
+        "/near": f"<p>Our shop {logo}</p>",
+        "/caption": f"<figure>{logo}<figcaption>Our shop</figcaption></figure>",
+    }
+    links = "".join(f'<a href="{page}">{page}</a>' for page in pages)
+    vision = _Vision()
+    await _scan(tmp_db, _Site(pages={"/": links, **pages}), vision)
+
+    assert sorted(vision.asked, key=str) == ["", "", "", None, "Our shop"]
+
+
+async def test_a_scan_does_not_keep_the_texts_of_its_questions(
+    tmp_db: sqlite3.Connection, ocr_reads: list[bytes]
+) -> None:
+    """It keeps thousands of answers, and nothing limits how long a caption is."""
+    vision = _Vision()
+    await _scan(tmp_db, _Site(), vision)
+
+    assert vision.in_memory == [1, 1]  # only the one asked at that moment
+
+
+# --- What goes on after a page has ended ---------------------------------------
+
+
+async def _stop(
+    scan: asyncio.Task[CrawlSummary], when: Callable[[], bool], *, twice: bool = False
+) -> int:
+    """Stop the scan once ``when`` is true, and count what still runs when it has ended.
+
+    ``twice``: a moment later its pages and their work are stopped once more, as
+    when the app closes.
+    """
     others = asyncio.all_tasks() - {scan}
     async with asyncio.timeout(10):
         while not when():
             await asyncio.sleep(0.01)
     scan.cancel()
+    if twice:
+        await _a_moment()
+        for task in asyncio.all_tasks() - others - {scan}:
+            task.cancel()
     assert (await scan).status == "interrupted"
-    await _a_moment()
     return len(asyncio.all_tasks() - others)
 
 
@@ -392,9 +457,9 @@ _TWO_IMAGES = {
 }
 
 
-async def test_a_scan_stopped_during_its_reads_leaves_none_running(
-    tmp_db: sqlite3.Connection, ocr_reads: list[bytes], monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def endless_reads(ocr_reads: list[bytes], monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """The files OCR began to read. It never gets to the end of one."""
     reads: list[bytes] = []
 
     async def read(self: OcrPool, image_bytes: bytes) -> None:
@@ -402,26 +467,71 @@ async def test_a_scan_stopped_during_its_reads_leaves_none_running(
         await _for_ever()
 
     monkeypatch.setattr(OcrPool, "run", read)
+    return reads
+
+
+@pytest.mark.parametrize("twice", [False, True])
+async def test_a_scan_stopped_during_its_reads_leaves_none_running(
+    tmp_db: sqlite3.Connection, endless_reads: list[bytes], twice: bool
+) -> None:
     site = _Site(pages=_TWO_IMAGES, never_sends="/banner.png")
     scan = asyncio.create_task(_scan(tmp_db, site, _Vision()))
 
     # One image is being read while the page waits for the other to download.
-    assert await _stop(scan, lambda: bool(reads) and "/banner.png" in site.downloads) == 0
+    def reading() -> bool:
+        return bool(endless_reads) and "/banner.png" in site.downloads
+
+    assert await _stop(scan, reading, twice=twice) == 0
 
 
 async def test_a_scan_stopped_during_its_questions_leaves_none_running(
     tmp_db: sqlite3.Connection, ocr_reads: list[bytes]
 ) -> None:
-    vision = _Vision(never_answers=True)
+    vision = _Vision(never_answers=["Our shop", "Winter sale"])
     scan = asyncio.create_task(_scan(tmp_db, _Site(pages=_TWO_IMAGES), vision))
 
     assert await _stop(scan, lambda: len(vision.asked) == 2) == 0
 
 
+async def test_a_page_that_fails_during_its_reads_leaves_none_running(
+    tmp_db: sqlite3.Connection, endless_reads: list[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save = repo.upsert_page_image
+
+    def save_the_first(conn: sqlite3.Connection, **row: Any) -> None:
+        if row["position"] > 0:
+            raise sqlite3.OperationalError("database is locked")
+        save(conn, **row)
+
+    monkeypatch.setattr(repo, "upsert_page_image", save_the_first)
+    others = asyncio.all_tasks()
+    summary = await _scan(tmp_db, _Site(pages=_TWO_IMAGES), _Vision())
+
+    assert asyncio.all_tasks() - others == set()
+    # The page was tried three times. A read had begun the first time.
+    assert (summary.errors, len(endless_reads)) == (3, 1)
+
+
+async def test_a_page_that_fails_during_its_questions_leaves_none_running(
+    tmp_db: sqlite3.Connection, ocr_reads: list[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def save(*_args: object, **_row: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(repo, "upsert_analysis", save)
+    others = asyncio.all_tasks()
+    vision = _Vision(never_answers=["Winter sale"])
+    summary = await _scan(tmp_db, _Site(pages=_TWO_IMAGES), vision)
+
+    assert asyncio.all_tasks() - others == set()
+    # Each time the first answer could not be saved, the second was still to come.
+    assert (summary.errors, vision.asked.count("Winter sale")) == (3, 3)
+
+
 async def test_a_scan_continued_after_a_stop_does_the_rest(
     tmp_db: sqlite3.Connection, ocr_reads: list[bytes]
 ) -> None:
-    stuck = _Vision(never_answers=True)
+    stuck = _Vision(never_answers=["Our shop", "Winter sale"])
     scan = asyncio.create_task(_scan(tmp_db, _Site(), stuck, workers=3))
     await _stop(scan, lambda: bool(stuck.asked))
     asked = list(stuck.asked)
