@@ -16,6 +16,7 @@ from audit.extractor.downloader import (
     AuthenticatedImageDownloader,
     ImageDownloader,
     ImageDownloadError,
+    ImageUnreachableError,
     image_type,
 )
 
@@ -91,6 +92,28 @@ async def test_download_network_error_raises(tmp_path: Path) -> None:
         dl = ImageDownloader(client, store)
         with pytest.raises(ImageDownloadError):
             await dl.download("https://example.com/i.png")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://site.test:port/i.png", id="port is a word"),
+        pytest.param("http://127.0.0.1:99999/i.png", id="no such port"),
+        pytest.param("http://999.1.1.1/i.png", id="no such IP address"),
+        pytest.param("http://site.test/i\x01.png", id="control character"),
+        pytest.param("http://xn--a.test/i.png", id="name cannot be decoded"),
+        pytest.param("http://site.test/" + "A" * 70_000, id="too long"),
+    ],
+)
+async def test_an_address_no_request_can_be_made_to_is_a_failed_image(
+    tmp_path: Path, url: str
+) -> None:
+    """httpx raises its own error for none of these (see ``download``)."""
+    async with httpx.AsyncClient(trust_env=False) as client:
+        with pytest.raises(ImageDownloadError) as failed:
+            await ImageDownloader(client, BlobStore(tmp_path)).download(url)
+    # Not "unreachable", which would check the connection to the site.
+    assert not isinstance(failed.value, ImageUnreachableError)
 
 
 @pytest.mark.asyncio

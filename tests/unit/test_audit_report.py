@@ -18,6 +18,9 @@ import pytest
 from audit.db import repo
 from audit.exports.audit_report import build_audit_cards, render_audit_report
 from audit.exports.collector import collect_scan
+from audit.exports.fix_brief import render_fix_brief
+from audit.exports.its_review import render_its_review
+from audit.exports.lsa_report import render_lsa_report
 from audit.synthesizer.findings import synthesize_findings
 from audit.web import issues as issues_mod
 
@@ -231,6 +234,23 @@ def _scan_with_real_findings(conn: sqlite3.Connection) -> int:
         (scan_id,),
     )
     return scan_id
+
+
+def test_a_file_of_issue_types_does_not_read_every_occurrence(tmp_db: sqlite3.Connection) -> None:
+    """These four write issue types, so opening the Export dialog must not wait for
+    the over 100,000 occurrences of a large report. A file that lists them all
+    still finds them."""
+    scan_id = _scan_with_real_findings(tmp_db)
+    for render in (render_audit_report, render_fix_brief, render_its_review, render_lsa_report):
+        scan = collect_scan(tmp_db, scan_id)
+        render(scan, conn=tmp_db)
+        assert "a11y_findings" not in vars(scan), render.__name__
+
+    (saved,) = tmp_db.execute(
+        "SELECT COUNT(*) FROM page_a11y_findings WHERE scan_id = ?", (scan_id,)
+    ).fetchone()
+    assert saved > 0
+    assert len(collect_scan(tmp_db, scan_id).a11y_findings) == saved
 
 
 def test_audit_report_structure(tmp_db: sqlite3.Connection) -> None:

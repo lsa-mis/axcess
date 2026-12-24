@@ -10,7 +10,11 @@ from pathlib import Path
 
 from audit.db import repo
 
-MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0035_finding_before_screenshot"
+MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
+MIGRATION = MIGRATIONS / "0035_finding_before_screenshot"
+#: The index on that column. SQLite does not drop a column that has an index, so
+#: this one goes first, in the order yoyo rolls them back.
+INDEX = MIGRATIONS / "0057_before_screenshot_index"
 
 
 def _columns(conn: sqlite3.Connection) -> set[str]:
@@ -57,6 +61,7 @@ def test_forward_rollback_forward(tmp_db: sqlite3.Connection) -> None:
     ).fetchone()
     assert (row[0], row[1]) == ("after", "before")
 
+    tmp_db.executescript(INDEX.with_suffix(".rollback.sql").read_text())
     tmp_db.executescript(MIGRATION.with_suffix(".rollback.sql").read_text())
     assert "before_screenshot_hash" not in _columns(tmp_db)
     assert (
@@ -67,6 +72,7 @@ def test_forward_rollback_forward(tmp_db: sqlite3.Connection) -> None:
     )
 
     tmp_db.executescript(MIGRATION.with_suffix(".sql").read_text())
+    tmp_db.executescript(INDEX.with_suffix(".sql").read_text())
     assert "before_screenshot_hash" in _columns(tmp_db)
     assert (
         tmp_db.execute(
