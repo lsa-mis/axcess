@@ -51,7 +51,7 @@ class _Browser:
     async def __aexit__(self, *_error: object) -> None:
         return None
 
-    async def fetch(self, url: str) -> FetchResult:
+    async def fetch(self, url: str, **_options: object) -> FetchResult:
         self.loaded.append(url)
         return FetchResult(
             url=url,
