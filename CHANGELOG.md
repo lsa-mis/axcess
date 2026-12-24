@@ -700,6 +700,8 @@ merge.
 - The breadcrumb's focus ring showed only its sides: the trail clips so a
   shortened name cannot spill, and it cut the ring off at the top and
   bottom. The whole ring now shows around the focused link.
+- AI features: after **Yes, remove AI features**, keyboard focus always goes to the
+  choice of AI models. Now and then it was lost, and Tab began at the top again.
 - An issue's page: the Pages with this issue table was inset from the page
   edges. It now spans the same width as the Issues table, lined up with
   the title.
