@@ -464,6 +464,8 @@ merge.
 - Desktop app on a Mac: the message about a new version can open the steps for
   the first launch.
 - Public site: when search does not load, a link to all pages takes its place.
+- Jira export: an image on about a thousand pages or more no longer makes
+  the download fail.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
   as a formula.

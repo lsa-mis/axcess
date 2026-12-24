@@ -6,6 +6,8 @@ import csv
 import io
 import os
 import sqlite3
+from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,7 +17,9 @@ from audit.db import repo
 from audit.exports.collector import collect_scan
 from audit.exports.jira_export import JIRA_COLUMNS, render_jira_csv
 from audit.exports.markdown_report import render_markdown
+from audit.exports.redaction import redact_export
 from audit.synthesizer.findings import synthesize_findings
+from audit.web.export_readiness import PublicExportReadiness, label_draft_export
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 UPDATE_GOLDEN = os.environ.get("AUDIT_UPDATE_GOLDEN") == "1"
@@ -190,6 +194,38 @@ def test_jira_includes_labels_and_ui_url(tmp_db: sqlite3.Connection, scan_fixtur
     assert "class-essential" in actual
     assert "inline-svg" in actual
     assert "http://127.0.0.1:8765/findings/" in actual
+
+
+@pytest.fixture
+def usual_field_limit() -> Iterator[None]:
+    """Python's own limit for one CSV field, whatever a test before this one set."""
+    limit = csv.field_size_limit(131_072)
+    yield
+    csv.field_size_limit(limit)
+
+
+@pytest.mark.parametrize("copy", ["draft", "redacted"])
+def test_jira_ticket_that_lists_thousands_of_pages(
+    tmp_db: sqlite3.Connection, scan_fixture: int, usual_field_limit: None, copy: str
+) -> None:
+    """The finished file is read again to mark it, and Python stopped at a long field."""
+    scan = collect_scan(tmp_db, scan_fixture)
+    banner = scan.findings[0]
+    everywhere = replace(banner, occurrences=banner.occurrences * 2_000)
+    final = render_jira_csv(replace(scan, findings=[everywhere]))
+
+    if copy == "draft":
+        readiness = PublicExportReadiness("in_progress", is_draft=True)
+        marked = label_draft_export(final, export_format="jira", readiness=readiness)
+    else:
+        marked = redact_export(final, export_format="jira")
+
+    assert isinstance(marked, str)
+    csv.field_size_limit(len(final))
+    tickets = list(csv.reader(io.StringIO(final, newline="")))
+    assert max(len(field) for field in tickets[1]) > 131_072
+    # The same tickets, each with one more column.
+    assert [row[:-1] for row in csv.reader(io.StringIO(marked, newline=""))] == tickets
 
 
 def test_markdown_matches_golden(tmp_db: sqlite3.Connection, scan_fixture: int) -> None:
