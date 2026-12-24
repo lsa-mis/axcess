@@ -183,6 +183,39 @@ async def test_back_between_the_tabs_returns_to_what_was_entered_in_each(
     await expect(owner_allows).not_to_be_checked()
 
 
+async def test_back_to_a_tab_does_not_bring_the_other_ones_address(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The box is as it was left: empty after a password, or when it was emptied."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    public = page.get_by_role("tab", name="Public website")
+    sign_in = page.get_by_role("tab", name=re.compile("^Site with a sign-in"))
+
+    async def shows(tab: Any, address: str) -> None:
+        await expect(tab).to_have_attribute("aria-selected", "true")
+        await expect(_address(page)).to_have_value(address)
+
+    private = "https://reviewer:hunter2@example.com/"
+    await _address(page).fill(private)
+    await sign_in.click()
+    await shows(sign_in, private)
+    await page.go_back()
+    await shows(public, "")
+
+    await _address(page).fill(_SITE)
+    await sign_in.click()
+    await shows(sign_in, _SITE)
+    await page.go_back()
+    await shows(public, _SITE)
+    await _address(page).fill("")
+    await page.go_forward()
+    await shows(sign_in, _SITE)
+    await page.go_back()
+    await shows(public, "")
+
+
 async def test_the_settings_of_a_report_to_scan_again_come_first(
     live_server: tuple[str, int], seeded_db: tuple[Any, Any, int], new_page: Any
 ) -> None:

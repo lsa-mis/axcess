@@ -179,16 +179,15 @@ export default function NewScanRoute() {
   );
   // A new tab is a new kind of scan: everything but the address starts from
   // that mode's defaults, which is also what the default card claims. Back to
-  // a tab returns to what was entered there.
+  // a tab returns to what was entered there. An address left empty stays empty:
+  // it may have held a password (withoutSecrets), and the other tab still has it.
   const shownMode = useRef(mode);
   useEffect(() => {
     if (shownMode.current === mode) return;
     shownMode.current = mode;
     const left = entries.get(location.key);
-    setSettings((previous) =>
-      left
-        ? { ...left, url: left.url || previous.url }
-        : applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
+    setSettings(
+      (previous) => left ?? applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
     );
     setErrors([]);
     // Focus goes to the tab when nothing has it (SC 2.4.3 Focus Order, Level A):
