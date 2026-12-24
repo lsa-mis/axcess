@@ -176,7 +176,8 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   crawl and gives each page a fresh `BrowserContext` at 1440 by 900. Login
   scans and the protected companion reuse the signed-in context instead, and
   login scans also reuse a fixed pool of tabs. It waits for `load`, then up to
-  2.5 seconds for network quiet by default.
+  2.5 seconds for network quiet by default. A page that crashes, or does not
+  answer for 10 minutes, is given up (`stuck_page`), so none holds the scan.
 - **`render_detect`**: `is_js_only(body)` spots script-only shells, and
   `is_challenge_response(status, body)` spots bot challenges, which need a
   403, 429, or 503 status and a known marker.
@@ -589,6 +590,10 @@ How it works:
    scan's page requests per second (`HostLimiter.pace`). If the site ends
    the whole sign-in, every tab is signed out and the scan reports its
    sign-in pages as it always did.
+   A tab is lost when its page crashes or runs a script that never ends. It
+   is closed, no new one takes its place, and the scan goes on with the tabs
+   that are left. Without the last one the scan ends early, as if its browser
+   had closed, and a note on the report says why.
 6. The crawl starts where sign-in landed, and the scope still comes from the
    URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the

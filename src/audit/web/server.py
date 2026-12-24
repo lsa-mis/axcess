@@ -5633,9 +5633,22 @@ async def _run_local_login_background(
         if conn is not None:
             conn.close()
         tab_pool = made[0].tab_pool if made else None
-        if tab_pool is not None and tab_pool.fell_back:
-            _record_scan_note(db_path, run.scan_id, tab_fallback_note(tab_pool.size))
+        if tab_pool is not None:
+            notes = [tab_fallback_note(tab_pool.size)] if tab_pool.fell_back else []
+            if tab_pool.ran_out:
+                notes.append(TABS_LOST_NOTE)
+            if notes:
+                _record_scan_note(db_path, run.scan_id, " ".join(notes))
         await run.session.close()
+
+
+#: The scan note for a sign-in scan that lost its last tab
+#: (``audit.crawler.tab_pool``). Its status says that it ended early, not why.
+#: Plain words, no page address, and pages, not tabs, as in the note below.
+TABS_LOST_NOTE = (
+    "Axcess ended this sign-in scan early, because it could not open any more "
+    "signed-in pages. This happens when pages crash or stop answering."
+)
 
 
 def tab_fallback_note(tabs: int) -> str:

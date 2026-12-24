@@ -1,20 +1,34 @@
-"""The signed-in tab pool: lending tabs, and falling back to one."""
+"""The signed-in tab pool: lending tabs, falling back to one, and losing them."""
 
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from playwright.async_api import TimeoutError as BrowserTimeout
 
-from audit.crawler.tab_pool import TabPool
+from audit.crawler import tab_pool
+from audit.crawler.tab_pool import NoTabLeftError, TabPool
 
 
 @dataclass(eq=False)
 class _Tab:
     name: str
     closed: bool = False
+    #: Its page crashed, or runs a script that never ends.
+    lost: bool = False
+    #: What sending it to an empty page fails with, once each.
+    errors: list[Exception] = field(default_factory=list)
+
+    async def goto(self, url: str, **_limits: Any) -> None:
+        assert url == "about:blank"
+        await asyncio.sleep(0.001)  # as a real one: the other workers go on
+        if self.lost:
+            raise BrowserTimeout("Timeout 30000ms exceeded.")
+        if self.errors:
+            raise self.errors.pop()
 
     async def close(self, *, run_before_unload: bool) -> None:
         assert not run_before_unload
@@ -132,6 +146,58 @@ async def test_a_tab_with_an_error_is_lent_once_more_after_the_others() -> None:
 
     assert await pool.acquire(asked) is tabs[1]
     assert pool.settles(tabs[1], asked, sign_in=False), "an error it gives again is kept"
+
+
+@pytest.mark.asyncio
+async def test_a_lost_tab_is_closed_and_the_others_do_its_work() -> None:
+    """Until 2026-12-23 it was lent for page after page, and each failed in it."""
+    pool, tabs = _pool(2)
+    assert [await pool.acquire() for _ in tabs] == tabs
+    tabs[0].lost = True
+    await pool.release(tabs[0], in_doubt=True)
+
+    waiting = asyncio.create_task(pool.acquire())
+    await asyncio.sleep(0.05)
+    assert tabs[0].closed and not waiting.done()
+    await pool.release(tabs[1])
+    assert await asyncio.wait_for(waiting, 1) is tabs[1]
+
+
+@pytest.mark.asyncio
+async def test_a_tab_is_not_lost_because_its_page_failed() -> None:
+    """It opens the next one. Just after a page the site refused, the browser's
+    own error page interrupts it once."""
+    pool, (tab,) = _pool(1)
+    assert await pool.acquire() is tab
+    tab.errors = [RuntimeError("interrupted by another navigation")]
+    await pool.release(tab, in_doubt=True)
+
+    assert await asyncio.wait_for(pool.acquire(), 2) is tab
+    assert not tab.errors and not tab.closed
+
+
+@pytest.mark.asyncio
+async def test_no_worker_waits_for_a_tab_once_the_last_is_lost() -> None:
+    pool, (tab,) = _pool(1)
+    assert await pool.acquire() is tab
+    waiting = [asyncio.create_task(pool.acquire()) for _ in range(3)]
+    await asyncio.sleep(0)
+    tab.lost = True
+    await pool.release(tab, in_doubt=True)
+
+    ends = await asyncio.wait_for(asyncio.gather(*waiting, return_exceptions=True), 1)
+    assert [type(end) for end in ends] == [NoTabLeftError] * 3
+    assert pool.ran_out and tab.closed
+
+
+@pytest.mark.asyncio
+async def test_a_tab_that_never_closes_holds_no_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tab_pool, "CLOSE_LIMIT_S", 0.01)
+    pool, (kept, left) = _pool(2)
+    monkeypatch.setattr(left, "close", lambda **_kwargs: asyncio.sleep(60))
+
+    await asyncio.wait_for(pool.fall_back(kept), 1)
+    assert await asyncio.wait_for(pool.acquire(), 1) is kept
 
 
 def test_needs_a_tab() -> None:
