@@ -107,8 +107,10 @@ MAX_REPORTED_CHARS = 600
 #: Fix steps shown for one issue type.
 MAX_FIX_STEPS = 8
 #: The brief stops adding issue types once it is about this long, so a report
-#: with very long element code still fits an agent's context.
-MAX_BRIEF_CHARS = 120_000
+#: with very long element code still fits an agent's context. The check that
+#: comes with each brief (``axcess_check.py``) counts too: when it grows, this
+#: must, or a large report's brief holds fewer issue types.
+MAX_BRIEF_CHARS = 126_000
 
 #: The label on every fenced block that holds scanned content.
 DATA_FENCE_LABEL = "untrusted-data"

@@ -771,6 +771,11 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
     assert brief.count("the page sent the scan to another address") == 2
 
 
+def test_the_check_takes_no_room_from_the_issue_types() -> None:
+    """The brief of a large report held fewer of them once the check had grown."""
+    assert fix_brief.MAX_BRIEF_CHARS - len(fix_brief.CHECK_SCRIPT) >= 107_000
+
+
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
