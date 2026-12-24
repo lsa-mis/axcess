@@ -648,6 +648,30 @@ def test_why_a_document_was_not_checked(document: dict[str, Any], said: str) -> 
 # --------------------------------------------------------- occurrences, images
 
 
+@pytest.mark.parametrize(
+    ("sent", "said"),
+    [
+        ({"total": 2}, "There are more occurrences: 2 in all. To see them, add --offset 1."),
+        # ``--server`` can name an Axcess from before it sent how many there are.
+        ({}, "There may be more. To see them, add --offset 1."),
+    ],
+)
+def test_a_part_of_the_occurrences_is_not_said_to_be_all(sent: dict[str, int], said: str) -> None:
+    row = {
+        "id": 4,
+        "page_id": 2,
+        "page_url": "https://a.test/",
+        "help": "Add a label",
+        "status": "new",
+        "revealed_by": None,
+        "target_selector": "#a",
+    }
+    action = _action("occurrence list")
+    given = {"report": 3, "limit": 1}
+    result = _run(action.name, _answer(200, {"findings": [row], **sent}), **given)
+    assert said in list(action.lines(action.input(**given), result))
+
+
 def test_several_statuses_are_sent_at_once_and_what_did_not_change_is_said() -> None:
     sent: list[Any] = []
 

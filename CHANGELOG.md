@@ -548,7 +548,8 @@ merge.
   after 0.9 seconds instead of 3.6.
 - **Rule check issues by WCAG criterion** lists every occurrence of a criterion, a
   page at a time. The list stopped at 200 and said that was all, even for 36,127.
-  Its status filter counts that criterion only, not the whole report.
+  Its status filter counts that criterion only, not the whole report. The command
+  `axcess issue show` can go past 500 too, with `--offset`.
 - About: the desktop app now shows the version you are running, such as
   "Desktop preview 0.2.3". It always said 0.2.0, because the page took the
   number from the web part of the app, which each release does not change.
