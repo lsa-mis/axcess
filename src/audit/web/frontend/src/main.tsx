@@ -2,7 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import App from "./App";
+import App, { Screens } from "./App";
+import ScreenProblem from "./components/ScreenProblem";
 import { getPreferences } from "./hooks/usePreferences";
 import { keepOpenReports } from "./hooks/reportRefresh";
 import { applyPreferences } from "./lib/preferences";
@@ -58,7 +59,24 @@ const BASENAME = import.meta.env.PROD ? "/app" : "/";
 // route table (https://reactrouter.com/upgrading/router-provider). It was a
 // <BrowserRouter> until 2026-12-15. Created after installPaneHistory, so a
 // Compare reports panel's router reads the panel's own history.
-const router = createBrowserRouter([{ path: "*", element: <App /> }], { basename: BASENAME });
+//
+// App draws the shell, and the screens are its child route with an error
+// screen of their own. So a screen that cannot be drawn leaves the menu in
+// place (ScreenProblem.tsx). The outer error screen is for the shell itself.
+const router = createBrowserRouter(
+  [
+    {
+      element: <App />,
+      errorElement: (
+        <main id="main" tabIndex={-1} className="ax-page min-h-screen p-6">
+          <ScreenProblem />
+        </main>
+      ),
+      children: [{ path: "*", element: <Screens />, errorElement: <ScreenProblem /> }],
+    },
+  ],
+  { basename: BASENAME },
+);
 
 ReactDOM.createRoot(root).render(
   <React.StrictMode>

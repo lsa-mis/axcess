@@ -542,6 +542,9 @@ merge.
   Windows High Contrast. They were never drawn.
 - The chosen report tab and the current page number now show in Windows High
   Contrast.
+- When a page of Axcess cannot open, for example right after an update, a message
+  stands in its place, with **Reload this page**. The menu stays. Before, the
+  whole window turned into an error text for developers.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for
@@ -591,6 +594,8 @@ merge.
 - Reports: a site's very first scan now shows while it runs. Starting it
   and going straight back to Reports showed "No reports yet" until the
   page was reloaded.
+- The first report you open in a window shows about a quarter of a second sooner,
+  with one message while it loads, not two.
 - Images, grouped by issue: each thumbnail links to its image's page, and
   a screen reader now reads that link as "Open image #12". It had no name.
 - Reports: while a scan runs, its row says how many pages it has so far. It said
@@ -666,6 +671,8 @@ merge.
   outlined. A page that draws on a drawing area (canvas) is said to show no
   drawing in the saved copy, which runs no scripts, and a flagged canvas
   says the same.
+- A screen you reload, open in a new tab, or open from a saved link shows about
+  a quarter of a second sooner.
 - On a phone, the Issues page scrolled sideways (to 615 pixels at 320):
   words kept for screen readers in the table were placed against the page,
   outside the table's scrolling box. They now stay inside it.
