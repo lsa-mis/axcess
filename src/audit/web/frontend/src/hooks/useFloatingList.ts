@@ -53,7 +53,7 @@ export function useFloatingList({
   const container = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const focusFirstOnOpen = useRef(false);
+  const wantsFirst = useRef(false);
   const [place, setPlace] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
 
   // Where the panel goes, measured before it is painted, and again whenever
@@ -105,13 +105,25 @@ export function useFloatingList({
     };
   }, [open, hang, tallest, topLayer]);
 
-  // Down arrow on the button opens the list on its first item, once the list
-  // has its place: until then it is hidden, and cannot take focus.
+  // Down arrow on the button goes to the first item, once that can take focus: the
+  // list has its place (until then it is hidden) and the item is there. ProblemMenu's
+  // can come a moment after the list, so this looks after every render. It looked
+  // once, and the choices then came with the focus still on the button (2026-12-24).
+  const goToFirst = () => {
+    const first = panel.current?.querySelector<HTMLElement>(items);
+    if (!wantsFirst.current || !place || !first) return;
+    wantsFirst.current = false;
+    // Not when the reader has gone on meanwhile.
+    if (document.activeElement === button.current) first.focus();
+  };
+  useEffect(goToFirst);
+  // Nor in a list that was closed before they came.
   useEffect(() => {
-    if (!open || !place || !focusFirstOnOpen.current) return;
-    focusFirstOnOpen.current = false;
-    panel.current?.querySelector<HTMLElement>(items)?.focus();
-  }, [open, place, items]);
+    if (!open) return;
+    return () => {
+      wantsFirst.current = false;
+    };
+  }, [open]);
 
   // Escape, a press outside or focus moving out closes it, as every panel
   // in the app closes (``useDismiss``).
@@ -122,11 +134,9 @@ export function useFloatingList({
   const onButtonKey = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key !== "ArrowDown") return;
     event.preventDefault();
-    if (open) all()[0]?.focus();
-    else {
-      focusFirstOnOpen.current = true;
-      setOpen(true);
-    }
+    wantsFirst.current = true;
+    if (open) goToFirst();
+    else setOpen(true);
   };
 
   const onItemKey = (event: ReactKeyboardEvent<HTMLElement>) => {

@@ -802,9 +802,11 @@ export default function ElementReview({
     backToRename.current = false;
     renameButton.current?.focus({ preventScroll: true });
   }, [editing]);
-  const unsaved = problems.find(({ id }) => id !== editing && titleDrafts[id]?.failure);
-  const titleFailed =
-    unsaved && `Axcess could not save the title ${problemName(unsaved)}. ${titleDrafts[unsaved.id]?.failure}`;
+  const titleFailed = (of: Problem | undefined) => {
+    const failure = of && titleDrafts[of.id]?.failure;
+    return failure && `Axcess could not save the title ${problemName(of)}. ${failure}`;
+  };
+  const unsaved = problems.find((one) => one !== beingTitled && titleFailed(one));
 
   // The saved page rings the elements of the problem pointed at in the list, or
   // of the one whose title is being changed.
@@ -1009,7 +1011,7 @@ export default function ElementReview({
           </div>
           {unsaved && (
             <div className="mt-2">
-              <p className="font-semibold text-sev-critical">{titleFailed}</p>
+              <p className="font-semibold text-sev-critical">{titleFailed(unsaved)}</p>
               <Button
                 type="button"
                 className="mt-2"
@@ -1024,7 +1026,13 @@ export default function ElementReview({
           <StatusMessage className="sr-only">
             {opening ? how : opened?.answer === decision && opened.text}
           </StatusMessage>
-          <StatusMessage className="sr-only">{titleFailed || titleSaid}</StatusMessage>
+          {/* Also why the title in its field was not saved. The line under the field
+              shows that, but a description that changes is not read out (SC 4.1.3
+              Status Messages, Level AA). In the same words once the field is closed,
+              so it is heard once. */}
+          <StatusMessage className="sr-only">
+            {titleFailed(beingTitled) || titleFailed(unsaved) || titleSaid}
+          </StatusMessage>
         </div>
 
         <div className="min-w-0 border-border [@container(min-width:52rem)]:border-l [@container(min-width:52rem)]:pl-8">

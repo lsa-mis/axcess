@@ -501,6 +501,49 @@ async def test_the_keyboard_keeps_its_place_in_a_list_that_changes(
         await expect(_repeat(page)).to_be_focused()
 
 
+async def test_the_arrow_key_waits_for_a_list_that_is_still_loading(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Down arrow opens the list on its first choice. When that one was still on its
+    way, the focus stayed on the button (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    page = await _open(new_page, live_server, page_id)
+    _save(db_path, "team", "report")
+    heard = asyncio.Event()
+
+    async def wait(route: Any) -> None:
+        await heard.wait()
+        await route.continue_()
+
+    await page.route(re.compile("/confirmed-problems"), wait)
+    repeat, choice = _repeat(page), _problem(page, "“Team”")
+    await _press(page, repeat)
+    # Pressed again while the list is open, and empty.
+    await repeat.press("ArrowDown")
+    await expect(choice).to_have_count(0)
+    await expect(repeat).to_be_focused()
+    heard.set()
+    await expect(choice).to_be_focused()
+    await page.keyboard.press("Escape")
+    await expect(repeat).to_be_focused()
+
+    # Closed before the choices came. The next press is not by arrow key.
+    _save(db_path, "team", "not_a_problem")
+    await _press(page, repeat)
+    await expect(choice).to_have_count(0)
+    await page.keyboard.press("Escape")
+    _save(db_path, "team", "report")
+    heard.clear()
+    await repeat.press("ArrowDown")
+    await page.keyboard.press("Escape")
+    await _press(page, repeat)
+    heard.set()
+    await expect(choice).to_be_visible()
+    await expect(repeat).to_be_focused()
+
+
 async def test_an_older_alfa_link_finds_the_pages_problems(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -958,8 +1001,11 @@ async def test_a_title_that_could_not_be_saved_is_kept_and_asked_about(
     await page.route("**/review", lambda route: route.abort())
     await _press(page, _rename(page))
     await page.keyboard.type("Grey links")
-    await page.keyboard.press("Enter")
     failed = f"Axcess could not save the title “Grey links”. {NO_SERVER}"
+    # Said while it is typed too: only the line under the field changed (2026-12-24).
+    await expect(_title_said(page)).to_have_text(failed)
+    await expect(_title(page)).to_be_focused()
+    await page.keyboard.press("Enter")
     again = _panel(page).get_by_role("button", name="Save title again", exact=True)
     await expect(_panel(page).get_by_text(failed).first).to_be_visible()
     await expect(_title_said(page)).to_have_text(failed)
@@ -1577,6 +1623,17 @@ async def test_the_same_image_placed_twice_is_one_kind(
     await expect(_question(page).get_by_role("checkbox")).to_have_accessible_name(
         "If yes, include 1 more with the same image"
     )
+    # ``axcess issue show`` gives this address, with the image's place on the page.
+    conn = connect(seeded_db[0])
+    [_, second, *_] = conn.execute(
+        "SELECT id FROM page_images WHERE page_id = ? AND src_url LIKE '%/sale.png' "
+        "ORDER BY position",
+        (page_id,),
+    ).fetchall()
+    conn.close()
+    await page.goto(f"{page.url}&occurrence={second[0]}", wait_until="networkidle")
+    await open_manual_review(page)
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 2")
     await _press(page, _answer(page, YES))
     await expect(_said(page)).to_have_text("Saved 2 elements as “Sale ends Friday”. All 2 checked.")
 

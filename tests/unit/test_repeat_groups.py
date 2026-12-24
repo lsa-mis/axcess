@@ -672,6 +672,37 @@ def test_a_repeat_of_an_element_with_two_problems_is_of_the_one_of_its_kind(
     assert report.answers()[blue] == ("repeat", yellow)
 
 
+@pytest.mark.parametrize("named", [0, 1])
+def test_one_number_is_enough_for_an_element_with_two_problems(report: _Report, named: int) -> None:
+    """A list shows them as one, by the first number, and ``--repeat-of`` takes one. So
+    the yellow words of a repeat went with the grey ones, and stayed there when the
+    yellow problem was taken back (2026-12-24)."""
+    home, about, yellow = report.page("Home"), report.page("About"), _contrast(text="#ffcc00")
+
+    def paragraph(page: int, words: str) -> list[int]:
+        grey = report.flag(page, words)
+        return [grey, second_result(report.conn, grey, failure_summary=yellow)]
+
+    here, again = paragraph(home, "A"), paragraph(about, "B")
+    blue = report.flag(about, "C", message=_contrast(text="#99ccff"))
+    report.save(home, here, "report")
+    numbers = [report.problem(one) for one in here]
+    report.save(about, [*again, blue], "repeat", repeat_of=numbers[named])
+    said = report.answers()
+    assert [said[one] for one in again] == [("repeat", number) for number in numbers]
+    # Of neither kind, so it goes with the one that was named.
+    assert said[blue] == ("repeat", numbers[named])
+    with pytest.raises(ReviewError, match="a repeat of itself"):
+        report.save(home, [here[1 - named]], "repeat", repeat_of=numbers[named])
+
+    # Only what is on that element. This one is yellow too, and nobody named it.
+    alone, other = report.flag(home, "D"), report.flag(home, "E", message=yellow)
+    for one in (alone, other):
+        report.save(home, [one], "report")
+    report.save(about, again, "repeat", repeat_of=report.problem(alone))
+    assert {report.answers()[one] for one in again} == {("repeat", report.problem(alone))}
+
+
 def test_a_repeat_can_include_others_too(report: _Report) -> None:
     home = report.page("Home")
     first, second, third = (report.flag(home, words) for words in "ABC")
@@ -860,8 +891,9 @@ def test_a_save_says_how_each_occurrence_it_names_is_stored_now(report: _Report)
 
 
 def test_a_save_reads_no_more_in_a_report_with_more_answers(report: _Report) -> None:
-    """A scan waits while a save runs, and a report can hold thousands of answers."""
-    home = report.page("Home")
+    """A scan waits while a save runs, and a report can hold thousands of answers. Of
+    those it reads the ones on the problem's own page (``on_their_elements``)."""
+    home, about = report.page("Home"), report.page("About")
     problem = report.save(home, [report.flag(home, "A")], "report").id
 
     def steps(occurrence: int) -> int:
@@ -876,7 +908,7 @@ def test_a_save_reads_no_more_in_a_report_with_more_answers(report: _Report) -> 
 
     few = steps(report.flag(home, "B"))
     for _ in range(200):
-        report.save(home, [report.flag(home, "More")], "report")
+        report.save(about, [report.flag(about, "More")], "report")
     assert steps(report.flag(home, "C")) < few * 1.5
 
 

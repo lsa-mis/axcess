@@ -278,8 +278,8 @@ class OccurrenceReviewRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=occurrence_reviews.MAX_NOTES_LENGTH)
     #: What to call a confirmed problem. "" goes back to the element's own words.
     title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
-    #: For "repeat": which confirmed problem it is the same as (its ``id``), or
-    #: each one on the element that it is the same as.
+    #: For "repeat": which confirmed problem it is the same as (its ``id``). Several
+    #: for an image with several files, which has a problem for each.
     repeat_of: (
         int | Annotated[list[int], Field(max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE)] | None
     ) = None

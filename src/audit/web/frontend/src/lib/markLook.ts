@@ -18,6 +18,14 @@
  *   Color, Level A). The red and the green are 6.6:1 and 5.3:1 on white, and
  *   5.3:1 and 3.9:1 on a white page while it is dimmed (SC 1.4.11 Non-text
  *   Contrast, Level AA, asks for 3:1).
+ * - White beside the line, so it shows on any color. The red is 2.3:1 on navy, and
+ *   a red button had no outline that anyone could see (2026-12-24). It goes round
+ *   the element and into the gaps of the dashes, where a white page does not show
+ *   it. The gaps stay as they are round plain words in a line, such as a link:
+ *   those start at the very edge, and white ones would lose part of a letter. A
+ *   dark picture on a white page is what is left: a browser draws nothing between
+ *   a picture and its outline. Rejected: another color for the line on such parts,
+ *   since what is behind it can be a picture, and red is what "not checked" means.
  * - The ring shows a group where it is, on the page, so nobody has to match
  *   names in a list to places. Yellow alone is 1.5:1 on white, so the ring has a
  *   thin navy edge. It is the ring that the current element always had: one
@@ -35,6 +43,9 @@ export const FLAGGED_LINE = "#be001e";
 export const CHECKED_LINE = "#00796b";
 export const CURRENT_LINE = "#00274c";
 export const RING = "#ffcb05";
+/** White beside the line, as shadows: they take no room, and the page's own stay. */
+export const WHITE_ROUND = "0 0 0 1px #ffffff";
+export const WHITE_IN_GAPS = "inset 0 0 0 2px #ffffff";
 /** How wide the ring is, and how far outside the current element its box is, with
  *  the box's line inside that. A press on them counts too (``flaggedAt``). */
 export const RING_WIDTH = 3;

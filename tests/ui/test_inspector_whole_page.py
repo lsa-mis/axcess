@@ -72,6 +72,9 @@ async def test_the_whole_page_gets_no_box(
         await playwright_async.expect(element_status(page)).to_contain_text(kind)
         await settled(page)
         assert await page.evaluate(_NO_BOX)
+        # Nor a line, or the white beside one.
+        flagged = page.frame_locator('iframe[title^="Saved copy"]').locator(selector)
+        await playwright_async.expect(flagged).to_have_css("box-shadow", "none")
         # The frame was not scrolled to the middle of the page.
         assert await page.evaluate(f"{DOC}.defaultView.scrollY") == 0
         await playwright_async.expect(box_note(page)).to_contain_text(

@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Generic, Literal, Self, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
@@ -183,6 +183,13 @@ def inspector_address(scan_id: int, page_id: int, state: str | None = None) -> s
     """The page inspector: the page, or one of its page states."""
     chosen = f"?state={quote(state, safe='')}" if state else ""
     return f"{page_address(scan_id, page_id)}/inspect{chosen}"
+
+
+def problem_address(scan_id: int, issue_key: str, problem: dict[str, Any]) -> str:
+    """The page inspector, open on the element of a confirmed problem, with its review."""
+    (occurrence, *_) = problem["a11y_finding_ids"] or problem["page_image_ids"]
+    chosen = urlencode({"issue": issue_key, "occurrence": occurrence})
+    return f"{inspector_address(scan_id, problem['page_id'])}?{chosen}"
 
 
 def occurrence_address(scan_id: int, page_id: int, occurrence: int) -> str:
@@ -835,8 +842,9 @@ class PageReview(ActionInput):
         default=None,
         ge=1,
         description="With repeat: the number of the confirmed problem it is the same as, from "
-        "this action's answer or from issue show. The LSA audit report counts the repeats of "
-        "each problem. Left out: a repeat of no problem in particular.",
+        "this action's answer or from issue show. When that one has two numbers, either will do. "
+        "The LSA audit report counts the repeats of each problem. Left out: a repeat of no "
+        "problem in particular.",
     )
     title: str | None = Field(
         default=None,
@@ -2102,9 +2110,12 @@ def _issue(given: IssueShow, answer: Any) -> Any:
             {
                 # Named for the input of "page review" that takes it.
                 "problem": problem["review_id"],
+                # When its element has two of this issue type. An answer can name either.
+                "other_numbers": problem["review_ids"][1:],
                 **{name: problem[name] for name in _CONFIRMED_FIELDS},
                 "repeats": sum(problem["repeats"].values()),
-                "app_address": inspector_address(given.report, problem["page_id"]),
+                # Not ``given.issue``: an Alfa one can be short, without its outcome.
+                "app_address": problem_address(given.report, answer["row"]["issue_key"], problem),
             }
             for problem in given._confirmed.get("confirmed", ())
         ],

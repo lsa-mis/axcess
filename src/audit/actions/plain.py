@@ -450,8 +450,9 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
     for problem in result["confirmed"]:
         title = text(problem["title"] or problem["words"])
         repeats = f", {_count(problem['repeats'], 'repeat')}" if problem["repeats"] else ""
+        called = ", ".join(f"#{one}" for one in (problem["problem"], *problem["other_numbers"]))
         yield (
-            f"Confirmed problem #{problem['problem']}: “{title}”{repeats}, "
+            f"Confirmed problem {called}: “{title}”{repeats}, "
             f"on {text(problem['page_url'])} {problem['app_address']}"
         )
     yield from _more(

@@ -65,7 +65,14 @@ from audit.db.schema import MAX_STATUS_CHANGES, has_column, write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
-from audit.repeat_groups import Facts, count_by_answer, doubles, load_facts, reviews_sql
+from audit.repeat_groups import (
+    Facts,
+    count_by_answer,
+    doubles,
+    load_facts,
+    on_their_elements,
+    reviews_sql,
+)
 
 log = get_logger(__name__)
 
@@ -311,10 +318,11 @@ def save_review(
 
     ``repeat_of`` goes with ``"repeat"``: the review of the confirmed problem
     it is the same as, on any page of the report. An occurrence of another
-    issue type on the same element names none. The inspector shows an element
-    with two problems of one issue type, such as grey and yellow words in one
-    paragraph, as one, and names both. Each occurrence then repeats the one of
-    its own kind, or else the older one.
+    issue type on the same element names none. An element can hold two problems
+    of one issue type, such as grey and yellow words in one paragraph. Naming
+    one is enough (:func:`on_their_elements`): each occurrence repeats the one
+    of its own kind, or else the one named here. The inspector names several for
+    an image with several files, which nothing but the page itself shows to be one.
 
     ``repeat_a11y_finding_ids`` and ``repeat_page_image_ids`` are others on
     this page that a "yes" includes, as repeats of the problem just confirmed,
@@ -375,15 +383,9 @@ def save_review(
             )
         problems: dict[_Occurrence, int] = {}
         if repeated:
-            # With the "+", SQLite looks these up, and does not go through the report.
-            confirmed = _stored(
-                conn,
-                "r.id IN (SELECT value FROM json_each(?)) AND +r.scan_id = ? "
-                "AND r.decision = 'report'",
-                json.dumps(repeated),
-                scan_id,
-            )
-            problems = {one: it.id for one, it in confirmed.items()}
+            numbers = on_their_elements(conn, scan_id, repeated)
+            confirmed = {it.id: one for one, it in _numbered(conn, scan_id, numbers).items()}
+            problems = {confirmed[number]: number for number in numbers}
             if not problems:
                 raise ReviewError("A repeat must be of a confirmed problem in this report.")
             if not named.isdisjoint(problems):

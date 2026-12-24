@@ -49,6 +49,8 @@ import {
   RING,
   RING_WIDTH,
   setStyles,
+  WHITE_IN_GAPS,
+  WHITE_ROUND,
 } from "./markLook";
 
 /** What is drawn for one element, and where the element was then. */
@@ -115,6 +117,7 @@ function startLayer(doc: Document): Layer {
   doc.documentElement.appendChild(root);
 
   const layer: Layer = { marks: flaggedIn(doc), looks: [], drawn: new Map(), frame: 0, follow: () => undefined };
+  if (doc.defaultView) showOnAnyColor(layer.marks, doc.defaultView);
   let turn = 0;
   // Every frame, not on events, as the numbered box does, and for its reasons
   // (``spotlight``). The frames are the inspector's own, and stop with the
@@ -209,6 +212,23 @@ function startLayer(doc: Document): Layer {
 
   layers.set(doc, layer);
   return layer;
+}
+
+/**
+ * White beside the line of each element (``markLook`` says why and where). Once for a
+ * saved copy, and only here: it is added to the shadows that the page gives the
+ * element, which are known once the copy is on the screen. All are read before any is
+ * set, or the browser would work out the page's styles again for each.
+ */
+function showOnAnyColor(marks: HTMLElement[], view: Window): void {
+  const lined = marks.filter((mark) => !isWholePage(mark));
+  const shadows = lined.map((mark) => {
+    const { backgroundColor, backgroundImage, boxShadow, display } = view.getComputedStyle(mark);
+    const plain = backgroundColor === "rgba(0, 0, 0, 0)" && backgroundImage === "none";
+    const inGaps = display === "inline" && plain ? "none" : WHITE_IN_GAPS;
+    return [WHITE_ROUND, inGaps, boxShadow].filter((shadow) => shadow !== "none").join(", ");
+  });
+  lined.forEach((mark, i) => setStyles(mark, { "box-shadow": shadows[i] }));
 }
 
 /** ``part`` with ``out`` pixels more on every side, as styles. */

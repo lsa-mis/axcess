@@ -8,11 +8,13 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from support.gguf import gguf
+from support.rich_scan import second_result
 from typer.main import get_command
 
 from audit.actions import command
@@ -284,6 +286,13 @@ def test_a_person_records_the_manual_checks_and_finishes_the_review(
     assert caught.value.problem == Problem.REFUSED
 
 
+def _on_its_element(scan_id: int, page: int, issue: str, occurrence: int) -> str:
+    """The inspector's address for one occurrence, where Manual review is offered. That of
+    the page alone, which each problem had, marks nothing (2026-12-24)."""
+    chosen = urlencode({"issue": issue, "occurrence": occurrence})
+    return f"/scans/{scan_id}/pages/{page}/inspect?{chosen}"
+
+
 def test_pages_are_listed_shown_and_reviewed(
     client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
 ) -> None:
@@ -310,6 +319,11 @@ def test_pages_are_listed_shown_and_reviewed(
     assert problem != another
     assert f"Occurrence #{occurrence}: Checked: confirmed, problem #{problem}" in lines
     assert f"Image on page #{image}: Checked: confirmed, problem #{another}" in lines
+    key = shown["images"][0]["issue_key"]
+    issue, _ = _do(client, "issue show", report=scan_id, issue=key)
+    (listed,) = issue["confirmed"]
+    assert listed["problem"] == another
+    assert listed["app_address"] == _on_its_element(scan_id, number, key, image)
     shown, _ = _do(client, "page show", report=scan_id, page=number)
     (reviewed,) = [row for row in shown["occurrences"] if row["occurrence"] == occurrence]
     assert (reviewed["review"]["decision"], reviewed["review"]["notes"]) == ("report", "Seen")
@@ -362,6 +376,9 @@ def test_an_alfa_issue_type_without_its_outcome_lists_its_problems(
     for issue in ("alfa:sia-r8:failed", "alfa:sia-r8"):
         shown, _ = _do(client, "issue show", report=scan_id, issue=issue)
         assert shown["total_confirmed"] == 1, issue
+        # The inspector knows only the whole key.
+        there = _on_its_element(scan_id, page, "alfa:sia-r8:failed", occurrence)
+        assert shown["confirmed"][0]["app_address"] == there, issue
 
 
 def test_a_repeat_is_of_a_problem_that_the_issue_lists(
@@ -415,6 +432,7 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
         "Fields in the form",
         1,
     )
+    assert listed["app_address"] == _on_its_element(scan_id, page, "axe:label", occurrence)
     assert any(
         line.startswith(f"Confirmed problem #{problem}: “Fields in the form”, 1 repeat, on ")
         for line in lines
@@ -448,6 +466,26 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
     assert [len(part["confirmed"]) for part in (first, rest)] == [1, 1]
     assert len({one["problem"] for part in (first, rest) for one in part["confirmed"]}) == 2
     assert not any("more confirmed problems" in line for line in lines)
+
+
+def test_an_element_with_two_problems_is_listed_once_with_both_numbers(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """Either is what ``--repeat-of`` takes, and an answer can name either. Only the first
+    was listed (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        [page] = conn.execute(
+            "SELECT page_id FROM page_a11y_findings WHERE id = ?", (occurrence,)
+        ).fetchone()
+        beside = second_result(conn, occurrence, failure_summary="Something else is wrong")
+    these = {"report": scan_id, "page": page, "occurrence": [occurrence, beside]}
+    saved, _ = _do(client, "page review", decision="problem", **these)
+    first, second = (answer["problem"] for answer in saved["answers"])
+    issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
+    (listed,) = issue["confirmed"]
+    assert (listed["problem"], listed["other_numbers"]) == (first, [second])
+    assert any(line.startswith(f"Confirmed problem #{first}, #{second}: ") for line in lines)
 
 
 def test_the_command_works_with_a_server_that_is_older(

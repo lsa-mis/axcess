@@ -137,7 +137,8 @@ export default function InspectorRoute() {
   const directSelector = params.get("selector");
   const directSnippet = params.get("snippet");
   // The occurrence that such a link is for, or 0: its element can have others,
-  // and other elements can have the same code.
+  // and other elements can have the same code. For an image, its place on this page
+  // (``axcess issue show`` gives such links).
   const directOccurrence = Number(params.get("occurrence"));
   // Opened from a Documents row: mark the links on this page to that file
   // (the report's Documents tab), not an issue's occurrences.
@@ -682,7 +683,9 @@ export default function InspectorRoute() {
   // What the status lines below are actually talking about.
   const hasScopedTarget = scopedTargets.length > 0;
   // The occurrence that the link is for, in its own page state.
-  const directTarget = scopedTargets.find(({ findingIds }) => findingIds?.includes(directOccurrence));
+  const directTarget = scopedTargets.find(({ findingIds, imageOccurrenceId }) =>
+    [...(findingIds ?? []), imageOccurrenceId].includes(directOccurrence),
+  );
 
   /**
    * Why a target is missing from this capture, or null when drift is still the
@@ -1161,7 +1164,9 @@ export default function InspectorRoute() {
   // Where this page state opens: on the occurrence that the link is for, else on
   // the first. Back to it whenever the frame's document changes, and before that
   // is painted: a press on Next could come first otherwise, and be undone.
-  const directAt = stateElements.findIndex(({ a11yIds }) => a11yIds.includes(directOccurrence));
+  const directAt = stateElements.findIndex(({ a11yIds, imageIds }) =>
+    [...a11yIds, ...imageIds].includes(directOccurrence),
+  );
   const opensAt = Math.max(0, directAt);
   useLayoutEffect(() => setPageMark(opensAt), [srcDoc, opensAt]);
   const walkKeys = useMemo(

@@ -247,6 +247,28 @@ def _element(review: sqlite3.Row) -> tuple[Any, ...]:
     )
 
 
+def on_their_elements(
+    conn: sqlite3.Connection, scan_id: int, problems: Collection[int]
+) -> list[int]:
+    """These confirmed problems of a report, then the others on their elements.
+
+    An element with grey and yellow words is two problems, each with a number. Every
+    list shows them as one, by the first number (:attr:`ConfirmedProblem.review_ids`),
+    so a repeat of either one can be of both. It reads the answers on the problems' own
+    pages, not the whole report's: a scan waits while a save runs.
+    """
+    named = set(problems)
+    there = _reviews(
+        conn,
+        "r.scan_id = ? AND r.decision = 'report' AND r.page_id IN ("
+        "SELECT page_id FROM occurrence_reviews WHERE id IN (SELECT value FROM json_each(?)))",
+        *(scan_id, json.dumps(list(named))),
+    )
+    elements = {_element(one) for one in there if one["id"] in named}
+    numbers = [int(one["id"]) for one in there if _element(one) in elements]
+    return sorted(numbers, key=lambda number: number not in named)
+
+
 def count_by_answer(
     conn: sqlite3.Connection, reviews: Collection[int]
 ) -> Counter[tuple[Any, int | None]]:

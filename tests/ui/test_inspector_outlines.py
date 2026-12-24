@@ -131,6 +131,39 @@ async def test_each_outline_says_what_was_answered(
     await expect(in_box).to_have_count(0)
 
 
+async def test_an_outline_shows_on_every_color(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A red button had no outline that anyone could see, and on a dark page it was
+    faint (SC 1.4.11 Non-text Contrast, Level AA; 2026-12-24). White goes beside the
+    line. What the page itself draws round an element stays."""
+    base, scan_id = live_server
+    parts = {
+        "apply": '<button id="apply" class="red">Apply</button>',
+        "menu": '<a id="menu" href="/menu" style="display:block">Menu</a>',
+        "tag": '<span id="tag" class="red">New</span>',
+        "home": '<a id="home" href="/home">Home</a>',
+    }
+    capture = (
+        "<!doctype html><html><head><style>.red { background: #be001e; color: white; "
+        "box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4) }</style></head><body>"
+        f"{''.join(f'<p>{part}</p>' for part in parts.values())}</body></html>"
+    )
+    findings = [(f"#{name}", part) for name, part in parts.items()]
+    page_id = seed(seeded_db[0], scan_id, capture, "color-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "color-case")
+    white, own = "rgb(255, 255, 255) 0px 0px 0px", "rgba(0, 0, 0, 0.4) 0px 4px 12px 0px"
+    for name, shadow in {
+        "apply": f"{white} 1px, {white} 2px inset, {own}",
+        "menu": f"{white} 1px, {white} 2px inset",
+        "tag": f"{white} 1px, {white} 2px inset, {own}",
+        # Its first letter is at the very edge, where white would hide white.
+        "home": f"{white} 1px",
+    }.items():
+        await expect(_copy(page).locator(f"#{name}")).to_have_css("box-shadow", shadow)
+    await _looks(page, "menu", "dashed", RED)
+
+
 async def test_the_rings_show_what_goes_together_while_reviewing(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
