@@ -11,6 +11,7 @@ import json
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cache, lru_cache
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, Field
@@ -290,15 +291,19 @@ class _Group:
     outcomes: Counter[str] = field(default_factory=Counter)
     limitations: set[str] = field(default_factory=set)
 
-    def add(self, location: tuple[str, ...], status: str, outcome: str, link: EvidenceLink) -> None:
+    def add(
+        self, location: tuple[str, ...], status: str, outcome: str, label: str, url: str
+    ) -> None:
         self.locations[location] += 1
         self.signatures[(*location, status, outcome)] += 1
         self.pages.add(location[0])
         self.statuses[status] += 1
         if outcome:
             self.outcomes[outcome] += 1
-        if len(self.evidence) < 10 and link not in self.evidence:
-            self.evidence.append(link)
+        if len(self.evidence) < 10:
+            link = EvidenceLink(label=label, url=url)
+            if link not in self.evidence:
+                self.evidence.append(link)
 
     def snapshot(self) -> Snapshot:
         return Snapshot(
@@ -318,7 +323,7 @@ _FORMS_LEGACY_KEY = f"forms:{forms_base.RULE_LEGACY}"
 _FORMS_CLEAR_KEY = f"forms:{forms_base.RULE_CLEAR}"
 
 
-def _group_key(row: issues.IssueRow) -> str:
+def _group_key(row: issues.IssueRow | issues.IssueCount) -> str:
     """One Alfa or axe rule is one group whichever outcome it had, so a finding
     that moves between failed and cannot-tell is a change, not a new issue. The
     form error check's old rule and its clear rule are one group, so an old
@@ -338,6 +343,11 @@ def _compared_rows(conn: sqlite3.Connection, scan_id: int) -> list[issues.IssueR
 
 
 def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
+    # An address comes with every occurrence on its page, and a shared header's
+    # evidence with every page: work out once what repeats. Of the evidence, the
+    # last few are enough, and keeping all of it can take over 100 MB.
+    normalized = cache(url_policy.normalize)
+    read_evidence = lru_cache(maxsize=256)(parse_evidence)
     grouped: dict[str, _Group] = {}
     ids: dict[tuple[str, int], str] = {}
     for row in _compared_rows(conn, scan_id):
@@ -378,7 +388,7 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
         target = str(row["target_selector"])
         evidence = row["engine_evidence_json"]
         if group.pipeline == "alfa":
-            parsed, evidence_status = parse_evidence(evidence)
+            parsed, evidence_status = read_evidence(evidence)
             if evidence_status == "unavailable":
                 group.limitations.add("Stored Alfa evidence is incomplete or unavailable.")
             elif evidence_status in {"truncated", "recovered"}:
@@ -397,15 +407,13 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
                     group.limitations.add(
                         "Legacy Alfa targets have no DOM location; repeated content may be merged."
                     )
-        page_url = url_policy.normalize(str(row["url_normalized"]))
+        page_url = normalized(str(row["url_normalized"]))
         group.add(
             (page_url, target, str(row["revealed_by"] or "")),
             str(row["status"]),
             str(row["engine_outcome"] or ""),
-            EvidenceLink(
-                label=f"Finding {row['id']} on {page_url}"[:300],
-                url=f"/scans/{scan_id}/pages/{row['page_id']}#finding-{row['id']}",
-            ),
+            f"Finding {row['id']} on {page_url}"[:300],
+            f"/scans/{scan_id}/pages/{row['page_id']}#finding-{row['id']}",
         )
 
     for entry in image_findings_queries.grouped_by_remediation(conn, scan_id):
@@ -417,16 +425,15 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
             for occurrence in finding["occurrences"]:
                 group.add(
                     (
-                        url_policy.normalize(occurrence["page_url"]),
+                        normalized(occurrence["page_url"]),
                         finding["content_hash"],
                         str(occurrence["position"]),
                         str(occurrence["alt_text"] or ""),
                     ),
                     str(finding["status"]),
                     "",
-                    EvidenceLink(
-                        label=f"Image finding {finding['id']}", url=f"/findings/{finding['id']}"
-                    ),
+                    f"Image finding {finding['id']}",
+                    f"/findings/{finding['id']}",
                 )
     return grouped
 
@@ -845,7 +852,7 @@ def _group_totals(groups: dict[str, _Group]) -> GroupTotals:
 
 def _totals(conn: sqlite3.Connection, scan_id: int) -> GroupTotals:
     """``_group_totals`` without reading every finding: the trend needs only counts."""
-    rows = _compared_rows(conn, scan_id)
+    rows = [row for row in issues.issue_counts(conn, scan_id) if row.pipeline in PIPELINES]
     return GroupTotals(
         groups=len({_group_key(row) for row in rows}),
         occurrences=sum(row.occurrence_count for row in rows),

@@ -39,7 +39,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
-from typing import Any, Literal
+from threading import Lock
+from typing import Any, Literal, NamedTuple
 
 import yaml
 
@@ -953,7 +954,7 @@ def review_lane_breakdown(rows: list[IssueRow]) -> dict[str, int]:
     return out
 
 
-def default_view_counts(rows: list[IssueRow]) -> dict[str, int]:
+def default_view_counts(rows: Sequence[IssueRow | IssueCount]) -> dict[str, int]:
     """What the Issues page shows when it opens, and what it leaves hidden.
 
     ``rows`` is the whole report.  Shown are the levels in
@@ -971,6 +972,79 @@ def default_view_counts(rows: list[IssueRow]) -> dict[str, int]:
         "hidden_occurrences": sum(row.occurrence_count for row in rows)
         - sum(row.occurrence_count for row in shown),
     }
+
+
+class IssueCount(NamedTuple):
+    """What a count needs of one row of :func:`list_issues`."""
+
+    pipeline: str
+    issue_key: str
+    review_lane: ReviewLane
+    occurrence_count: int
+
+
+# Each report's counts, by database file (report ids start at 1 in every one)
+# and report id, with the evidence they were counted from. The report counted
+# longest ago is dropped first. Keep the limit well above the number of sites a
+# person has: the Reports list asks for one report of each site, every few
+# seconds while a scan runs, and would count them all again each time.
+_MAX_COUNTED_REPORTS = 1000
+_counted_reports: dict[tuple[str, int], tuple[int, tuple[IssueCount, ...]]] = {}
+_counted_reports_lock = Lock()
+
+
+def issue_counts(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ...]:
+    """The report's issue types and their occurrences, kept until its evidence changes.
+
+    For the numbers beside a report: the Reports list and a site's history ask
+    for many reports at once, and the whole issue list of a large one takes
+    seconds. Every such number comes from here, so no two of them can differ.
+    """
+    key = (str(conn.execute("PRAGMA database_list").fetchone()[2]), scan_id)
+    # Asked before the evidence is read: what a running scan adds meanwhile is
+    # then counted the next time.
+    evidence = _evidence_version(conn, scan_id)
+    with _counted_reports_lock:
+        counted = _counted_reports.get(key)
+    if counted is not None and counted[0] == evidence:
+        return counted[1]
+    counts = _count_issues(conn, scan_id)
+    with _counted_reports_lock:
+        _counted_reports.pop(key, None)
+        _counted_reports[key] = (evidence, counts)
+        if len(_counted_reports) > _MAX_COUNTED_REPORTS:
+            del _counted_reports[next(iter(_counted_reports))]
+    return counts
+
+
+def _count_issues(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ...]:
+    return tuple(
+        IssueCount(row.pipeline, row.issue_key, row.review_lane, row.occurrence_count)
+        for row in list_issues(conn, scan_id)
+    )
+
+
+def _evidence_version(conn: sqlite3.Connection, scan_id: int) -> int:
+    """A number that is another one once the evidence behind the counts has changed.
+
+    A new occurrence has a new id, and a scan writes its end time last. What
+    Axcess knows of an image is kept once for every report that has it, so a
+    later scan can move the image to another issue type in this report too. A
+    status changes no count, so it is not looked at.
+    """
+    occurrences = conn.execute(
+        "SELECT COUNT(*), MAX(id), (SELECT CAST(finished_at AS TEXT) FROM scans WHERE id = ?) "
+        "FROM page_a11y_findings WHERE scan_id = ?",
+        (scan_id, scan_id),
+    ).fetchone()
+    images = conn.execute(
+        "SELECT f.id, i.has_svg_text, a.id, CAST(a.analyzed_at AS TEXT), "
+        "a.vlm_classification, a.ocr_text "
+        "FROM findings f JOIN images i ON i.id = f.image_id "
+        "LEFT JOIN analyses a ON a.image_id = i.id WHERE f.scan_id = ? ORDER BY f.id, a.id",
+        (scan_id,),
+    )
+    return hash((tuple(occurrences), *map(tuple, images)))
 
 
 def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) -> dict[str, int]:
