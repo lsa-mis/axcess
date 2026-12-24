@@ -575,6 +575,9 @@ merge.
 - A scan that runs while you change statuses, or save an answer in the page
   inspector, keeps every result of the page it is saving. It could lose what a
   click had shown on that page, or the page's documents.
+- Hosted Axcess behind a sign-in proxy: a signed request that changes something
+  works once, also when two copies of it arrive at the same moment. Both could
+  be accepted.
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.
