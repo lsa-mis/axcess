@@ -51,6 +51,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from audit.db.schema import has_column
 from audit.element_words import element_title, image_title, tag_and_classes
 from audit.logging import get_logger
 from audit.typed_text import typed_findings
@@ -193,6 +194,19 @@ def _kind(*parts: str | None) -> str:
     return hashlib.sha256(joined.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
+def reviews_sql(conn: sqlite3.Connection) -> str:
+    """The table of reviews, for a query that reads what migration 0056 added to it.
+
+    New code can run for a while against a database whose migrations are still to
+    be applied (:func:`audit.db.schema.has_column`). Its answers show and count all
+    the same, and read as 0056 will leave them: no problem has a title yet, and no
+    repeat says which problem it is of.
+    """
+    if has_column(conn, "occurrence_reviews", "repeat_of"):
+        return "occurrence_reviews"
+    return "(SELECT *, '' AS title, NULL AS repeat_of FROM occurrence_reviews)"
+
+
 def _reviews(conn: sqlite3.Connection, where: str, *values: Any) -> list[sqlite3.Row]:
     """The reviews that ``where`` picks, oldest first, and what each one's element is."""
     return conn.execute(
@@ -201,12 +215,12 @@ def _reviews(conn: sqlite3.Connection, where: str, *values: Any) -> list[sqlite3
                r.page_id, p.url_normalized AS page_url, p.title AS page_title,
                a.pipeline, a.rule_id, a.engine_outcome, a.revealed_state_key,
                a.target_selector, a.html_snippet
-          FROM occurrence_reviews r
+          FROM {reviews_sql(conn)} r
           JOIN pages p ON p.id = r.page_id
           LEFT JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
          WHERE {where}
          ORDER BY r.id
-        """,  # noqa: S608, a fixed clause
+        """,  # noqa: S608, a fixed table and clause
         values,
     ).fetchall()
 
@@ -266,8 +280,8 @@ def confirmed_problems(
     others: the inspector asks again after each answer, and a report can hold
     thousands.
 
-    Reviews are extra to a report, so a database whose review table is missing
-    or out of date (migrations not yet applied) gives none.
+    Reviews are extra to a report, so a database that has none yet, or none with
+    these answers (from before migration 0033), gives none.
     """
     pipeline, _, rule = issue_key.partition(":")
     rule = rule.partition(":")[0]

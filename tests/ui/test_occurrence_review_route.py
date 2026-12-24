@@ -482,9 +482,12 @@ def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
 def test_a_database_that_is_behind_asks_for_its_migrations(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:
-    """The table from before 0056 has no place for a title or a problem: say what to do."""
+    """The table from before 0056 has no place for a title or a problem: say what to do.
+    The answers that are in it show all the same."""
     db_path, _, scan_id = seeded_db
     page_id, image_id = _page_and_image(db_path, scan_id)
+    answered = _add_finding(db_path, scan_id, page_id)
+    _review(client, scan_id, page_id, a11y_finding_ids=[answered], decision="report")
     conn = connect(db_path)
     conn.executescript((_MIGRATIONS / "0056_repeat_groups.rollback.sql").read_text())
     conn.close()
@@ -515,9 +518,14 @@ def test_a_database_that_is_behind_asks_for_its_migrations(
     assert "Restart Axcess" in resp.json()["detail"]
     # Nothing is half saved, and the page still opens.
     raw = sqlite3.connect(db_path)
-    assert raw.execute("SELECT COUNT(*) FROM occurrence_reviews").fetchone()[0] == 0
+    assert raw.execute("SELECT COUNT(*) FROM occurrence_reviews").fetchone()[0] == 1
     raw.close()
-    assert client.get(f"/api/scans/{scan_id}/pages/{page_id}").status_code == 200
+    review = _reviews(client, scan_id, page_id)[answered]
+    assert review is not None and review["decision"] == "report"
+    [alone] = client.get(f"/api/scans/{scan_id}/pages/{page_id}/reviews").json()["reviews"]
+    assert (alone["a11y_finding_id"], alone["decision"]) == (answered, "report")
+    offered = f"/api/scans/{scan_id}/confirmed-problems?issue_key=axe:color-contrast"
+    assert client.get(offered).json()["total_confirmed"] == 1
 
 
 def test_any_report_can_be_reviewed_finished_or_not(

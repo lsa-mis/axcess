@@ -520,15 +520,44 @@ def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(
     assert [one.words for one in to_choose_from(problems)] == ["Second"]
 
 
-@pytest.mark.parametrize("state", ["missing", "before 0056"])
+@pytest.mark.parametrize("state", ["missing", "before 0033"])
 def test_the_list_is_empty_when_answers_cannot_be_read(report: _Report, state: str) -> None:
     home = report.page("Home")
     report.save(home, [report.flag(home, "Partners")], "report")
     if state == "missing":
         report.conn.execute("DROP TABLE occurrence_reviews")
     else:
-        report.conn.executescript((MIGRATIONS / "0056_repeat_groups.rollback.sql").read_text())
+        report.conn.executescript((MIGRATIONS / "0033_review_decision.rollback.sql").read_text())
     assert confirmed_problems(report.conn, report.scan_id, CONTRAST) == []
+
+
+def test_answers_from_before_0056_still_show_and_count(report: _Report) -> None:
+    """``make run`` applies no migration. Until somebody did, every answer was hidden,
+    and the Excel files had no confirmed problem (2026-12-24)."""
+    home = report.page("Home")
+    problem, repeat, fine = (report.flag(home, words) for words in ("Partners", "Rotary", "Leo"))
+    report.save(home, [problem], "report", notes="Too pale.", title="Names", include=[repeat])
+    report.save(home, [fine], "not_a_problem")
+    report.conn.executescript((MIGRATIONS / "0056_repeat_groups.rollback.sql").read_text())
+
+    assert report.answers() == {
+        problem: ("report", None),
+        repeat: ("repeat", None),
+        fine: ("not_a_problem", None),
+    }
+    assert report.notes()[problem] == "Too pale."
+    evidence = evaluation.get_page_evidence(report.conn, scan_id=report.scan_id, page_id=home)
+    assert evidence is not None
+    assert [one["review"]["decision"] for one in evidence["a11y_findings"]] == [
+        "report",
+        "repeat",
+        "not_a_problem",
+    ]
+    [listed] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert (listed.title, listed.words, listed.repeats) == ("", "Partners", {})
+    rows = issues.list_issues(report.conn, report.scan_id)
+    counts = issues.review_counts(report.conn, report.scan_id, rows)
+    assert counts == {"to_report": 1, "repeats": 1, "not_checked": 0}
 
 
 # --- Saving an answer with its repeats -------------------------------------------

@@ -583,24 +583,28 @@ def saved_copy(
     None if it was not kept, or is damaged. ``gzip`` raises any of the three
     below, by where the damage is.
     """
-    row = conn.execute(
-        """
-        SELECT p.final_url, p.url_normalized,
-               CASE WHEN :state_key = '' THEN p.rendered_html
-                    ELSE (SELECT d.dom FROM page_dom_states d
-                           WHERE d.page_id = p.id AND d.state_key = :state_key) END AS copy
-          FROM pages p
-         WHERE p.id = :page_id
-        """,
-        {"page_id": page_id, "state_key": state_key},
-    ).fetchone()
-    if row is None or row["copy"] is None:
+    if state_key:
+        row = conn.execute(
+            """
+            SELECT d.dom, p.final_url, p.url_normalized
+              FROM pages p
+              JOIN page_dom_states d ON d.page_id = p.id
+             WHERE p.id = ? AND d.state_key = ?
+            """,
+            (page_id, state_key),
+        ).fetchone()
+    else:
+        # On its own: a database from before the page states has the pages too.
+        row = conn.execute(
+            "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
+        ).fetchone()
+    if row is None or row[0] is None:
         return None
     try:
-        body = gzip.decompress(row["copy"])
+        body = gzip.decompress(row[0])
     except (OSError, EOFError, zlib.error):
         return None
-    return body, str(row["final_url"] or row["url_normalized"])
+    return body, str(row[1] or row[2])
 
 
 def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:

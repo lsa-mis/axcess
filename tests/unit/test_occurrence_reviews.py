@@ -797,7 +797,7 @@ def test_a_protected_reports_status_leaves_no_review(tmp_db: sqlite3.Connection)
     assert _answers(tmp_db, protected) == {}
 
 
-@pytest.mark.parametrize("state", ["missing", "before 0053", "before 0056"])
+@pytest.mark.parametrize("state", ["missing", "before 0053"])
 def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, state: str) -> None:
     """Reviews are extra to a status, on a database whose migrations have not all run."""
     scan_id = seed_rich_scan(tmp_db)
@@ -807,7 +807,6 @@ def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, st
         tmp_db.execute("DROP TABLE occurrence_reviews")
     else:
         _run(tmp_db, "0056_repeat_groups.rollback")
-    if state == "before 0053":
         _run(tmp_db, "0053_not_a_problem.rollback")
 
     changed = set_status(
@@ -819,6 +818,36 @@ def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, st
     )
     assert changed == 1
     assert _status(tmp_db, _FINDINGS, finding_id) == "false_positive"
+
+
+def test_a_status_is_the_answer_before_0056_too(tmp_db: sqlite3.Connection) -> None:
+    """``make run`` applies no migration. A confirmed problem that a list called "Not a
+    problem" before then kept its "Yes", so the Excel files had it (2026-12-24)."""
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [confirmed, unanswered] = _links(tmp_db, scan_id, 2)
+    _answer(tmp_db, scan_id, page_id, findings=[confirmed], decision="report", notes="No name.")
+    banner, places = _banner(tmp_db, scan_id)
+    _run(tmp_db, "0056_repeat_groups.rollback")
+
+    def mark(table: StatusTable, finding_ids: list[int], status: str) -> None:
+        set_status(
+            tmp_db, table=table, finding_ids=finding_ids, status=status, rationale="Looked again."
+        )
+
+    mark(_FINDINGS, [confirmed, unanswered], "false_positive")
+    mark(_IMAGES, [banner], "false_positive")
+    answers = _answers(tmp_db, scan_id)
+    assert len(answers) == 4
+    assert set(answers.values()) == {"not_a_problem"}
+    mark(_FINDINGS, [confirmed], "new")
+    _run(tmp_db, "0056_repeat_groups")
+
+    assert _answers(tmp_db, scan_id) == {
+        ("finding", confirmed): None,
+        ("finding", unanswered): "not_a_problem",
+        **{("image", place): "not_a_problem" for _, place in places},
+    }
+    assert reviews_for_scan(tmp_db, scan_id).findings[confirmed].notes == "No name."
 
 
 def test_0053_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> None:

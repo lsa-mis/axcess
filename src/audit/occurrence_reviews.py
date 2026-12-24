@@ -60,11 +60,11 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, get_args
 
 from audit.db import repo
-from audit.db.schema import write_batch
+from audit.db.schema import has_column, write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
-from audit.repeat_groups import Facts, count_elements, doubles, load_facts
+from audit.repeat_groups import Facts, count_elements, doubles, load_facts, reviews_sql
 
 log = get_logger(__name__)
 
@@ -947,8 +947,8 @@ def set_status(
     image answered "no" on one of its two pages was not. Protected reports
     keep no reviews, so theirs get none.
 
-    Reviews are extra to a status: on a database whose review table is missing
-    or out of date (migrations not yet applied), the status is still saved.
+    Reviews are extra to a status: on a database that has none yet, or no answer
+    "No" (from before migration 0053), the status is still saved.
     """
     no = status == NOT_A_PROBLEM_STATUS
     with write_batch(conn, immediate=True):
@@ -1048,35 +1048,42 @@ _REVIEWED_AS: dict[StatusTable, tuple[str, str]] = {
 def _answers_follow_status(
     conn: sqlite3.Connection, table: StatusTable, finding_ids: list[int], *, no: bool
 ) -> None:
+    """Answer "No, not a problem" for these, or take that answer back.
+
+    A database that still waits for migration 0056 holds that answer too. No
+    repeat in it says which problem it is of, so none has to move on.
+    """
     column, occurrences = _REVIEWED_AS[table]
     rows = conn.execute(occurrences, (json.dumps(finding_ids),)).fetchall()
+    these = json.dumps([row[2] for row in rows])
+    since_0056 = has_column(conn, "occurrence_reviews", "repeat_of")
+    also = f", repeat_of = NULL, answer_id = {_NEW_ANSWER}" if since_0056 else ""
+    confirmed: list[sqlite3.Row] = []
     if no:
-        confirmed = conn.execute(
-            f"SELECT scan_id, id FROM occurrence_reviews "  # noqa: S608, one of two fixed names
-            f"WHERE decision = 'report' AND {column} IN (SELECT value FROM json_each(?))",
-            (json.dumps([row[2] for row in rows]),),
-        ).fetchall()
+        if since_0056:
+            confirmed = conn.execute(
+                f"SELECT scan_id, id FROM occurrence_reviews "  # noqa: S608, one of two fixed names
+                f"WHERE decision = 'report' AND {column} IN (SELECT value FROM json_each(?))",
+                (these,),
+            ).fetchall()
         conn.executemany(
             f"""
-            INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision, answer_id)
-            VALUES (?, ?, ?, 'not_a_problem', {_NEW_ANSWER})
-            ON CONFLICT ({column}) WHERE {column} IS NOT NULL
-            DO UPDATE SET decision = excluded.decision, repeat_of = NULL,
-                          answer_id = excluded.answer_id, updated_at = CURRENT_TIMESTAMP
+            INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision)
+            VALUES (?, ?, ?, 'not_a_problem')
+            ON CONFLICT ({column}) WHERE {column} IS NOT NULL DO NOTHING
             """,  # noqa: S608, one of two fixed names
             [tuple(row) for row in rows],
         )
-        for scan_id in {int(row[0]) for row in confirmed}:
-            _move_repeats_on(conn, scan_id, {int(row[1]) for row in confirmed if row[0] == scan_id})
-    else:
-        conn.executemany(
-            f"""
-            UPDATE occurrence_reviews
-               SET decision = NULL, answer_id = {_NEW_ANSWER}, updated_at = CURRENT_TIMESTAMP
-             WHERE {column} = ? AND decision = 'not_a_problem'
-            """,  # noqa: S608, one of two fixed names
-            [(row[2],) for row in rows],
-        )
+    conn.execute(
+        f"""
+        UPDATE occurrence_reviews
+           SET decision = ?, updated_at = CURRENT_TIMESTAMP{also}
+         WHERE {column} IN (SELECT value FROM json_each(?)) AND (? OR decision = 'not_a_problem')
+        """,  # noqa: S608, fixed names
+        ("not_a_problem" if no else None, these, no),
+    )
+    for scan_id in {int(row[0]) for row in confirmed}:
+        _move_repeats_on(conn, scan_id, {int(row[1]) for row in confirmed if row[0] == scan_id})
 
 
 def reviews_for_page(
@@ -1106,7 +1113,7 @@ def reviews_for_scan(conn: sqlite3.Connection, scan_id: int) -> ScanReviews:
     """Every review of one report, for the counts and exports that need them all."""
     reviews = _read(conn, "r.scan_id = ?", scan_id)
     if not reviews.findings:
-        return reviews  # Nothing to look for, or a table that is out of date.
+        return reviews  # Nothing to look for.
     return replace(reviews, doubles=doubles(conn, scan_id))
 
 
@@ -1116,10 +1123,10 @@ def _read(conn: sqlite3.Connection, where: str, *values: Any) -> ScanReviews:
     A repeat names its problem only while that is a confirmed one. An older
     Axcess on the same database would not have moved it on.
 
-    Reviews are extra to a page's evidence and to a report, so a database
-    whose review table is missing or out of date (migrations not yet applied)
-    answers with none rather than failing: the inspector must still show the
-    page and outline its elements.
+    Reviews are extra to a page's evidence and to a report, so a database that
+    has none yet, or none with these answers (from before migration 0033), gives
+    none rather than failing: the inspector must still show the page and outline
+    its elements.
     """
     by_finding: dict[int, OccurrenceReview] = {}
     by_image: dict[int, OccurrenceReview] = {}
@@ -1128,12 +1135,12 @@ def _read(conn: sqlite3.Connection, where: str, *values: Any) -> ScanReviews:
             f"""
             SELECT r.a11y_finding_id, r.page_image_id, r.id, r.decision, r.notes, r.title,
                    CASE WHEN r.decision = 'repeat' THEN problem.id END, r.updated_at
-              FROM occurrence_reviews r
+              FROM {reviews_sql(conn)} r
               LEFT JOIN occurrence_reviews problem
                 ON problem.id = r.repeat_of AND problem.decision = 'report'
              WHERE {where}
              ORDER BY r.id
-            """,  # noqa: S608, a fixed clause
+            """,  # noqa: S608, a fixed table and clause
             values,
         ).fetchall()
     except sqlite3.OperationalError as exc:

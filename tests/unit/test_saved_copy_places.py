@@ -220,6 +220,17 @@ def test_page_evidence_without_a_saved_copy_names_nothing(tmp_db: sqlite3.Connec
     assert [f["element_place"] for f in evidence["a11y_findings"]] == [None]
 
 
+def test_page_evidence_reads_the_saved_copy_without_the_table_of_page_states(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """A database whose migrations are still to be applied has the copy of the page too."""
+    scan_id, page_id = _seed_page(tmp_db)
+    before = get_page_evidence(tmp_db, scan_id=scan_id, page_id=page_id)
+    assert before is not None and before["image_occurrences"][0]["locator"] is not None
+    tmp_db.execute("DROP TABLE page_dom_states")
+    assert get_page_evidence(tmp_db, scan_id=scan_id, page_id=page_id) == before
+
+
 def test_image_issue_key_matches_the_issue_rows() -> None:
     assert image_findings_queries.image_issue_key(None, None) == "image:unclassified_unknown"
     assert image_findings_queries.image_issue_key("logo", "missing") == "image:logo_missing"

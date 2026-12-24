@@ -201,9 +201,10 @@ def test_a_page_with_very_many_editors_is_still_read(tmp_db: sqlite3.Connection)
     assert _title(tmp_db, copy, "<td>19999</td>") == "Table cell"
 
 
-def test_a_database_from_before_the_copies_still_names_its_problems(
+def test_a_database_from_before_the_page_states_has_the_copy_of_the_page(
     tmp_db: sqlite3.Connection,
 ) -> None:
     """An export can read one before its migrations are applied."""
     tmp_db.execute("DROP TABLE page_dom_states")
-    assert _title(tmp_db, EDITOR) == SAYS
+    assert _title(tmp_db, EDITOR) == WHAT_IT_IS
+    assert _title(tmp_db, EDITOR, in_state="open") == SAYS
