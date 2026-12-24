@@ -137,6 +137,11 @@ other Asana project on behalf of this repo.
   for every report, so `images.src_url_canonical` is where some scan first
   found the file, which can be another site. Never show or export that one
   directly: read an image's address with `address_sql`.
+- `src/audit/secrets_in_links.py` finds and hides the secrets inside a link.
+  Two redactors share it: `exports/redaction.py`, for the files a person
+  downloads, and `protected/redaction.py`, for what the AI model is given,
+  for saved notes and for sign-in scans. Change how a link is read there,
+  never in one of the two.
 - `src/audit/synthesizer/` turns raw evidence into image findings, severity,
   priority, remediation, and scan diffs.
 - `src/audit/db/` owns SQLite migrations, transactions, repositories, and the

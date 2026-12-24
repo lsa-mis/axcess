@@ -130,6 +130,18 @@ def test_prompt_includes_ancestors_when_present() -> None:
     assert "Investor relations" in prompt
 
 
+def test_prompt_has_no_secret_from_a_link() -> None:
+    """The model reads where a link goes, without a password or a token in it."""
+    body = b"""<a href="/reset?token=abc123">Reset</a>
+    <a href="https://jane:abc123@example.com/files">Files</a>
+    <a href="/staff.html?page=2#tag=History">History staff</a>"""
+    prompt = _make_analyzer()._render_prompt(extract_links(body))
+    assert "abc123" not in prompt
+    assert "href: '/reset?token=%3Credacted%3E'" in prompt
+    assert "href: 'https://example.com/files'" in prompt
+    assert "href: '/staff.html?page=2#tag=History'" in prompt
+
+
 def test_prompt_omits_redundant_aria_label_field() -> None:
     """If aria_label == accessible_name, including both wastes tokens."""
     analyzer = _make_analyzer()
