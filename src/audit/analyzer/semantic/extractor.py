@@ -92,6 +92,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
         # nothing than crash the per-page analyzer.
         return []
 
+    ancestor_texts: dict[object, str] = {}
     out: list[LinkRecord] = []
     for idx, anchor in enumerate(tree.css(_LINK_SELECTOR)):
         href_raw = anchor.attributes.get("href")
@@ -116,7 +117,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
                 accessible_name_source=source,
                 aria_label=anchor.attributes.get("aria-label"),
                 title=anchor.attributes.get("title"),
-                ancestors=_ancestor_texts(anchor, depth=ancestor_depth),
+                ancestors=_ancestor_texts(anchor, depth=ancestor_depth, texts=ancestor_texts),
                 snippet=_truncated_html(anchor, limit=_SNIPPET_LIMIT),
             )
         )
@@ -192,7 +193,7 @@ def _find_by_id(start: Node, target_id: str) -> Node | None:
     return root.css_first(f"#{target_id}")
 
 
-def _ancestor_texts(node: Node, *, depth: int) -> list[str]:
+def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list[str]:
     """Collect collapsed text of up to ``depth`` ancestors, root-most last.
 
     SC 2.4.4 says a link's purpose can be derived from "the link text
@@ -202,15 +203,24 @@ def _ancestor_texts(node: Node, *, depth: int) -> list[str]:
     to disambiguate "read more" links. We collapse whitespace and
     truncate per ancestor so the prompt doesn't explode on
     document-length ancestors (e.g. <body>).
+
+    ``texts`` keeps what the caller's walk has read. Links beside each other
+    share their ancestors, and reading those again for every link stopped
+    the scan and the app window for minutes on a real page with over 2,000
+    links. It is keyed by ``mem_id``, the element's address in the parsed
+    tree. The node itself would be a slow key: selectolax compares two nodes
+    by writing out all their code.
     """
     out: list[str] = []
     cur = node.parent
     for _ in range(depth):
         if cur is None:
             break
-        text = _collapse(cur.text() or "")
+        text = texts.get(cur.mem_id)
+        if text is None:
+            text = texts[cur.mem_id] = _collapse(cur.text() or "")[:200]
         if text:
-            out.append(text[:200])
+            out.append(text)
         cur = cur.parent
     return out
 
@@ -294,6 +304,7 @@ def extract_headings(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> li
     except Exception:
         return []
 
+    ancestor_texts: dict[object, str] = {}
     out: list[HeadingRecord] = []
     for idx, node in enumerate(tree.css(_HEADING_SELECTOR)):
         text = _collapse(node.text() or "")
@@ -305,7 +316,7 @@ def extract_headings(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> li
                 level=_heading_level(node),
                 text=text,
                 following_text=_following_section_text(node),
-                ancestors=_ancestor_texts(node, depth=ancestor_depth),
+                ancestors=_ancestor_texts(node, depth=ancestor_depth, texts=ancestor_texts),
                 snippet=_truncated_html(node, limit=_SNIPPET_LIMIT),
             )
         )

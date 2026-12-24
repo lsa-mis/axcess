@@ -456,6 +456,8 @@ merge.
   says that it is too large.
 - Scans: when a page is both in the sitemap and linked from deep in the site, the
   scan now follows its links. It could take them for too deep.
+- Scans: a page with thousands of links no longer holds up the whole scan and the
+  app window while Axcess reads it. One real page did, for almost three minutes.
 - Fix brief: its check no longer says that a page passed when the page sent the
   browser somewhere else, such as a sign-in page. It says that the page was not
   checked. It also checks pages whose address has a part like `#/menu`.

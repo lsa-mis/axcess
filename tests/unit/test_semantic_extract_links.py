@@ -12,11 +12,20 @@ broken case rather than failing a generic "extract works" test.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from audit.analyzer.semantic import extractor
 from audit.analyzer.semantic.extractor import (
     ANCESTOR_DEPTH,
     LinkRecord,
+    extract_headings,
     extract_links,
 )
+from audit.linked_files.discovery import find_links
 
 
 def _e(html: str) -> list[LinkRecord]:
@@ -225,6 +234,60 @@ def test_link_with_no_ancestors_returns_empty_list() -> None:
     # We assert ≤ some reasonable bound rather than == 0 because
     # the wrapping behavior is selectolax-internal.
     assert len(rows[0].ancestors) <= ANCESTOR_DEPTH
+
+
+class _CountedNode:
+    """An element that counts, by tag, how often its text is read."""
+
+    def __init__(self, node: Any, reads: Counter[str]) -> None:
+        self._node = node
+        self._reads = reads
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._node, name)
+
+    def text(self) -> Any:
+        self._reads[self._node.tag] += 1
+        return self._node.text()
+
+    @property
+    def parent(self) -> _CountedNode | None:
+        parent = self._node.parent
+        return None if parent is None else _CountedNode(parent, self._reads)
+
+
+@pytest.fixture
+def text_reads(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
+    """How often an element's text was read, by tag."""
+    reads: Counter[str] = Counter()
+
+    class Tree(extractor.HTMLParser):
+        def css(self, query: str) -> list[Any]:
+            return [_CountedNode(node, reads) for node in super().css(query)]
+
+    monkeypatch.setattr(extractor, "HTMLParser", Tree)
+    return reads
+
+
+_DAYS = "".join(f'<li><h2>Day {n}</h2> <a href="/{n}.pdf">Notes</a></li> ' for n in range(2000))
+_LONG_LIST = f"<main><nav><ul>{_DAYS}</ul></nav></main>".encode()
+
+
+@pytest.mark.parametrize(("extract", "tag"), [(extract_links, "a"), (extract_headings, "h2")])
+def test_a_long_list_is_read_once_not_once_for_each_link(
+    extract: Callable[[bytes], list[Any]], tag: str, text_reads: Counter[str]
+) -> None:
+    """Read again for each link, one real page stopped the app for minutes."""
+    rows = extract(_LONG_LIST)
+    assert text_reads == {tag: 2000, "li": 2000, "ul": 1, "nav": 1, "main": 1, "body": 1}
+    # Each still gets its own item's text, then the start of the list's.
+    assert rows[1999].ancestors[0] == "Day 1999 Notes"
+    assert all(text.startswith("Day 0 Notes Day 1 Notes") for text in rows[1999].ancestors[1:])
+
+
+def test_document_links_are_found_without_the_text_around_them(text_reads: Counter[str]) -> None:
+    assert len(find_links(_LONG_LIST, "https://a.test/")) == 2000
+    assert text_reads == {"a": 2000}
 
 
 # ---------------------------------------------------------------------
