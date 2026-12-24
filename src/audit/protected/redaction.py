@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from audit.secrets_in_links import SecretsInLinks, each_attribute, has_link, has_user
 
@@ -23,7 +23,7 @@ _SENSITIVE_KEY = re.compile(
     r"code|storage[_-]?state)(?:$|[_-])",
     re.IGNORECASE,
 )
-_URL_PATTERN = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+_URL_PATTERN = re.compile(r"https?://[^\s\"'<>]+(?<!,)", re.IGNORECASE)
 # The space in front of a name is on its own line. With "\s", the lines of a
 # text with many empty ones would be read again and again.
 _HEADER_PATTERN = re.compile(
@@ -43,7 +43,8 @@ EMAIL = re.compile(
     r"(?:[A-Z0-9._%+-]+@(?<!(?://|2F)%3Credacted%3E@)[A-Z0-9.-]+\.[A-Z]{2,}\b)+"
 )
 _SSN_PATTERN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-_PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+?1[ .-]?)?(?:\(?\d{3}\)?[ .-]?)\d{3}[ .-]\d{4}(?!\d)")
+# Not right after a "%": the "20" in "Agreement%202024-2028.pdf" is a space.
+_PHONE_PATTERN = re.compile(r"(?<![\d%])(?:\+?1[ .-]?)?(?:\(?\d{3}\)?[ .-]?)\d{3}[ .-]\d{4}(?!\d)")
 
 # Between two values of a link. In element code, "&" is written as "&amp;".
 _AND = re.compile(r"(&(?:amp;)*)", re.IGNORECASE)
@@ -155,13 +156,25 @@ def _redact_url_parts(value: str) -> str:
     )
     # Fragments are client-side and often carry reset or access material; omit
     # them rather than trying to classify individual fragment formats.
-    return urlunsplit((scheme, site, _redact_patterns(parsed.path), query, ""))
+    question = "?" if "?" in value.partition("#")[0] else ""
+    return f"{scheme}://{site}{_redact_patterns(parsed.path)}{question}{query}"
 
 
 def redact_url(value: str) -> str:
     """Preserve a useful URL while removing credentials and secret parameters."""
 
     return _LINKS.in_url(value, _redact_url_parts)
+
+
+def redact_page_link(value: str) -> str:
+    """The same for a link that a check of the page asks the AI model about.
+
+    What follows its "#" stays, without the secrets there: "staff#tag=History" tells
+    where the link goes.
+    """
+
+    page, mark, place = value.partition("#")
+    return redact_url(page) + redact_url(mark + place)
 
 
 def redact_text(value: str) -> str:

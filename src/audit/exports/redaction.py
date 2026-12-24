@@ -108,7 +108,7 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 # close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". It goes on
 # after a marker, which stands where a user name was. A bracket or a quote can be
 # a part of a URL too: :mod:`audit.secrets_in_links` reads on.
-_URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"'<>()\[\]])+", re.IGNORECASE)
+_URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"'<>()\[\]])+(?<!,)", re.IGNORECASE)
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
     r"(?<![\d.-])(?:\+?1[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d|[.-]\d)"
@@ -158,7 +158,7 @@ _HOLD = re.compile(f"{_HOLD_OPEN}(.){_HOLD_CLOSE}", re.DOTALL)
 # too little would let a locator be redacted, and
 # ``test_a_locator_quoting_any_kind_of_private_value_is_kept`` fails then.
 _MAY_CHANGE = re.compile(
-    r"[@=<]|://|eyJ|[0-9A-Fa-f]{8}-|\d{3}-\d{2}-\d{4}|\d{3}[ .-]\d{4}|(?:\d[ -]?){13}"
+    r"[@=<%]|://|eyJ|[0-9A-Fa-f]{8}-|\d{3}-\d{2}-\d{4}|\d{3}[ .-]\d{4}|(?:\d[ -]?){13}"
     r"|[A-Za-z0-9_+/-]{32}|(?i:bearer|basic)\s"
 )
 

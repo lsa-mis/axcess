@@ -508,9 +508,11 @@ merge.
   or a token in a link that is part of another link, a session in the path, and
   a secret in a link that starts with "/" or in a list of image files
   (`srcset`). The same goes for the notes and reasons you save.
+- Scans: **AI review** gave the AI model the address of every link and every
+  audio file with any secret in it. Now it hides those secrets as well.
 - AI features: a link with nothing to hide now reaches the AI model letter for
-  letter. An "&" in page code could come out as `&amp%3B`, which is another
-  link.
+  letter, up to a "#". An "&" in page code could come out as `&amp%3B`, which is
+  another link, and the years in `Plan%202024-2028.pdf` as a phone number.
 - Files with **Remove private details** hide a few more secrets in links, such
   as a password with a bracket or an "&" in it.
 - Scans: one image with an address that cannot be read, such as

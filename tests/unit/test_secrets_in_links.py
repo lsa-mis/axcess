@@ -37,6 +37,14 @@ both_redactors = pytest.mark.parametrize(
         ("/login?next=https%3A%2F%2Fjane%3A123%26b%3Dc%40localhost%2Fme", "/login?next={}"),
         # A "/" in it is encoded once more than those of the address.
         ("/login?next=https%3A%2F%2Fjane%3Aa%252Fb%40localhost%2Fme", "/login?next={}"),
+        # A user name that starts with an "@".
+        ("/login?next=https://%40jane:a&b@localhost/me", "/login?next={}"),
+        ("/login?next=https%3A%2F%2F%2540jane%3Aabc%40localhost%2Fme", "/login?next={}"),
+        # The two "/" of the address are not encoded alike.
+        ("/login?next=https:/%2Fjane:abc@localhost/me", "/login?next={}"),
+        ("/login?next=https%3A%2F%252Fjane%3Aabc%40localhost%2Fme", "/login?next={}"),
+        ("/login?next=https%3A%252F%252Fjane%3Aa%26b%40localhost%2Fme", "/login?next={}"),
+        ("/go/https:%2F/jane:abc@localhost/me", "/go/https:%2F/{}@localhost/me"),
         # In a path, where it has no name. Its site stays. The third and the
         # fourth are encoded only in part.
         ("/go/https://jane:a&b$c@localhost/me", "/go/https://{}@localhost/me"),
@@ -111,10 +119,79 @@ def test_an_at_sign_in_the_next_value_is_not_a_password(redactor: ModuleType, ma
         assert redactor.redact_url(f"/share?url={site}&via=@name") == f"/share?url={site}&via=@name"
 
 
-def test_the_model_is_given_a_harmless_link_letter_for_letter() -> None:
-    link = "HTTPS://Example.ORG:8080/A%2fb?q=a+b"
+@both_redactors
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Open /reset?token={}, then ../me?tab=1&code={} or reset?token={} to go on.",
+        # Element locators, with spaces or cut short.
+        'a[href = "/reset?token={}"]',
+        "//a[ @href='reset?token={}' ]",
+        'a[href="/reset?token={}',
+        # The name of a field tells what it is, in a text that is still JSON.
+        '{"href":"/reset?token={}","src": "photo?token={}"}',
+        '{"href":"/reset?token={}',
+        # Attributes and styles that no list of ours has.
+        '<div data-url="/list?page=2&amp;token={}">',
+        "<div style='background: url(/photo?token={})'>",
+    ],
+)
+def test_a_link_of_the_same_site_is_found_in_any_text(
+    redactor: ModuleType, marker: str, text: str
+) -> None:
+    safe = text.replace("{}", marker)
+    assert redactor.redact_text(text.replace("{}", "abc")) == safe
+    assert redactor.redact_text(safe) == safe
+
+
+@both_redactors
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is it and/or? We are open 24/7, see /help or www.example.org/help?page=2, please.",
+        "<p>Go / stop<br/></p>",
+        '//*[@id="main"]/div[2]/a[@href="/list?page=2"]',
+        'a[ href ^= "/list?page=2" ] > b',
+        # The years are no phone number, although the "20" of a "%20" is in front of them.
+        "/files/Plan%202024-2028.pdf",
+    ],
+)
+def test_a_text_without_a_secret_stays_as_it_is(
+    redactor: ModuleType, marker: str, text: str
+) -> None:
+    assert redactor.redact_text(text) == text
+
+
+def test_an_attribute_of_an_element_locator_is_no_value_of_a_link() -> None:
+    # A download hides the value, as it does for every attribute with such a name.
+    locator = "//li[@data-session='12']/a"
+    assert model.redact_text(locator) == locator
+    assert download.redact_text(locator) == "//li[@data-session='[redacted]']/a"
+
+
+@pytest.mark.parametrize(
+    "link", ["HTTPS://Example.ORG:8080/A%2fb?q=a+b", "https://example.com/page?"]
+)
+def test_the_model_is_given_a_harmless_link_letter_for_letter(link: str) -> None:
     assert model.redact_url(link) == link
     assert model.redact_text(f"See {link}, please.") == f"See {link}, please."
+
+
+@pytest.mark.parametrize(
+    ("link", "given"),
+    [
+        (
+            "https://example.com/staff.html#tag=History",
+            "https://example.com/staff.html#tag=History",
+        ),
+        ("/me?token=abc#top", "/me?token=%3Credacted%3E#top"),
+        ("/me#access_token=abc&tab=2", "/me#access_token=%3Credacted%3E&tab=2"),
+    ],
+)
+def test_a_link_in_a_question_of_a_check_keeps_what_follows_its_number_sign(
+    link: str, given: str
+) -> None:
+    assert model.redact_page_link(link) == given
 
 
 @both_redactors
@@ -164,6 +241,15 @@ def test_a_value_after_a_bracket_is_redacted() -> None:
         (
             '<a href="/login?next=https://jane:a&amp;b=c@localhost/me">Next</a>',
             '<a href="/login?next=%3Credacted%3E">Next</a>',
+        ),
+        # "&reg" is a sign, but "&region=" is the name of a value.
+        (
+            '<a href="/list?a=1&region=us&csrf=abc">Go</a>',
+            '<a href="/list?a=1&region=us&csrf=%3Credacted%3E">Go</a>',
+        ),
+        (
+            '<a href="/list?a=&#49;&region=us&csrf=abc">Go</a>',
+            '<a href="/list?a=1&amp;region=us&amp;csrf=%3Credacted%3E">Go</a>',
         ),
         # A password that is not encoded, in front of what looks like an email address.
         (
@@ -289,7 +375,11 @@ def test_a_crafted_link_takes_no_time(redactor: ModuleType, marker: str) -> None
 @both_redactors
 def test_a_long_text_that_never_closes_takes_no_time(redactor: ModuleType, marker: str) -> None:
     """The end of a value is looked for once, and not again from each start before it."""
-    for piece in ('[a="', "[a='", '{"name":"a","value":"', '{"value":"a","name":"', "<a b='", "\n"):
+    for piece in (
+        *('[a="', "[a='", '{"name":"a","value":"', '{"value":"a","name":"', "<a b='", "\n"),
+        # Addresses in a link. Each ends where the next one starts.
+        *("/a?u=:%2F%252Fa", "/a?u=:%252F%2Fa", "/a[@b='"),
+    ):
         started = time.perf_counter()
         redactor.redact_text(piece * (80_000 // len(piece)))
         assert time.perf_counter() - started < 2

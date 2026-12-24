@@ -66,6 +66,12 @@ def test_format_media_lists_audio_with_cues() -> None:
     assert "nearby_links" in rendered
 
 
+def test_format_media_has_no_secret_from_an_address() -> None:
+    html = b"<audio src='https://media.example.com/ep1.mp3?signature=abc123&amp;t=5'></audio>"
+    rendered = _format_media(extract_media(html))
+    assert "src: 'https://media.example.com/ep1.mp3?signature=%3Credacted%3E&t=5'" in rendered
+
+
 # ---- analyze (stubbed provider) ------------------------------------------
 
 

@@ -26,6 +26,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from html.entities import html5
 from urllib.parse import unquote
 
 # Attributes whose value is a link, and those with a list of links:
@@ -41,34 +42,41 @@ _LISTED_LINK = re.compile(r"[^\s,\"<>\\]++(?:,++[^\s,\"<>\\]++)*+")
 #: is "%3Credacted-email%3E" inside a link. A link goes on after it, although it
 #: can have brackets and spaces.
 MARKER = r"(?:\[redacted[A-Za-z ]*\]|(?:<|%3C)redacted[a-z-]*(?:>|%3E))"
-_URL_START = re.compile(r"https?://", re.IGNORECASE)
-_URL_STOP = re.compile(rf"{MARKER}|[\s\"'<>()\[\]]")
+# Where a link starts in a text: at "https://", or, for a link of the same site, at
+# a "/" or at a word with a "?" behind it, "reset?token=...". That finds one in
+# quotes, in a sentence or in element code that was cut short. A "/" inside a word,
+# as in "and/or", starts none, nor does the one in "</a>".
+_START = r"(?:https?://|(?<![\w%./<~@+-])(?:\.{0,2}/|[\w%./~+-]*+\?))"
+_URL_START = re.compile(_START, re.IGNORECASE)
+# What can end it. A "[@" always does: it starts an attribute in an element locator
+# (XPath), "//li[@id='menu']/a", which starts with a "/" as well.
+_URL_STOP = re.compile(rf"(?P<marker>{MARKER})|(?P<bracket>(?!\[@)[()\[\]])|\[@|[\s\"'<>]")
 # A text that is a URL and nothing else, such as a cell of a table. The second
 # "+" keeps this to one read: a "[" can match both ways.
-_ONLY_A_URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"<>])++", re.IGNORECASE)
+_ONLY_A_URL = re.compile(rf"{_START}(?:{MARKER}|(?!\[@)[^\s\"<>])++", re.IGNORECASE)
 _BRACKET = re.compile(r"[()\[\]]")
 _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
 
 # --- What a link holds -------------------------------------------------------
 
 # An address in a link, up to its "//". Each sign of it can be encoded, once or
-# more often: "https%3A%2F%2F", "https%253A%252F%252F". "deep" is what every sign
-# starts with then: "%" or "%25".
+# more often: "https%3A%2F%2F", "https%253A%252F%252F". "deep" is what the first
+# encoded slash starts with: "%" or "%25". Most often every sign starts with it.
 _COLON = "(?::|%(?:25)*3A)"
 _AT = "(?:@|%(?:25)*40)"
-_ADDRESS = rf"(?P<start>{_COLON}(?://|(?P<deep>%(?:25)*)2F(?P=deep)2F))(?!{_AT})"
+_ADDRESS = rf"(?P<start>{_COLON}(?://|(?=/?(?P<deep>%(?:25)*)2F)(?:/|%(?:25)*2F){{2}}))"
 _END = "(?:2F|3F|23)"  # "/", "?" and "#", encoded.
 # A character of a user name or a password. A "/", "?" or "#" ends them, but not
 # one that is encoded more often than the address: that is a character of the
-# password ("https%3A%2F%2Fme%3Aa%252Fb%40"). So is an "&" that is encoded as
-# often as the address, or more often. One that is encoded less often belongs to
-# the link around it, and starts the next value there.
+# password ("https%3A%2F%2Fme%3Aa%252Fb%40").
 _CHARACTER = (
-    rf"{MARKER}|[^\s\"<>/?#&%]"
-    rf"|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}|(?(deep)(?P=deep)|%)(?:25)*26"
-    rf"|%(?!(?:25)*(?:{_END}|26))"
+    rf"{MARKER}|[^\s\"<>/?#&%]|%(?!(?:25)*{_END})"
+    rf"|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}"
 )
 _SPACE = r"(?:\+|%(?:25)*(?:20|0[9AD]|C2%(?:25)*A0))"
+# An "&" that is encoded less often than the address. It belongs to the link around
+# the address, and can start the next value there.
+_OUTER_AND = "(?(deep)(?!(?P=deep)(?:25)*26)%(?:25)*26|(?!))"
 
 
 def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
@@ -80,26 +88,27 @@ def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
     character of the password: "https://me:a&b=c@example.org".
     """
 
-    def up_to(*stops: str) -> str:
-        # Each step is atomic, "(?>...)", because a marker can also be read as
-        # single characters. Without that, a text with many markers takes for ever.
-        return rf"(?>(?!{'|'.join(stops)})(?:{_CHARACTER}|{and_sign}))*"
+    def until(*stops: str) -> str:
+        # One character. The group is atomic, "(?>...)", because a marker can also be
+        # read as single characters. Without that, many markers take for ever.
+        return rf"(?>(?!{'|'.join(stops)})(?:{_CHARACTER}|{and_sign}))"
 
     dot = r"\."
-    host = rf"(?:localhost|{up_to(dot, _COLON, site_end)}{dot}{up_to(_COLON, site_end)})"
+    host = rf"(?:localhost|{until(dot, _COLON, site_end)}*{dot}{until(_COLON, site_end)}*)"
     # A port, and what can be left of a sentence: "localhost:8080, by @me".
-    port = rf"{_COLON}\d*(?!\w){up_to(site_end)}"
-    site = rf"(?:{host}(?:{port})?|(?:\[|%(?:25)*5B){up_to(site_end)})"
-    user = rf"(?:{up_to(site_end)}|(?!{site}{site_end}){up_to(_AT)})"
+    port = rf"{_COLON}\d*(?!\w){until(site_end)}*"
+    site = rf"(?:{host}(?:{port})?|(?:\[|%(?:25)*5B){until(site_end)}*)"
+    # "+", because "https://@example.org" has no user name. One can start with an "@".
+    user = rf"(?:{until(site_end)}+|(?!{site}{site_end}){_AT}?{until(_AT)}+)"
     return re.compile(rf"{_ADDRESS}{user}(?P<at>{_AT})", re.IGNORECASE)
 
 
 # In a path, an "&" is a character like any other, and so is a "+" or a "%20" in
 # an address that is not encoded.
-_USER_IN_PATH = _user_pattern("&", rf"(?(deep){_SPACE}|(?!))")
+_USER_IN_PATH = _user_pattern("&", rf"(?(deep)(?:{_SPACE}|{_OUTER_AND})|(?!))")
 # In a query, an "&" can start the next value ("?url=https://example.org&via=@me"),
 # and always does so after an address that is encoded.
-_USER_IN_QUERY = _user_pattern("(?(deep)(?!)|&)", rf"(?:&|{_SPACE})")
+_USER_IN_QUERY = _user_pattern("(?(deep)(?!)|&)", rf"(?:&|{_SPACE}|{_OUTER_AND})")
 # The path of a link, its query or its fragment, with the sign that starts it.
 _PIECE = re.compile(r"[?#]?[^?#]*")
 # A value's name in one part of an address. It stands at the start of the part,
@@ -144,10 +153,18 @@ _ATTRIBUTE = re.compile(
 # means the pattern never gives characters back to try again: each piece is
 # one maximal run, so a long text with many "<" is still read once.
 _TAG = re.compile(r"<[A-Za-z](?:\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z)|[^<>\"']++)*+(?:>|\Z)")
+# A character in an attribute's value that is written by its name or its number:
+# "&amp;", "&#38;". A name without a ";" is none where a letter, a digit or a "="
+# comes next, so "&region=us" stays, although "&reg" is a name.
+_NAMED_CHARACTER = re.compile(
+    r"&(?:#(?:\d++|[xX][\da-fA-F]++);?|([A-Za-z][A-Za-z\d]*+(?:;|(?!=))))"
+)
 # The same attribute written as a locator-shaped label, as Alfa's structured
 # target is shown: [value="..."], or [@value="..."] in an XPath. Its value ends at
 # the first quote that closes the bracket too, on the same line.
-_BRACKET_START = re.compile(r"\[@?(?P<name>[A-Za-z_:][\w:.-]*)[~|^$*]?=(?P<q>\\?[\"'])")
+_BRACKET_START = re.compile(
+    r"\[\s*+@?(?P<name>[A-Za-z_:][\w:.-]*+)\s*+[~|^$*]?=\s*+(?P<q>\\?[\"'])"
+)
 _BRACKET_END = {
     quote: re.compile(rf"(?P<close>{re.escape(quote)}\s*[iIsS]?\])|\n|\Z")
     for quote in ('"', "'", '\\"', "\\'")
@@ -191,18 +208,20 @@ def _url_end(text: str, start: int, around: Counter[str]) -> int:
     end = len(text)
     for stop in _URL_STOP.finditer(text, start):
         mark = stop[0]
-        if len(mark) > 1:
+        if stop["marker"]:
             continue
-        if _BRACKET.match(mark):
+        if stop["bracket"]:
             ends = not _count_bracket(mark, inside) and around[_OPENS[mark]] > 0
         else:
             ends = mark != "'" or (in_quotes and not text[stop.end() : stop.end() + 1].isalnum())
         if ends:
             end = stop.start()
             break
-    # A single quote at the end closes one from earlier in the sentence.
-    url = text[start:end].rstrip(".,;:!?")
-    return start + len(url.rstrip("'")) if url.endswith("'") else end
+    # A single quote at the end closes one from earlier in the sentence. After a comma,
+    # a sentence or a list of links goes on.
+    url = text[start:end]
+    words = url.rstrip(".,;:!?")
+    return start + len(words.rstrip("'") if words.endswith("'") else url.rstrip(","))
 
 
 def _each_link(text: str, hide: Callable[[str], str]) -> str:
@@ -365,7 +384,9 @@ def _in_code(match: re.Match[str], hide: Callable[[str, str], str | None]) -> st
     # Element code writes "&" as "&amp;". Read the value as the browser would,
     # so "?tab=2&amp;session_id=..." is seen as two parts, and write it back
     # escaped. One with nothing to hide keeps its exact characters.
-    value = html.unescape(raw)
+    value = _NAMED_CHARACTER.sub(
+        lambda sign: html5.get(sign[1], sign[0]) if sign[1] else html.unescape(sign[0]), raw
+    )
     hidden = hide(name, value) if raw else None
     if hidden is None or hidden == value:
         return match[0]
