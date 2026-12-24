@@ -16,6 +16,11 @@ For a single page we:
 
 Download and OCR failures are logged and swallowed, we still want the page
 row and all the other images. Counts are surfaced via :class:`PageExtractionResult`.
+
+The downloads, the OCR readings and the vision model's answers are shared by the
+pages of a scan (:mod:`audit.extractor.once`). Each page still writes its own
+rows from them, so the report and its counts do not depend on which page did the
+work.
 """
 
 from __future__ import annotations
@@ -23,9 +28,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from audit import check_log, image_addresses
+from audit.analyzer.ocr.base import OcrResult
 from audit.analyzer.ocr.pool import OcrPool
 from audit.analyzer.vlm.base import Classification, ClassifyContext, VlmProvider
 from audit.analyzer.vlm.ollama import VlmError
@@ -37,6 +43,7 @@ from audit.extractor.downloader import (
     ImageDownloadError,
 )
 from audit.extractor.html_images import ImageRef, extract_image_refs
+from audit.extractor.once import OncePerScan
 from audit.extractor.svg_text import find_inline_svg_text
 from audit.logging import get_logger
 
@@ -53,6 +60,8 @@ class OcrConfig:
     blob_store: BlobStore
     min_confidence: float
     min_word_count: int
+    # What was read in each file in this scan, by the file's content.
+    readings: OncePerScan[str, OcrResult] = field(default_factory=OncePerScan)
 
 
 @dataclass
@@ -60,6 +69,12 @@ class VlmConfig:
     """Wiring needed to run the VLM stage against OCR text-candidate images."""
 
     provider: VlmProvider
+    # What the model answered in this scan, by all that it is asked with: the
+    # file, its type, and the text around it. The same image with other alt
+    # text is another question.
+    answers: OncePerScan[tuple[str, str, ClassifyContext], Classification] = field(
+        default_factory=OncePerScan
+    )
 
 
 @dataclass
@@ -95,6 +110,13 @@ async def process_page(
     for ref in refs:
         try:
             downloaded = await downloader.download(ref.url)
+        except asyncio.CancelledError:
+            # The scan was stopped: the page's reads stop with it. One left
+            # waiting for another page's read would start its own when that
+            # page stops, after the scan has ended.
+            for read in ocr_tasks:
+                read.cancel()
+            raise
         except ImageDownloadError as exc:
             check_log.not_run(
                 "image",
@@ -200,6 +222,10 @@ async def process_page(
     for outcome, task in vlm_tasks:
         try:
             classification = await task
+        except asyncio.CancelledError:
+            for _, question in vlm_tasks:  # as the reads above
+                question.cancel()
+            raise
         except VlmError as exc:
             check_log.not_run(
                 "vision",
@@ -254,15 +280,20 @@ async def _vlm_classify(
     outcome: _OcrOutcome,
     work: _ImageWork,
 ) -> Classification:
-    """Read the blob and dispatch a VLM classify."""
-    image_bytes = ocr.blob_store.path_for(work.downloaded.blob_path).read_bytes()
+    """The model's answer about the image, asked once a scan for the same question."""
+    image = work.downloaded
     context = ClassifyContext(
         alt_text=work.ref.alt,
         figcaption=work.ref.figcaption,
         context_snippet=work.ref.context_snippet,
         ocr_text=outcome.text,
     )
-    return await vlm.provider.classify(image_bytes, work.downloaded.mime, context)
+
+    async def ask() -> Classification:
+        image_bytes = ocr.blob_store.path_for(image.blob_path).read_bytes()
+        return await vlm.provider.classify(image_bytes, image.mime, context)
+
+    return await vlm.answers.get((image.content_hash, image.mime, context), ask)
 
 
 def _should_ocr(image: DownloadedImage) -> bool:
@@ -280,10 +311,13 @@ class _OcrOutcome:
 
 
 async def _ocr_image(cfg: OcrConfig, image_id: int, downloaded: DownloadedImage) -> _OcrOutcome:
-    """Read the blob, dispatch OCR, apply the text-candidate gate."""
+    """The text in the image, read once a scan, with the text-candidate gate applied."""
+
+    async def read() -> OcrResult:
+        return await cfg.pool.run(cfg.blob_store.path_for(downloaded.blob_path).read_bytes())
+
     try:
-        image_bytes = cfg.blob_store.path_for(downloaded.blob_path).read_bytes()
-        result = await cfg.pool.run(image_bytes)
+        result = await cfg.readings.get(downloaded.content_hash, read)
     except Exception as exc:
         check_log.not_run(
             "ocr",

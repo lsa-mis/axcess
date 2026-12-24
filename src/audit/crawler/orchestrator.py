@@ -85,6 +85,7 @@ from audit.db.schema import write_batch
 from audit.extractor.downloader import (
     ImageDownloader,
     ImageDownloaderProtocol,
+    OncePerScanDownloader,
     RetryingImageDownloader,
 )
 from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
@@ -752,7 +753,10 @@ async def run_crawl(
         js=js_holder,
         # An image whose download got no answer because the connection was
         # lost is downloaded again once it is back (audit.crawler.connection).
-        downloader=RetryingImageDownloader(downloader, connection.wait_if_lost),
+        # One that is on many pages is downloaded once.
+        downloader=OncePerScanDownloader(
+            RetryingImageDownloader(downloader, connection.wait_if_lost)
+        ),
         blob_store=blob_store,
         ocr=ocr_config,
         vlm=vlm_config,

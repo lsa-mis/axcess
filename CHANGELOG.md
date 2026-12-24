@@ -662,6 +662,12 @@ merge.
   the site at once. It stayed at 2, so every worker past two waited: on a
   test site 32 workers took 12.3 s against 14.5 s for 8, and now take 5.5 s.
   Page requests per second still paces the site.
+- Scans: an image that is on many pages, such as a logo, is downloaded, read
+  for text, and reviewed by the local image model once, not again on every
+  page. On 200 pages of a real report that is 504 downloads instead of 1,301,
+  and 8 reviews by the model instead of 412. The report is the same. The model
+  still reviews an image again where its alt text, or the text around it, is
+  different.
 - New scan: on a narrow screen, the Scan type tabs' highlight covered half of
   the second tab's name. It now fits the selected tab.
 
