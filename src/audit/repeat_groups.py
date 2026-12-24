@@ -28,6 +28,9 @@ anyone presses anything. What counts as the same:
   click, is its kind.
 * An image: the same image file.
 
+An element can have results of several kinds, such as an image with several files.
+Then the inspector offers those with the same ones, no more and no fewer.
+
 A check that could not tell (axe's "needs review", Alfa's "can't tell") says
 less. "The background is a picture, so the contrast is not known" is the same
 message for text on two different pictures, and a person has to look at each. So

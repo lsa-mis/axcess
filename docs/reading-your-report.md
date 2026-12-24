@@ -138,6 +138,9 @@ Axcess suggests, and you decide. It counts these as the same kind:
 - For any other check: the same message from the check, about the same type of
   element with the same classes in its code.
 
+One element can have several results, such as an image with several files. Then
+the box offers only elements with the same ones.
+
 A "Yes" includes only elements with no answer yet, in the page state on screen.
 Your notes on them stay.
 

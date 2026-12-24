@@ -9,9 +9,9 @@
  * compared and shown here, so the inspector and the LSA audit report agree.
  *
  * This page's problems come from this page's own reviews, which are up to date
- * the moment a save ends, and are read again after an answer and when the list
- * opens, for what another window has answered. Those on other pages come with
- * the issue type, which loads again after an answer.
+ * the moment a save ends. Those on other pages are a request of their own. Both
+ * are read again after an answer and each time the list opens, for what another
+ * window has answered.
  */
 
 import type {

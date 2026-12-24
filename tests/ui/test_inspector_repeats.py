@@ -1130,6 +1130,36 @@ async def test_a_problem_has_the_repeats_of_each_of_its_results(
     await expect(_said(page)).to_have_text("Element 1, checked: “One” and 1 repeat.")
 
 
+async def test_a_yes_includes_only_elements_with_the_same_results(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Going by the first result of an element, a "yes" saved one with two faults as
+    a repeat of one with the first. Nobody saw the other fault (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    first, second = "First fault", "Second fault"
+    results = [("one", first), ("two", first), ("two", second), ("three", first)]
+    # A check can give the two in another order.
+    results += [("four", second), ("four", first)]
+    page_id = _seed_buttons(db_path, scan_id, results)
+    page = await _open(new_page, live_server, page_id, "fault-case")
+    include, said = _question(page).get_by_role("checkbox"), _said(page)
+    await expect(include).to_have_accessible_name("If yes, include 1 more like this one")
+    await expect(include).to_have_accessible_description("Element 3")
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved 2 elements as “One”. 2 checked, 2 to check.")
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 4")
+    await expect(include).to_have_accessible_name("If yes, include 1 more like this one")
+    await expect(include).to_have_accessible_description("Element 4")
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved 2 elements as “Two”. All 4 checked.")
+    assert _stored(db_path) == {
+        "one": "confirmed",
+        "two": "confirmed",
+        "three": "repeats one",
+        "four": "repeats two",
+    }
+
+
 async def test_a_yes_does_not_include_another_issue_type(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:

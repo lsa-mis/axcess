@@ -561,6 +561,26 @@ def test_one_yes_can_include_others_as_its_repeats(report: _Report) -> None:
     assert fourth not in report.answers()
 
 
+def test_an_included_element_repeats_the_problem_of_its_kind(report: _Report) -> None:
+    """An element can be two problems. One like it is a repeat of both, and was a
+    repeat of the first one twice (2026-12-24)."""
+    home, on_white = report.page("Home"), _contrast(background="#ffffff")
+    first, like_it = report.flag(home, "A"), report.flag(home, "B", message=on_white)
+    here = [first, second_result(report.conn, first, failure_summary=on_white)]
+    # A check can give the two in another order.
+    there = [like_it, second_result(report.conn, like_it, failure_summary=_contrast())]
+    darker = report.flag(home, "C", message=_contrast(text="#767676"))
+    report.save(home, here, "report", include=[*there, darker])
+    assert report.answers() == {
+        here[0]: ("report", None),
+        here[1]: ("report", None),
+        there[0]: ("repeat", report.problem(here[1])),
+        there[1]: ("repeat", report.problem(here[0])),
+        # Of neither kind, so it goes with the first.
+        darker: ("repeat", report.problem(here[0])),
+    }
+
+
 def test_a_repeat_can_include_others_too(report: _Report) -> None:
     home = report.page("Home")
     first, second, third = (report.flag(home, words) for words in "ABC")

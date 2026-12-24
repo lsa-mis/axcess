@@ -699,19 +699,25 @@ def _same_issue_type(
     problems: Mapping[_Occurrence, int],
     occurrences: Collection[_Occurrence],
 ) -> dict[_Occurrence, int]:
-    """For each occurrence, the review of the first of ``problems`` of its issue type.
+    """For each occurrence, the review of the first of ``problems`` of its kind, or
+    else of its issue type.
 
-    One with none is left out: a repeat of a contrast problem says nothing
-    about another rule that the same element breaks.
+    One element can hold two problems of one issue type, and then each has its
+    own repeats. An occurrence with no problem of its issue type is left out: a
+    repeat of a contrast problem says nothing about another rule that the same
+    element breaks.
     """
     if not problems or not occurrences:
         return {}
     facts = _facts(conn, scan_id, [*problems, *occurrences])
     first: dict[str | None, int] = {}
     for one, review_id in problems.items():
-        first.setdefault(facts[one].issue_key, review_id)
+        for alike in (facts[one].kind, facts[one].issue_key):
+            first.setdefault(alike, review_id)
     return {
-        one: first[facts[one].issue_key] for one in occurrences if facts[one].issue_key in first
+        one: first.get(facts[one].kind, first[facts[one].issue_key])
+        for one in occurrences
+        if facts[one].issue_key in first
     }
 
 
