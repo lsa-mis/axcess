@@ -551,6 +551,9 @@ merge.
   Windows High Contrast. They were never drawn.
 - The chosen report tab and the current page number now show in Windows High
   Contrast.
+- When a page of Axcess cannot open, for example right after an update, a message
+  stands in its place, with **Reload this page**. The menu stays. Before, the
+  whole window turned into an error text for developers.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for
@@ -602,6 +605,8 @@ merge.
   page was reloaded.
 - Images, grouped by issue: each thumbnail links to its image's page, and
   a screen reader now reads that link as "Open image #12". It had no name.
+- Reports: while a scan runs, its row says how many pages it has so far. It said
+  0 until the scan ended.
 - Public site, Get started: the yellow note in the download card had grey
   text, below the 7:1 contrast the site keeps for text. It is dark now,
   like the same note everywhere else.
@@ -653,6 +658,9 @@ merge.
   where it shows, and gets no box when none of it shows. The table under
   the toolbar says the part of the page around it hides it. The box used to
   be drawn over the slide or items beside it.
+- LSA audit report and ITS technical review: the scan date is the day it was on
+  your computer. It was the day in UTC, so a scan that ended in the evening in
+  Michigan had the next day's date.
 - Inspector: a flagged element inside a closed section (`<details>`) is
   shown: the inspector opens the section in the saved copy and says so. One
   that was not displayed in the saved copy, such as a button in a tab that
@@ -666,6 +674,8 @@ merge.
   outlined. A page that draws on a drawing area (canvas) is said to show no
   drawing in the saved copy, which runs no scripts, and a flagged canvas
   says the same.
+- A screen you reload, open in a new tab, or open from a saved link shows about
+  a quarter of a second sooner.
 - On a phone, the Issues page scrolled sideways (to 615 pixels at 320):
   words kept for screen readers in the table were placed against the page,
   outside the table's scrolling box. They now stay inside it.
