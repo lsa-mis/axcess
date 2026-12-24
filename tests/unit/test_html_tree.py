@@ -53,6 +53,7 @@ def test_a_page_is_read_in_the_encoding_it_names(label: str, codec: str, text: s
         f'<meta charset="{label}">',
         f'<meta http-equiv="Content-Type" content="text/html; charset={label}">',
         f"<!-- {'x' * 2000} --><meta charset={label}>",
+        f'<?xml version="1.0" encoding="{label}"?>',
     ):
         sent = f'{meta}<img alt="{text}"><p>{text}</p>'.encode(codec)
         # As a scan keeps it, and as an older report can hold it.
@@ -85,6 +86,9 @@ def test_only_a_tag_that_names_a_known_encoding_counts(head: str) -> None:
     assert _texts(HTMLParser(page), "p") == ["caf\u00e9"]
 
 
+_XML = '<?xml version="1.0" encoding="windows-1251"?>'
+
+
 @pytest.mark.parametrize(
     ("content_type", "meta", "codec"),
     [
@@ -101,9 +105,13 @@ def test_only_a_tag_that_names_a_known_encoding_counts(head: str) -> None:
         ('text/html; note="a;charset=windows-1251"; charset=utf-8', "", "utf-8"),
         ("text/html; charset=utf-8; charset=windows-1251", "", "utf-8"),
         ("text/html; charset; charset=utf-8", '<meta charset="koi8-r">', "utf-8"),
-        # Without a mark, only a server can name UTF-16. In a tag it means UTF-8.
-        ("text/html; charset=utf-16le", "", "utf-16-le"),
-        ("text/html; charset=UTF-16BE", '<meta charset="koi8-r">', "utf-16-be"),
+        # The tag counts before the XML declaration, but not in XHTML.
+        ("text/html", f'{_XML}<meta charset="koi8-r">', "koi8_r"),
+        ("application/xhtml+xml", f'{_XML}<meta charset="koi8-r">', "cp1251"),
+        ("Application/XHTML+XML; charset=koi8-r", _XML, "koi8_r"),
+        # UTF-16 shows in the first letters, with no mark too. In a tag it means UTF-8.
+        ("text/html", "", "utf-16-le"),
+        ("text/html; charset=utf-8", '<meta charset="koi8-r">', "utf-16-be"),
         ("text/html", '<meta charset="utf-16"><meta charset="koi8-r">', "utf-8"),
     ],
 )
@@ -141,6 +149,7 @@ def test_a_sent_page_that_would_pass_as_utf_8_is_read_as_it_says() -> None:
         ("euc-jp", b"\xa9\xa1\xc6\xfc\x8f\xf4\xf4\xcb\xdc", "\ufffd\u65e5\ufffd\u672c"),
         ("euc-jp", b"\x93\xc6\xfc\xcb\xdc\x94", "\ufffd\u65e5\u672c\ufffd"),
         ("shift_jis", b"\x85\xa0\x93\xfa", "\ufffd\u65e5"),
+        ("gb18030", b"\xfe\x39\xfe\x39\xc6\xf0", "\ufffd\u8d77"),
         ("iso-2022-jp", b"\x1b$B\x21\x80\x46\x7c\x1b(B", "\ufffd\u65e5"),
         # In ISO-2022-JP, bytes are Japanese only after an escape that says so.
         ("iso-2022-jp", b"caf\xc6\xfc", "caf\ufffd\ufffd"),
@@ -188,6 +197,22 @@ def test_a_damaged_page_in_utf_8_stays_in_utf_8() -> None:
     assert as_utf_8(page + b"caf\xc3").decode() == "<p>D\u00e9j\u00e0 vu</p>caf\ufffd"
 
 
+@pytest.mark.parametrize(
+    ("sent", "text"),
+    [
+        # One, two and three bytes of a letter that has four.
+        (b"\x94", "\ufffd"),
+        (b"\x94\x39", "\ufffd"),
+        (b"\x94\x39\xfc", "\ufffd"),
+        # Not such a letter: what comes after the first byte is read as it is.
+        (b"\x94\x39a", "\ufffd9a"),
+    ],
+)
+def test_a_letter_cut_off_at_the_end_of_a_page_costs_one_sign(sent: bytes, text: str) -> None:
+    kept = as_utf_8(b"<p>caf" + sent, "text/html; charset=gb18030")
+    assert _texts(HTMLParser(kept), "p") == [f"caf{text}"]
+
+
 def test_a_long_run_of_one_character_does_not_hold_up_a_scan() -> None:
     # A pattern that tries every way to share out the spaces needs hours here.
     spaces = " " * 1_000_000
@@ -202,10 +227,25 @@ def test_a_long_run_of_one_character_does_not_hold_up_a_scan() -> None:
 
 def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:
     # A page drawn in a browser is saved as UTF-8, and keeps the tag it had.
-    # The second is written in plain ASCII, so only its letters tell that it was saved.
-    for name, text in (("iso-8859-1", "caf\u00e9"), ("iso-2022-jp", "\u65e5\u672c \x1b$B!!")):
+    for name, text in (
+        ("iso-8859-1", "caf\u00e9"),
+        # This encoding is written in plain ASCII. The first page holds another
+        # letter, and in the second no Japanese starts, so neither is in it.
+        ("iso-2022-jp", "\u65e5\u672c \x1b$B!!"),
+        ("iso-2022-jp", "\x1b[31mred"),
+    ):
         tree = HTMLParser(f'<meta charset="{name}"><p>{text}</p>'.encode())
         assert _texts(tree, "p") == [text]
+
+
+@pytest.mark.parametrize(("name", "codec"), [("utf-16le", "utf-16-le"), ("utf-16be", "utf-16-be")])
+def test_utf_16_without_a_mark_is_read(name: str, codec: str) -> None:
+    # As an older report can hold it. Every byte of it is plain ASCII.
+    sent = '<a href="/help">Help</a>'.encode(codec)
+    assert [link.attributes["href"] for link in HTMLParser(sent).css("a")] == ["/help"]
+    # A page that does not start with plain letters is read as its server says.
+    word = "\u041f\u0440\u0438\u0432\u0435\u0442"
+    assert as_utf_8(word.encode(codec), f"text/html; charset={name}").decode() == word
 
 
 @pytest.mark.parametrize("codec", ["utf-8-sig", "utf-16"])

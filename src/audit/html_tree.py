@@ -169,9 +169,11 @@ _JAPANESE_PAIR = {
 }
 
 # All the bytes that browsers step over when they do not know a letter.
-_LETTER = re.compile(rb"[\x81-\xfe][\x80-\xff]")
-_JAPANESE_LETTER = {
+_TWO_BYTES = re.compile(rb"[\x81-\xfe][\x80-\xff]")
+_LETTER = {
     "euc_jp": re.compile(rb"\x8f[\xa1-\xfe][\x80-\xff]|[\x8e\x8f\xa1-\xfe][\x80-\xff]"),
+    # Also four bytes, or as many of them as there are before the page ends.
+    "gb18030": re.compile(rb"[\x81-\xfe](?:[\x80-\xff]|[0-9](?:\Z|[\x81-\xfe](?:\Z|[0-9])))"),
     "iso2022_jp_ext": re.compile(rb"[\x21-\x7e][^\x1b]"),
 }
 
@@ -179,11 +181,23 @@ _JAPANESE_LETTER = {
 # the Japanese that follows as plain text.
 _STRAY_ESCAPE = re.compile(rb"\x1b(?!\([BIJ]|\$[@B])|[\x0e\x0f]")
 
+# The escapes that Japanese starts with.
+_JAPANESE_ESCAPE = re.compile(rb"\x1b(?:\([IJ]|\$[@B])")
+
 # One parameter of a server's ``Content-Type``. A value in quotes can hold a ``;``.
 _PARAMETER = re.compile(r""";\s*([^\s;=]*)=\s*("(?:\\.|[^"\\])*"?|[^;]*)""")
 
 # In the older ``<meta>`` tag, which browsers read less strictly than a header.
 _CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
+
+# At the very start of a page, XHTML above all: ``<?xml version="1.0" encoding="..."?>``.
+_XML_DECLARATION = re.compile(r"<\?xml\s[^>]*?encoding\s*=\s*[\"']([^\s\"']+)")
+
+# Plain letters in UTF-16: one of the two bytes of each is empty.
+_UTF_16 = {
+    "utf-16-le": re.compile(rb"(?:[^\0]\0){2}"),
+    "utf-16-be": re.compile(rb"(?:\0[^\0]){2}"),
+}
 
 # Three or more small Russian letters together, in each encoding its pages were
 # written in. One can hold parts of another's words, so the order counts.
@@ -202,16 +216,16 @@ def as_utf_8(page: bytes, content_type: str = "") -> bytes:
     For once, when the page arrives. Later, nothing says what encoding the
     server named, or that a browser did not write these bytes.
 
-    The encoding is the one a browser goes by: the mark a page starts with,
-    then the server's ``content_type``, then the page's ``<meta>`` tag, then a
-    guess. A letter that cannot be read becomes "\N{REPLACEMENT CHARACTER}".
+    The encoding is the one a browser goes by: what the first bytes show, then
+    the server's ``content_type``, then what the page's code says, then a guess.
+    A letter that cannot be read becomes "\N{REPLACEMENT CHARACTER}".
     """
-    if page.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        codec = "utf-16"
-    elif page.startswith(codecs.BOM_UTF8):
-        codec = "utf-8"
-    else:
-        codec = _codec_in_header(content_type) or _codec_in_tags(page) or _guess(page)
+    codec = (
+        _codec_at_start(page)
+        or _codec_in_header(content_type)
+        or _codec_in_page(page, xhtml="application/xhtml+xml" in content_type.lower())
+        or _guess(page)
+    )
     return _read(page, codec).encode("utf-8", "replace")
 
 
@@ -224,11 +238,20 @@ def as_text(page: bytes) -> str:
     try:
         text = page.decode("utf-8-sig")
     except UnicodeDecodeError:
+        text = None
+    if text is None or _only_looks_like_utf_8(page):
         return as_utf_8(page).decode("utf-8-sig")
-    # This one writes Japanese in plain ASCII, so it passes as UTF-8.
-    if "\x1b" in text and page.isascii() and _codec_in_tags(page) == "iso2022_jp_ext":
-        return _read(page, "iso2022_jp_ext")
     return text
+
+
+def _only_looks_like_utf_8(page: bytes) -> bool:
+    """Whether a page is in one of the two other encodings that can be plain ASCII."""
+    if not page.isascii():
+        return False
+    if _codec_at_start(page) is not None:  # UTF-16
+        return True
+    # ISO-2022-JP. Its name alone proves nothing: a page in UTF-8 can still have it.
+    return bool(_JAPANESE_ESCAPE.search(page)) and _codec_in_page(page) == "iso2022_jp_ext"
 
 
 def _read(page: bytes, codec: str) -> str:
@@ -254,8 +277,8 @@ def _read_on(error: UnicodeError) -> tuple[str, int]:
         raise error
     codec, at = error.encoding, error.start
     # The bytes it stopped at. In ISO-2022-JP Python says how many: it has read the
-    # escapes. In the others it names one, and the patterns above need up to three.
-    sent = error.object[at : error.end if codec == "iso2022_jp_ext" else at + 3]
+    # escapes. In the others it names one, and the patterns above need up to four.
+    sent = error.object[at : error.end if codec == "iso2022_jp_ext" else at + 4]
     lead, pair = sent[0], sent[:2]
     if codec == "charmap":  # One byte for each letter. Browsers keep the unused ones.
         return chr(lead) if lead < 0xA0 else "\N{REPLACEMENT CHARACTER}", at + 1
@@ -269,12 +292,25 @@ def _read_on(error: UnicodeError) -> tuple[str, int]:
         lead, trail = divmod(row * 94 + cell, 188)
         pair = bytes((lead + (0x81 if lead < 31 else 0xC1), trail + (0x40 if trail < 63 else 0x41)))
         return pair.decode("cp932", "replace")[0], at + 2
-    letter = _JAPANESE_LETTER.get(codec, _LETTER).match(sent)
+    letter = _LETTER.get(codec, _TWO_BYTES).match(sent)
     return "\N{REPLACEMENT CHARACTER}", at + (letter.end() if letter else 1)
 
 
 _READ_ON = "audit.html_tree.read_on"
 codecs.register_error(_READ_ON, _read_on)
+
+
+def _codec_at_start(page: bytes) -> str | None:
+    """The encoding a page's first bytes show: by its mark, or by letters in UTF-16.
+
+    Without a mark, browsers know UTF-16 only if the server names it or the page
+    starts with ``<?xml``. The engine before this one knew it from other code too.
+    """
+    if page.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    if page.startswith(codecs.BOM_UTF8):
+        return "utf-8"
+    return next((codec for codec, letters in _UTF_16.items() if letters.match(page)), None)
 
 
 def _codec_in_header(content_type: str) -> str | None:
@@ -285,20 +321,28 @@ def _codec_in_header(content_type: str) -> str | None:
     return None
 
 
-def _codec_in_tags(page: bytes) -> str | None:
-    """The encoding a page's ``<meta>`` tags name, the first that a browser knows.
+def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
+    """The encoding a page's own code names, the first that a browser knows.
 
-    The parser finds them, so one in a comment or a script does not count. A
-    tag has the same bytes in all of these but UTF-16, so any of them will do.
+    In its ``<meta>`` tags, then in its XML declaration. In XHTML, the
+    declaration comes first.
+
+    The parser finds the tags, so one in a comment or a script does not count.
+    They have the same bytes in all of these but UTF-16, so any of them will do.
     """
-    for meta in LexborHTMLParser(page.decode("latin-1")).css("meta"):
+    code = page.decode("latin-1")
+    names = []
+    for meta in LexborHTMLParser(code).css("meta"):
         says = meta.attributes
-        codec = _CODECS.get((says.get("charset") or "").strip().lower())
-        if codec is None and (says.get("http-equiv") or "").strip().lower() == "content-type":
-            named = _CHARSET.search(says.get("content") or "")
-            codec = _CODECS.get(named[1].lower()) if named else None
-        if codec is not None:
-            # In UTF-16 this tag could not have been read, so browsers take UTF-8.
+        names.append(says.get("charset") or "")
+        older = (says.get("http-equiv") or "").strip().lower() == "content-type"
+        if older and (named := _CHARSET.search(says.get("content") or "")):
+            names.append(named[1])
+    if declared := _XML_DECLARATION.match(code):
+        names.insert(0 if xhtml else len(names), declared[1])
+    for name in names:
+        if codec := _CODECS.get(name.strip().lower()):
+            # In UTF-16 this could not have been read, so browsers take UTF-8.
             return "utf-8" if codec.startswith("utf-16") else codec
     return None
 
