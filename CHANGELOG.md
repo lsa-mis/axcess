@@ -497,6 +497,11 @@ merge.
 - Fix brief: its check no longer says that a page passed when the page sent the
   browser somewhere else, such as a sign-in page. It says that the page was not
   checked. It also checks pages whose address has a part like `#/menu`.
+- Fix brief: a page that is down, or whose script never ends, no longer changes
+  the check's answer for the next pages. The check waits until a page has filled
+  itself in, as the scan does. Before, it could pass a page that was still empty,
+  or one that had just turned into an error page. Without Playwright or its
+  browser, it says what to install. Before, it ended as if the fix had failed.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
 - **What was checked**: a page that a sign-in scan could not load no longer
