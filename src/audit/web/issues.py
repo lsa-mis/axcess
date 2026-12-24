@@ -2053,15 +2053,19 @@ def _load_rules() -> dict[str, Any]:
     The Issues view degrades cleanly without metadata, every row
     still gets a sensible default title and 'dev' as the owner.
 
-    Cached because the file is authored copy, not scan data: it is ~59 KB
-    of YAML that took ~17 ms to parse, and an export that renders 200
-    issues used to re-read it once per issue. Every caller therefore
-    shares one dict and must treat it as read-only; the per-row lookups
-    in :func:`rule_meta_for` already copy the block they return.
+    Cached because the file is authored copy, not scan data: an export that
+    renders 200 issues used to re-read it once per issue. Every caller
+    therefore shares one dict and must treat it as read-only; the per-row
+    lookups in :func:`rule_meta_for` already copy the block they return.
+
+    The first screen that shows issues after a start waits for its ~680 KB of
+    YAML: ~200 ms with PyYAML's own reader, ~16 ms with the C one that its
+    wheels include.
     """
     try:
         text = (resources.files(_RULES_PACKAGE) / _RULES_FILE).read_text(encoding="utf-8")
-        data = yaml.safe_load(text) or {}
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        data = yaml.load(text, Loader=loader) or {}  # noqa: S506, both are safe loaders
         if not isinstance(data, dict):
             return {}
         return data
