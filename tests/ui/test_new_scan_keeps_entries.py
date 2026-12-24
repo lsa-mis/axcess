@@ -34,7 +34,8 @@ def _depth(page: Any) -> Any:
 
 
 async def _leave(page: Any) -> None:
-    await page.keyboard.press("Alt+1")
+    """For Reports, by the menu: focus is often in a text box, where a shortcut may not work."""
+    await page.get_by_role("link", name="Reports", exact=True).first.click()
     await expect(page.get_by_role("heading", level=1)).to_have_text("Reports")
 
 
@@ -142,9 +143,8 @@ async def test_what_can_be_a_secret_is_not_kept(
     await expect(typed).to_have_value("")
     # So Start asks for both.
     await page.get_by_role("button", name="Start scan").click()
-    alert = page.get_by_role("alert").first
-    await expect(alert).to_contain_text("Enter a website address")
-    await expect(alert).to_contain_text("Type the browser name")
+    await expect(page.get_by_role("link", name="Enter a website address")).to_be_visible()
+    await expect(page.get_by_role("link", name="Type the browser name")).to_be_visible()
 
 
 async def test_back_between_the_tabs_returns_to_what_was_entered_in_each(
