@@ -775,6 +775,11 @@ merge.
 - On a phone, the Issues page scrolled sideways (to 615 pixels at 320):
   words kept for screen readers in the table were placed against the page,
   outside the table's scrolling box. They now stay inside it.
+- Written report (`axcess report export`, Markdown): it shows whole in every
+  viewer. Its coverage table named an element as a bare `<title>`, and a viewer
+  that passes HTML through hid everything after it, the issues too. An
+  element's name in a page's or a rule's text is now shown as text, here and
+  in the evidence inventory.
 - The breadcrumb's focus ring showed only its sides: the trail clips so a
   shortened name cannot spill, and it cut the ring off at the top and
   bottom. The whole ring now shows around the focused link.

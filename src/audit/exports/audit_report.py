@@ -67,6 +67,7 @@ from audit.labels import (
     PAGE_CHECK_TYPES,
     REVIEW_LANE_LABELS,
 )
+from audit.markdown_text import tags_as_text
 from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
@@ -653,7 +654,7 @@ def render_audit_report(
         "evaluation."
     )
     lines.append("")
-    return "\n".join(lines)
+    return tags_as_text("\n".join(lines))
 
 
 def _expert_evaluation_record(
@@ -1134,7 +1135,7 @@ def _wcag_coverage_matrix() -> list[str]:
     for c in covered:
         lines.append(
             f"| {c.sc} | {c.name} | {c.level} | {lbl[c.method]} "
-            f"| {_clean(c.automated_check)} | {_clean(c.manual_check)} |"
+            f"| {_clean(_strip_html(c.automated_check))} | {_clean(_strip_html(c.manual_check))} |"
         )
     lines.append("")
 
@@ -1148,7 +1149,7 @@ def _wcag_coverage_matrix() -> list[str]:
     lines.append("| SC | Criterion | Lvl | What to test |")
     lines.append("|---|---|---|---|")
     for c in manual:
-        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(c.manual_check)} |")
+        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(_strip_html(c.manual_check))} |")
     return lines
 
 
