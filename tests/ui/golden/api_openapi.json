@@ -1658,7 +1658,7 @@
     "/api/scans/{scan_id}/confirmed-problems": {
       "get": {
         "summary": "Api Confirmed Problems",
-        "description": "One issue type's confirmed problems, for the page inspector each time it lists them.\n\nThe issue type's details have them too, but took 3 seconds on a large report.",
+        "description": "One issue type's confirmed problems, for the page inspector each time it lists them.\n\nThey are not in the issue type's details. Those take up to 3 seconds on a\nlarge report, and the screens that show them have no use for this list.",
         "operationId": "api_confirmed_problems_api_scans__scan_id__confirmed_problems_get",
         "parameters": [
           {

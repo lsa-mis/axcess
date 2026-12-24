@@ -150,11 +150,11 @@ def test_a_pages_reviews_can_be_read_without_its_evidence(
     assert client.get(url).status_code == 403
 
 
-def test_the_confirmed_problems_can_be_read_without_the_rest(
+def test_the_confirmed_problems_are_read_without_the_rest(
     client: TestClient, seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The page inspector asks for them each time it lists them. The issue type's
-    details have them too, and took up to 3 seconds on a large report."""
+    """The page inspector asks for them each time it lists them. The issue type's details
+    take up to 3 seconds on a large report, and more when they had this list too."""
     db_path, _, scan_id = seeded_db
     page_id, _ = _page_and_image(db_path, scan_id)
     finding = _add_finding(db_path, scan_id, page_id)
@@ -163,9 +163,11 @@ def test_the_confirmed_problems_can_be_read_without_the_rest(
     def read(scan: int, issue_key: str = "axe:color-contrast") -> Any:
         return client.get(f"/api/scans/{scan}/confirmed-problems", params={"issue_key": issue_key})
 
+    answer = read(scan_id).json()
+    assert [one["a11y_finding_ids"] for one in answer["confirmed"]] == [[finding]]
+    assert answer["total_confirmed"] == 1
     details = client.get(f"/api/scans/{scan_id}/issues/axe:color-contrast").json()
-    assert [one["page_id"] for one in details["confirmed"]] == [page_id]
-    assert read(scan_id).json() == {"confirmed": details["confirmed"], "total_confirmed": 1}
+    assert not details.keys() & answer.keys()
 
     # Only this issue type's, and only in its own report.
     nothing = {"confirmed": [], "total_confirmed": 0}
@@ -289,8 +291,8 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
     assert stored is not None and stored["repeat_of"] == problem["id"]
 
     # What the inspector offers for "a repeat of", whatever page it is on.
-    issue = f"/api/scans/{scan_id}/issues/axe:color-contrast"
-    [listed] = client.get(issue).json()["confirmed"]
+    offered = f"/api/scans/{scan_id}/confirmed-problems?issue_key=axe:color-contrast"
+    [listed] = client.get(offered).json()["confirmed"]
     assert (listed["review_id"], listed["title"], listed["page_id"]) == (
         problem["id"],
         "Muted text",
@@ -306,7 +308,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         (about, None),
     ]
     assert back["moved"] == [{"decision": None, "repeat_of": None, "elements": 2}]
-    assert client.get(issue).json()["confirmed"] == []
+    assert client.get(offered).json()["confirmed"] == []
     stored = _reviews(client, scan_id, about)[menu]
     assert stored is not None and (stored["decision"], stored["repeat_of"]) == (None, None)
 
@@ -463,8 +465,8 @@ def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
     # A title is for a confirmed problem, and theirs is not listed here.
     resp = client.put(url, json={"a11y_finding_ids": [second], "title": "Menu"})
     assert resp.status_code == 400
-    detail = client.get(f"/api/scans/{scan_id}/issues/axe:color-contrast").json()
-    assert detail["confirmed"] == []
+    offered = f"/api/scans/{scan_id}/confirmed-problems?issue_key=axe:color-contrast"
+    assert client.get(offered).json()["confirmed"] == []
     # An occurrence of their page cannot be included either.
     resp = client.put(
         url,

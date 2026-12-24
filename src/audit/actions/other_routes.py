@@ -41,9 +41,9 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         # ``report compare``. The app no longer asks for this older one, which
         # knows only the images with text.
         "GET /api/scans/{scan_id:int}/diff",
-        # ``page show`` has the page's reviews, with all the rest about the page,
-        # and ``issue show`` the confirmed problems of an issue type.
+        # ``page show`` has the page's reviews, with all the rest about the page.
         "GET /api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        # ``issue show`` reads it first, and has all that it gives.
         "GET /api/scans/{scan_id:int}/confirmed-problems",
         # ``page review`` can give each occurrence the answer it had. This takes
         # back one press in the page inspector, all that it changed at once, and

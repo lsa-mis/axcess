@@ -311,7 +311,8 @@ class PageReviewsResponse(BaseModel):
 class ConfirmedProblemsResponse(BaseModel):
     """What the occurrences of one issue type can be repeats of, on every page."""
 
-    #: As in the issue type's details (``IssueDetail``), and so is the total.
+    #: Oldest first. A very long list leaves some out (``to_choose_from``), and the
+    #: total counts them too.
     confirmed: list[ConfirmedProblem]
     total_confirmed: int
 
@@ -3626,7 +3627,8 @@ def create_app(
     def api_confirmed_problems(scan_id: int, issue_key: str) -> ConfirmedProblemsResponse:
         """One issue type's confirmed problems, for the page inspector each time it lists them.
 
-        The issue type's details have them too, but took 3 seconds on a large report.
+        They are not in the issue type's details. Those take up to 3 seconds on a
+        large report, and the screens that show them have no use for this list.
         """
         with get_conn() as conn, _saving_reviews(conn, scan_id):
             confirmed = confirmed_problems(conn, scan_id, issue_key)

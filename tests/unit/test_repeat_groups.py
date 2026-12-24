@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -405,8 +405,6 @@ def test_the_list_holds_this_issue_types_confirmed_problems_oldest_first(
     # The issue type a person has open is the one whose list they get.
     assert [one.words for one in confirmed_problems(tmp_db, report.scan_id, "axe:region")] == ["Hi"]
     assert confirmed_problems(tmp_db, report.scan_id, "axe:link-name") == []
-    detail = issues.get_issue_detail(tmp_db, report.scan_id, CONTRAST)
-    assert detail is not None and detail.confirmed == tuple(listed)
 
 
 def test_two_results_on_one_element_count_once(report: _Report) -> None:
@@ -512,9 +510,6 @@ def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(
     assert len(problems) == 5
     assert [one.words for one in to_choose_from(problems)] == ["Second", "Fourth", "Fifth"]
     assert to_choose_from(problems[:3]) == problems[:3]
-    detail = issues.get_issue_detail(report.conn, report.scan_id, CONTRAST)
-    assert detail is not None
-    assert (list(detail.confirmed), detail.total_confirmed) == (to_choose_from(problems), 5)
     # More than the list should hold, and each of them is repeated: none is left out.
     monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 0)
     assert [one.words for one in to_choose_from(problems)] == ["Second"]
@@ -815,6 +810,30 @@ def test_a_save_reads_no_more_in_a_report_with_more_answers(report: _Report) -> 
     for _ in range(200):
         report.save(home, [report.flag(home, "More")], "report")
     assert steps(report.flag(home, "C")) < few * 1.5
+
+
+def test_a_save_reads_no_saved_copy_of_a_page(report: _Report) -> None:
+    """Only a name takes one, and a save names nothing. With a confirmed problem on
+    each of 400 pages, a scan waited half a second for one answer (2026-12-24)."""
+
+    def reads_a_copy(work: Callable[[], object]) -> bool:
+        queries: list[str] = []
+        report.conn.set_trace_callback(queries.append)
+        try:
+            work()
+        finally:
+            report.conn.set_trace_callback(None)
+        return any("rendered_html" in query for query in queries)
+
+    home, about = report.page("Home"), report.page("About")
+    first, second = (report.flag(home, words) for words in "AB")
+    report.save(about, [report.flag(about, "C")], "report")
+    saves: list[SavedReview] = []
+    for decision, include in (("report", [second]), ("not_a_problem", [])):
+        more = {"decision": decision, "include": include}
+        assert not reads_a_copy(lambda more=more: saves.append(report.save(home, [first], **more)))
+    assert not reads_a_copy(lambda: report.undo(saves[-1].changed))
+    assert reads_a_copy(lambda: confirmed_problems(report.conn, report.scan_id, CONTRAST))
 
 
 def test_repeats_look_for_a_place_only_among_the_same_check(

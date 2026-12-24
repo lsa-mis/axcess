@@ -150,15 +150,21 @@ def test_a_request_carries_the_key_the_mark_and_the_servers_own_names() -> None:
 
 
 def test_an_issue_key_stays_one_part_of_the_address() -> None:
-    seen: list[httpx.Request] = []
+    """In the list that is read first too, whose address has it in the query."""
+    seen: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(404, json={"detail": "x"})
+        seen.append(request.url.raw_path)
+        if "/issues/" in request.url.path:
+            return httpx.Response(404, json={"detail": "x"})
+        return httpx.Response(200, json={"confirmed": [], "total_confirmed": 0})
 
     with pytest.raises(ActionError, match="no issue type"):
         _run("issue show", handler, report=3, issue="axe:a/../b?c")
-    assert seen[0].url.raw_path == b"/api/scans/3/issues/axe%3Aa%2F..%2Fb%3Fc"
+    assert seen == [
+        b"/api/scans/3/confirmed-problems?issue_key=axe%3Aa%2F..%2Fb%3Fc",
+        b"/api/scans/3/issues/axe%3Aa%2F..%2Fb%3Fc",
+    ]
 
 
 @pytest.mark.parametrize(

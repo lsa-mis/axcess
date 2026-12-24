@@ -686,6 +686,7 @@ def _facts(
         scan_id,
         finding_ids=_ids("a11y_finding_id", occurrences),
         page_image_ids=_ids("page_image_id", occurrences),
+        words=False,
     )
     return {
         **{("a11y_finding_id", one): facts for one, facts in findings.items()},

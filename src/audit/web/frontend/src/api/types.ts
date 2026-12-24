@@ -1173,12 +1173,6 @@ export interface IssueDetail {
   help_url: string | null;
   /** Numbered screen reader steps for each computer, when the issue type has them. */
   screen_reader_check: ScreenReaderCheck | null;
-  /** What a person confirmed so far, on every page, oldest first: what others
-   *  can be a repeat of. Of a very long list, the oldest without repeats are
-   *  left out. */
-  confirmed: ConfirmedProblem[];
-  /** How many there are, with those left out. */
-  total_confirmed: number;
 }
 
 /** A text color and the background color behind it, as "#rrggbb". */
@@ -1929,8 +1923,14 @@ export interface ReviewsSaved {
 export interface PageReviews {
   reviews: (OccurrenceReview & OccurrenceId)[];
 }
-/** ``GET /api/scans/{id}/confirmed-problems``: as the issue type's details have them. */
-export type ConfirmedProblems = Pick<IssueDetail, "confirmed" | "total_confirmed">;
+/** ``GET /api/scans/{id}/confirmed-problems``: what a person confirmed so far for one issue
+ *  type, on every page, oldest first: what others can be a repeat of. Of a very long list,
+ *  the oldest without repeats are left out. */
+export interface ConfirmedProblems {
+  confirmed: ConfirmedProblem[];
+  /** How many there are, with those left out. */
+  total_confirmed: number;
+}
 /** The review as stored, and what else the save did. */
 export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved> & { moved: MovedRepeats[] };
 

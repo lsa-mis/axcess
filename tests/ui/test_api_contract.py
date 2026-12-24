@@ -87,11 +87,6 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
         "GET /api/scans/{scan_id}/issues/{issue_key} (form error issue)",
         "/api/scans/{scan}/issues/{forms_issue}",
     ),
-    # A contrast issue: its confirmed problem carries the two colors.
-    (
-        "GET /api/scans/{scan_id}/issues/{issue_key} (contrast issue)",
-        "/api/scans/{scan}/issues/axe%3Acolor-contrast-enhanced",
-    ),
     ("GET /api/scans/{scan_id}/findings", "/api/scans/{scan}/findings"),
     (
         "GET /api/scans/{scan_id}/findings?page=0 (validation error)",
@@ -119,6 +114,7 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
         "GET /api/scans/{scan_id}/confirmed-problems (image issue)",
         "/api/scans/{scan}/confirmed-problems?issue_key={image_issue}",
     ),
+    # Its confirmed problem carries the two colors.
     (
         "GET /api/scans/{scan_id}/confirmed-problems (contrast issue)",
         "/api/scans/{scan}/confirmed-problems?issue_key=axe%3Acolor-contrast-enhanced",

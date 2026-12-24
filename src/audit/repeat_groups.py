@@ -85,7 +85,7 @@ class Facts:
     #: Text color and background color, when the problem is their contrast.
     colors: tuple[str, str] | None
     #: What the element says, or what it is when it says nothing, or when somebody
-    #: typed what it says.
+    #: typed what it says. "" when nobody asked for it (:func:`load_facts`).
     words: str
 
     @property
@@ -135,8 +135,14 @@ def load_facts(
     *,
     finding_ids: Collection[int] = (),
     page_image_ids: Collection[int] = (),
+    words: bool = True,
 ) -> tuple[dict[int, Facts], dict[int, Facts]]:
-    """The facts of these occurrences of one report, by id: rule checks, then images."""
+    """The facts of these occurrences of one report, by id: rule checks, then images.
+
+    ``words=False`` leaves their words out. Those take the saved copy of each page
+    (:mod:`audit.typed_text`), and a save, which a running scan waits for, needs
+    only the rest.
+    """
     checked = conn.execute(
         """
         SELECT id, pipeline, rule_id, engine_outcome, failure_summary,
@@ -146,8 +152,11 @@ def load_facts(
         """,
         (scan_id, json.dumps(list(finding_ids))),
     ).fetchall()
-    typed = typed_findings(conn, [int(row["id"]) for row in checked])
-    findings = {int(row["id"]): _finding_facts(row, typed=row["id"] in typed) for row in checked}
+    typed = typed_findings(conn, [int(row["id"]) for row in checked]) if words else set()
+    findings = {
+        int(row["id"]): _finding_facts(row, words=words, typed=row["id"] in typed)
+        for row in checked
+    }
     if not page_image_ids:
         return findings, {}
     placed = conn.execute(
@@ -169,12 +178,12 @@ def load_facts(
             issue_key=key,
             kind=_kind(key, str(row["content_hash"])),
             colors=None,
-            words=image_title(row["alt_text"], row["text_in_image"]),
+            words=image_title(row["alt_text"], row["text_in_image"]) if words else "",
         )
     return findings, images
 
 
-def _finding_facts(row: Mapping[str, Any], *, typed: bool) -> Facts:
+def _finding_facts(row: Mapping[str, Any], *, words: bool, typed: bool) -> Facts:
     key = finding_issue_key(row)
     selector, snippet = str(row["target_selector"] or ""), str(row["html_snippet"] or "")
     message = " ".join(str(row["failure_summary"] or "").split())
@@ -184,8 +193,8 @@ def _finding_facts(row: Mapping[str, Any], *, typed: bool) -> Facts:
         kind = _kind(key, *colors)
     else:
         kind = _kind(key, message, *(tag_and_classes(selector, snippet) or (selector, snippet)))
-    words = element_title(selector, snippet, typed=typed)
-    return Facts(issue_key=key, kind=kind, colors=colors, words=words)
+    says = element_title(selector, snippet, typed=typed) if words else ""
+    return Facts(issue_key=key, kind=kind, colors=colors, words=says)
 
 
 def _kind(*parts: str | None) -> str:

@@ -269,7 +269,8 @@ def _reaching(http: httpx.Client) -> Iterator[None]:
 def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:
     with _reaching(http):
         if method == "GET":
-            response = http.request(method, path, params=rest)
+            # Empty params would take away the query that a path can have (``Action.fill``).
+            response = http.request(method, path, params=rest or None)
         else:
             response = http.request(method, path, json=rest or None)
     if response.status_code == 204:

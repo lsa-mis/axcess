@@ -355,7 +355,7 @@ export const api = {
   /** Quick, unlike the page's evidence, which has them too. */
   getPageReviews: (scanId: number, pageId: number) =>
     request<PageReviews>(`/api/scans/${scanId}/pages/${pageId}/reviews`),
-  /** Quick, unlike the issue type's details, which have them too. */
+  /** What a person confirmed so far for one issue type, on every page. */
   getConfirmedProblems: (scanId: number, issueKey: string) =>
     request<ConfirmedProblems>(
       `/api/scans/${scanId}/confirmed-problems?${new URLSearchParams({ issue_key: issueKey })}`,

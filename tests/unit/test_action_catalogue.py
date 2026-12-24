@@ -80,4 +80,6 @@ def test_an_action_sends_names_its_route_takes(
 
 
 def test_a_list_read_first_is_an_action_too() -> None:
-    assert {f"GET {action.fill[0]}" for action in ACTIONS if action.fill} <= _called()
+    first = {f"GET {action.fill[0].partition('?')[0]}" for action in ACTIONS if action.fill}
+    # ``issue show`` has all of this one in its result.
+    assert first - _called() == {"GET /api/scans/{scan_id:int}/confirmed-problems"}

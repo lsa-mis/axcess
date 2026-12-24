@@ -71,7 +71,7 @@ export type Problem = {
 };
 
 /** Which problems on other pages are here to choose from: all of them, all but
- *  the oldest of very many (``IssueDetail.confirmed``), or none, as they are
+ *  the oldest of very many (``ConfirmedProblems``), or none, as they are
  *  still loading or could not be loaded. */
 export type Elsewhere = "all" | "some" | "loading" | "failed";
 

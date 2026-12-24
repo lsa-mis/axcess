@@ -395,6 +395,8 @@ class IssueShow(ActionInput):
         description="The issue type's key (issue_key), from the list: axe:color-contrast.",
     )
     limit: int = Limit
+    #: Its confirmed problems, which its details do not have (``_with_confirmed``).
+    _confirmed: dict[str, Any] = PrivateAttr(default_factory=dict)
 
 
 class OccurrenceList(ActionInput):
@@ -2032,8 +2034,14 @@ _CONFIRMED_FIELDS = (
 )
 
 
+def _with_confirmed(given: IssueShow, confirmed: Any) -> IssueShow:
+    given._confirmed = confirmed
+    return given
+
+
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
+    confirmed, total_confirmed = given._confirmed["confirmed"], given._confirmed["total_confirmed"]
     row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
     numbers = answer["row"]["finding_ids"]
     # Named for the action that takes them: the two have numbers of their own.
@@ -2056,10 +2064,11 @@ def _issue(given: IssueShow, answer: Any) -> Any:
                 "repeats": sum(problem["repeats"].values()),
                 "app_address": inspector_address(given.report, problem["page_id"]),
             }
-            for problem in answer["confirmed"][: given.limit]
+            for problem in confirmed[: given.limit]
         ],
+        "total_confirmed": total_confirmed,
         # Those the server leaves out of a very long list, whatever the limit is.
-        "confirmed_not_listed": answer["total_confirmed"] - len(answer["confirmed"]),
+        "confirmed_not_listed": total_confirmed - len(confirmed),
         "app_address": issue_address(given.report, given.issue),
     }
 
@@ -2774,6 +2783,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         input=IssueShow,
         method="GET",
         path="/api/scans/{scan_id:int}/issues/{issue_key:path}",
+        fill=("/api/scans/{scan_id:int}/confirmed-problems?issue_key={issue_key}", _with_confirmed),
         result=_issue,
         lines=plain.issue,
         page_text=(

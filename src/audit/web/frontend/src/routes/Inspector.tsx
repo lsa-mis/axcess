@@ -1211,10 +1211,10 @@ export default function InspectorRoute() {
   // The confirmed problems of the issue type, which others can be repeats of.
   // Opened for one element (``?selector=``), the issue type is that element's.
   // An older link can name it in short ("alfa:sia-r111"), so its occurrences
-  // say what it is. The issue type's details have the problems too, but take up
-  // to 3 seconds on a large report. These are asked for again each time the
-  // list of them opens, since another window can have changed them, and a late
-  // answer would move the list under a press.
+  // say what it is. They are asked for on their own, and again each time the list
+  // of them opens, since another window can have changed them. The issue type's
+  // details do not have them: those take up to 3 seconds on a large report, and a
+  // late answer would move the list under a press.
   const reviewedType = currentFindings[0]?.issue_key ?? issueKey ?? null;
   const confirmedKey = ["confirmed-problems", scan, reviewedType];
   const confirmed = useQuery({
