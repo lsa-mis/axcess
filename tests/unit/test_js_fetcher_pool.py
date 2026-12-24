@@ -18,7 +18,8 @@ class _Response:
     headers: dict[str, str] = field(default_factory=lambda: {"content-type": "text/html"})
 
 
-@dataclass
+#: Compared by identity, as Playwright's own objects: tabs are kept in sets.
+@dataclass(eq=False)
 class _Page:
     goto_calls: list[str] = field(default_factory=list)
     closed: bool = False
@@ -64,7 +65,7 @@ class _Page:
         return self.closed
 
 
-@dataclass
+@dataclass(eq=False)
 class _Context:
     new_page_calls: int = 0
     #: None to watch: a tab's own watch has its own tests (test_tab_watch).
