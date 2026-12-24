@@ -162,6 +162,36 @@ async def test_the_rings_show_what_goes_together_while_reviewing(
     await expect(line).to_have_css("border-top-color", GREEN)
 
 
+# Two of one kind, each larger than the 44px that a press may miss by.
+WIDE = [
+    f'<p id="{name}" class="note" style="width:300px;height:60px;margin:0 0 60px">Open daily.</p>'
+    for name in ("first", "second")
+]
+
+
+async def test_the_pages_own_rules_do_not_reach_the_marks(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Some sites have a rule for every ``div``. A white background in one hid the
+    words of each element that had a ring, and of the one with the number. A
+    largest width of 100% left nothing of a ring (2026-12-23)."""
+    base, scan_id = live_server
+    capture = (
+        "<!doctype html><html><head><style>div { background: white; max-width: 100% }</style>"
+        f"</head><body style='margin:40px'>{''.join(WIDE)}</body></html>"
+    )
+    findings = [("#first", WIDE[0]), ("#second", WIDE[1])]
+    page_id = seed(seeded_db[0], scan_id, capture, "wide-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "wide-case")
+    await open_manual_review(page)
+    await rings_round(page, "second")
+    drawn = _copy(page).locator("#axcess-marks div")
+    # The rings, the lines, and one of each.
+    await expect(drawn).to_have_count(4)
+    for part in (*(drawn.nth(at) for at in range(4)), _copy(page).locator("#axcess-spotlight")):
+        await expect(part).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
 RIGHT_EDGE = [
     '<a id="home" href="/home">Home</a>',
     '<a id="help" href="/help" style="position:absolute;right:0;top:80px">Help</a>',
@@ -403,13 +433,6 @@ async def test_what_does_not_count_as_pressing_an_outline(
     await page.wait_for_timeout(500)
     await expect(place).to_contain_text("Flagged element 2 of 3")
     await expect(review).to_have_attribute("aria-expanded", "false")
-
-
-# Two of one kind, each larger than the 44px that a press may miss by.
-WIDE = [
-    f'<p id="{name}" class="note" style="width:300px;height:60px;margin:0 0 60px">Open daily.</p>'
-    for name in ("first", "second")
-]
 
 
 async def test_what_is_drawn_round_an_element_takes_a_press_too(

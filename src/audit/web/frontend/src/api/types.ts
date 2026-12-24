@@ -1853,7 +1853,7 @@ export interface ScanDocumentsResponse {
  *  "not_a_problem" is also its status "Not a problem": each sets the other.
  *  Null means not checked yet. */
 export type ReviewDecision = "report" | "repeat" | "not_a_problem";
-/** What a review says, but for its notes. */
+/** What a review says. */
 export interface ReviewState {
   decision: ReviewDecision | null;
   /** What a person calls a confirmed problem; "" when nobody has. */
@@ -1861,13 +1861,13 @@ export interface ReviewState {
   /** For a repeat: the review of the confirmed problem it is the same as.
    *  Null when nobody said which. */
   repeat_of: number | null;
+  /** Issue notes, as stored: trimmed, with email addresses, phone numbers
+   *  and sign-in tokens removed. */
+  notes: string;
 }
 /** A person's review of one occurrence, made in the page inspector. */
 export interface OccurrenceReview extends ReviewState {
   id: number;
-  /** Issue notes, as stored: trimmed, with email addresses, phone numbers
-   *  and sign-in tokens removed. */
-  notes: string;
   updated_at: string;
 }
 /** An occurrence, by its ID: one of the two, the other is null. */
@@ -1898,15 +1898,19 @@ export interface OccurrenceReviewRequest {
   repeat_a11y_finding_ids?: number[];
   repeat_page_image_ids?: number[];
 }
-/** The review as stored, and every review in the report that the save changed. */
-export interface SavedOccurrenceReview extends OccurrenceReview {
-  /** Each occurrence the save named, as it is stored now. One that said this
-   *  already, from another window, is not among the changed ones. */
-  named: (OccurrenceReview & OccurrenceId)[];
-  /** Those it was asked to include that had an answer by then: they keep it. */
-  kept: (OccurrenceReview & OccurrenceId)[];
+/** What a save did in the report, or an undo of one
+ *  (``POST /api/scans/{id}/reviews/undo``). */
+export interface ReviewsSaved {
+  /** Every review it changed, on this page or another. */
   changed: ReviewChange[];
+  /** Those it left alone: they got an answer in the meantime. */
+  kept: (OccurrenceReview & OccurrenceId)[];
+  /** Each occurrence that a save named, as it is stored now. One that said this
+   *  already, from another window, is not among the changed ones. */
+  named?: (OccurrenceReview & OccurrenceId)[];
 }
+/** The review as stored, and what else the save did. */
+export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved>;
 
 /** What an occurrence is, for finding others of its kind and for naming it. */
 export interface OccurrenceFacts {

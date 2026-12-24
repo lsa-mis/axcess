@@ -27,6 +27,8 @@ import type {
   DiffReport,
   ExportFormat,
   OccurrenceReviewRequest,
+  ReviewChange,
+  ReviewsSaved,
   SavedOccurrenceReview,
   ExportOptions,
   FindingDetail,
@@ -353,6 +355,12 @@ export const api = {
     request<SavedOccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  /** Put back what one save changed, as it said it, but for newer answers. */
+  undoOccurrenceReview: (scanId: number, changed: ReviewChange[]) =>
+    request<ReviewsSaved>(`/api/scans/${scanId}/reviews/undo`, {
+      method: "POST",
+      body: JSON.stringify({ changed }),
     }),
   getManualChecks: (scanId: number) =>
     request<ManualChecksResponse>(`/api/scans/${scanId}/manual-checks`),

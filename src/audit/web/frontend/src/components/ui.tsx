@@ -1043,11 +1043,14 @@ export function Checkbox({
   error?: string;
 }) {
   const showWarning = tone === "warning" && checked;
-  // The hint used to sit inside the label and so inside the accessible
-  // name, which made every row's name a paragraph. It is a description now,
-  // the same relationship `describedBy` always had.
+  // The hint is a description, the same relationship `describedBy` always had.
+  // It sits inside the label, so that a press on it counts, and there it is a
+  // part of the name too: every row's name was a paragraph, and a screen reader
+  // said the hint twice. So a row with one takes its name from the label's own
+  // words (`aria-labelledby`), which HTML alone cannot say.
   const generatedId = useId();
   const inputId = id ?? generatedId;
+  const labelId = `${inputId}-label`;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
   const description = [hint ? hintId : null, error ? errorId : null, describedBy]
@@ -1074,6 +1077,7 @@ export function Checkbox({
         name={name}
         disabled={disabled}
         aria-invalid={error ? true : undefined}
+        aria-labelledby={hint ? labelId : undefined}
         aria-describedby={description || undefined}
         // 22×22 visual control. Padding on the parent label provides the
         // 44×44 hit zone. Border-strong gives 3:1 or more against every
@@ -1090,7 +1094,9 @@ export function Checkbox({
         )}
       />
       <span className="flex flex-col gap-0.5 text-fg">
-        <span className="leading-snug">{label}</span>
+        <span id={labelId} className="leading-snug">
+          {label}
+        </span>
         {hint && (
           <span id={hintId} className="text-xs text-fg-muted">
             {hint}

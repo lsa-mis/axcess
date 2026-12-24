@@ -41,6 +41,10 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         # ``report compare``. The app no longer asks for this older one, which
         # knows only the images with text.
         "GET /api/scans/{scan_id:int}/diff",
+        # ``page review`` can give each occurrence the answer it had. This takes
+        # back one press in the page inspector, all that it changed at once, and
+        # needs the answer to that press.
+        "POST /api/scans/{scan_id:int}/reviews/undo",
         # ``ai status`` has the settings and the download.
         "GET /api/ai/preferences",
         "GET /api/ai/install",

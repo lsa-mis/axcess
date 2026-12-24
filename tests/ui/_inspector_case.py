@@ -39,7 +39,9 @@ RINGED = f"""() => {{
     const at = el.getBoundingClientRect();
     return [at.left + at.width / 2, at.top + at.height / 2];
   }};
-  const rings = [...doc.querySelectorAll('#axcess-marks > div:first-child > div')].map(middle);
+  // The layer is in a shadow root, and the rings are the first thing in it.
+  const layer = doc.getElementById('axcess-marks')?.shadowRoot;
+  const rings = [...(layer?.firstElementChild.children ?? [])].map(middle);
   const ringed = [...doc.querySelectorAll('.axcess-inspect-highlight')].filter((el) => {{
     const [x, y] = middle(el);
     return rings.some(([left, top]) => Math.abs(left - x) < 1.5 && Math.abs(top - y) < 1.5);

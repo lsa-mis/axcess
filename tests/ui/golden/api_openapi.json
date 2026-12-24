@@ -1661,6 +1661,35 @@
         }
       }
     },
+    "/api/scans/{scan_id}/reviews/undo": {
+      "post": {
+        "summary": "Api Undo Occurrence Review",
+        "description": "Put back all that one saved review changed, except where an answer is newer.",
+        "operationId": "api_undo_occurrence_review_api_scans__scan_id__reviews_undo_post",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UndoReviewRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UndoReviewResponse"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/suggestions/status": {
       "get": {
         "summary": "Api Suggestion Status",
@@ -4274,11 +4303,12 @@
             "title": "Decision"
           },
           "title": {"type": "string", "title": "Title", "default": ""},
-          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"}
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "notes": {"type": "string", "title": "Notes", "default": ""}
         },
         "type": "object",
         "title": "ReviewState",
-        "description": "What a review says, but for its notes."
+        "description": "What a review says."
       },
       "ReviewedOccurrence": {
         "properties": {
@@ -4840,6 +4870,38 @@
         "required": ["added"],
         "title": "TerminalCommandChange",
         "description": "The person's choice in Settings."
+      },
+      "UndoReviewRequest": {
+        "properties": {
+          "changed": {
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "type": "array",
+            "title": "Changed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["changed"],
+        "title": "UndoReviewRequest",
+        "description": "What a saved review changed, as its answer said it, to put it back."
+      },
+      "UndoReviewResponse": {
+        "properties": {
+          "changed": {
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "type": "array",
+            "title": "Changed"
+          },
+          "kept": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Kept"
+          }
+        },
+        "type": "object",
+        "required": ["changed", "kept"],
+        "title": "UndoReviewResponse",
+        "description": "What the undo did."
       },
       "ValidationError": {
         "properties": {

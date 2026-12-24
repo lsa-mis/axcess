@@ -16,6 +16,10 @@
  * a link at the page's right edge made it 3px wider, so a scroll bar came at the
  * bottom of the saved copy whenever Manual review was opened.
  *
+ * It is in a shadow root, which the page's own rules do not reach. One for every
+ * ``div``, such as a white background or a largest width, would hide the text
+ * under a ring, or the ring.
+ *
  * It is hidden from screen readers, as the numbered box is: what the look says,
  * Manual review says in words for the element the reader is on.
  */
@@ -94,22 +98,20 @@ function startLayer(doc: Document): Layer {
   root.id = "axcess-marks";
   root.setAttribute("aria-hidden", "true");
   setStyles(root, {
+    all: "initial",
     display: "block",
     position: "absolute",
     left: "0",
     top: "0",
     width: "0",
     height: "0",
-    margin: "0",
-    padding: "0",
-    border: "0",
-    overflow: "visible",
     contain: "layout",
     "pointer-events": "none",
     "z-index": LAYER.marks,
   });
-  const rings = root.appendChild(doc.createElement("div"));
-  const lines = root.appendChild(doc.createElement("div"));
+  const shadow = root.attachShadow({ mode: "open" });
+  const rings = shadow.appendChild(doc.createElement("div"));
+  const lines = shadow.appendChild(doc.createElement("div"));
   doc.documentElement.appendChild(root);
 
   const layer: Layer = { marks: flaggedIn(doc), looks: [], drawn: new Map(), frame: 0, follow: () => undefined };
@@ -169,7 +171,7 @@ function startLayer(doc: Document): Layer {
       while (list.length < wanted) list.push(into.appendChild(doc.createElement("div")));
       return list;
     };
-    const fixed = { display: "block", position: "absolute", "box-sizing": "border-box", margin: "0", padding: "0" };
+    const fixed = { position: "absolute", "box-sizing": "border-box" };
     // The ring covers the element's own line, which the page's dimming dims,
     // so the line is drawn again over it.
     pieces(one.rings, rings, look.grouped ? parts.length : 0).forEach((ring, i) =>

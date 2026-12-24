@@ -18,7 +18,7 @@ import re
 import shutil
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from time import perf_counter
@@ -297,6 +297,25 @@ class OccurrenceReviewResponse(BaseModel):
     #: Every review in the report that this save changed, the ones it named
     #: included.
     changed: list[occurrence_reviews.ReviewChange]
+
+
+class UndoReviewRequest(BaseModel):
+    """What a saved review changed, as its answer said it, to put it back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: At most ``MAX_CHANGES_PER_UNDO``. ``undo_save`` counts them, so that a
+    #: person who has more reads why.
+    changed: list[occurrence_reviews.ReviewChange]
+
+
+class UndoReviewResponse(BaseModel):
+    """What the undo did."""
+
+    #: Every review in the report that it changed.
+    changed: list[occurrence_reviews.ReviewChange]
+    #: Those that got another answer since. They keep it.
+    kept: list[occurrence_reviews.ReviewedOccurrence]
 
 
 #: As the form says it, for a program that sends another address.
@@ -3549,6 +3568,31 @@ def create_app(
             raise HTTPException(status_code=404, detail="Page is not part of this report")
         return JSONResponse(jsonable_encoder(payload))
 
+    @contextlib.contextmanager
+    def _saving_reviews(conn: sqlite3.Connection, scan_id: int) -> Iterator[None]:
+        """Only for a report that keeps reviews, and with the reason when one is refused."""
+        _load_scan_or_404(conn, scan_id)
+        if _get_protected_scan_compat(conn, scan_id=scan_id) is not None:
+            raise HTTPException(
+                status_code=403, detail="Reviews are not kept for protected reports."
+            )
+        try:
+            yield
+        except occurrence_reviews.ReviewScopeError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except occurrence_reviews.ReviewError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
+            # An older table lacks a column, or refuses "not a problem".
+            names = ("occurrence_reviews", "decision", "title", "repeat_of")
+            if not any(name in str(exc) for name in names):
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail="Database migrations are incomplete. Restart Axcess, or run "
+                "`make migrate`, and try again.",
+            ) from exc
+
     @app.put(
         "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
         response_model=OccurrenceReviewResponse,
@@ -3562,12 +3606,7 @@ def create_app(
         refused: its ordinary tables keep only opaque aliases, and notes
         about its pages would be the plaintext evidence they keep out.
         """
-        with get_conn() as conn:
-            _load_scan_or_404(conn, scan_id)
-            if _get_protected_scan_compat(conn, scan_id=scan_id) is not None:
-                raise HTTPException(
-                    status_code=403, detail="Reviews are not kept for protected reports."
-                )
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
             decision: occurrence_reviews.Decision | occurrence_reviews.Keep | None = (
                 body.decision if "decision" in body.model_fields_set else occurrence_reviews.KEEP
             )
@@ -3582,35 +3621,32 @@ def create_app(
                 # The record keeps only the first 50 numbers of a list.
                 repeat_count=len(body.repeat_a11y_finding_ids) + len(body.repeat_page_image_ids),
             )
-            try:
-                saved = occurrence_reviews.save_review(
-                    conn,
-                    scan_id=scan_id,
-                    page_id=page_id,
-                    a11y_finding_ids=body.a11y_finding_ids,
-                    page_image_ids=body.page_image_ids,
-                    decision=decision,
-                    notes=body.notes,
-                    title=body.title,
-                    repeat_of=body.repeat_of,
-                    repeat_a11y_finding_ids=body.repeat_a11y_finding_ids,
-                    repeat_page_image_ids=body.repeat_page_image_ids,
-                )
-            except occurrence_reviews.ReviewScopeError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except occurrence_reviews.ReviewError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
-                # An older table lacks a column, or refuses "not a problem".
-                names = ("occurrence_reviews", "decision", "title", "repeat_of")
-                if not any(name in str(exc) for name in names):
-                    raise
-                raise HTTPException(
-                    status_code=503,
-                    detail="Database migrations are incomplete. Restart Axcess, or run "
-                    "`make migrate`, and try again.",
-                ) from exc
+            saved = occurrence_reviews.save_review(
+                conn,
+                scan_id=scan_id,
+                page_id=page_id,
+                a11y_finding_ids=body.a11y_finding_ids,
+                page_image_ids=body.page_image_ids,
+                decision=decision,
+                notes=body.notes,
+                title=body.title,
+                repeat_of=body.repeat_of,
+                repeat_a11y_finding_ids=body.repeat_a11y_finding_ids,
+                repeat_page_image_ids=body.repeat_page_image_ids,
+            )
         return OccurrenceReviewResponse(**asdict(saved))
+
+    @app.post("/api/scans/{scan_id:int}/reviews/undo", response_model=UndoReviewResponse)
+    def api_undo_occurrence_review(scan_id: int, body: UndoReviewRequest) -> UndoReviewResponse:
+        """Put back all that one saved review changed, except where an answer is newer."""
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
+            security_log.note(review_count=len(body.changed))
+            undone = occurrence_reviews.undo_save(conn, scan_id=scan_id, changed=body.changed)
+            security_log.note(
+                occurrences=[one.a11y_finding_id for one in undone.changed if one.a11y_finding_id],
+                images_on_page=[one.page_image_id for one in undone.changed if one.page_image_id],
+            )
+        return UndoReviewResponse(**asdict(undone))
 
     def _suggestion_call(fn: Callable[[], SuggestionRecord]) -> SuggestionRecord:
         try:

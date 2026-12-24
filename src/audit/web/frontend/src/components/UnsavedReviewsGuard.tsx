@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useBlocker } from "react-router";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { FRAMED } from "../lib/framed";
+import { listed } from "../lib/listed";
 import { Button } from "./ui";
 
 /** How long a save may take before the reader who is leaving is asked. */
@@ -146,9 +147,4 @@ export default function UnsavedReviewsGuard({
       </div>
     </dialog>
   );
-}
-
-/** "3", "3 and 5", "3, 5 and 8". */
-function listed(items: (number | string)[]): string {
-  return items.length < 2 ? items.join() : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

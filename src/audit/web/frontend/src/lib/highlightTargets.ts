@@ -624,6 +624,8 @@ export function spotlight(
       height: `${height + pad * 2}px`,
       border: "0",
       "border-radius": "4px",
+      // The page can have a background for every ``div``.
+      background: "none",
       "pointer-events": "none",
       margin: "0",
       padding: "0",
@@ -646,6 +648,7 @@ export function spotlight(
           width: `${piece.width + linePad * 2}px`,
           height: `${piece.height + linePad * 2}px`,
           "border-radius": "4px",
+          background: "none",
           ...ring,
           margin: "0",
           padding: "0",

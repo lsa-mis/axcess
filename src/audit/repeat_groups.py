@@ -26,6 +26,12 @@ anyone presses anything. What counts as the same:
   click, is its kind.
 * An image: the same image file.
 
+A check that could not tell (axe's "needs review", Alfa's "can't tell") says
+less. "The background is a picture, so the contrast is not known" is the same
+message for text on two different pictures, and a person has to look at each. So
+there the inspector offers the same kind without a tick, and a repeat whose
+problem is taken back never moves to another by itself (:attr:`Facts.cant_tell`).
+
 Words and page titles here are the page's own text, so they are untrusted.
 """
 
@@ -74,6 +80,11 @@ class Facts:
     #: What the element says, or what it is when it says nothing.
     words: str
 
+    @property
+    def cant_tell(self) -> bool:
+        """The check could not tell if it is a problem (see "The same kind")."""
+        return (self.issue_key or "").endswith(":cant_tell")
+
 
 @dataclass(frozen=True)
 class ConfirmedProblem:
@@ -81,7 +92,8 @@ class ConfirmedProblem:
 
     #: What a repeat names (``repeat_of``): the first of ``review_ids``.
     review_id: int
-    #: An element can carry two occurrences of an issue type, each reviewed.
+    #: Every review of this issue type on the element. That is one: a scan
+    #: records a check's result for an element once. The database would take two.
     review_ids: tuple[int, ...]
     page_id: int
     page_url: str

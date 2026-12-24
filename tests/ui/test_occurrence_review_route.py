@@ -1,4 +1,7 @@
-"""PUT /api/scans/{id}/pages/{page}/review: a person's review of one element."""
+"""PUT /api/scans/{id}/pages/{page}/review: a person's review of one element.
+
+And POST /api/scans/{id}/reviews/undo, which takes back what one of those did.
+"""
 
 from __future__ import annotations
 
@@ -61,6 +64,32 @@ def _add_finding(db_path: Path, scan_id: int, page_id: int, target: str = "p.mut
         )
     finally:
         conn.close()
+
+
+def _another_report(db_path: Path) -> int:
+    conn = connect(db_path)
+    try:
+        other = conn.execute(
+            "INSERT INTO scans (seed_url, status, config_json) VALUES ('http://other.test/', "
+            "'completed', '{}')"
+        ).lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    assert other is not None
+    return other
+
+
+def _review(client: TestClient, scan_id: int, page_id: int, **body: Any) -> dict[str, Any]:
+    resp = client.put(f"/api/scans/{scan_id}/pages/{page_id}/review", json=body)
+    assert resp.status_code == 200, resp.text
+    saved: dict[str, Any] = resp.json()
+    return saved
+
+
+def _reviews(client: TestClient, scan_id: int, page_id: int) -> dict[int, dict[str, Any] | None]:
+    evidence = client.get(f"/api/scans/{scan_id}/pages/{page_id}").json()
+    return {finding["id"]: finding["review"] for finding in evidence["a11y_findings"]}
 
 
 def test_saves_a_review_and_the_inspector_reads_it_back(
@@ -180,17 +209,9 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
     first, second = (_add_finding(db_path, scan_id, home, target) for target in ("#a", "#b"))
     menu = _add_finding(db_path, scan_id, about, "#a")
 
-    def review(page_id: int, **body: Any) -> dict[str, Any]:
-        resp = client.put(f"/api/scans/{scan_id}/pages/{page_id}/review", json=body)
-        assert resp.status_code == 200, resp.text
-        saved: dict[str, Any] = resp.json()
-        return saved
-
-    def reviews(page_id: int) -> dict[int, dict[str, Any] | None]:
-        evidence = client.get(f"/api/scans/{scan_id}/pages/{page_id}").json()
-        return {finding["id"]: finding["review"] for finding in evidence["a11y_findings"]}
-
-    problem = review(
+    problem = _review(
+        client,
+        scan_id,
         home,
         a11y_finding_ids=[first],
         decision="report",
@@ -198,17 +219,18 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         repeat_a11y_finding_ids=[second],
     )
     assert problem["title"] == "Muted text"
-    nothing = {"decision": None, "title": "", "repeat_of": None}
+    nothing = {"decision": None, "title": "", "repeat_of": None, "notes": ""}
     assert problem["changed"][1] == {
         "review_id": problem["changed"][1]["review_id"],
         "page_id": home,
         "a11y_finding_id": second,
         "page_image_id": None,
         "before": nothing,
-        "after": {"decision": "repeat", "title": "", "repeat_of": problem["id"]},
+        "after": {**nothing, "decision": "repeat", "repeat_of": problem["id"]},
     }
-    review(about, a11y_finding_ids=[menu], decision="repeat", repeat_of=problem["id"])
-    stored = reviews(home)[second]
+    repeat = {"decision": "repeat", "repeat_of": problem["id"]}
+    _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
+    stored = _reviews(client, scan_id, home)[second]
     assert stored is not None and stored["repeat_of"] == problem["id"]
 
     # What the inspector offers for "a repeat of", whatever page it is on.
@@ -222,15 +244,90 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
     assert listed["repeats"] == {str(home): 1, str(about): 1}
 
     # Not a problem after all: the answer says what went with it, on both pages.
-    back = review(home, a11y_finding_ids=[first], decision="not_a_problem")
+    back = _review(client, scan_id, home, a11y_finding_ids=[first], decision="not_a_problem")
     assert [(one["page_id"], one["after"]["decision"]) for one in back["changed"]] == [
         (home, "not_a_problem"),
         (home, None),
         (about, None),
     ]
     assert client.get(issue).json()["confirmed"] == []
-    stored = reviews(about)[menu]
+    stored = _reviews(client, scan_id, about)[menu]
     assert stored is not None and (stored["decision"], stored["repeat_of"]) == (None, None)
+
+
+def test_an_undo_takes_back_one_save_and_no_newer_answer(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """It sends back what the save said that it had changed, on every page."""
+    db_path, _, scan_id = seeded_db
+    home, about = _pages(db_path, scan_id)
+    first, second = (_add_finding(db_path, scan_id, home, target) for target in ("#a", "#b"))
+    menu = _add_finding(db_path, scan_id, about, "#a")
+
+    def answers() -> dict[int, tuple[str | None, int | None]]:
+        return {
+            occurrence: (review["decision"], review["repeat_of"])
+            for page_id in (home, about)
+            for occurrence, review in _reviews(client, scan_id, page_id).items()
+            if review is not None
+        }
+
+    yes = {"decision": "report", "repeat_a11y_finding_ids": [second]}
+    problem = _review(client, scan_id, home, a11y_finding_ids=[first], **yes)["id"]
+    repeat = {"decision": "repeat", "repeat_of": problem}
+    _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
+    before = answers()
+    assert before == {
+        first: ("report", None),
+        second: ("repeat", problem),
+        menu: ("repeat", problem),
+    }
+
+    saved = _review(client, scan_id, home, a11y_finding_ids=[first], decision="not_a_problem")
+    assert answers() == {first: ("not_a_problem", None), second: (None, None), menu: (None, None)}
+    # Another window answers one of them before the undo.
+    _review(client, scan_id, about, a11y_finding_ids=[menu], decision="not_a_problem")
+    undo = f"/api/scans/{scan_id}/reviews/undo"
+    resp = client.post(undo, json={"changed": saved["changed"]})
+    assert resp.status_code == 200, resp.text
+    undone = resp.json()
+    assert answers() == {**before, menu: ("not_a_problem", None)}
+    assert [one["a11y_finding_id"] for one in undone["changed"]] == [first, second]
+    assert [(one["a11y_finding_id"], one["decision"]) for one in undone["kept"]] == [
+        (menu, "not_a_problem")
+    ]
+
+
+def test_an_undo_that_is_refused_says_why_and_changes_nothing(
+    client: TestClient, seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, _, scan_id = seeded_db
+    page_id, _ = _page_and_image(db_path, scan_id)
+    finding = _add_finding(db_path, scan_id, page_id)
+    [change] = _review(client, scan_id, page_id, a11y_finding_ids=[finding], decision="report")[
+        "changed"
+    ]
+    undo = f"/api/scans/{scan_id}/reviews/undo"
+    many = [{**change, "review_id": number} for number in range(10_001)]
+    for changed, reason in (
+        ([], "There is nothing to undo."),
+        (many, "One undo can put back at most 10,000 answers."),
+    ):
+        resp = client.post(undo, json={"changed": changed})
+        assert (resp.status_code, resp.json()["detail"]) == (400, reason)
+    unknown_state = {**change, "before": {"decision": "maybe"}}
+    for body in ({}, {"changed": [unknown_state]}, {"changed": [change], "sql": "1"}):
+        assert client.post(undo, json=body).status_code == 422, body
+    # The answer belongs to the first report, not to the second.
+    for other in (_another_report(db_path), 99999):
+        resp = client.post(f"/api/scans/{other}/reviews/undo", json={"changed": [change]})
+        assert resp.status_code == 404
+    with monkeypatch.context() as protected:
+        protected.setattr(server, "_get_protected_scan_compat", lambda conn, scan_id: object())
+        assert client.post(undo, json={"changed": [change]}).status_code == 403
+
+    stored = _reviews(client, scan_id, page_id)[finding]
+    assert stored is not None and stored["decision"] == "report"
 
 
 def test_a_save_says_how_each_occurrence_is_stored_now(
@@ -281,11 +378,8 @@ def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
     db_path, _, scan_id = seeded_db
     home, _about = _pages(db_path, scan_id)
     first, second = (_add_finding(db_path, scan_id, home, target) for target in ("#a", "#b"))
+    other = _another_report(db_path)
     conn = connect(db_path)
-    other = conn.execute(
-        "INSERT INTO scans (seed_url, status, config_json) VALUES ('http://other.test/', "
-        "'completed', '{}')"
-    ).lastrowid
     page = conn.execute(
         "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode) "
         "VALUES (?, 'http://other.test/', 200, 'js')",
@@ -293,7 +387,7 @@ def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
     ).lastrowid
     conn.commit()
     conn.close()
-    assert other is not None and page is not None
+    assert page is not None
     theirs = _add_finding(db_path, other, page)
     confirmed = client.put(
         f"/api/scans/{other}/pages/{page}/review",
@@ -347,6 +441,17 @@ def test_a_database_that_is_behind_asks_for_its_migrations(
         resp = client.put(url, json={"page_image_ids": [image_id], **body})
         assert resp.status_code == 503, body
         assert "Restart Axcess" in resp.json()["detail"]
+    change = {
+        "review_id": 1,
+        "page_id": page_id,
+        "a11y_finding_id": None,
+        "page_image_id": image_id,
+        "before": {},
+        "after": {"decision": "report"},
+    }
+    resp = client.post(f"/api/scans/{scan_id}/reviews/undo", json={"changed": [change]})
+    assert resp.status_code == 503, resp.text
+    assert "Restart Axcess" in resp.json()["detail"]
     # Nothing is half saved, and the page still opens.
     raw = sqlite3.connect(db_path)
     assert raw.execute("SELECT COUNT(*) FROM occurrence_reviews").fetchone()[0] == 0
@@ -376,13 +481,7 @@ def test_refuses_occurrences_from_another_report(
 ) -> None:
     db_path, _, scan_id = seeded_db
     page_id, image_id = _page_and_image(db_path, scan_id)
-    conn = connect(db_path)
-    other = conn.execute(
-        "INSERT INTO scans (seed_url, status, config_json) VALUES ('http://other.test/', "
-        "'completed', '{}')"
-    ).lastrowid
-    conn.commit()
-    conn.close()
+    other = _another_report(db_path)
     body = {"page_image_ids": [image_id], "decision": "report", "notes": ""}
 
     # The page belongs to the first report, not the second.

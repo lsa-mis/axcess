@@ -779,7 +779,8 @@ async def test_the_room_an_answer_made_goes_once_the_reader_is_past_it(
     findings = [("#one", away), *THREE_FINDINGS[1:]]
     page_id = seed(seeded_db[0], scan_id, THREE.replace(ONE, away), RULE, findings)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
-    await page.set_viewport_size({"width": 1280, "height": 600})
+    # The answers are in view, so that a press on one scrolls nothing.
+    await page.set_viewport_size({"width": 1280, "height": 720})
     await open_manual_review(page)
     await expect(box_note(page)).to_be_visible()
     top = "document.querySelector('h1').getBoundingClientRect().top + scrollY"

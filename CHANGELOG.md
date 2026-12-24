@@ -131,8 +131,9 @@ merge.
   because one issue type can hold several. **Yes, but a repeat of…** opens a
   list of the problems confirmed so far, on this page and on others. When the
   page has more elements of the same kind, **If yes, include 9 more like this
-  one** answers them too. **Change title** gives a problem a name of your own.
-  Repeats marked before stay, and say no problem until you choose one.
+  one** answers them too, and says which ones they are. Where a check could not
+  decide, that box starts clear. **Change title** gives a problem a name of your
+  own. Repeats marked before stay, and say no problem until you choose one.
 - Page inspector: the outlines in the saved page say what is left. A dashed red
   one is not checked yet; a solid green one with a check mark is. While Manual
   review is open, yellow rings show what goes with the element you are on. Press
@@ -465,6 +466,9 @@ merge.
   the report had no saved copy of it.
 - Page inspector: closing **Manual review**, or opening another section, right
   after an answer no longer leaves a large empty space above the page.
+- Tick boxes with a hint, such as **Remove private details (redact)** in
+  **Export report**: a screen reader says the hint once. It was a part of the
+  box's name as well.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
 - New scan: when the site to start at was wrong, **Start scan** works right

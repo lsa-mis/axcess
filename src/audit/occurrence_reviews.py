@@ -30,6 +30,11 @@ choose from. Without one, the element's own words stand in
 (:mod:`audit.repeat_groups`); they are the page's, and never stored as a
 person's.
 
+One press can change many reviews, so a save says all that it changed, and
+:func:`undo_save` puts that back in one step. The page inspector did it with
+one save for each review, which wrote over answers given since in another
+window (2026-12-23).
+
 One element can carry several occurrences of the issue under review (two
 rules on one element, or an image placed twice), so a save names every
 occurrence on that element and each gets the same review.
@@ -92,6 +97,9 @@ MAX_OCCURRENCES_PER_SAVE = 50
 #: Others on the page that one "yes" may include as repeats. A person saw them
 #: outlined, and left them ticked.
 MAX_REPEATS_PER_SAVE = 500
+#: Reviews that one undo may put back. A "no" changes every repeat of its
+#: problem, and those add up over many saves.
+MAX_CHANGES_PER_UNDO = 10_000
 
 
 class ReviewError(ValueError):
@@ -117,11 +125,17 @@ class OccurrenceReview:
 
 @dataclass(frozen=True)
 class ReviewState:
-    """What a review says, but for its notes."""
+    """What a review says."""
 
     decision: Decision | None = None
     title: str = ""
     repeat_of: int | None = None
+    notes: str = ""
+
+    @property
+    def answer(self) -> tuple[Decision | None, int | None]:
+        """The decision, and for a repeat of what."""
+        return self.decision, self.repeat_of
 
 
 @dataclass(frozen=True)
@@ -158,12 +172,23 @@ class SavedReview(OccurrenceReview):
     ``changed`` has every review in the report that the save changed. That is
     more than the occurrences it named: those it included as repeats, and the
     repeats that followed a problem somewhere else, also on other pages. A
-    screen shows what became of them, and can put each one back.
+    screen shows what became of them, and can take it all back
+    (:func:`undo_save`).
     """
 
     named: tuple[ReviewedOccurrence, ...] = ()
     kept: tuple[ReviewedOccurrence, ...] = ()
     changed: tuple[ReviewChange, ...] = ()
+
+
+@dataclass(frozen=True)
+class UndoneSave:
+    """What :func:`undo_save` did."""
+
+    #: Every review in the report that it changed.
+    changed: tuple[ReviewChange, ...] = ()
+    #: Those with a newer answer than that save's. They keep it.
+    kept: tuple[ReviewedOccurrence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -301,9 +326,7 @@ def save_review(
         ]
         if decision in (KEEP, "report"):
             taken_back = []
-        before |= _stored(
-            conn, "r.repeat_of IN (SELECT value FROM json_each(?))", json.dumps(taken_back)
-        )
+        before |= _repeats_of(conn, taken_back)
         problems: dict[_Occurrence, int] = {}
         if repeat_of is not None:
             repeated = _stored(
@@ -352,6 +375,77 @@ def save_review(
         kept=_each(left_alone),
         changed=_changes(before, after),
     )
+
+
+def undo_save(
+    conn: sqlite3.Connection, *, scan_id: int, changed: Collection[ReviewChange]
+) -> UndoneSave:
+    """Put back what one save changed, as that save said it (``changed``), all or nothing.
+
+    Only where the answer is still that save's. One given since, in another
+    window, in a list or with the command, is newer, so it stays. So do notes
+    written since, and a title, which is no part of an answer.
+
+    What was there before may not fit any more: another window can have taken
+    back the problem that a repeat names. Such a repeat finds a place as any
+    other does (:func:`_move_repeats_on`), and so do those that somebody gave,
+    since, to a problem that this takes back.
+    """
+    wanted = {change.review_id: change for change in changed}
+    if not wanted:
+        raise ReviewError("There is nothing to undo.")
+    if len(wanted) > MAX_CHANGES_PER_UNDO:
+        raise ReviewError(f"One undo can put back at most {MAX_CHANGES_PER_UNDO:,} answers.")
+
+    with write_batch(conn, immediate=True):
+        now = _numbered(conn, scan_id, wanted)
+        if len(now) != len(wanted):
+            raise ReviewScopeError("An answer is not part of this report.")
+        back = {one: it for one, it in now.items() if it.state.answer == wanted[it.id].after.answer}
+        repeated = _repeated_before(conn, scan_id, {one: wanted[it.id] for one, it in back.items()})
+        # Besides the ones it puts back, this can only change their repeats.
+        numbers = {it.id for it in back.values()}
+        before = _repeats_of(conn, repeated | numbers) | now
+        for it in back.values():
+            was, left = wanted[it.id].before, wanted[it.id].after
+            notes = normalize_notes(was.notes) if it.state.notes == left.notes else it.state.notes
+            conn.execute(
+                "UPDATE occurrence_reviews SET decision = ?, repeat_of = ?, notes = ?, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (*was.answer, notes, it.id),
+            )
+        _statuses_follow_answers(
+            conn,
+            scan_id=scan_id,
+            a11y_finding_ids=_ids("a11y_finding_id", back),
+            page_image_ids=_ids("page_image_id", back),
+        )
+        # In this order: a repeat that is back can have repeats of its own by
+        # now, and they go where it goes.
+        _move_repeats_on(conn, scan_id, repeated)
+        _move_repeats_on(conn, scan_id, numbers)
+        after = _stored(conn, *_reviews_of(before))
+        left_alone = _read(conn, *_reviews_of(now.keys() - back.keys()))
+    return UndoneSave(changed=_changes(before, after), kept=_each(left_alone))
+
+
+def _repeated_before(
+    conn: sqlite3.Connection, scan_id: int, back: Mapping[_Occurrence, ReviewChange]
+) -> set[int]:
+    """The problems that these were repeats of, each checked as a save checks it."""
+    repeats: dict[int, set[_Occurrence]] = {}
+    for one, change in back.items():
+        if change.before.repeat_of is None:
+            continue
+        if change.before.decision != "repeat":
+            raise ReviewError("Only a repeat can name the problem that it repeats.")
+        repeats.setdefault(change.before.repeat_of, set()).add(one)
+    for number, its in repeats.items():
+        problem = _numbered(conn, scan_id, [number])
+        same = _same_issue_type(conn, scan_id, dict.fromkeys(problem, number), its)
+        if same.keys() != its or not its.isdisjoint(problem):
+            raise ReviewError("A repeat must be of another problem of the same issue type.")
+    return set(repeats)
 
 
 @dataclass(frozen=True)
@@ -421,7 +515,7 @@ def _stored(conn: sqlite3.Connection, where: str, *values: Any) -> dict[_Occurre
     for row in conn.execute(
         f"""
         SELECT r.id, r.page_id, r.a11y_finding_id, r.page_image_id, r.decision, r.title,
-               r.repeat_of
+               r.repeat_of, r.notes
           FROM occurrence_reviews r
          WHERE {where}
          ORDER BY r.id
@@ -434,9 +528,27 @@ def _stored(conn: sqlite3.Connection, where: str, *values: Any) -> dict[_Occurre
         stored[one] = _Stored(
             id=row[0],
             page_id=row[1],
-            state=ReviewState(decision=row[4], title=row[5], repeat_of=row[6]),
+            state=ReviewState(decision=row[4], title=row[5], repeat_of=row[6], notes=row[7]),
         )
     return stored
+
+
+def _numbered(
+    conn: sqlite3.Connection, scan_id: int, numbers: Iterable[int]
+) -> dict[_Occurrence, _Stored]:
+    """The reviews of this report with these numbers."""
+    return _stored(
+        conn,
+        "r.scan_id = ? AND r.id IN (SELECT value FROM json_each(?))",
+        scan_id,
+        json.dumps(list(numbers)),
+    )
+
+
+def _repeats_of(conn: sqlite3.Connection, problems: Collection[int]) -> dict[_Occurrence, _Stored]:
+    return _stored(
+        conn, "r.repeat_of IN (SELECT value FROM json_each(?))", json.dumps(list(problems))
+    )
 
 
 def _write(
@@ -524,28 +636,39 @@ def _same_issue_type(
 
 
 def _move_repeats_on(conn: sqlite3.Connection, scan_id: int, gone: Collection[int]) -> None:
-    """Find a place for the repeats of problems that are no longer confirmed.
+    """Find a place for the repeats of those of ``gone`` that are not confirmed.
 
     A problem that became a repeat takes its repeats with it. The repeats of
     one that was taken back, or is no problem, go to the first confirmed
     problem of the same kind, on the same page if there is one. With none they
     are back to "not checked yet", because what they were the same as is not
-    there, and a report must not count them.
+    there, and a report must not count them. So are those of a check that could
+    not tell, where the same kind says too little (:attr:`Facts.cant_tell`).
     """
     left = _stored(
         conn,
-        "r.id IN (SELECT value FROM json_each(?)) AND EXISTS ("
+        "r.id IN (SELECT value FROM json_each(?)) AND r.decision IS NOT 'report' AND EXISTS ("
         "SELECT 1 FROM occurrence_reviews its WHERE its.repeat_of = r.id)",
         json.dumps(list(gone)),
     )
     if not left:
         return
-    confirmed = _stored(conn, "r.scan_id = ? AND r.decision = 'report'", scan_id)
-    facts = _facts(conn, scan_id, [*left, *confirmed])
+    facts = _facts(conn, scan_id, left)
+    without = [
+        one
+        for one, was in left.items()
+        if was.state.decision != "repeat" and not facts[one].cant_tell
+    ]
+    confirmed = _confirmed_like(conn, scan_id, without)
+    facts |= _facts(conn, scan_id, confirmed)
     for problem, was in left.items():
-        decision, repeat_of = was.state.decision, was.state.repeat_of
+        decision, repeat_of = was.state.answer
         if decision != "repeat":
-            same = [now for one, now in confirmed.items() if facts[one].kind == facts[problem].kind]
+            same = [
+                now
+                for one, now in confirmed.items()
+                if problem in without and facts[one].kind == facts[problem].kind
+            ]
             same.sort(key=lambda now: (now.page_id != was.page_id, now.id))
             decision, repeat_of = ("repeat", same[0].id) if same else (None, None)
         conn.execute(
@@ -553,6 +676,36 @@ def _move_repeats_on(conn: sqlite3.Connection, scan_id: int, gone: Collection[in
             "updated_at = CURRENT_TIMESTAMP WHERE repeat_of = ? AND decision = 'repeat'",
             (decision, repeat_of, was.id),
         )
+
+
+def _confirmed_like(
+    conn: sqlite3.Connection, scan_id: int, occurrences: Collection[_Occurrence]
+) -> dict[_Occurrence, _Stored]:
+    """The confirmed problems that can be of one kind with any of these.
+
+    They are of the same check, or the same image. What makes a kind is read
+    from the element's code, and a report can hold thousands of other problems.
+    """
+    return _stored(
+        conn,
+        """
+        r.scan_id = ? AND r.decision = 'report' AND (
+            EXISTS (SELECT 1
+                      FROM page_a11y_findings one
+                      JOIN page_a11y_findings its
+                        ON its.pipeline = one.pipeline AND its.rule_id = one.rule_id
+                     WHERE one.id = r.a11y_finding_id
+                       AND its.id IN (SELECT value FROM json_each(?)))
+            OR EXISTS (SELECT 1
+                         FROM page_images one
+                         JOIN page_images its ON its.image_id = one.image_id
+                        WHERE one.id = r.page_image_id
+                          AND its.id IN (SELECT value FROM json_each(?))))
+        """,
+        scan_id,
+        json.dumps(_ids("a11y_finding_id", occurrences)),
+        json.dumps(_ids("page_image_id", occurrences)),
+    )
 
 
 def _statuses_follow_answers(

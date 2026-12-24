@@ -5,12 +5,14 @@ import type {
   OccurrenceReviewRequest,
   ReviewChange,
   ReviewDecision,
-  SavedOccurrenceReview,
+  ReviewsSaved,
 } from "../api/types";
 import { useHeldInPlace } from "../hooks/useHeldInPlace";
 import { counted } from "../lib/counted";
+import { elementsNumbered, listed } from "../lib/listed";
 import { ONE_PRESS } from "../lib/onePress";
 import {
+  answerChanged,
   likeness,
   occurrenceById,
   occurrenceIds,
@@ -19,7 +21,6 @@ import {
   problemNames,
   problemOf,
   repeatsMoved,
-  savesToUndo,
   type Elsewhere,
   type Problem,
   type ReviewedOccurrence,
@@ -42,11 +43,10 @@ export type DraftChange = Draft | undefined | ((was: Draft | undefined) => Draft
  *  would add to it. */
 export type ShownProblem = { id: number; joining: boolean };
 
-/** What one press changed, so that it can be put back exactly. */
+/** What one press changed, so that it can be put back. */
 type Undo = {
   element: ReviewElement;
-  before: ReviewedOccurrence[];
-  /** Everything it changed, here and on other pages, as it was. */
+  /** Everything it changed, here and on other pages. */
   changed: ReviewChange[];
   /** Put the notes back too: the press changed them, and the reader did not. */
   notes: boolean;
@@ -72,14 +72,16 @@ type Outcome = {
   undo?: Undo;
 };
 
+/** The others that a "yes" can include, and which ones they are. */
+type Offer = { text: string; which: string };
+
 /** The answer just given, while it shows filled in. */
 type Pressed = {
   at: string;
   answer: ReviewDecision;
   /** For a repeat, of what. */
   of: Problem | null;
-  /** How many others it offered to include. */
-  more: number;
+  offer: Offer | null;
 };
 
 /** The two answers that need nothing more. A repeat also says of what (ProblemMenu). */
@@ -150,11 +152,16 @@ const TYPING_PAUSE_MS = 1000;
  *   person's stored data can be reversed, checked or confirmed). It takes back
  *   everything the press changed: the elements it included, the repeats that
  *   moved, also on other pages, and the notes Axcess suggested, but nothing
- *   the reader wrote. It is there until the next press or step. After that,
+ *   the reader wrote, and no answer given since in another window. The server
+ *   does it in one step (``undo_save`` in ``src/audit/occurrence_reviews.py``),
+ *   so it sees those. It is there until the next press or step. After that,
  *   an answer can be changed by pressing another one, or taken away with
  *   "Clear answer". Only one of the two shows for one element.
- * - A second press in the moment before the next element opens does nothing,
+ * - A second answer in the moment before the next element opens does nothing,
  *   and neither does Enter held down: nobody has seen the next element yet.
+ *   "Undo answer", "Clear answer" and "Change title" are about the answer just
+ *   given, so they work in that moment too, and then the reader stays. They
+ *   were on screen and did nothing (2026-12-23).
  *
  * "The next element to check" is the next one with no answer, in the order
  * that Next goes: after the last one in a page state, the first in the next
@@ -162,8 +169,9 @@ const TYPING_PAUSE_MS = 1000;
  * that was passed over. Next goes to the very next element, checked or not.
  * Until 2026-12-23 an answer did too, but one answer can now settle a whole
  * group, and each of those would have been one more press to get past. The
- * line above the answers says which one it is. When none is left, the reader
- * stays, and the count beside the question says so.
+ * line above the answers says which one it is, and when only a "no" would move
+ * on, because a "yes" takes the rest. When none is left, the reader stays, and
+ * the count beside the question says so.
  *
  * It has to be easy to repeat. Focus stays on the answer, so a keyboard user
  * reviews a page with Enter (SC 2.4.3 Focus Order, Level A), and the answers
@@ -242,10 +250,17 @@ const TYPING_PAUSE_MS = 1000;
  *   (``src/audit/repeat_groups.py``), in the page state on screen, and the
  *   saved page outlines them in yellow before anything is pressed. A person
  *   decides, on what they see.
+ * - The line under it has their numbers, "Elements 4 to 9 and 12", the ones
+ *   that Previous and Next count with: for a person who cannot see the
+ *   outlines, and in HTML view, which has none. It leaves none out: in 9 of 10
+ *   of 19,000 groups in real reports that takes at most 11 letters.
  * - Ticked to begin with, and then as the reader leaves it, because most of
  *   the time the rest is the same. It is said before it is done (above the
  *   answers, and to a screen reader with each new element), and "Undo answer"
  *   takes all of it back.
+ * - Not ticked to begin with where a check could not tell. Text over a picture
+ *   has no measured colors, so what makes two of those alike says little about
+ *   whether both are a problem: a person looks at each, or ticks the box.
  * - Never for "No": that one is fine says nothing about the others. The words
  *   say "If yes".
  * - It shows only for an element with no answer yet, and when there is
@@ -338,8 +353,8 @@ export default function ElementReview({
   /** Titles as typed, by the ID of their problem. */
   titleDrafts: Record<number, Draft | undefined>;
   onTitleDraftChange: (problem: number, draft: DraftChange) => void;
-  /** What was sent, and what came of it, to show it at once. */
-  onSaved: (sent: OccurrenceReviewRequest, saved: SavedOccurrenceReview) => void;
+  /** What a save or an undo did, to show it at once. ``titled``: it saved a title. */
+  onSaved: (saved: ReviewsSaved, titled: boolean) => void;
   /** An answer was given or taken back: what else shows answers is out of date. */
   onAnswered: () => void;
   /** Ring this problem's elements, or null for the ones of the answer. */
@@ -383,10 +398,17 @@ export default function ElementReview({
   // Others that a "yes" includes. What it offered stays in place while the
   // pressed answer shows.
   const included = including ? like : [];
-  const more = pressed ? pressed.more : like.length;
-  const offer = `If yes, include ${Math.max(more, 1).toLocaleString()} more ${likeness(facts, element.imageIds.length > 0)}${
-    inPageState ? " in this page state" : ""
-  }`;
+  const offering = (): Offer | null => {
+    if (like.length === 0) return null;
+    const alike = new Set(like.map(({ key }) => key));
+    return {
+      text: `If yes, include ${like.length.toLocaleString()} more ${likeness(facts, element.imageIds.length > 0)}${
+        inPageState ? " in this page state" : ""
+      }`,
+      which: elementsNumbered(elements.flatMap(({ key }, place) => (alike.has(key) ? [place + 1] : []))),
+    };
+  };
+  const offer = pressed ? pressed.offer : offering();
 
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [notesSaved, setNotesSaved] = useState<{ at: string; text: string } | null>(null);
@@ -405,7 +427,7 @@ export default function ElementReview({
     setNotesSaved(null);
     setTitleSaid("");
     setEditing(null);
-    const offered = like.length > 0 ? ` ${offer}, ${including ? "ticked" : "not ticked"}.` : "";
+    const offered = offer ? ` ${offer.text}: ${offer.which}, ${including ? "ticked" : "not ticked"}.` : "";
     setOpened({
       answer: decision,
       text:
@@ -422,9 +444,30 @@ export default function ElementReview({
   // One answer at a time, and none right after another (see the comment above).
   const saving = useRef(false);
   const quietUntil = useRef(0);
-  const ready = () => !saving.current && !waiting && Date.now() >= quietUntil.current;
+  // The next step on the way to the next element, until a moment after it opened.
+  const moving = useRef<number>(undefined);
+  const free = () => !saving.current && !waiting && Date.now() >= quietUntil.current;
+  const ready = () => free() && moving.current === undefined;
   const settle = () => {
     quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
+  };
+  const soon = (wait: number, then?: () => void) => {
+    moving.current = window.setTimeout(() => {
+      moving.current = undefined;
+      then?.();
+    }, wait);
+  };
+  const stay = () => {
+    window.clearTimeout(moving.current);
+    moving.current = undefined;
+    setPressing(null);
+  };
+  /** For a press that is about the answer just given: whether it counts. Then
+   *  the reader stays with what it changes. */
+  const here = () => {
+    if (!free()) return false;
+    stay();
+    return true;
   };
   // The next page state takes a moment to open. The answers wait for it, and
   // the line above them says so when that is long.
@@ -459,21 +502,23 @@ export default function ElementReview({
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   // How many are on their way: what is stored is about to change.
   const pending = useRef(0);
-  const put = async (review: OccurrenceReviewRequest, onPage = pageId) => {
-    const sent = queue.current.then(() => api.saveOccurrenceReview(scanId, onPage, review));
+  const inTurn = async <Saved extends ReviewsSaved>(save: () => Promise<Saved>, titled = false) => {
+    const sent = queue.current.then(save);
     queue.current = sent.catch(() => undefined);
     pending.current += 1;
     try {
-      const stored = await sent;
-      onSaved(review, stored);
-      return stored;
+      const saved = await sent;
+      onSaved(saved, titled);
+      return saved;
     } finally {
       pending.current -= 1;
     }
   };
+  const put = (review: OccurrenceReviewRequest, onPage = pageId) =>
+    inTurn(() => api.saveOccurrenceReview(scanId, onPage, review), review.title !== undefined);
 
   /** Run one press: say when its save is slow, and why when it fails. */
-  async function run(failed: string, work: () => Promise<void>, then?: () => Promise<void>) {
+  async function run(failed: string, work: () => Promise<void>) {
     if (!ready()) return;
     saving.current = true;
     const slow = window.setTimeout(
@@ -493,9 +538,8 @@ export default function ElementReview({
         // Also after a failure, which can have stored some of it.
         onAnswered();
       });
-      await then?.();
-      settle();
     } catch (error) {
+      setPressing(null);
       // What the last press can still take back is kept.
       setOutcome((last) => ({
         ...last,
@@ -505,7 +549,6 @@ export default function ElementReview({
         counted: false,
       }));
     } finally {
-      setPressing(null);
       saving.current = false;
     }
   }
@@ -533,15 +576,16 @@ export default function ElementReview({
   const own = occurrences.flatMap(({ review }) => (review?.decision === "report" ? (review.id ?? []) : []));
   /** What became of its repeats, when it is not a problem any more. */
   const itsRepeats = (changed: ReviewChange[], withIt = false) => {
-    const moved = repeatsMoved(changed, own);
+    const moved = [...repeatsMoved(changed, own)];
+    const all = counted(moved.reduce((total, [, count]) => total + count, 0), "repeat");
     return (now: Named) => {
-      if (!moved) return "";
-      const where = withIt
-        ? "went with it"
-        : moved.to === null
-          ? `${moved.count === 1 ? "is" : "are"} back to check`
-          : `went to ${now(moved.to, "another problem")}`;
-      return ` Its ${counted(moved.count, "repeat")} ${where}.`;
+      if (moved.length === 0) return "";
+      if (withIt) return ` Its ${all} went with it.`;
+      const went = moved.map(([to, count]) =>
+        to !== null ? `went to ${now(to, "another problem")}` : count === 1 ? "is back to check" : "are back to check",
+      );
+      if (went.length === 1) return ` Its ${all} ${went[0]}.`;
+      return ` Of its ${all}, ${listed(went.map((where, i) => `${moved[i][1].toLocaleString()} ${where}`))}.`;
     };
   };
 
@@ -550,87 +594,110 @@ export default function ElementReview({
     const others = value === "not_a_problem" ? [] : included;
     const typedBefore = typed.current;
     const since = Date.now();
-    return run(
-      "Axcess could not save your answer.",
-      async () => {
-        // From the press on: the counts can take a second line.
-        holdInPlace(button);
-        setPressing({ at: element.key, answer: value, of, more: like.length });
-        const includes = occurrenceIds(others);
-        const review = await put({
-          ...occurrenceIds([element]),
-          decision: value,
-          notes: text,
-          repeat_of: of?.id ?? null,
-          repeat_a11y_finding_ids: includes.a11y_finding_ids,
-          repeat_page_image_ids: includes.page_image_ids,
-        });
-        // Not what the reader typed meanwhile, which is still to be saved.
-        onDraftChange(element.key, (was) => (was?.text === draft?.text ? undefined : was));
-        // One that got an answer somewhere else by now has kept it.
-        const changed = new Set(review.changed.map((change) => occurrenceById(change).key));
-        const count = 1 + others.filter((one) => occurrencesOf(one).some(({ key }) => changed.has(key))).length;
-        const what = !many ? "" : count === 1 ? `element ${index + 1} ` : `${counted(count, "element")} `;
-        const moved = itsRepeats(review.changed, value === "repeat");
-        setOutcome({
-          at: element.key,
-          text: (now) =>
-            (value === "not_a_problem"
-              ? `Saved ${what}as ${REVIEW_SAVED_AS[value]}.`
-              : value === "report"
-                ? `Saved ${what}as ${now(review.id, `“${facts?.words ?? ""}”`, true)}.`
-                : `Saved ${what}as ${count === 1 ? "a repeat" : "repeats"} of ${of ? now(of.id, problemName(of)) : ""}.`) +
-            moved(now) +
-            takenOut(text, review.notes),
-          counted: true,
-          about: value === "report" ? review.id : (of?.id ?? null),
-          undo: {
-            element,
-            before: occurrences,
-            changed: review.changed,
-            notes: draft === undefined && text !== null && typed.current === typedBefore,
-            emptied: draft?.text.trim() === "",
-          },
-        });
-      },
-      async () => {
-        await new Promise((done) => window.setTimeout(done, ANSWER_SHOWS_MS - (Date.now() - since)));
-        // Not when the reader went somewhere else, or wrote more, in the meantime.
+    return run("Axcess could not save your answer.", async () => {
+      // From the press on: the counts can take a second line.
+      holdInPlace(button);
+      setPressing({ at: element.key, answer: value, of, offer });
+      const includes = occurrenceIds(others);
+      const review = await put({
+        ...occurrenceIds([element]),
+        decision: value,
+        notes: text,
+        repeat_of: of?.id ?? null,
+        repeat_a11y_finding_ids: includes.a11y_finding_ids,
+        repeat_page_image_ids: includes.page_image_ids,
+      });
+      // Not what the reader typed meanwhile, which is still to be saved.
+      onDraftChange(element.key, (was) => (was?.text === draft?.text ? undefined : was));
+      // One that got an answer somewhere else by now has kept it.
+      const changed = new Set(review.changed.map((change) => occurrenceById(change).key));
+      const count = 1 + others.filter((one) => occurrencesOf(one).some(({ key }) => changed.has(key))).length;
+      const what = !many ? "" : count === 1 ? `element ${index + 1} ` : `${counted(count, "element")} `;
+      const moved = itsRepeats(review.changed, value === "repeat");
+      setOutcome({
+        at: element.key,
+        text: (now) =>
+          (value === "not_a_problem"
+            ? `Saved ${what}as ${REVIEW_SAVED_AS[value]}.`
+            : value === "report"
+              ? `Saved ${what}as ${now(review.id, `“${facts?.words ?? ""}”`, true)}.`
+              : `Saved ${what}as ${count === 1 ? "a repeat" : "repeats"} of ${of ? now(of.id, problemName(of)) : ""}.`) +
+          moved(now) +
+          takenOut(text, review.notes),
+        counted: true,
+        about: value === "report" ? review.id : (of?.id ?? null),
+        undo: {
+          element,
+          changed: review.changed,
+          notes: draft === undefined && text !== null && typed.current === typedBefore,
+          emptied: draft?.text.trim() === "",
+        },
+      });
+      // Not when the reader went somewhere else, or wrote more, in the meantime.
+      // Once they left the page, ``asked`` is empty.
+      const next = () => {
         const now = latest.current;
-        if (onScreen.current !== element.key || now.draft || now.came !== came) return;
-        const next = nextToCheck();
-        if (!next) return;
-        holdInPlace(button);
-        setOutcome((last) => last && { ...last, at: next.key });
-        go(next);
-      },
-    );
-  };
-
-  const undoAnswer = () => {
-    const undo = outcome?.undo;
-    if (!undo) return;
-    return run("Axcess could not undo your answer.", async () => {
-      for (const { pageId: onPage, review } of savesToUndo({ pageId, ...undo })) await put(review, onPage);
-      if (undo.emptied) onDraftChange(undo.element.key, (was) => was ?? { text: "" });
-      setOutcome({ at: undo.element.key, text: () => "Answer undone.", counted: true });
-      go(undo.element);
-      firstAnswer.current?.focus();
+        return asked.current && onScreen.current === element.key && !now.draft && now.came === came
+          ? nextToCheck()
+          : undefined;
+      };
+      // By then the elements that this answered have been drawn as answered.
+      soon(DOUBLE_PRESS_MS, () => {
+        if (!next()) return stay();
+        soon(since + ANSWER_SHOWS_MS - Date.now(), () => {
+          const to = next();
+          stay();
+          if (!to) return;
+          holdInPlace(button);
+          setOutcome((last) => last && { ...last, at: to.key });
+          go(to);
+          soon(DOUBLE_PRESS_MS);
+        });
+      });
     });
   };
 
-  const clearAnswer = () =>
-    run("Axcess could not clear your answer.", async () => {
+  // The same answer again changes nothing, so then there is nothing to undo.
+  const undo = outcome?.undo?.changed.some(answerChanged) ? outcome.undo : undefined;
+  const undoAnswer = ({ element: of, changed, notes: notesToo, emptied }: Undo) => {
+    if (!here()) return;
+    return run("Axcess could not undo your answer.", async () => {
+      const back = notesToo
+        ? changed
+        : changed.map((one) => ({ ...one, before: { ...one.before, notes: one.after.notes } }));
+      const undone = await inTurn(() => api.undoOccurrenceReview(scanId, back));
+      if (emptied) onDraftChange(of.key, (was) => was ?? { text: "" });
+      setOutcome({
+        at: of.key,
+        text: () =>
+          undone.kept.length === 0
+            ? "Answer undone."
+            : undone.changed.length > 0
+              ? "Answer undone, except where there is a newer answer."
+              : "Not undone: there is a newer answer.",
+        counted: true,
+      });
+      go(of);
+      firstAnswer.current?.focus();
+      settle();
+    });
+  };
+
+  const clearAnswer = () => {
+    if (!here()) return;
+    return run("Axcess could not clear your answer.", async () => {
       const { changed } = await put({ ...occurrenceIds([element]), decision: null });
       const moved = itsRepeats(changed);
       setOutcome({
         at: element.key,
         text: (now) => `Answer cleared.${moved(now)}`,
         counted: true,
-        undo: { element, before: occurrences, changed, notes: false, emptied: false },
+        undo: { element, changed, notes: false, emptied: false },
       });
       firstAnswer.current?.focus();
+      settle();
     });
+  };
 
   // Notes save by themselves (see the comment above).
   const notesWait = useSavesItself(element.key);
@@ -749,7 +816,9 @@ export default function ElementReview({
     ? "Opening the next element…"
     : leaves
       ? "Choose an answer to save it and move to the next element to check."
-      : "Choose an answer to save it.";
+      : included.length > 0
+        ? "Choose an answer to save it. “No” moves to the next element to check."
+        : "Choose an answer to save it.";
   const left = MAX_NOTES - notes.length;
   const notesFailed = draft?.failure && `Axcess could not save your notes. ${draft.failure}`;
   const notesSaid = notesSaved?.at === element.key ? notesSaved.text : null;
@@ -765,7 +834,7 @@ export default function ElementReview({
             page below does not jump with every answer: a title has up to 60
             letters, and takes a second line in the drop-down's button, or after
             "Saved 3 elements as". One of the two says it, never both. */}
-        <div className={cn("min-w-0", many && "min-h-[17.0625rem]")}>
+        <div className={cn("min-w-0", many && "min-h-[18.25rem]")}>
           <div ref={asked} role="group" aria-labelledby={questionId} aria-describedby={howId}>
             <div className="flex flex-wrap items-center justify-between gap-x-4">
               <p ref={question} id={questionId} tabIndex={-1} className={HEADING}>
@@ -780,11 +849,18 @@ export default function ElementReview({
               </span>
             </div>
             <p id={howId}>{how}</p>
-            {/* The box is a whole 44px target, which takes the room around
-                its line. Its line stays when there is nothing to include. */}
+            {/* A target of at least 44px, so it takes the room around its two
+                lines. They keep their room when there is nothing to include. */}
             {many && (
-              <div className={cn("-ml-2 -mt-1.5", more === 0 && "invisible")}>
-                <Checkbox checked={including} onChange={onIncludingChange} label={offer} />
+              <div className="-ml-2 -mt-1.5 min-h-[3.75rem]">
+                {offer && (
+                  <Checkbox
+                    checked={including}
+                    onChange={onIncludingChange}
+                    label={offer.text}
+                    hint={offer.which.replace("element", "Element")}
+                  />
+                )}
               </div>
             )}
             <div className={cn("flex flex-wrap gap-2", !many && "mt-2")}>
@@ -815,7 +891,7 @@ export default function ElementReview({
             <div className="mt-2">
               <ProblemMenu
                 problems={problems}
-                itself={decision === "report" ? problem : null}
+                itself={problems.find(({ ids }) => ids.some((id) => own.includes(id))) ?? null}
                 names={names}
                 chosen={repeats}
                 named={!saidOfWhat}
@@ -871,8 +947,8 @@ export default function ElementReview({
               />
             ) : (
               <div className="mt-2 flex min-h-[1.75rem] flex-wrap items-center gap-x-4 gap-y-4">
-                {outcome?.undo ? (
-                  <Button {...ONE_PRESS} variant="ghost" className={TEXT_BUTTON} onClick={() => void undoAnswer()}>
+                {undo ? (
+                  <Button {...ONE_PRESS} variant="ghost" className={TEXT_BUTTON} onClick={() => void undoAnswer(undo)}>
                     Undo answer
                   </Button>
                 ) : (
@@ -889,7 +965,7 @@ export default function ElementReview({
                     variant="ghost"
                     className={TEXT_BUTTON}
                     onClick={() => {
-                      if (!ready()) return;
+                      if (!here()) return;
                       setTitleSaid("");
                       setEditing(titled.id);
                     }}

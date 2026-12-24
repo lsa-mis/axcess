@@ -1,7 +1,7 @@
 /**
  * Repeats in the page inspector's Manual review: the confirmed problems that a
  * person can choose from, what belongs to each one, which elements a "yes" can
- * include, and the saves that take an answer back.
+ * include, and what a save did to others.
  *
  * Pure functions, so they can be read and tested without a screen. What counts
  * as the same kind, and what an element is called before a person gives it a
@@ -30,7 +30,7 @@ export type ReviewElement = { key: string; a11yIds: number[]; imageIds: number[]
 
 /** What a person said about an occurrence, as stored. The ID comes with an
  *  answer: notes alone do not need one. */
-export type StoredReview = ReviewState & { id?: number; notes: string };
+export type StoredReview = ReviewState & { id?: number };
 
 /** One occurrence on an element, and its own review. */
 export type ReviewedOccurrence = { occurrence: ReviewElement; review: StoredReview | null };
@@ -74,9 +74,7 @@ export type Elsewhere = "all" | "some" | "loading" | "failed";
 
 /** The longest title (``MAX_TITLE_LENGTH`` in ``src/audit/element_words.py``). */
 export const MAX_TITLE = 60;
-/** The most occurrences one review names, and the most it includes as repeats
- *  (``src/audit/occurrence_reviews.py``). */
-const NAMED_AT_ONCE = 50;
+/** The most that one "yes" can include (``src/audit/occurrence_reviews.py``). */
 const INCLUDED_AT_ONCE = 500;
 
 export function occurrenceKey(kind: "a11y" | "image", id: number): string {
@@ -244,11 +242,12 @@ export function problemName(problem: Pick<Problem, "title" | "typed" | "words">)
 /**
  * What to call each problem of an issue type, by ID. Two with the same name get
  * something to tell them apart by: their number on this page, or, on another
- * page, which of them it is (SC 2.4.6 Headings and Labels, Level AA).
+ * page, which of them it is, oldest first, whatever the order here (SC 2.4.6
+ * Headings and Labels, Level AA).
  */
 export function problemNames(problems: Problem[]): Map<number, string> {
   const alike = new Map<string, Problem[]>();
-  for (const problem of problems) {
+  for (const problem of [...problems].sort((a, b) => a.id - b.id)) {
     const called = `${problem.page ?? ""}\n${problemName(problem)}`;
     alike.set(called, [...(alike.get(called) ?? []), problem]);
   }
@@ -279,76 +278,22 @@ export function includedAtOnce(elements: ReviewElement[]): ReviewElement[] {
 
 /**
  * What became of the repeats of a problem that is not one any more: how many
- * they are, and the ID of the problem they repeat now (null: back to check).
- * The server decides it (``_move_repeats_on`` in
- * ``src/audit/occurrence_reviews.py``); this only reads what it did.
+ * repeat each other problem now, by its ID (null: back to check). The server
+ * decides it (``_move_repeats_on`` in ``src/audit/occurrence_reviews.py``);
+ * this only reads what it did.
  */
-export function repeatsMoved(changed: ReviewChange[], was: number[]): { count: number; to: number | null } | null {
-  const moved = changed.filter(({ before }) => before.repeat_of !== null && was.includes(before.repeat_of));
-  return moved.length > 0 ? { count: moved.length, to: moved[0].after.repeat_of } : null;
-}
-
-/** One save, and the page its occurrences are on. */
-export type ReviewSave = { pageId: number; review: OccurrenceReviewRequest };
-
-/**
- * The saves that put back what one save changed, each of them an ordinary one.
- *
- * In this order, because a repeat can only be of a confirmed problem, and the
- * repeats of a problem that stops being one move on by themselves:
- * 1. what was confirmed before;
- * 2. every other occurrence the save changed, on this page or another;
- * 3. the element itself, when it was not confirmed before.
- *
- * So running them all again after one of them failed is safe, and ends the same.
- */
-export function savesToUndo({
-  pageId,
-  before,
-  changed,
-  notes,
-}: {
-  pageId: number;
-  /** The element's own occurrences, as they were. */
-  before: ReviewedOccurrence[];
-  changed: ReviewChange[];
-  /** Put the element's notes back too. */
-  notes: boolean;
-}): ReviewSave[] {
-  const own = new Set(before.map(({ occurrence }) => occurrence.key));
-  const itself = before.map(({ occurrence, review }): ReviewSave => ({
-    pageId,
-    review: {
-      ...saveOf([occurrence], review ?? { decision: null, repeat_of: null }),
-      notes: notes ? (review?.notes ?? "") : null,
-    },
-  }));
-  const groups = new Map<string, ReviewChange[]>();
-  for (const change of changed) {
-    if (own.has(occurrenceById(change).key)) continue;
-    const group = [change.page_id, change.before.decision, change.before.repeat_of].join();
-    groups.set(group, [...(groups.get(group) ?? []), change]);
+export function repeatsMoved(changed: ReviewChange[], was: number[]): Map<number | null, number> {
+  const moved = new Map<number | null, number>();
+  for (const { before, after } of changed) {
+    if (before.repeat_of === null || !was.includes(before.repeat_of)) continue;
+    moved.set(after.repeat_of, (moved.get(after.repeat_of) ?? 0) + 1);
   }
-  const others = [...groups.values()].flatMap((group) =>
-    Array.from({ length: Math.ceil(group.length / NAMED_AT_ONCE) }, (_, turn): ReviewSave => {
-      const some = group.slice(turn * NAMED_AT_ONCE, (turn + 1) * NAMED_AT_ONCE);
-      return { pageId: some[0].page_id, review: saveOf(some.map(occurrenceById), some[0].before) };
-    }),
-  );
-  const confirmed = ({ review }: ReviewSave) => review.decision === "report";
-  return [
-    ...[...itself, ...others].filter(confirmed),
-    ...others.filter((save) => !confirmed(save)),
-    ...itself.filter((save) => !confirmed(save)),
-  ];
+  return moved;
 }
 
-function saveOf(occurrences: ReviewElement[], was: Pick<ReviewState, "decision" | "repeat_of">): OccurrenceReviewRequest {
-  return {
-    ...occurrenceIds(occurrences),
-    decision: was.decision,
-    repeat_of: was.decision === "repeat" ? was.repeat_of : null,
-  };
+/** Whether a save changed the answer, and not only the notes with it. */
+export function answerChanged({ before, after }: ReviewChange): boolean {
+  return before.decision !== after.decision || before.repeat_of !== after.repeat_of;
 }
 
 /** The occurrences on these elements, as a save names them. */

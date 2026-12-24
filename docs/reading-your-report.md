@@ -123,8 +123,13 @@ save your answer.
 
 **Answer several at once.** When the page has more elements of the same kind,
 a ticked box says how many: **If yes, include 9 more like this one**. Both
-"Yes" answers then include them, as repeats. Yellow rings show which ones they
-are. Look at them first, and clear the box if one is different.
+"Yes" answers then include them, as repeats. The line under the box has their
+numbers, and yellow rings show them in the page. Look at them first, and clear
+the box if one is different.
+
+Where a check could not decide, such as for text over a picture, the box starts
+clear. Elements of one kind can differ there: one is hard to read, and the next
+is not.
 
 Axcess suggests, and you decide. It counts these as the same kind:
 
@@ -145,7 +150,7 @@ and sign-in tokens are taken out.
 **To change an answer:**
 
 - **Undo answer** takes back the last one, with everything it included, and
-  returns you to that element.
+  returns you to that element. An answer given since in another window stays.
 - For an older one, step to its element with the arrow buttons, or press its
   outline. Then choose another answer, or **Clear answer**.
 

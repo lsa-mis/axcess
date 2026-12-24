@@ -6,7 +6,8 @@ yes, include 2 more with the same colors" takes the rest of one kind with the
 first "yes", and rings them in the saved copy before anything is pressed. "Yes,
 but a repeat of…" lists the confirmed problems, the likeliest first, also those
 on other pages. Each has a title for the report. When a problem is taken back,
-its repeats follow, and "Undo answer" puts back all that one press changed.
+its repeats follow, and "Undo answer" puts back all that one press changed, but
+nothing that was answered in another window since.
 
 What the server decides (what is one kind, where repeats go) is in
 tests/unit/test_repeat_groups.py. What the outlines look like, and pressing
@@ -26,15 +27,17 @@ import pytest
 
 from audit import repeat_groups
 from audit.db.schema import connect
-from audit.occurrence_reviews import Decision, save_review, set_status
+from audit.occurrence_reviews import KEEP, Decision, Keep, save_review, set_status
 
 from ._inspector_case import (
     CONTRAST,
     GREY,
+    YELLOW,
     element_status,
     open_inspector,
     open_manual_review,
     rings_round,
+    seed,
     seed_links,
 )
 from .test_accessibility_axe import _render_violations
@@ -68,28 +71,38 @@ expect = playwright_async.expect
 MORE_LINKS = (("team", "Team", GREY), ("jobs", "Jobs", GREY))
 
 
-async def _open(new_page: Any, live_server: tuple[str, int], page_id: int) -> Any:
+async def _open(
+    new_page: Any, live_server: tuple[str, int], page_id: int, rule: str = CONTRAST
+) -> Any:
     base, scan_id = live_server
-    page = await open_inspector(new_page, base, scan_id, page_id, CONTRAST)
+    page = await open_inspector(new_page, base, scan_id, page_id, rule)
     await open_manual_review(page)
     return page
 
 
-def _finding(conn: sqlite3.Connection, link: str) -> tuple[int, int]:
-    """A link's page and occurrence."""
-    row = conn.execute(
-        "SELECT page_id, id FROM page_a11y_findings WHERE target_selector = ?", (f"#{link}",)
-    ).fetchone()
-    return int(row[0]), int(row[1])
+def _findings(conn: sqlite3.Connection, link: str) -> tuple[int, list[int]]:
+    """A link's page, and its occurrences: one, or one for each fault it has."""
+    rows = conn.execute(
+        "SELECT page_id, id FROM page_a11y_findings WHERE target_selector = ? ORDER BY id",
+        (f"#{link}",),
+    ).fetchall()
+    return int(rows[0][0]), [int(row[1]) for row in rows]
 
 
 def _save(
-    db_path: Path, link: str, decision: Decision, *, of: str = "", title: str | None = None
+    db_path: Path,
+    link: str,
+    decision: Decision | Keep,
+    *,
+    of: str = "",
+    title: str | None = None,
+    notes: str = "",
 ) -> None:
-    """An answer from before the page is opened, for the link with this id."""
+    """An answer, or notes, for the link with this id: from before the page is
+    opened, or from another window."""
     conn = connect(db_path)
     try:
-        page_id, finding_id = _finding(conn, link)
+        page_id, finding_ids = _findings(conn, link)
         [scan_id] = conn.execute("SELECT scan_id FROM pages WHERE id = ?", (page_id,)).fetchone()
         problem = conn.execute(
             "SELECT r.id FROM occurrence_reviews r JOIN page_a11y_findings f "
@@ -100,10 +113,10 @@ def _save(
             conn,
             scan_id=scan_id,
             page_id=page_id,
-            a11y_finding_ids=[finding_id],
+            a11y_finding_ids=finding_ids,
             page_image_ids=[],
             decision=decision,
-            notes="",
+            notes=notes,
             title=title,
             repeat_of=problem[0] if problem else None,
         )
@@ -145,6 +158,10 @@ def _undo(page: Any) -> Any:
     return _panel(page).get_by_role("button", name="Undo answer", exact=True)
 
 
+def _clear(page: Any) -> Any:
+    return _panel(page).get_by_role("button", name="Clear answer", exact=True)
+
+
 def _rename(page: Any) -> Any:
     return _panel(page).get_by_role("button", name="Change title", exact=True)
 
@@ -168,8 +185,10 @@ async def test_a_yes_includes_the_others_of_its_kind(
     include = _question(page).get_by_role("checkbox")
     said, place = _said(page), element_status(page)
 
-    # Of the four others, the two in the same grey.
+    # Of the four others, the two in the same grey. It says which ones, for a
+    # person who cannot see the rings.
     await expect(include).to_have_accessible_name("If yes, include 2 more with the same colors")
+    await expect(include).to_have_accessible_description("Elements 2 and 4")
     await expect(include).to_be_checked()
     await rings_round(page, "news", "contact")
     await _press(page, _answer(page, YES))
@@ -184,7 +203,13 @@ async def test_a_yes_includes_the_others_of_its_kind(
     await expect(place).to_contain_text("Flagged element 3 of 5")
     await expect(include).to_have_accessible_name("If yes, include 1 more with the same colors")
     await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(
-        "Element 3, not checked yet. If yes, include 1 more with the same colors, ticked."
+        "Element 3, not checked yet. "
+        "If yes, include 1 more with the same colors: element 5, ticked."
+    )
+    # That one is the only other one left. The line over the answers said that
+    # they all move on to another one, and a "yes" would not (2026-12-23).
+    await expect(_question(page)).to_have_accessible_description(
+        "Choose an answer to save it. “No” moves to the next element to check."
     )
 
     await _press(page, _undo(page))
@@ -237,7 +262,7 @@ async def test_an_included_element_keeps_its_notes_and_its_own_answer(
         set_status(
             conn,
             table="page_a11y_findings",
-            finding_ids=[_finding(conn, "contact")[1]],
+            finding_ids=_findings(conn, "contact")[1],
             status="false_positive",
             rationale="It is on a dark picture.",
         )
@@ -263,16 +288,141 @@ async def test_an_answer_given_somewhere_else_meanwhile_shows_too(
 ) -> None:
     """The first one was confirmed in another window after this page was opened.
     The same answer here changes nothing that is stored, so nothing came back,
-    and the page still showed it as not checked (2026-12-23)."""
+    and the page still showed it as not checked (2026-12-23). So do notes."""
     db_path = seeded_db[0]
     page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
-    await _question(page).get_by_role("checkbox").uncheck()
+    include = _question(page).get_by_role("checkbox")
+    await include.uncheck()
     _save(db_path, "partners", "report")
     await _press(page, _answer(page, YES))
     await expect(_said(page)).to_have_text("Saved element 1 as “Partners”. 1 checked, 4 to check.")
     await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    # An undo would take back what the other window said.
+    await expect(_undo(page)).to_have_count(0)
     await _press(page, _repeat(page))
     await expect(_problem(page, "“Partners”")).to_be_visible()
+    await page.keyboard.press("Escape")
+
+    # On one that a "yes" here includes.
+    _save(db_path, "contact", KEEP, notes="Written in the other window.")
+    await include.check()
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 3 of 5")
+    await _step(page, "Next element").click()
+    await expect(_notes(page)).to_have_value("Written in the other window.")
+
+
+async def test_an_undo_leaves_what_was_answered_somewhere_else_since(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """It gave each element the answer from before the press, also one that had a
+    newer answer by then (2026-12-23). It says so, and shows the newer one."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    said, place = _said(page), element_status(page)
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved 3 elements as “Partners”. 3 checked, 2 to check.")
+    _save(db_path, "news", "report", title="News in grey")
+    _save(db_path, "contact", "not_a_problem")
+    await _press(page, _undo(page))
+    await expect(said).to_have_text(
+        "Answer undone, except where there is a newer answer. 2 checked, 3 to check."
+    )
+    await expect(place).to_contain_text("Flagged element 1 of 5")
+    assert _stored(db_path) == {
+        "news": "confirmed as “News in grey”",
+        "contact": "not a problem",
+    }
+    await _step(page, "Next element").click()
+    await expect(said).to_have_text("Element 2, checked: “News in grey”.")
+
+    # Nothing of the press is left to undo.
+    await _step(page, "Next element").click()
+    await _question(page).get_by_role("checkbox").uncheck()
+    await _press(page, _answer(page, YES))
+    await expect(place).to_contain_text("Flagged element 5 of 5")
+    _save(db_path, "map", "not_a_problem")
+    await _press(page, _undo(page))
+    await expect(said).to_have_text("Not undone: there is a newer answer. 3 checked, 2 to check.")
+    await expect(place).to_contain_text("Flagged element 3 of 5")
+    await expect(_answer(page, NO)).to_have_attribute("aria-current", "true")
+    assert _stored(db_path)["map"] == "not a problem"
+
+
+async def _press_at_once(page: Any, name: str) -> None:
+    """Press this button of the review as soon as it is there. From inside the
+    page: on a slow computer the next element is open before Playwright is."""
+    await _panel(page).evaluate(
+        """(panel, name) => new Promise((done) => {
+            const look = () => {
+                const button = [...panel.querySelectorAll('button')].find(
+                    (one) => one.textContent === name,
+                );
+                if (!button) return requestAnimationFrame(look);
+                button.click();
+                done();
+            };
+            look();
+        })""",
+        name,
+    )
+
+
+async def test_the_buttons_under_an_answer_work_at_once(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """For most of a second they were there and did nothing (2026-12-23). Whoever
+    presses one stays where they are: the next element does not open."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    await _answer(page, YES).click()
+    await _press_at_once(page, "Undo answer")
+    await expect(_said(page)).to_have_text("Answer undone. 5 to check.")
+    assert _stored(db_path) == {}
+    await _press(page, _answer(page, YES))
+    await _press_at_once(page, "Change title")
+    await expect(_title(page)).to_be_focused()
+    # It would have opened by now, after either of them.
+    await page.wait_for_timeout(1000)
+    await expect(element_status(page)).to_contain_text("Flagged element 1 of 5")
+    await expect(_title(page)).to_have_value("Partners")
+
+
+async def test_a_yes_includes_no_others_by_itself_where_the_check_could_not_tell(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Links over pictures have no measured colors, so all five are alike here,
+    and that says little about whether each is hard to read. A person looks at
+    them, or ticks the box, and then it stays ticked (2026-12-23)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    conn = connect(db_path)
+    conn.execute(
+        "UPDATE page_a11y_findings SET engine_outcome = 'cant_tell', failure_summary = ? "
+        "WHERE rule_id = ?",
+        (
+            "Fix any of the following:\n  Element's background color could not be determined "
+            "due to a background image",
+            CONTRAST,
+        ),
+    )
+    conn.commit()
+    conn.close()
+    page = await _open(new_page, live_server, page_id, f"{CONTRAST}:cant_tell")
+    include, said = _question(page).get_by_role("checkbox"), _said(page)
+    await expect(include).to_have_accessible_name("If yes, include 4 more like this one")
+    await expect(include).to_have_accessible_description("Elements 2 to 5")
+    await expect(include).not_to_be_checked()
+    await rings_round(page)
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved element 1 as “Partners”. 1 checked, 4 to check.")
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    await expect(include).not_to_be_checked()
+
+    await include.check()
+    await rings_round(page, "map", "contact", "hours")
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved 4 elements as “News”. All 5 checked.")
 
 
 async def test_the_list_saves_nothing_until_one_is_pressed(
@@ -409,6 +559,31 @@ async def test_a_repeat_of_a_problem_on_another_page(
     await expect(_said(page)).to_have_text(
         "Element 1, checked: “Grey links in the menu” and 3 repeats."
     )
+
+
+async def test_two_problems_of_one_name_keep_their_numbers(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The likeliest one is first in the list, and they were numbered in that
+    order. So "1 of 2" was the grey one on a grey link, and the yellow one on a
+    yellow link (2026-12-23)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    menus = (("grey", "Menu", GREY), ("yellow", "Menu", YELLOW))
+    seed_links(db_path, scan_id, menus, nth_page=1)
+    for name, _, _ in menus:
+        _save(db_path, name, "report")
+    page = await _open(new_page, live_server, page_id)
+    listed = _question(page).get_by_role("list", name="On other pages").get_by_role("listitem")
+    grey, yellow = "“Menu”, 1 of 2, on /about", "“Menu”, 2 of 2, on /about"
+    await _press(page, _repeat(page))
+    await expect(listed).to_have_text([grey, yellow])
+    await page.keyboard.press("Escape")
+    for _ in range(2):
+        await _step(page, "Next element").click()
+    await expect(element_status(page)).to_contain_text("Flagged element 3 of 5")
+    await _press(page, _repeat(page))
+    await expect(listed).to_have_text([yellow, grey])
 
 
 async def test_a_very_long_list_says_what_it_leaves_out(
@@ -635,7 +810,7 @@ async def test_repeats_follow_their_problem_and_undo_puts_all_of_it_back(
     before["contact"] = "not a problem"
     await page.reload(wait_until="networkidle")
     await open_manual_review(page)
-    await _press(page, _panel(page).get_by_role("button", name="Clear answer", exact=True))
+    await _press(page, _clear(page))
     await expect(said).to_have_text(
         "Answer cleared. Its 1 repeat is back to check. 1 checked, 4 to check."
     )
@@ -643,12 +818,84 @@ async def test_repeats_follow_their_problem_and_undo_puts_all_of_it_back(
     await undo()
 
 
+# Buttons with one of two faults, and one with both, which is two problems. No
+# check records two results for one element today, but the database takes them.
+FAULTS = (
+    ("one", "First fault"),
+    ("one", "Second fault"),
+    ("two", "First fault"),
+    ("three", "Second fault"),
+    ("four", "First fault"),
+    ("five", "Second fault"),
+)
+
+
+async def test_an_element_can_be_two_problems(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Then its repeats can go to two places. Only the first was said, for all of
+    them, and it was offered as a repeat of itself (both 2026-12-23)."""
+    db_path, _, scan_id = seeded_db
+    buttons = {name: f'<button id="{name}">{name.capitalize()}</button>' for name, _ in FAULTS}
+    lines = "".join(f"<p>{button}</p>" for button in buttons.values())
+    page_id = seed(
+        db_path,
+        scan_id,
+        f"<!doctype html><html><body><main>{lines}</main></body></html>",
+        "fault-case",
+        [(f"#{name}", buttons[name]) for name, _ in FAULTS],
+        summaries=[fault for _, fault in FAULTS],
+    )
+    for name in ("one", "four", "five"):
+        _save(db_path, name, "report")
+    _save(db_path, "two", "repeat", of="one")
+    _save(db_path, "three", "repeat", of="five")
+    # Its repeat goes to the other one with the second fault.
+    _save(db_path, "five", "not_a_problem")
+    before = {
+        "one": "confirmed",
+        "two": "repeats one",
+        "three": "repeats one",
+        "four": "confirmed",
+        "five": "not a problem",
+    }
+    assert _stored(db_path) == before
+    page = await _open(new_page, live_server, page_id, "fault-case")
+    said = _said(page)
+    await expect(said).to_have_text("Element 1, checked: “One” and 2 repeats.")
+    await _press(page, _clear(page))
+    await expect(said).to_have_text(
+        "Answer cleared. Of its 2 repeats, 1 went to “Four” and 1 is back to check. "
+        "3 checked, 2 to check."
+    )
+    await _press(page, _undo(page))
+    await expect(said).to_have_text("Answer undone. All 5 checked.")
+    assert _stored(db_path) == before
+
+    # A list can take back one of its two. The other one is still its own.
+    conn = connect(db_path)
+    try:
+        set_status(
+            conn,
+            table="page_a11y_findings",
+            finding_ids=_findings(conn, "one")[1][1:],
+            status="false_positive",
+            rationale="This part is fine.",
+        )
+    finally:
+        conn.close()
+    await page.reload(wait_until="networkidle")
+    await open_manual_review(page)
+    await _press(page, _repeat(page))
+    await expect(_question(page).get_by_role("listitem")).to_have_text(["“Four”"])
+
+
 async def test_a_slow_undo_says_that_it_is_saving(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
-    """It can take several saves: here the problem, its repeat on this page and
-    the one on another. None of them is slow by itself, but together they are,
-    and nothing said that the press had been taken (2026-12-23)."""
+    """It can put back many answers: here the problem, its repeat on this page
+    and the one on another. Nothing said that the press had been taken
+    (2026-12-23)."""
     db_path, _, scan_id = seeded_db
     page_id = seed_links(db_path, scan_id)
     seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
@@ -662,14 +909,14 @@ async def test_a_slow_undo_says_that_it_is_saving(
     await expect(said).to_contain_text("Its 2 repeats are back to check.")
     assert _stored(db_path) == {"partners": "not a problem"}
 
-    saves = []
+    undos = []
 
     async def slow(route: Any) -> None:
-        saves.append(route.request.url)
-        await asyncio.sleep(0.4)
+        undos.append(route.request.url)
+        await asyncio.sleep(0.9)
         await route.continue_()
 
-    await page.route("**/review", slow)
+    await page.route("**/reviews/undo", slow)
     await said.evaluate(
         """status => {
             window.__said = [];
@@ -681,7 +928,8 @@ async def test_a_slow_undo_says_that_it_is_saving(
     await _press(page, _undo(page))
     await expect(said).to_contain_text("Answer undone.")
     assert "Saving…" in await page.evaluate("window.__said")
-    assert len(saves) == 3
+    # One step on the server, so nobody finds half of it done.
+    assert len(undos) == 1
     assert _stored(db_path) == before
 
 
@@ -764,6 +1012,11 @@ async def test_the_section_keeps_its_height_with_the_longest_title(
     assert await named.evaluate(
         "el => el.scrollWidth <= el.clientWidth && el.offsetHeight > 48 && el.offsetHeight < 72"
     )
+    # At its tallest: under those two lines, the field for the title.
+    await _press(page, _rename(page))
+    await expect(_title(page)).to_be_focused()
+    await page.keyboard.press("Escape")
+    await expect(_title(page)).to_have_count(0)
     await _step(page, "Previous element").click()
     await expect(_said(page)).to_contain_text(f"“{longest}” and 2 repeats.")
     heights = await page.evaluate("window.__heights")

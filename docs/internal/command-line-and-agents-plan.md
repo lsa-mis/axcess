@@ -741,7 +741,9 @@ left in `NOT_YET`.
   never does that.
 - **`page review` is the inspector's "Checked by a person"**, by occurrence
   number. Agents are told to write there only what the person told them. The
-  security event log has `occurrence.review`. Since 2026-12-23 a repeat can name
+  security event log has `occurrence.review`, and `occurrence.undo_review` for
+  the inspector's "Undo answer". That one is no action: it takes back one press,
+  and `page review` can give any answer again. Since 2026-12-23 a repeat can name
   the problem it is of (`--repeat-of`), and a problem can have a title
   (`--title`). `issue show` lists the confirmed problems with their numbers.
   The result has one entry for each occurrence (`answers`), because each

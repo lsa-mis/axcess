@@ -25,11 +25,10 @@ import { IssueGuidance } from "../components/IssueEvidence";
 import { api } from "../api/client";
 import type {
   IssueDetail,
-  OccurrenceReviewRequest,
   PageEvidence,
   PageInspection,
+  ReviewsSaved,
   SavedFrame,
-  SavedOccurrenceReview,
   SavedStyles,
   SuggestionAvailability,
   SuggestionOccurrenceKind,
@@ -1231,8 +1230,11 @@ export default function InspectorRoute() {
   }).sort((a, b) => Number(b.kind === currentFacts?.kind) - Number(a.kind === currentFacts?.kind));
   // The other elements of its kind with no answer yet, which a "yes" can
   // include (ElementReview). Only in its own page state: the saved copy
-  // outlines them, so the reader sees what a "yes" would do.
-  const [including, setIncluding] = useState(true);
+  // outlines them, so the reader sees what a "yes" would do. Ticked or not is as
+  // they left it, for checks that failed apart from those that could not tell.
+  const [includes, setIncludes] = useState({ failed: true, cantTell: false });
+  const ofOutcome = reviewedType?.endsWith(":cant_tell") ? "cantTell" : "failed";
+  const including = includes[ofOutcome];
   // The confirmed problem whose elements are ringed, when it is not the one of
   // the answer: pointed at in the list, or having its title changed.
   const [shownProblem, setShownProblem] = useState<ShownProblem | null>(null);
@@ -1295,17 +1297,17 @@ export default function InspectorRoute() {
     setNotesDrafts((drafts) => withDraft(drafts, key, change));
   const setTitleDraft = (problem: number, change: DraftChange) =>
     setTitleDrafts((drafts) => withDraft(drafts, problem, change));
-  /** Show what a save stored at once, and all that it changed on this page. */
-  const reviewSaved = (sent: OccurrenceReviewRequest, stored: SavedOccurrenceReview) => {
+  /** Show what a save or an undo did at once, all of it that is on this page. */
+  const reviewSaved = ({ changed, kept, named = [] }: ReviewsSaved, titled: boolean) => {
     setSavedReviews((reviews) => {
       const next = { ...reviews };
-      for (const change of stored.changed) {
+      for (const change of changed) {
         const { key } = occurrenceById(change);
         // Another page reads its own when it opens.
         if (!(key in openedReviews)) continue;
         next[key] = { ...(next[key] ?? openedReviews[key] ?? NO_REVIEW), ...change.after, id: change.review_id };
       }
-      for (const review of [...stored.named, ...stored.kept]) {
+      for (const review of [...named, ...kept]) {
         const { key } = occurrenceById(review);
         if (key in openedReviews) next[key] = review;
       }
@@ -1315,9 +1317,9 @@ export default function InspectorRoute() {
     // status. What they show in is marked out of date without loading it now,
     // so the next visit reads them.
     void queryClient.invalidateQueries({ queryKey: ["page-evidence", scan], refetchType: "none" });
-    if (sent.title === undefined) return;
+    if (!titled) return;
     // A title of a problem on another page is not among this page's reviews.
-    const titles = new Map(stored.named.map(({ id, title }) => [id, title]));
+    const titles = new Map(named.map(({ id, title }) => [id, title]));
     queryClient.setQueryData<IssueDetail>(reviewedTypeQuery.queryKey, (was) =>
       was && {
         ...was,
@@ -1847,7 +1849,7 @@ export default function InspectorRoute() {
             like={like}
             inPageState={acrossStates}
             including={including}
-            onIncludingChange={setIncluding}
+            onIncludingChange={(on) => setIncludes((was) => ({ ...was, [ofOutcome]: on }))}
             draft={notesDrafts[currentReviewElement.key]}
             onDraftChange={setNotesDraft}
             titleDrafts={titleDrafts}

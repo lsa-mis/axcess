@@ -193,6 +193,34 @@ def test_an_answer_that_includes_repeats_says_which_and_how_many(record: Record)
     assert "typed-title" not in record.text
 
 
+def test_an_undo_is_recorded_with_what_it_put_back(
+    record: Record, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """It can change many answers, and a status with each."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        page, image = conn.execute(
+            "SELECT pi.page_id, pi.id FROM page_images pi JOIN pages p ON p.id = pi.page_id "
+            "WHERE p.scan_id = ? ORDER BY pi.id LIMIT 1",
+            (scan_id,),
+        ).fetchone()
+    report = f"/api/scans/{scan_id}"
+    answer = {"decision": "not_a_problem", "page_image_ids": [image], "notes": "typed-notes"}
+    saved = record.ask("PUT", f"{report}/pages/{page}/review", WINDOW, json=answer).json()
+    record.ask("POST", f"{report}/reviews/undo", WINDOW, json={"changed": saved["changed"]})
+    _, undo = record.events
+    assert _brief(undo) == {
+        "event": "occurrence.undo_review",
+        "client": "window",
+        "done": True,
+        "report": scan_id,
+        "review_count": 1,
+        "occurrences": [],
+        "images_on_page": [image],
+    }
+    assert "typed-notes" not in record.text
+
+
 def test_manual_checks_and_the_expert_review(record: Record) -> None:
     """Axcess keeps no name with a manual result, so this says who recorded it."""
     agent = {**PROGRAM, "X-Axcess-Client": "mcp"}

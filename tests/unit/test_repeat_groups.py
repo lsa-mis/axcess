@@ -10,26 +10,32 @@ import json
 import sqlite3
 from collections import Counter
 from collections.abc import Collection
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from support.rich_scan import dom_finding, seed_rich_scan
 
-from audit import evaluation, repeat_groups
+from audit import evaluation, occurrence_reviews, repeat_groups
 from audit.db import repo
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.occurrence_reviews import (
     KEEP,
+    MAX_CHANGES_PER_UNDO,
     MAX_REPEATS_PER_SAVE,
     Decision,
     Keep,
+    ReviewChange,
     ReviewError,
     ReviewScopeError,
+    ReviewState,
     SavedReview,
+    UndoneSave,
     reviews_for_scan,
     save_review,
     set_status,
+    undo_save,
 )
 from audit.repeat_groups import (
     confirmed_problems,
@@ -126,6 +132,13 @@ class _Report:
             repeat_a11y_finding_ids=include,
             **more,
         )
+
+    def undo(self, changed: Collection[ReviewChange]) -> UndoneSave:
+        return undo_save(self.conn, scan_id=self.scan_id, changed=changed)
+
+    def notes(self) -> dict[int, str]:
+        reviews = reviews_for_scan(self.conn, self.scan_id).findings
+        return {occurrence: review.notes for occurrence, review in reviews.items()}
 
     def answers(self) -> dict[int, tuple[Decision, int | None]]:
         """Each occurrence with an answer: the answer, and the problem it repeats."""
@@ -547,26 +560,41 @@ def test_an_image_in_another_place_can_be_the_repeat(tmp_db: sqlite3.Connection)
         "WHERE p.scan_id = ? AND i.src_url_canonical LIKE '%/banner.png' ORDER BY pi.id",
         (scan_id,),
     ).fetchall()
-    common: dict[str, Any] = {"scan_id": scan_id, "a11y_finding_ids": [], "notes": None}
-    problem = save_review(
-        tmp_db, page_id=home, page_image_ids=[first], decision="report", title="Banner", **common
-    )
-    save_review(
-        tmp_db,
-        page_id=about,
-        page_image_ids=[second],
-        decision="repeat",
-        repeat_of=problem.id,
-        **common,
-    )
+
+    def save(page_id: int, place: int, decision: Decision | None, **more: Any) -> int:
+        named: dict[str, Any] = {"page_id": page_id, "page_image_ids": [place], **more}
+        nothing: dict[str, Any] = {"a11y_finding_ids": [], "notes": None}
+        return save_review(tmp_db, scan_id=scan_id, decision=decision, **nothing, **named).id
+
+    problem = save(home, first, "report", title="Banner")
+    save(about, second, "repeat", repeat_of=problem)
     [listed] = confirmed_problems(tmp_db, scan_id, "image:essential_missing")
     assert (listed.title, listed.words) == ("Banner", "BUY WIDGETS NOW")
     assert (listed.page_image_ids, listed.a11y_finding_ids) == ((first,), ())
     assert listed.repeats == {about: 1}
     # The same file, so the repeat finds nothing else to be the same as.
-    save_review(tmp_db, page_id=home, page_image_ids=[first], decision=None, **common)
+    save(home, first, None)
     images = reviews_for_scan(tmp_db, scan_id).images
     assert (images[second].decision, images[second].repeat_of) == (None, None)
+    # Unless it is confirmed in a third place, beside another image.
+    third = tmp_db.execute(
+        "INSERT INTO page_images (page_id, image_id, position) "
+        "SELECT page_id, image_id, position + 100 FROM page_images WHERE id = ?",
+        (first,),
+    ).lastrowid
+    [other_image] = tmp_db.execute(
+        "SELECT pi.id FROM page_images pi JOIN page_images one ON one.id = ? "
+        "WHERE pi.page_id = one.page_id AND pi.image_id <> one.image_id LIMIT 1",
+        (first,),
+    ).fetchone()
+    assert third is not None
+    save(home, other_image, "report")
+    there = save(home, third, "report")
+    save(home, first, "report")
+    save(about, second, "repeat", repeat_of=problem)
+    save(home, first, "not_a_problem")
+    images = reviews_for_scan(tmp_db, scan_id).images
+    assert (images[second].decision, images[second].repeat_of) == ("repeat", there)
 
 
 def test_what_cannot_be_saved_changes_nothing(tmp_db: sqlite3.Connection) -> None:
@@ -655,6 +683,31 @@ def test_a_save_reads_no_more_in_a_report_with_more_answers(report: _Report) -> 
     assert steps(report.flag(home, "C")) < few * 1.5
 
 
+def test_repeats_look_for_a_place_only_among_the_same_check(
+    report: _Report, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What kind a problem is takes reading its element's code. It was read for
+    every confirmed problem of the report, which took 50 ms with 5,000 of them
+    (2026-12-23)."""
+    home = report.page("Home")
+    first, second, other = (report.flag(home, words) for words in "ABC")
+    outside = report.flag(home, "D", rule="region", message="Outside any landmark")
+    report.save(home, [first], "report", include=[second])
+    there = report.save(home, [other], "report").id
+    report.save(home, [outside], "report")
+
+    read: list[int] = []
+
+    def noting(*args: Any, finding_ids: list[int], **named: Any) -> Any:
+        read.extend(finding_ids)
+        return repeat_groups.load_facts(*args, finding_ids=finding_ids, **named)
+
+    monkeypatch.setattr(occurrence_reviews, "load_facts", noting)
+    report.save(home, [first], None)
+    assert set(read) == {first, other}
+    assert report.answers()[second] == ("repeat", there)
+
+
 # --- Its title -------------------------------------------------------------------
 
 
@@ -698,7 +751,10 @@ def test_notes_alone_change_no_answer(report: _Report) -> None:
     report.save(home, [first], "report", title="Names", include=[second])
     before = report.answers()
     saved = report.save(home, [first], KEEP, notes="Paler still.")
-    assert (saved.title, saved.notes, saved.changed) == ("Names", "Paler still.", ())
+    assert (saved.title, saved.notes) == ("Names", "Paler still.")
+    [changed] = saved.changed
+    assert (changed.before.notes, changed.after.notes) == ("", "Paler still.")
+    assert changed.before.answer == changed.after.answer
     assert report.answers() == before
 
 
@@ -788,28 +844,151 @@ def test_not_a_problem_in_a_list_moves_the_repeats_on_too(report: _Report) -> No
     assert report.answers() == {first: ("not_a_problem", None), third: ("not_a_problem", None)}
 
 
-def test_what_a_save_changed_is_enough_to_put_everything_back(report: _Report) -> None:
-    """The inspector's "Undo answer" saves what each one was, so it needs all of them."""
+def test_repeats_stay_to_check_where_the_check_could_not_tell(report: _Report) -> None:
+    """Text over two pictures is the same message, and says nothing of whether
+    both are hard to read. Only a person says that one repeats the other."""
+    home = report.page("Home")
+    over = "Element's background color could not be determined due to a background image"
+    first, second, third = (report.flag(home, words, message=over) for words in "ABC")
+    report.conn.execute("UPDATE page_a11y_findings SET engine_outcome = 'cant_tell'")
+    assert len(set(report.kinds(first, second, third))) == 1
+    report.save(home, [first], "report", include=[second])
+    other = report.save(home, [third], "report").id
+
+    taken_back = report.save(home, [first], None)
+    assert report.answers() == {third: ("report", None)}
+    report.undo(taken_back.changed)
+    # A person says that all of them are the same as the third.
+    report.save(home, [first], "repeat", repeat_of=other)
+    assert report.answers() == {
+        first: ("repeat", other),
+        second: ("repeat", other),
+        third: ("report", None),
+    }
+
+
+# --- Undo ------------------------------------------------------------------------
+
+
+def test_an_undo_puts_back_all_that_a_save_changed(report: _Report) -> None:
+    """The answer, its status and notes, and the repeats that moved, on every page."""
     home, about = report.page("Home"), report.page("About")
     first, second = report.flag(home, "A"), report.flag(home, "B")
     menu = report.flag(about, "A")
-    problem = report.save(home, [first], "report", title="Names", include=[second]).id
+    problem = report.save(
+        home, [first], "report", title="Names", notes="Mine.", include=[second]
+    ).id
     report.save(about, [menu], "repeat", repeat_of=problem)
-    before = report.answers()
+    before = report.answers(), report.notes()
 
-    saved = report.save(home, [first], "not_a_problem")
-    assert report.answers() != before
-    # Problems first: a repeat needs its problem to be there.
-    for change in sorted(saved.changed, key=lambda one: one.before.decision != "report"):
-        assert change.a11y_finding_id is not None
-        report.save(
-            change.page_id,
-            [change.a11y_finding_id],
-            change.before.decision,
-            repeat_of=change.before.repeat_of,
-        )
-    assert report.answers() == before
+    saved = report.save(home, [first], "not_a_problem", notes="It is a logo.")
+    assert report.answers() == {first: ("not_a_problem", None)}
+    undone = report.undo(saved.changed)
+
+    assert (report.answers(), report.notes()) == before
+    assert {(one.page_id, one.a11y_finding_id) for one in undone.changed} == {
+        (home, first),
+        (home, second),
+        (about, menu),
+    }
+    assert undone.kept == ()
     assert reviews_for_scan(report.conn, report.scan_id).findings[first].title == "Names"
+    [status] = report.conn.execute(
+        "SELECT status FROM page_a11y_findings WHERE id = ?", (first,)
+    ).fetchone()
+    assert status == "new"
+
+
+def test_an_undo_leaves_every_newer_answer(report: _Report) -> None:
+    """Another window confirmed one that this "yes" had included, and gave it a
+    repeat of its own. The undo took both back (2026-12-23)."""
+    home = report.page("Home")
+    first, second, third, fourth = (report.flag(home, words) for words in "ABCD")
+    saved = report.save(home, [first], "report", notes="Suggested.", include=[second, third])
+    newer = report.save(home, [second], "report").id
+    report.save(home, [fourth], "repeat", repeat_of=newer)
+
+    undone = report.undo(saved.changed)
+
+    assert report.answers() == {second: ("report", None), fourth: ("repeat", newer)}
+    assert [(one.a11y_finding_id, one.decision) for one in undone.kept] == [(second, "report")]
+    assert {one.a11y_finding_id for one in undone.changed} == {first, third}
+    assert report.notes()[first] == ""
+
+
+def test_an_undo_of_the_same_answer_again_takes_back_only_its_notes(report: _Report) -> None:
+    """Another window had confirmed it already, and that answer is not this one's."""
+    home = report.page("Home")
+    first = report.flag(home, "A")
+    report.save(home, [first], "report")
+    saved = report.save(home, [first], "report", notes="Suggested.")
+    report.undo(saved.changed)
+    assert (report.answers(), report.notes()) == ({first: ("report", None)}, {first: ""})
+
+
+def test_an_undo_leaves_notes_and_a_title_written_since(report: _Report) -> None:
+    home = report.page("Home")
+    first = report.flag(home, "A")
+    saved = report.save(home, [first], "report", notes="Suggested.")
+    report.save(home, [first], KEEP, notes="My own words.", title="Names")
+    report.undo(saved.changed)
+    assert (report.answers(), report.notes()) == ({}, {first: "My own words."})
+    assert report.save(home, [first], "report").title == "Names"
+
+
+def test_a_repeat_that_is_back_finds_a_place_when_its_problem_is_gone(report: _Report) -> None:
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    report.save(home, [first], "report", include=[second])
+    saved = report.save(home, [second], "not_a_problem")
+    report.save(home, [first], None)
+    report.undo(saved.changed)
+    assert report.answers() == {}
+    # With another problem of its kind by then, it goes there, as it would have.
+    report.save(home, [first], "report", include=[second])
+    saved = report.save(home, [second], None)
+    other = report.save(home, [third], "report").id
+    report.save(home, [first], None)
+    report.undo(saved.changed)
+    assert report.answers() == {second: ("repeat", other), third: ("report", None)}
+
+
+def test_a_repeat_given_since_goes_when_its_problem_is_undone(report: _Report) -> None:
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    saved = report.save(home, [first], "report")
+    report.save(home, [second], "repeat", repeat_of=saved.id)
+    undone = report.undo(saved.changed)
+    assert report.answers() == {}
+    assert {one.a11y_finding_id for one in undone.changed} == {first, second}
+
+
+def test_what_cannot_be_undone_changes_nothing(tmp_db: sqlite3.Connection) -> None:
+    """The request says what was there before, so each part of it is checked."""
+    report, other = _Report(tmp_db), _Report(tmp_db, "https://b.test/")
+    home, their_page = report.page("Home"), other.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    outside = report.flag(home, "C", rule="region", message="Outside any landmark")
+    confirmed = report.save(home, [first], "report")
+    of_another_type = report.save(home, [outside], "report").id
+    theirs = other.save(their_page, [other.flag(their_page, "D")], "report")
+    [noted] = report.save(home, [second], None, notes="Look again.").changed
+
+    def refused(message: str, *changed: ReviewChange) -> None:
+        before = report.answers(), report.notes(), other.answers()
+        with pytest.raises(ReviewError, match=message):
+            report.undo(changed)
+        assert (report.answers(), report.notes(), other.answers()) == before
+
+    refused("nothing to undo")
+    refused("not part of this report", *confirmed.changed, *theirs.changed)
+    for number in (theirs.id, of_another_type, noted.review_id, 9999):
+        repeat = ReviewState(decision="repeat", repeat_of=number)
+        refused("another problem of the same issue type", replace(noted, before=repeat))
+    refused("Only a repeat can name", replace(noted, before=ReviewState("report", "", first)))
+    refused("at most 2,000", replace(noted, before=ReviewState(notes="x" * 2001)))
+    many = [replace(noted, review_id=number) for number in range(MAX_CHANGES_PER_UNDO + 1)]
+    refused("at most 10,000 answers", *many)
 
 
 def test_a_repeat_whose_problem_is_deleted_names_none(report: _Report) -> None:
