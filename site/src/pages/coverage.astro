@@ -138,13 +138,13 @@ const CHECK_CARDS: [string, string, string, string][] = [
   [
     "image",
     "Image text check",
-    "Reads text in images (optical character recognition, OCR). If you turn on the vision model, a local AI model also checks whether the alt text says the same.",
+    "Reads text in images (optical character recognition, OCR) and compares it with the alt text. If you turn on the vision model, a local AI model also says what the text is for.",
     "A person confirms each result.",
   ],
   [
     "semantic",
     "AI review",
-    "A local AI model reads link text, headings, labels, and instructions in context. It runs only when you turn it on.",
+    "A local AI model reads link text, headings, labels, and instructions in context. It also looks for a transcript near each audio player. It runs only when you turn it on.",
     "Results are marked Not sure. A person confirms each one.",
   ],
   [
@@ -156,7 +156,7 @@ const CHECK_CARDS: [string, string, string, string][] = [
   [
     "responsive",
     "Zoom and layout check",
-    "Checks each page 320 pixels wide, at 200% zoom, and with wider text spacing, for cut-off content.",
+    "Finds sideways scrolling at 320 pixels wide, and text cut off at 200% zoom or with wider text spacing.",
     "A person confirms whether cut-off content is a real problem.",
   ],
   [

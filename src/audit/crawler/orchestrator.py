@@ -2076,7 +2076,7 @@ def _log_check_plan(
             broken(
                 "vision",
                 "The vision model is not reachable, or its model is not installed, so images "
-                "are not compared with their alt text by the model.",
+                "are not sorted by what their text is for.",
             )
     if not config.semantic_enabled:
         off("semantic")

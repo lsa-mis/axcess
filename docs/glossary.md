@@ -585,10 +585,19 @@ named under [Measured](#measured) that are not yet trusted. The
 
 ### Motion check
 
-A check for audio that plays by itself with no control, and for autoplaying
-video or scrolling marquee text with no way to pause it (WCAG 1.4.2 and 2.2.2).
-Its results are marked [Measured](#measured), and in the app it runs only
-when you turn on **Check motion and animation**.
+A check for video that plays by itself, and for scrolling text (marquee), with
+no way to pause it (WCAG 2.2.2). Its results are marked [Measured](#measured),
+and in the app it runs only when you turn on **Check motion and animation**.
+
+- It does not look for flashing. Content that flashes more than three times in
+  a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
+- It misses other movement, such as a carousel, an animated picture (GIF), an
+  embedded YouTube video, or a video that a script starts.
+- It can report a video that has a pause button, when the site made the button
+  itself. Look for one on the page.
+- It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
+  browser blocks sound until a page gets a key press or a click.
+  [axe-core](#axe-core) looks for it in the page code.
 
 ### Form error check
 

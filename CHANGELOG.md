@@ -469,6 +469,14 @@ merge.
   copy. Before, Axcess used the page's, which can have fewer rules.
 - New scan: when the site to start at was wrong, **Start scan** works right
   after you correct it. The old message could stop it once more.
+- New scan: the motion check said that it finds flashing, which can cause
+  seizures. Axcess has never looked for flashing, so check for it yourself,
+  also on sites you scanned before. The texts for keyboard focus, documents,
+  zoom, images and AI review now say what those checks really find, too.
+- New scan: **What this scan will do** lists the reading-order check as not
+  included while the vision model is off, because it cannot run without it.
+- New scan: when Rule check (Alfa) is not available, the message says what to
+  do. In the desktop app, that is to install Axcess again.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
