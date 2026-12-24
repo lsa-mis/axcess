@@ -89,7 +89,7 @@ async def _scan(
     """The scan's row, and each page's status: None for one that failed."""
     # Ten minutes of silence are too long for a test.
     monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.5)
-    monkeypatch.setattr(stuck_page, "SILENT_LIMIT_S", 5.0)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 10)
     context = await browser.new_context()
     await context.route("**/*", _serve)
     scan_id = conn.execute(

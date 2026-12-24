@@ -18,15 +18,16 @@ RESULT = object()
 
 
 class _Page:
-    """Answers at once, until it is stuck or crashes.
+    """Answers after ``takes`` seconds, until it is stuck or crashes.
 
     What a stuck page is asked waits until the page closes, and fails, as
     does what a page was asked before it crashed. Afterwards that one refuses
-    every question.
+    every question, except a script when it had not answered any.
     """
 
     def __init__(self) -> None:
         self.asked = 0
+        self.takes = 0.0
         self.stuck = False
         self.crashed = False
         self.closed = asyncio.Event()
@@ -47,11 +48,22 @@ class _Page:
 
     async def evaluate(self, _script: str) -> None:
         self.asked += 1
-        if self.crashed:
+        await self._answer(refuse=not self.stuck)
+
+    def locator(self, _selector: str) -> _Page:
+        return self
+
+    async def count(self) -> int:
+        await self._answer(refuse=True)
+        return 1
+
+    async def _answer(self, *, refuse: bool) -> None:
+        if self.crashed and refuse:
             raise RuntimeError("Target crashed")
         if self.stuck:
             await self.closed.wait()
             raise RuntimeError("Target page, context or browser has been closed")
+        await asyncio.sleep(self.takes)
 
     async def close(self) -> None:
         self.closed.set()
@@ -98,13 +110,16 @@ async def _nothing_runs_on(page: _Page) -> bool:
 
 @pytest.fixture(autouse=True)
 def _short_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A question every 10 ms, and given up after 50 ms without an answer."""
+    """A minute is 10 ms, and a page is given up after 50 ms without an answer."""
     monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.01)
-    monkeypatch.setattr(stuck_page, "SILENT_LIMIT_S", 0.05)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 5)
 
 
-async def test_a_slow_page_that_answers_is_not_cut() -> None:
+@pytest.mark.parametrize("takes", [0, 0.025])
+async def test_a_slow_page_that_answers_is_not_cut(takes: float) -> None:
+    """Also when every answer takes half the silence that ends a page."""
     page = _Page()
+    page.takes = takes
     assert await _end(page, _start(page, _slow)) == (RESULT, False)
     assert page.asked > 1, "it was asked while it worked"
     assert not page.closed.is_set() and await _nothing_runs_on(page)
@@ -132,8 +147,13 @@ async def test_a_silent_page_is_given_up_and_closed() -> None:
     assert page.closed.is_set() and await _nothing_runs_on(page)
 
 
-async def test_a_page_that_crashes_is_given_up_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 60)
+@pytest.mark.parametrize("ask_every", [0.01, 60], ids=["while it is asked", "between questions"])
+async def test_a_page_that_crashes_is_given_up_at_once(
+    monkeypatch: pytest.MonkeyPatch, ask_every: float
+) -> None:
+    """Also one too busy to answer, which a page often is before it crashes."""
+    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", ask_every)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 6000)
     page = _Page()
     visit = _start(page, _held)
     await asyncio.sleep(0.05)
@@ -143,22 +163,48 @@ async def test_a_page_that_crashes_is_given_up_at_once(monkeypatch: pytest.Monke
     assert page.closed.is_set() and await _nothing_runs_on(page)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_visit_that_ends_with_the_crash_is_no_result(fails: bool) -> None:
+    """Every check after a crash fails at once, so the visit can end before
+    anyone asks. What it says then is not kept: the checks have not run."""
+    page = _Page()
+
+    async def ends(_page: _Page) -> Any:
+        page.crash()
+        if fails:
+            raise RuntimeError("Page.content: Target crashed")
+        return RESULT
+
+    with pytest.raises(PageGivenUpError, match="crashed"):
+        await _end(page, _start(page, ends))
+    assert await _nothing_runs_on(page)
+
+
 async def test_a_page_goes_on_when_only_a_frame_in_it_crashed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Its results are kept, and its tab is reported as lost."""
-    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 60)
+    """Its results are kept, and its tab is reported as lost. So also when it
+    is on its way to another address, and refuses every question."""
     page = _Page()
+    refused = 0
+
+    async def refuse(*_: Any) -> None:
+        nonlocal refused
+        refused += 1
+        raise RuntimeError("Execution context was destroyed")
+
     visit = _start(page, _slow)
     await asyncio.sleep(0.05)
+    monkeypatch.setattr(page, "evaluate", refuse)
+    monkeypatch.setattr(page, "count", refuse)
     page.crash(only_a_frame=True)
     assert await _end(page, visit) == (RESULT, True)
-    assert page.asked == 1, "it was asked at once, and answered"
+    assert refused > 2
     assert not page.closed.is_set() and await _nothing_runs_on(page)
 
 
 async def test_stop_scan_does_not_wait_for_a_stuck_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(stuck_page, "SILENT_LIMIT_S", 60)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 6000)
     page = _Page()
     visit = _start(page, _held)
     await asyncio.sleep(0.05)
@@ -168,15 +214,19 @@ async def test_stop_scan_does_not_wait_for_a_stuck_page(monkeypatch: pytest.Monk
     assert page.closed.is_set() and await _nothing_runs_on(page)
 
 
+@pytest.mark.parametrize(("minutes_for_an_answer", "questions"), [(0, 4), (1.5, 2)])
 async def test_a_page_that_is_never_done_is_given_up_in_the_end(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, minutes_for_an_answer: float, questions: int
 ) -> None:
-    """It answers every question, but a check in it never comes back."""
-    monkeypatch.setattr(stuck_page, "MOST_QUESTIONS", 5)
+    """It answers every question, but a check in it never comes back. The time
+    it takes for its answers counts too."""
+    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.05)
+    monkeypatch.setattr(stuck_page, "MOST_MINUTES", 5)
     page = _Page()
+    page.takes = minutes_for_an_answer * 0.05
     with pytest.raises(PageGivenUpError, match="was not done"):
         await _end(page, _start(page, lambda _page: asyncio.sleep(60)))
-    assert page.asked == 5
+    assert page.asked == questions
     assert page.closed.is_set() and await _nothing_runs_on(page)
 
 

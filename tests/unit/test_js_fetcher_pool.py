@@ -435,7 +435,7 @@ class _StuckTab(_SignedInTab):
 def _short_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     """A page is asked every 10 ms, and given up after 50 ms without an answer."""
     monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.01)
-    monkeypatch.setattr(stuck_page, "SILENT_LIMIT_S", 0.05)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 5)
 
 
 @pytest.mark.asyncio
