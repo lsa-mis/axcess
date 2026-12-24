@@ -231,7 +231,7 @@ export const SETTING_SECTIONS: ReadonlyArray<{ id: string; title: string; settin
         key: "shortcuts",
         label: "Keyboard shortcuts",
         description:
-          "⌘/Ctrl+K search · ⌘/Ctrl+B sidebar · Alt+1 Reports · Alt+2 About · Alt+3 Settings · ? shortcut list. Turn them off if they get in the way of your screen reader or other tools.",
+          "⌘/Ctrl+K search · ⌘/Ctrl+B sidebar · Alt+1 Reports · Alt+2 About · Alt+3 Settings · ? shortcut list · 0 to 5 change the status, on an image’s page. Turn them off if they get in the way of your screen reader or other tools.",
         options: [
           { value: "on", label: "On" },
           { value: "off", label: "Off" },

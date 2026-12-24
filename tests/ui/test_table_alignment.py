@@ -29,9 +29,11 @@ pytest.importorskip("playwright.async_api")
 # Per visible table: each column's heading side and its cells' sides.
 _ALIGNMENT = r"""() => {
   const side = (value) => {
-    const left = ['left', 'start', 'flex-start', 'normal'];
+    // Newer Chromium reads flex-start and flex-end back as flow-start and flow-end.
+    const left = ['left', 'start', 'flex-start', 'flow-start', 'normal'];
+    const right = ['right', 'end', 'flex-end', 'flow-end'];
     if (left.includes(value)) return 'left';
-    if (value === 'right' || value === 'end' || value === 'flex-end') return 'right';
+    if (right.includes(value)) return 'right';
     if (value === 'center') return 'center';
     return value;
   };

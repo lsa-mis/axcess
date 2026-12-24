@@ -36,7 +36,8 @@ The check is wrapped in a try/except that logs and returns ``[]``.
 A bad page must never crash the crawl. Work is bounded to roughly
 ``max_focusable * 2`` forward Tab presses plus a small, fixed reverse
 confirmation. A page with 800 focusable controls therefore cannot make
-the production probe run without a cap.
+the production probe run without a cap. Nor can a stuck widget that never
+takes the key: a press has a limit (``press_key``), and the walk ends there.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ from audit.analyzer.keyboard.base import (
     RULE_STUCK,
     KeyboardTrap,
 )
+from audit.crawler.stuck_page import press_key
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -145,7 +147,7 @@ class KeyboardProbe:
         stuck_count = 0
         for _ in range(max_tabs):
             try:
-                await page.keyboard.press("Tab")
+                await press_key(page, "Tab")
             except Exception as exc:
                 self._log_failure("tab_press", exc, page=page)
                 break
@@ -218,7 +220,7 @@ class KeyboardProbe:
         """
         for _ in range(self.stuck_threshold):
             try:
-                await page.keyboard.press("Shift+Tab")
+                await press_key(page, "Shift+Tab")
             except Exception as exc:
                 self._log_failure("reverse_tab_press", exc, page=page)
                 return False

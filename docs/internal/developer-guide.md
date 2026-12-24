@@ -37,6 +37,7 @@ src/audit/
     html_images.py            extract_image_refs(body, base_url)
     svg_text.py               find_inline_svg_text(body)
     downloader.py             ImageDownloader and DownloadedImage
+    once.py                   OncePerScan: each image's work done once, not once a page
     pipeline.py               process_page: per-page image glue
 
   analyzer/
@@ -75,6 +76,7 @@ src/audit/
     json_export.py
     jira_export.py
     markdown_report.py        evidence inventory
+    outcome.py                how sure Axcess is and how to fix it, in words (Jira, evidence inventory)
     lsa_report.py             LSA audit report (format xlsx): the College of LSA's form, filled in
                               (its formulas: tests/support/sheet_calc.py)
     pictures.py               small copies of saved images, for a row of an Excel export
@@ -285,7 +287,8 @@ finds reports through the `scans` table.
 To add an action, describe it in `src/audit/actions/catalogue.py` and write its
 plain lines in `plain.py`. The command's arguments, options and help come from
 its input model. Name every result field that holds text from scanned pages in
-`page_text`, and print such text only through `plain.text`.
+`page_text`, and print such text only through `plain.text`. Give the action an
+example in the table above: `tests/unit/test_actions.py` types each one.
 
 ## Common extension tasks
 
@@ -401,21 +404,29 @@ covers those.
 
 ### Add a migration
 
-The newest migration is `0029`, so the next one is `0030`. Every migration is
-a pair of files, as [AGENTS.md](../../AGENTS.md) requires:
+A change to the tables is a pair of SQL files, as
+[AGENTS.md](../../AGENTS.md) requires:
 
 ```text
-src/audit/db/migrations/0030_<description>.sql
-src/audit/db/migrations/0030_<description>.rollback.sql
+src/audit/db/migrations/<number>_<description>.sql
+src/audit/db/migrations/<number>_<description>.rollback.sql
 ```
 
-Write standard SQLite in both. If you need to widen the
-`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in
-`0012_protected_image_pipeline.sql`, which lists every current value, because
-SQLite cannot alter a CHECK in place. Drop and recreate both indexes on
-`pipeline` around it (`idx_a11y_pipeline` and `idx_a11y_rule_lookup`), or the
-rebuild fails. [Adding a check](adding-a-check.md#checklist-a-new-browser-probe)
-has the full recipe.
+Take the number after the newest one in that folder. Look at the open pull
+requests too, because they may already use it.
+
+A few migrations are one Python file that holds both steps, such as
+`0052_strip_start_address_passwords.py`. Use Python only for a repair that
+SQL alone cannot do.
+
+Write standard SQLite in both SQL files. If you need to widen the
+`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in the
+newest migration that did so, today `0038_markup_pipeline.sql`. It lists every
+current value, because SQLite cannot alter a CHECK in place. Drop and recreate
+both indexes on `pipeline` around it (`idx_a11y_pipeline` and
+`idx_a11y_rule_lookup`), or the rebuild fails.
+[Adding a check](adding-a-check.md#checklist-a-new-browser-probe) has the full
+recipe.
 
 Apply it with `make migrate`. The Makefile describes `make migrate-rollback`
 as rolling back the last migration, so try it on a scratch database rather
@@ -426,8 +437,10 @@ make migrate DB=data/scratch.db
 make migrate-rollback DB=data/scratch.db
 ```
 
-The test fixtures pick up new migrations automatically. Each test session runs
-every forward `.sql` file, in filename order, into a template database once.
+The test fixtures pick up new `.sql` migrations automatically. Each test
+session runs every forward `.sql` file, in filename order, into a template
+database once. They skip the Python ones, so a Python migration needs a test of
+its own.
 `tmp_db` copies that template into each test's database with SQLite's backup
 API, and tests that open their own connection get the same copy from
 `migrate_db`.

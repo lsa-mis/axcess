@@ -88,7 +88,6 @@ export const GROUPS = {
   },
 } as const;
 
-/** Switch copy, keyed by the positive setting name used in `scanPolicy.ts`. */
 /** The form error check's three answers (ChecksGroup). The group's name is
  *  SWITCHES.forms.label, so the rail and the report keep one name for it. */
 export const FORMS_CHOICE = {
@@ -103,6 +102,19 @@ export const FORMS_CHOICE = {
   },
 } as const;
 
+/**
+ * Switch copy, keyed by the positive setting name used in `scanPolicy.ts`.
+ *
+ * A check's hint names what the check finds, as its code does it, and says
+ * so when it does not look for something its name suggests. A person decides
+ * from these words what they still have to test by hand, so a hint that
+ * promises too much is a problem nobody looks for. On 2026-12-23 each hint
+ * was compared with its check: the motion hint said "Finds flashing", which
+ * nothing in Axcess looks for, and the focus and vision model hints described
+ * checks Axcess does not have. When a check changes, change its hint too
+ * (AGENTS.md, Interface language rule 5: keep text accurate to the code;
+ * WCAG 2.2 SC 3.3.2 Labels or Instructions, Level A).
+ */
 export const SWITCHES = {
   whole_host: {
     label: "Scan the whole website",
@@ -133,7 +145,7 @@ export const SWITCHES = {
   focus: {
     label: "Check that keyboard focus is never hidden",
     hint:
-      "Finds the focus outline (the box that shows where the keyboard is) hidden behind sticky headers or footers. WCAG 2.4.11 is new in WCAG 2.2. A WCAG 2.1 scan reports it as Best practice.",
+      "Finds links, buttons and fields that a sticky header or footer hides completely when the keyboard reaches them. This is WCAG 2.4.11, which is new in WCAG 2.2. A WCAG 2.1 scan reports it as Best practice. Also finds elements that change the Tab order (positive tabindex). It does not check for a focus outline, the box that shows where the keyboard is.",
   },
   markup: {
     label: "Check the page code for problems the rule check misses",
@@ -143,7 +155,9 @@ export const SWITCHES = {
     label: "Check the documents the pages link to",
     // Word and PowerPoint files, Google Docs and Slides are checked since
     // 2026-11-17 (linked_files/office_check.py); the picture is a PDF's only.
-    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (each up to 10 MB, and as many as you choose below), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
+    // The endings are part of the promise: the older .doc and .ppt files are
+    // listed, not checked. Google files are checked behind a sign-in too.
+    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word (.docx) and PowerPoint (.pptx) file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (each up to 10 MB, and as many as you choose below), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
     // A sign-in scan's own hint, in place of the one above, not added to
     // it: the public hint says files on other sites are downloaded, which
     // is not true behind a sign-in (AGENTS.md, Interface language rule 5).
@@ -153,7 +167,7 @@ export const SWITCHES = {
     driveRobotsNote:
       "While Axcess follows robots.txt, it does not download files kept in Google Drive: Google asks scanners not to.",
     hintSignedIn:
-      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (each up to 10 MB, and as many as you choose below). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
+      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word (.docx) and PowerPoint (.pptx) file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (each up to 10 MB, and as many as you choose below). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
   },
   // Under the document check, shown while it is on (the developer's
   // request, 2026-11-26). Every privacy fact stays in the hint (AGENTS.md,
@@ -177,7 +191,7 @@ export const SWITCHES = {
   },
   responsive: {
     label: "Check narrow screens and zoom",
-    hint: "Checks each page at 320 pixels wide, at 200% zoom, and with wider text spacing (WCAG 1.4.4, 1.4.10, 1.4.12). Adds 1–2 seconds per page.",
+    hint: "Finds sideways scrolling at 320 pixels wide, and text cut off at 200% zoom or with wider text spacing (WCAG 1.4.4, 1.4.10, 1.4.12). Adds 1–2 seconds per page.",
   },
   // The page states are said too (2026-11-30): with this on, Click-Through
   // still runs and finds occurrences after clicks, but no state is kept, so
@@ -192,22 +206,49 @@ export const SWITCHES = {
   ocr: {
     label: "Read text inside images (OCR)",
     hint:
-      "Finds words drawn into pictures so Axcess can check them. Uses optical character recognition (OCR) on this computer. No AI model needed.",
+      "Finds words drawn into pictures and compares them with the alt text. Alt text is the text a screen reader reads for an image. Uses optical character recognition (OCR) on this computer. No AI model needed.",
   },
+  // The switch's name says "compare", and the comparison is not the model's
+  // work: Axcess matches the words OCR read against the alt text, with this
+  // off too (synthesizer/alt_compare.py). The model says what kind of image
+  // it is (vlm/prompts/classify_v1.txt), which moves its priority. The hint
+  // says both, so nobody waits for the slow model to get the comparison, or
+  // believes it was skipped (SC 3.3.2 Labels or Instructions, Level A).
+  // Rejected: a new name here, which the report, the command and the guides
+  // use too; that is the developer's decision.
   vision: {
     label: "Compare image text with alt text (vision model)",
     hint:
-      "An AI model that looks at images (vision model) checks whether the alt text matches what the image shows. Alt text is the text a screen reader reads for an image. Slower. It only looks at images where text was found.",
+      "An AI model that looks at images (vision model) sorts them by what their text is for. It separates text people need from logos and decoration, which helps show what to fix first. Axcess compares the text with the alt text even when this is off. Slower. It only looks at images where text was found.",
   },
   semantic: {
     label: "AI review of wording",
     hint:
-      "An AI language model on this computer reads headings and links for their meaning, not just their code. An expert must confirm each result.",
+      "An AI language model on this computer reads links, headings and form labels for their meaning, not just their code. It also looks for a transcript near each audio player. An expert must confirm each result.",
   },
+  // What it does not look for is said as plainly as what it finds, and
+  // flashing has a sentence of its own: content that flashes more than three
+  // times in a second can cause a seizure (WCAG 2.2 SC 2.3.1 Three Flashes or
+  // Below Threshold, Level A). Rejected: only taking the old "Finds flashing"
+  // away, because the switch's name still suggests it and a wrong guess can
+  // hurt someone (AGENTS.md, Interface language rule 4: never drop a safety
+  // fact); and a list of every movement it misses, too long to be read. The
+  // two examples are the ones many sites have.
+  // "That Axcess can recognize", because a pause button the site made itself
+  // can be missed (analyzer/visual/probe.py), and the video is then reported
+  // as one without controls.
+  // Sound that starts by itself is not named: the check measures it, but the
+  // scan's browser blocks sound until a page gets a key press or a click, so
+  // most of it is missed.
+  // The last sentence names what it depends on, in the words of the switch
+  // above, "(vision model)": the scan gives this check a vision model only
+  // while that one is on (crawler/orchestrator.py). Rejected: that switch's
+  // whole name in quotation marks, which made the sentence hard to read
+  // ("With “Compare … with …” on, it also compares … with …").
   motion: {
     label: "Check motion and animation",
     hint:
-      "Finds flashing, media that plays by itself (autoplay), and layout problems that only a screenshot shows.",
+      "Finds video that plays by itself (autoplay) without controls that Axcess can recognize, and scrolling text (marquee). It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
   },
   static_only: {
     label: "Fast scan",
@@ -367,6 +408,12 @@ export const ENGINE = {
     label: "Alfa",
     hint:
       "A second, separate rule check (Siteimprove Alfa). It uses ACT rules (Accessibility Conformance Testing): standard tests published by the W3C (World Wide Web Consortium). Each test checks one thing. Slower.",
+    // The server's reason is whole sentences: what is missing, then what the
+    // person can do about it where they are, in the app or from source
+    // (`availability` in src/audit/analyzer/alfa.py). So nothing follows it:
+    // the form used to add a full stop of its own, and it ended in two.
+    unavailable: (reason?: string | null) =>
+      `${CHECK_LABEL.alfa} is not available. ${reason ?? "It is not installed."}`,
   },
   both: {
     label: "Both",
@@ -619,6 +666,8 @@ export const SUMMARY = {
   noRenderedCopies: "Saved copy of each page",
   /** With Click-Through on: it still runs, but keeps none of the states it opens. */
   noSavedStates: "Saved copies of page states opened by clicking",
+  /** With the motion check on but the vision model off: half of it cannot run. */
+  noReadingOrder: "Reading-order check (needs the vision model review)",
   /**
    * Also listed for a sign-in scan: its screenshots are cut from the same
    * signed-in pages, so the one switch drops both (server.py, the

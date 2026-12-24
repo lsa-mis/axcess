@@ -242,7 +242,7 @@ def build_protected_router(
     is that a slow write blocks the loop, which is the trade this codebase
     already makes elsewhere for the same reason.
     """
-    router = APIRouter()
+    router = APIRouter(prefix="/api")
 
     @router.post("/protected-scans", status_code=201)
     async def create_scan(request: Request, body: ProtectedScanRequest) -> dict[str, Any]:

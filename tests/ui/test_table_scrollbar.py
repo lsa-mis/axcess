@@ -85,6 +85,43 @@ async def test_the_top_scroll_bar_is_a_pointer_aid_and_never_a_tab_stop(
     await page.context.close()
 
 
+# Moves one box twice, a frame apart, and says where the table and its bar end
+# up. By the second move the other box has followed the first one, and the
+# browser may not have reported that yet.
+_TWO_QUICK_MOVES = """async (table, moved) => {
+  const bar = table.previousElementSibling;
+  const box = moved === 'table' ? table : bar;
+  const frame = () => new Promise(requestAnimationFrame);
+  box.scrollLeft = 40;
+  await frame();
+  box.scrollLeft = 120;
+  for (let i = 0; i < 4; i++) await frame();
+  return [Math.round(table.scrollLeft), Math.round(bar.scrollLeft)];
+}"""
+
+
+@pytest.mark.parametrize("moved", ["table", "bar"])
+async def test_the_table_and_its_scroll_bar_never_pull_each_other_back(
+    live_server: tuple[str, int],
+    new_page: Any,
+    moved: str,
+) -> None:
+    """SC 2.4.11 Focus Not Obscured (Minimum), Level AA.
+
+    A browser can report a scroll a frame late. Until December 2026 the bar
+    answered the late report of its own move by putting the table back where it
+    had been, so with quick Tab presses in a narrow window the control that had
+    just taken focus was out of sight.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 320, "height": 800})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    region = page.get_by_role("region", name="Issues table")
+    await playwright_async.expect(region.locator(_BAR)).to_have_count(1)
+    assert await region.evaluate(_TWO_QUICK_MOVES, moved) == [120, 120]
+    await page.context.close()
+
+
 async def test_no_top_scroll_bar_when_the_table_fits(
     live_server: tuple[str, int],
     new_page: Any,

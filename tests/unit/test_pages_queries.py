@@ -9,7 +9,14 @@ import pytest
 
 from audit import evaluation
 from audit.db import repo
-from audit.web.pages_queries import MAX_LIMIT, all_scan_pages, list_scan_pages, load_result
+from audit.web.pages_queries import (
+    MAX_LIMIT,
+    all_scan_pages,
+    list_scan_pages,
+    load_result,
+    opened_in_browser,
+    read_without_browser,
+)
 
 
 def _scan(conn: sqlite3.Connection, seed: str) -> int:
@@ -22,7 +29,13 @@ def _scan(conn: sqlite3.Connection, seed: str) -> int:
 
 
 def _page(
-    conn: sqlite3.Connection, scan_id: int, url: str, *, status: int | None, title: str | None
+    conn: sqlite3.Connection,
+    scan_id: int,
+    url: str,
+    *,
+    status: int | None,
+    title: str | None,
+    mode: str = "js",
 ) -> int:
     return repo.upsert_page(
         conn,
@@ -30,7 +43,7 @@ def _page(
         url_normalized=url,
         status_code=status,
         title=title,
-        render_mode="js",
+        render_mode=mode,
         html_hash=None,
     )
 
@@ -110,6 +123,37 @@ def test_load_result_names_each_outcome() -> None:
     assert load_result(500) == "error_status"
     assert load_result(200) == "loaded"
     assert load_result(301) == "loaded"
+
+
+def test_counts_what_a_browser_opened_and_what_was_read_without_one(
+    tmp_db: sqlite3.Connection, two_scans: tuple[int, int, dict[str, int]]
+) -> None:
+    scan_a, scan_b, _ = two_scans
+    # A page that answered 404 was opened. One that did not load was not.
+    assert opened_in_browser(tmp_db, scan_a) == 3
+    assert read_without_browser(tmp_db, scan_a) == 0
+    # None of these has a title or saved code, so nothing else tells them apart.
+    for address, status in {
+        "page": 200,
+        "error-page": 503,
+        "not-loaded": None,
+        "photo.JPG?size=large": 200,
+        "report.pdf": 200,
+        "download/7": 200,
+    }.items():
+        url = f"http://b.test/{address}"
+        _page(tmp_db, scan_b, url, status=status, title=None, mode="static")
+    # The address does not say that this one is a file. Its answer did.
+    tmp_db.execute(
+        "INSERT INTO linked_files (scan_id, url, file_type, found_by) "
+        "VALUES (?, 'http://b.test/download/7', 'pdf', 'content_type')",
+        (scan_b,),
+    )
+    assert opened_in_browser(tmp_db, scan_b) == 1
+    assert read_without_browser(tmp_db, scan_b) == 2
+    # New code can run before the migrations are applied (``make run``).
+    tmp_db.execute("DROP TABLE linked_files")
+    assert read_without_browser(tmp_db, scan_b) == 3
 
 
 def test_lists_every_page_with_its_counts(

@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fastapi.routing import APIRoute
 from starlette.routing import Route
+from support.app_routes import every_route
 
 from audit.actions.catalogue import ACTIONS, Action
 from audit.actions.other_routes import LEFT_OUT
@@ -31,7 +32,7 @@ def routes(
     app = server.create_app(db_path=tmp_path / "audit.db", blob_dir=tmp_path / "blobs")
     return {
         f"{method} {route.path}": route
-        for route in app.routes
+        for route in every_route(app)
         if isinstance(route, Route | APIRoute)
         for method in route.methods or ()
         if method != "HEAD"

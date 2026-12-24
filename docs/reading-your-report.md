@@ -29,7 +29,7 @@ it never proves [WCAG](glossary.md#wcag) conformance or legal compliance.
 
 ## The report groups at a glance
 
-![Diagram of the three report groups in the How sure column. Mostly sure holds rule-engine failures from axe-core and Siteimprove Alfa, including problems found after clicking or after a configured search, and clear form errors, where a field is marked in error with no text that says what is wrong; confirm them on the page, fix, and rescan. Not sure holds browser checks, the keyboard trap check, form errors that are unclear, motion checks, text in images whose alt text is missing or does not match, AI checks, and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches and older records kept for history; no action is needed.](images/diagrams/report-groups.png)
+![Diagram of the four report groups in the How sure column. Mostly sure holds rule failures from axe-core and Siteimprove Alfa, including axe-core failures found after clicking or after a configured search, clear form errors, where a field is marked in error with no text that says what is wrong, fields named only by their placeholder text, and labels tied to no field; confirm them on the page, fix, and rescan. Measured holds what the browser measured with no AI: keyboard traps, sideways scrolling at phone width (reflow), a changed Tab order, and video, moving text, and sound with no way to stop them; check it on the page before you report it. Not sure holds text cut off when zoomed or spaced out, focus hidden behind a bar, form errors that are unclear, text in images whose alt text is missing or does not match, text that looks like a heading, AI checks, and axe-core and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches, titles that repeat the visible text, and older records kept for history; no action is needed.](images/diagrams/report-groups.png)
 
 Each [issue type](glossary.md#issue-type) lands in one report group,
 based on the check that found it and its result. Only rule-engine failures,
@@ -39,8 +39,7 @@ browser checks that measure the page with no AI are marked
 [Measured](glossary.md#measured); the glossary names the three that are not.
 Anything a model or a person has to judge is marked Not sure. The Issues table
 opens showing every issue type; a line over the table counts each kind, and
-**Show only Mostly sure and Measured** narrows it. (The diagram above predates
-Measured.) The app
+**Show only Mostly sure and Measured** narrows it. The app
 shows the report group in the Issues table's **How sure** column: how sure
 Axcess is that the issue type is a real problem.
 
@@ -202,15 +201,21 @@ protected report.
 
 Reports stay where Axcess ran the scan, so you may get only an export.
 
-- **Jira ticket**: **Page** is the page address. **Target selector** and
-  **Failing HTML** locate the element, **To reproduce** names any control to
-  use first, and **Rule docs**, when present, links to the rule's
-  documentation. These tickets have no fix steps, so ask for the
-  **Issue guidance** for that issue type from the app, or use the LSA audit
-  report.
-  A ticket for an image of text instead lists **Image URL**, **OCR text**, any
-  **Suggested fix**, and each page under **Occurrences** (each place the image
-  appears). A page that has the image at another address lists that one too.
+- **Jira ticket**: **Outcome** says
+  [how sure Axcess is](#the-report-groups-at-a-glance), or what a person
+  decided. **Page** is the page address. **Target selector** and
+  **Failing HTML** locate the element, **To reproduce** names each control to
+  use first, in order, and **Rule docs**, when present, links to the rule's
+  documentation. **How to fix it**, or **How to fix it if it is confirmed**,
+  gives the fix in a few short steps. For every step, ask for the
+  **Issue guidance** for that issue type from the app. There are no steps for
+  a For information result, for a rule that has none written, or when they
+  would make the ticket too long for Jira.
+  A ticket for an image of text has an **Outcome** too, and lists
+  **Image URL**, **OCR text**, any **Suggested fix**, and each page under
+  **Occurrences** (each place the image appears). A page that has the image at
+  another address lists that one too. A ticket for an image in more places than
+  Jira has room for lists the first ones, and says how many more there are.
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
 - **LSA audit report row** (one row for each issue type with a confirmed
@@ -218,15 +223,15 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   page's address, each with the element's code and element locator (or the
   image address). When there are more, it names the issue type's own sheet,
   which lists them, and the issue type's name links to that sheet. **How to
-  Reproduce** says what to open, what to click first, if anything, what to
+  Reproduce** says what to open, each control to click, in order, what to
   find, and how to see the problem. **Notes** gives the row's Axcess ID, such
   as I01, and the reviewer's issue notes; the **AI agent data** sheet lists up
   to ten places for that ID, one on each row. See
   [LSA audit report](#lsa-audit-report).
 
-For a nested state, **To reproduce** and **How to Reproduce** name only the
-last control, like the note in the app. Ask the analyst for the full chain,
-which the inspector's **Page state** list shows.
+Sometimes the scan saved only the last control, as in older reports. If the
+one control named is not on the page when it loads, look for it in a menu, a
+tab, or a dialog.
 
 ## The report summary
 
@@ -260,7 +265,7 @@ check ran on it. An element that repeats on many pages, such as a menu,
 counts on each page in this table, but only once in the Issues table.
 
 Below the numbers, two closed rows open more detail. **What was checked**
-shows how many checks ran, such as "7 of 9 checks ran". It opens a table with
+shows how many checks ran, such as "10 of 14 checks ran". It opens a table with
 one row per check, such as Rule check (axe) and Click-Through, and the checks
 that ran come first. **Status** is one of Not selected, Waiting, Checking, Ran,
 Partly ran, Did not run, or Not recorded, with a check mark for Ran and Partly
@@ -270,8 +275,25 @@ about this check** opens its card on the Axcess website. The **Form error
 check** row also counts the forms it pressed, the forms it did not press
 (such as sign-in, payment or search forms, or a form a dialog covered), and
 the forms it could not judge
-because they tried to send themselves. The focus and visual checks have no
-row here. The second row, **What "Mostly sure", "Not sure"
+because they tried to send themselves.
+
+Three rows need a closer look:
+
+- **Focus check** counts a page only when the check finished there. "3 of 4
+  pages checked" means that it failed, or ran out of time, on one page.
+- **Motion and reading-order check** counts the same way, and has two counts.
+  The second is the pages whose reading order it compared. That part needs the
+  vision model.
+- **Document check** counts documents, not pages. Its link opens the
+  [Documents tab](#the-documents-tab), which says why a document could not be
+  checked.
+
+The focus check and the motion check say Not recorded in a report made before
+Axcess kept their counts, and in one started before that and continued later.
+What they found is still in the report, and the table still says how much. The
+closed row counts such checks apart: "6 of 14 checks ran, 1 not recorded".
+
+The second closed row, **What "Mostly sure", "Not sure"
 and the other labels mean**, explains the words in the **How sure** and **Where it shows**
 columns.
 
@@ -491,19 +513,25 @@ Escape or the close button returns you to the page.
 By default, Axcess opens menus, tabs, dialogs, and other controls (the
 [Click-Through](glossary.md#click-through) check), then runs axe-core on each
 new [page state](glossary.md#page-state). When a problem was first flagged
-after a control was used, the report names that control (here, "Menu"). A
-problem visible at page load never gets this note.
+after a control was used, the report names that control (here, "Menu"). When it
+took more than one, the inspector and the files below name each, in order
+(here, "Menu", then "Settings"). A problem visible at page load never gets
+this note.
 
 | Where | What it says |
 | --- | --- |
 | An issue page's **Issue occurrences** | Under the count, `1 at page load, 7 after clicking`. Shown only when something was found after clicking. |
 | A page's **Page details** | Groups `At page load (N occurrences)`, then `After clicking “Menu” (N occurrences)` |
 | Page inspector, **Page state** list | `At page load` and `After “Settings”`, each with `N occurrences. Click “Menu”, then “Settings”.` under it in the open list. When every occurrence came after a click, At page load shows `Issue not here`. |
-| LSA audit report, **How to Reproduce** | `Click “Menu”`. The **AI agent data** sheet gives `Menu` in `scanned_click_to_show`. |
-| Written report | `Seen after: activating "Menu" on this page.` |
-| Jira CSV | `To reproduce: Load the page, then activate "Menu".` or `Load the page.` |
-| Occurrence list (CSV) | `revealed_by`, empty for page-load results |
-| All report data (JSON) | `a11y_findings[].revealed_by`, `null` for page-load results |
+| LSA audit report, **How to Reproduce** | A step for each control: `Click “Menu”`, then `Click “Settings”`. The **AI agent data** sheet gives the last one in `scanned_click_to_show` and all of them in `scanned_click_path`. |
+| Written report | `Seen after: activating "Menu", then "Settings" on this page.` |
+| Jira CSV | `To reproduce: Load the page, then activate "Menu", then "Settings".` or `Load the page.` |
+| Occurrence list (CSV) | The last one in `revealed_by` and all of them in `click_path` (`“Menu” → “Settings”`). Both are empty for page-load results. |
+| All report data (JSON) | The last one in `a11y_findings[].revealed_by` and all of them in `click_path`. Both are `null` for page-load results. |
+
+The scan does not save every page state. When it did not save this one, only
+the last control is known: `scanned_click_path` and `click_path` are empty,
+and the rest name that control alone.
 
 Image text check results and the Markdown evidence inventory never show it.
 Results from a [configured search](spa-search-scans.md) name “Configured
@@ -554,6 +582,11 @@ Before you download, the menu says how many occurrences that is, and how
 many repeats and unchecked occurrences are left out. If nothing is confirmed
 yet, both files list no issues. Nothing marked not a problem is in them, not
 even in a count.
+
+Both files say how the scan opened the pages. For example, "Chromium browser
+on 8 of 20 pages" means that a browser opened only 8 of them, so checks that
+need a browser did not run on the rest. This happens with **Fast scan**, and
+when the browser cannot open a page.
 
 | File | Best for | What it holds |
 | --- | --- | --- |
@@ -609,8 +642,8 @@ On Issues Overview:
   [ITS technical review](#its-technical-review) explains each level.
 - **What to Fix** gives the fix in one to three short steps.
 - **How to Reproduce** gives the steps to the first place listed: open the
-  page, click anything that shows the element, find it, and how to see the
-  problem. It adds what the check found when that says more, such as the
+  page, click each control that leads to the element, find it, and how to see
+  the problem. It adds what the check found when that says more, such as the
   measured contrast.
 - **Page Link / Locations** counts the occurrences to report and their
   pages, and says how many repeats and unchecked occurrences are left out.
@@ -720,7 +753,7 @@ mentions them. Axcess fills in:
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
 | Test Plan | Each place a confirmed problem is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
-| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
+| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. When the scan checked WCAG 2.1, a problem with 2.4.11, which is new in WCAG 2.2, also says that WCAG 2.1 does not require it. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 | Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |
@@ -798,12 +831,12 @@ Axcess in.
 
 | File | How to get it | Best for | Main sections or columns |
 | --- | --- | --- | --- |
-| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 25 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `revealed_by`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
-| All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
+| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 28 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `click_path`, `how_sure`, `how_to_fix`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
+| All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`). Each result has its `review_lane` (how sure Axcess is) and `how_to_fix` |
 | Jira CSV (`.jira.csv`) | `axcess report export {id} jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
 | Written report (Markdown, `.audit.md`) | `axcess report export {id} written-report` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |
 | Fix brief for a coding agent (Markdown, `.fix-brief.md`) | `axcess report export {id} fix-brief` | A coding agent that fixes the code | Open issue types, with where and how to fix them. Always a [redacted copy](glossary.md#redacted-copy). |
-| Markdown evidence inventory (`.md`) | `/api/scans/{id}/export/markdown?draft=acknowledged` | A raw list of every result | Every result with its status, including Not sure results |
+| Markdown evidence inventory (`.md`) | `/api/scans/{id}/export/markdown?draft=acknowledged` | A raw list of every result | Every result with its status and how sure Axcess is, including Not sure results |
 
 Written report sections:
 
@@ -823,14 +856,19 @@ Notes on the exports:
   type's fix steps, one to three of them. Every step is in the app, under
   **How to fix it**, and in `what_to_fix` on the AI agent data sheet. It is
   general advice, not advice for one occurrence. When the rule has none, it
-  gives the address of the rule's guide.
+  gives the address of the rule's guide. **How to fix it** in a Jira ticket,
+  and `how_to_fix` in the CSV and the JSON, are the same short steps.
 - Each written report issue card is one issue type: an open Mostly sure
   issue type tied to a WCAG criterion, or the occurrences marked In
   progress in a Not sure issue type. Other open results, including other
   Not sure results, go to Appendix B. The written report counts each
   occurrence as a finding, so its counts can differ from the Issues table.
-- The CSV, the JSON, and the Jira CSV have no report group column.
-  The Jira CSV also includes Not sure and
+- The [report group](#the-report-groups-at-a-glance) is `how_sure` in the
+  CSV, and **Outcome** in a Jira ticket and in the Markdown evidence
+  inventory. In the JSON it is `review_lane`: `likely_barrier` is Mostly sure,
+  `measured` is Measured, `expert_review` is Not sure, and `informational` is
+  For information.
+- The Jira CSV also includes Not sure and
   For information results, so check it before you import.
 - Edits to a downloaded file never flow back to Axcess.
 

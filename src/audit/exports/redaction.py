@@ -49,7 +49,6 @@ viewer and disappear, hiding the fact that anything was removed.
 
 from __future__ import annotations
 
-import csv
 import html
 import io
 import json
@@ -64,6 +63,7 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from audit.exports.csv_export import add_column
 from audit.protected.redaction import is_sensitive_key
 
 REDACTED = "[redacted]"
@@ -811,7 +811,9 @@ def redact_evidence(finding: dict[str, Any]) -> dict[str, Any]:
     turns ``<textarea>My loan was declined</textarea>`` into "text area
     containing ...", and once that is a sentence nothing marks the words as
     a form value, so the pass over the finished file cannot find them. Here
-    the element code and the structured evidence still have their context.
+    the element code and the structured evidence still have their context. The
+    names of the controls to click get backslashes there, for Markdown, and
+    one inside an address hides the start of the address from that pass.
 
     The stored row is not changed; a new dict is returned. An element locator
     (a ``target_selector`` that is text, not JSON) is left as it is, because a
@@ -820,7 +822,7 @@ def redact_evidence(finding: dict[str, Any]) -> dict[str, Any]:
     """
 
     copy = dict(finding)
-    for key in ("html_snippet", "engine_evidence_json"):
+    for key in ("html_snippet", "engine_evidence_json", "revealed_by", "click_path"):
         if copy.get(key):
             copy[key] = redact_field(str(copy[key]))
     selector = str(copy.get("target_selector") or "")
@@ -853,23 +855,9 @@ def _redact_json(rendered: str, redactor: _Redactor) -> str:
 
 
 def _redact_csv(rendered: str, redactor: _Redactor) -> str:
-    """Redact every cell and add one column that says the file is redacted.
+    """Redact every cell and add one column that says the file is redacted."""
 
-    A new column, like the draft column, keeps the file rectangular and
-    valid for importers, which can map or ignore it.
-    """
-
-    rows = list(csv.reader(io.StringIO(rendered, newline="")))
-    output = io.StringIO(newline="")
-    writer = csv.writer(output, lineterminator="\n")
-    if not rows:
-        writer.writerow([REDACTION_CSV_COLUMN])
-        writer.writerow([REDACTION_CSV_VALUE])
-        return output.getvalue()
-    writer.writerow([*rows[0], REDACTION_CSV_COLUMN])
-    for row in rows[1:]:
-        writer.writerow([*(redactor.field(cell) for cell in row), REDACTION_CSV_VALUE])
-    return output.getvalue()
+    return add_column(rendered, REDACTION_CSV_COLUMN, REDACTION_CSV_VALUE, cell=redactor.field)
 
 
 def _redact_formula(formula: str, redactor: _Redactor) -> str:

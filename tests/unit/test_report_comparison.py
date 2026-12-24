@@ -8,6 +8,9 @@ from typing import Any
 
 import pytest
 
+from audit.analyzer.focus.base import RULE_FOCUS_OBSCURED
+from audit.analyzer.forms.base import RULE_CLEAR
+from audit.analyzer.visual.base import RULE_MEANINGFUL_SEQUENCE, RULE_MOTION_NO_PAUSE
 from audit.web import issues
 from audit.web.comparison import (
     HISTORY_LIMIT,
@@ -434,14 +437,104 @@ def test_legacy_alfa_targets_have_identity_limitation(tmp_db: sqlite3.Connection
 
 def test_complete_and_unknown_method_coverage_are_explicit(tmp_db: sqlite3.Connection) -> None:
     scan(tmp_db)
-    new = scan(tmp_db, date="2026-09-02 12:00:00")
+    new = scan(
+        tmp_db,
+        date="2026-09-02 12:00:00",
+        # The focus check ran, before Axcess counted its pages (migration 0058).
+        config={"method_coverage_version": 1, "focus_checks_enabled": True},
+    )
     result = compare_reports(tmp_db, new)
     coverage = {entry.pipeline: entry for entry in result.coverage}
     assert coverage["axe"].after.state == "complete"
     assert coverage["axe"].after.checked == 1
     assert coverage["focus"].after.state == "unknown"
     assert coverage["focus"].after.checked is None
+    # No setting at all: that report was made before the check existed.
+    assert coverage["focus"].before.state == "disabled"
     assert result.rows == []
+
+
+def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
+    """A one-page report that kept the counts of these checks, each of them 1
+    page unless ``counts`` says otherwise."""
+    scan_id = scan(
+        conn,
+        date=f"2026-09-{day:02} 12:00:00",
+        config={
+            "method_coverage_version": 1,
+            "focus_checks_enabled": True,
+            "visual_checks_enabled": True,
+            "form_error_checks_enabled": True,
+            "focus_visual_coverage_version": 1,
+            "form_check_coverage_version": 1,
+        },
+    )
+    given = {"focus": 1, "motion": 1, "reading_order": 1, **counts}
+    conn.execute(
+        "UPDATE scans SET focus_pages_checked=:focus, motion_pages_checked=:motion,"
+        "reading_order_pages_checked=:reading_order, forms_pages_checked=1 WHERE id=:id",
+        {**given, "id": scan_id},
+    )
+    return scan_id
+
+
+_COUNTED_RULES = [
+    ("focus", RULE_FOCUS_OBSCURED),
+    ("visual", RULE_MOTION_NO_PAUSE),
+    ("visual", RULE_MEANINGFUL_SEQUENCE),
+]
+
+
+def test_a_counted_check_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2)
+    for pipeline, rule in _COUNTED_RULES:
+        finding(tmp_db, old, rule, pipeline=pipeline)
+    result = compare_reports(tmp_db, new)
+    assert {row.category for row in result.rows} == {"no_longer_detected"}
+    assert len(result.rows) == len(_COUNTED_RULES)
+    coverage = {entry.pipeline: entry.after for entry in result.coverage}
+    for pipeline in ("focus", "visual"):
+        assert (coverage[pipeline].state, coverage[pipeline].checked) == ("complete", 1)
+
+
+def test_the_form_check_cannot_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
+    """Its page count includes a page where a form could not be pressed, or where
+    its time ran out before the form that had the problem."""
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2)
+    finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
+    result = compare_reports(tmp_db, new)
+    assert [row.category for row in result.rows] == ["cannot_compare"]
+    [forms] = [entry.after for entry in result.coverage if entry.pipeline == "forms"]
+    assert (forms.state, forms.checked) == ("unknown", 1)
+
+
+@pytest.mark.parametrize(
+    ("counts", "unproved"),
+    [
+        ({"focus": 0}, {RULE_FOCUS_OBSCURED}),
+        # The motion part's count is the check's, so both its rules wait for it.
+        ({"motion": 0}, {RULE_MOTION_NO_PAUSE, RULE_MEANINGFUL_SEQUENCE}),
+        # The reading order needs a model. Without one, motion was still checked.
+        ({"reading_order": 0}, {RULE_MEANINGFUL_SEQUENCE}),
+    ],
+    ids=["focus", "motion", "reading order"],
+)
+def test_a_check_that_missed_a_page_proves_no_problem_is_gone(
+    tmp_db: sqlite3.Connection, counts: dict[str, int], unproved: set[str]
+) -> None:
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2, **counts)
+    for pipeline, rule in _COUNTED_RULES:
+        finding(tmp_db, old, rule, pipeline=pipeline)
+    rows = compare_reports(tmp_db, new).rows
+    assert {row.key.split(":")[1] for row in rows if row.category == "cannot_compare"} == unproved
+    assert {row.category for row in rows} == {"cannot_compare", "no_longer_detected"}
+
+
+def test_the_reading_order_not_compared_is_said_in_words(tmp_db: sqlite3.Connection) -> None:
+    _counted_scan(tmp_db, 1)
+    new = _counted_scan(tmp_db, 2, reading_order=0)
+    notes = [(note.text, note.scans) for note in compare_reports(tmp_db, new).notes]
+    assert notes == [("The reading order was compared on 0 of 1 page.", [new])]
 
 
 def test_same_counts_with_statuses_swapped_between_targets_is_changed(

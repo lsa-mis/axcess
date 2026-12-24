@@ -17,7 +17,9 @@ from datetime import UTC, datetime
 
 from audit.analyzer.alfa_evidence import evidence_notice
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
+from audit.exports.outcome import how_to_fix, outcome
 from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
+from audit.markdown_text import tags_as_text
 
 TOP_N = 20
 TOP_A11Y_N = 30
@@ -91,13 +93,16 @@ def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -
     if not scan.findings:
         lines.append("_No findings._")
     else:
-        lines.append("| # | Status | Severity | Score | Classification | Adequacy | Image |")
-        lines.append("| ---: | --- | --- | ---: | --- | --- | --- |")
+        lines.append(
+            "| # | Status | Outcome | Severity | Score | Classification | Adequacy | Image |"
+        )
+        lines.append("| ---: | --- | --- | --- | ---: | --- | --- | --- |")
         for f in scan.findings:
             lines.append(
-                "| {id} | {status} | {sev} | {score:.2f} | {cls} | {adeq} | {img} |".format(
+                "| {id} | {status} | {out} | {sev} | {score:.2f} | {cls} | {adeq} | {img} |".format(
                     id=f.id,
                     status=f.status,
+                    out=outcome(f),
                     sev=f.severity,
                     score=f.priority_score,
                     cls=f.vlm_classification or "n/a",
@@ -153,7 +158,7 @@ def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -
                     ).format(
                         id=af.id,
                         source=_source_label(af),
-                        outcome=_outcome_label(af),
+                        outcome=outcome(af),
                         imp=af.impact or "n/a",
                         sc=af.wcag_sc or "n/a",
                         lvl=af.wcag_level or "n/a",
@@ -163,7 +168,7 @@ def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -
                 )
 
     lines.append("")
-    return "\n".join(lines)
+    return tags_as_text("\n".join(lines))
 
 
 def _dom_engine_summary_line(scan: ExportScan) -> str:
@@ -191,7 +196,7 @@ def _format_axe_block(af: ExportA11yFinding) -> list[str]:
     impact = af.impact or "n/a"
     lines.append(f"### [{impact}] {af.rule_id}, SC {sc}{lvl}")
     lines.append(f"- **Source:** {_source_label(af)}")
-    lines.append(f"- **Outcome:** {_outcome_label(af)}")
+    lines.append(f"- **Outcome:** {outcome(af)}")
     if af.help:
         lines.append(f"- **Rule:** {af.help}")
     lines.append(f"- **Page:** {af.page_url}")
@@ -205,6 +210,8 @@ def _format_axe_block(af: ExportA11yFinding) -> list[str]:
         lines.append(f"- **Evidence:** {evidence_notice(af.engine_evidence_status)}")
     if af.help_url:
         lines.append(f"- **Docs:** {af.help_url}")
+    for number, line in enumerate(how_to_fix(af)):
+        lines.append(f"  {line}" if number else f"- {line}")
     lines.append(f"- **Status:** {af.status}")
     lines.append(f"- **Review:** {af.ui_url}")
     return lines
@@ -212,25 +219,6 @@ def _format_axe_block(af: ExportA11yFinding) -> list[str]:
 
 def _source_label(af: ExportA11yFinding) -> str:
     return CHECK_LABEL.get(af.pipeline, af.pipeline or "Unknown check")
-
-
-def _outcome_label(af: ExportA11yFinding) -> str:
-    reviewed = {
-        "in_progress": "Confirmed as a problem, fix planned",
-        "remediated": "Confirmed as a problem, marked fixed",
-        "accepted_risk": "Confirmed as a problem, risk accepted",
-        "false_positive": "Checked, not a problem",
-    }
-    if af.status in reviewed:
-        return reviewed[af.status]
-    if af.pipeline == "alfa" and af.engine_outcome == "cant_tell":
-        return f"{REVIEW_LANE_LABELS['expert_review']}: a person must decide (Alfa could not tell)"
-    if af.pipeline not in {"axe", "alfa"}:
-        return (
-            f"{REVIEW_LANE_LABELS['expert_review']}: a person must decide "
-            "(a check that cannot be sure)"
-        )
-    return "Failed automated rule outcome"
 
 
 def _summary_line(scan: ExportScan) -> str:
@@ -266,6 +254,7 @@ def _format_finding_block(finding: ExportFinding) -> list[str]:
     lines.append(
         f"### [{finding.severity}] Finding #{finding.id}, priority {finding.priority_score:.2f}"
     )
+    lines.append(f"- **Outcome:** {outcome(finding)}")
     lines.append(f"- **Review status:** {finding.status}")
     if finding.vlm_classification:
         lines.append(f"- **Classification:** {finding.vlm_classification}")

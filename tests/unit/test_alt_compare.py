@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from audit.synthesizer.alt_compare import AltAdequacy, compare, normalize, worst
+from audit.synthesizer.alt_compare import AltAdequacy, compare, normalize, text_shown, worst
 
 
 def test_normalize_lowercases_and_strips_punctuation() -> None:
@@ -79,3 +79,16 @@ def test_worst_empty_defaults_to_missing() -> None:
 )
 def test_parametrized_adequate_cases(alt: str, text: str, expected: AltAdequacy) -> None:
     assert compare(alt, text) is expected
+
+
+@pytest.mark.parametrize(
+    ("ocr_text", "drawing", "expected"),
+    [
+        ("Read by OCR", True, "Read by OCR"),
+        (None, True, "Beside it"),  # a drawing's own text
+        (None, False, ""),  # beside a picture: the words around it, not in it
+    ],
+)
+def test_the_text_an_image_shows(ocr_text: str | None, drawing: bool, expected: str) -> None:
+    assert text_shown(ocr_text, "Beside it", drawing=drawing) == expected
+    assert text_shown(ocr_text, None, drawing=drawing) == (ocr_text or "")

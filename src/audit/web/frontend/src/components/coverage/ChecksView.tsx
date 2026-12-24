@@ -11,6 +11,7 @@ import {
   CHECK_METHOD_TECH,
   STUDY_CHECK_LABEL,
 } from "../../lib/terms";
+import { RAIL_LABELS } from "../newScan/copy";
 import { PUBLIC_DEFAULTS } from "../newScan/scanPolicy";
 import Loading from "../Loading";
 import { Button, Card, Disclosure, Select, StatusMessage } from "../ui";
@@ -634,6 +635,15 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     ],
   },
   {
+    name: CHECK_LABEL.markup,
+    on: !PUBLIC_DEFAULTS.skip_markup,
+    criteria: "1.3.1, 3.3.2",
+    points: [
+      "Finds fields named only by their placeholder text, and labels tied to no field.",
+      "Finds text that looks like a heading but is not marked as one. This is a guess for you to confirm.",
+    ],
+  },
+  {
     name: "Click-Through",
     on: !PUBLIC_DEFAULTS.skip_interaction,
     criteria: "Rule check criteria",
@@ -665,6 +675,16 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     points: ["Finds elements that change the normal Tab order.", "Finds focused controls hidden behind sticky bars."],
   },
   {
+    name: CHECK_LABEL.forms,
+    on: !PUBLIC_DEFAULTS.skip_forms,
+    criteria: "3.3.1",
+    points: [
+      "Presses each form's submit button once, with nothing typed. Finds forms that show an error without saying in words what is wrong.",
+      "Never presses sign-in, payment, search or delete forms.",
+      "Not counted on this page.",
+    ],
+  },
+  {
     name: CHECK_LABEL.image,
     on: !PUBLIC_DEFAULTS.skip_ocr,
     criteria: "1.1.1, 1.4.5",
@@ -679,8 +699,11 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     name: CHECK_LABEL.visual,
     on: !PUBLIC_DEFAULTS.skip_visual,
     criteria: "1.3.2, 1.4.2, 2.2.2",
+    // Why flashing is named and sound is not: SWITCHES.motion in
+    // components/newScan/copy.ts.
     points: [
-      "Finds sound or video that plays on its own with no control.",
+      "Finds video that plays on its own without controls Axcess can recognize, and scrolling text.",
+      "Does not look for flashing, which can cause seizures.",
       "AI compares the on-screen order with the page-code order. Needs Ollama.",
     ],
   },
@@ -698,6 +721,17 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     on: PUBLIC_DEFAULTS.scan_engine !== "axe",
     criteria: "Many criteria",
     points: ["A second set of rules. Not counted on this page."],
+  },
+  {
+    // Not a page check: it is here so that the list names every row of a
+    // report's "What was checked" table.
+    name: RAIL_LABELS.documents,
+    on: !PUBLIC_DEFAULTS.skip_documents,
+    criteria: "Documents, not pages",
+    points: [
+      "Lists the PDF, Word, Excel and other files the pages link to.",
+      "Checks PDF, Word (.docx) and PowerPoint (.pptx) files, Google Docs and Slides. Not counted on this page.",
+    ],
   },
 ];
 

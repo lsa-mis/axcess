@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from support.app_routes import every_route
 
 from audit.db.schema import connect
 from audit.web import security_log, server
@@ -292,7 +293,7 @@ def test_every_changing_route_is_an_event(record: Record, tmp_path: Path) -> Non
     """So a route added later is never missing. Known ones keep their names."""
     events = SecurityLog(tmp_path)
     names = set()
-    for route in record.app.routes:
+    for route in every_route(record.app):
         if not isinstance(route, APIRoute):
             continue
         for method in route.methods - {"GET"}:

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><title>A page the focus check fails on</title>
+    <!-- A page's own code can replace what the browser gives every page. -->
+    <script>
+      Element.prototype.getClientRects = () => { throw new Error("replaced by the page"); };
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>A page the focus check fails on</h1>
+      <p><a href="./">Back to the start</a></p>
+      <marquee>News that scrolls</marquee>
+    </main>
+  </body>
+</html>

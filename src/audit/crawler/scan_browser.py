@@ -68,10 +68,13 @@ SCAN_BROWSER_ARGS = (
     # reach the private network, and the page waits for the answer until its
     # load times out. Answer no, as the windowless browser already does.
     "--deny-permission-prompts",
-    # Chromium 145 does not check WebSockets unless told to. The last
-    # --enable-features wins, so this repeats the one Playwright 1.58 sets
-    # (chromiumSwitches.js); check it when Playwright is upgraded.
-    "--enable-features=CDPScreenshotNewSurface,LocalNetworkAccessChecksWebSockets",
+    # Chromium 145 does not check WebSockets unless told to; 161 does. The last
+    # --enable-features wins, so the others repeat what Playwright sets: 1.58
+    # the first, 1.66 also the second, which keeps the browser from asking
+    # Google which accounts are signed in when it starts (Chromium 145 does not
+    # know it, and ignores it). A unit test compares them with Playwright's.
+    "--enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies,"
+    "LocalNetworkAccessChecksWebSockets",
 )
 
 

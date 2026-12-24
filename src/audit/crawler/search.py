@@ -215,8 +215,11 @@ class SearchExplorer:
                         result = page.locator(self.config.results_selector).nth(index)
                         href = await result.get_attribute("href", timeout=self.config.timeout_ms)
                         if href:
-                            candidate = urljoin(page.url, href)
-                            remember(candidate)
+                            # One that cannot be read, such as "https://[site]/x",
+                            # is passed over, as on any page (``discover_links``).
+                            # It ended the whole search until 2026-12-24.
+                            with suppress(ValueError):
+                                remember(urljoin(page.url, href))
                             clicked += 1
                             continue
                         if not await self._can_click(result):

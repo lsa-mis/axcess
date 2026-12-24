@@ -9,14 +9,18 @@ the pinned Node packages.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import sys
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from audit import installed_app
 from audit.analyzer import alfa
-from audit.analyzer.alfa import AlfaError, AlfaFinding, _parse_result
+from audit.analyzer.alfa import AlfaAvailability, AlfaError, AlfaFinding, _parse_result
 from audit.crawler.orchestrator import CrawlSummary, _persist_alfa
 from audit.db import repo
 from audit.exports.audit_report import build_audit_cards, render_audit_report
@@ -98,6 +102,48 @@ def test_alfa_protocol_rejects_unrecognized_outcomes() -> None:
 
     with pytest.raises(AlfaError, match="non-actionable"):
         _parse_result(json.dumps(payload).encode())
+
+
+@pytest.mark.parametrize("in_the_app", [False, True])
+def test_a_missing_part_comes_with_a_step_that_works_where_the_person_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, in_the_app: bool
+) -> None:
+    """New scan and the terminal show the reason as it is. The installed app
+    ships every part Alfa needs, so there only installing it again helps; it
+    used to tell people to run `make alfa-install`, which they cannot. Its own
+    program is the Node.js it uses, so here that one is missing too, and
+    ``installed_app.find`` finds no app."""
+    monkeypatch.setattr(sys, "frozen", in_the_app, raising=False)
+    assert installed_app.find() is None
+    runner = tmp_path / "alfa_runner"
+    runner.mkdir()
+    monkeypatch.setattr(alfa, "_RUNNER_DIR", runner)
+    monkeypatch.setattr(alfa, "_WORKER_PATH", runner / "worker.mjs")
+    monkeypatch.setattr(alfa, "_PACKAGE_PATH", runner / "package.json")
+
+    monkeypatch.setattr(alfa, "_node_executable", lambda: None)
+    node = alfa.availability()
+    monkeypatch.setattr(alfa, "_node_executable", lambda: "node")
+    program = alfa.availability()
+    (runner / "worker.mjs").touch()
+    (runner / "package.json").touch()
+    packages = alfa.availability()
+    (runner / "node_modules" / "@siteimprove" / "alfa-act").mkdir(parents=True)
+    assert alfa.availability() == AlfaAvailability(True)
+
+    # Which part is missing is said in both places, for whoever looks into it.
+    for state, part in (
+        (node, "Node.js, "),
+        (program, "Alfa's own program files "),
+        (packages, "The code packages Alfa needs "),
+    ):
+        reason = state.reason or ""
+        assert not state.available
+        assert reason.startswith(part), reason
+        assert reason.endswith(" Install Axcess again.") is in_the_app, reason
+        # Whole sentences: whoever shows the reason adds nothing after it.
+        assert re.search(r"[^.]\.$", reason), reason
+    assert ("make alfa-install" in (packages.reason or "")) is not in_the_app
 
 
 def test_alfa_worker_receives_only_bounded_runtime_environment(
@@ -342,7 +388,7 @@ def test_alfa_only_exports_keep_review_outcomes_distinct(tmp_db: sqlite3.Connect
     markdown = render_markdown(scan)
     assert "## WCAG DOM-engine findings" in markdown
     assert "**Source:** Rule check (Alfa)" in markdown
-    assert "Not sure: a person must decide (Alfa could not tell)" in markdown
+    assert "Not sure: a person must decide; not a WCAG failure until then" in markdown
 
     structured_report = render_audit_report(scan, conn=tmp_db)
     assert "Alfa ACT evidence is a review lead" in structured_report

@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
-from audit import coverage_matrix, occurrence_reviews
+from audit import click_paths, coverage_matrix, occurrence_reviews
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
@@ -465,7 +465,7 @@ def get_page_evidence(
     findings = [
         normalize_finding(dict(row))
         for row in conn.execute(
-            """
+            f"""
             SELECT id, pipeline, rule_id, criterion_sc, wcag_sc, wcag_level,
                    impact, help, target_selector, failure_summary, html_snippet,
                    status, screenshot_hash, before_screenshot_hash,
@@ -475,16 +475,19 @@ def get_page_evidence(
                    -- until something is clicked, alongside findings that are
                    -- present on load, with nothing to tell them apart.
                    revealed_by,
+                   -- Every control to operate, in order, ending with that one:
+                   -- the last is not on the page before the others are clicked.
+                   {click_paths.saved_sql(conn)} AS click_path,
                    -- Which captured state to open in the inspector. The label
                    -- above cannot decide that on its own: several controls on
                    -- a page can answer to the same name.
                    revealed_state_key
-              FROM page_a11y_findings
+              FROM page_a11y_findings a
              WHERE page_id = ? AND scan_id = ?
              ORDER BY CASE impact WHEN 'critical' THEN 0 WHEN 'serious' THEN 1
                                   WHEN 'moderate' THEN 2 WHEN 'minor' THEN 3 ELSE 4 END,
                       id
-            """,
+            """,  # noqa: S608, a fixed string
             (page_id, scan_id),
         ).fetchall()
     ]
@@ -492,6 +495,7 @@ def get_page_evidence(
     # page can say so beside it (alfa_states.screenshot_focused).
     config = _scan_config(conn, scan_id)
     for finding in findings:
+        finding["click_path"] = click_paths.read(finding["click_path"])
         finding["screenshot_focused"] = bool(finding.get("screenshot_hash")) and (
             screenshot_focused(config, str(finding["pipeline"]), str(finding["rule_id"]))
         )
