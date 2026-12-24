@@ -11,9 +11,11 @@ import sqlite3
 from typing import Any, cast
 
 import httpx
+import pytest
 from structlog.testing import capture_logs
 
 from audit.analyzer.axe import AxeViolation
+from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, run_crawl
 from audit.extractor.downloader import DownloadedImage
@@ -70,14 +72,24 @@ class _Images:
         raise OSError("No space left on device")
 
 
-async def test_the_page_keeps_its_issues_links_and_documents(tmp_db: sqlite3.Connection) -> None:
+async def test_the_page_keeps_its_issues_links_and_documents(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    progress: list[dict[str, Any]] = []
+    forget = live_progress.forget
+
+    def read_progress_then_forget(scan_id: int) -> None:
+        progress.extend(live_progress.snapshot(scan_id))
+        forget(scan_id)
+
+    monkeypatch.setattr(live_progress, "forget", read_progress_then_forget)
     browser = _Browser()
     config = CrawlConfig(
         seed_url=SITE,
         max_pages=5,
         rps=1000.0,
         workers=1,
-        ocr_enabled=False,
+        ocr_in_process=True,  # on, so the progress page has a row for images
         vlm_enabled=False,
         semantic_enabled=False,
         ignore_robots=True,
@@ -104,7 +116,9 @@ async def test_the_page_keeps_its_issues_links_and_documents(tmp_db: sqlite3.Con
     assert [tuple(row) for row in issues] == [(SITE, "image-alt"), (SITE + "next", "image-alt")]
     documents = tmp_db.execute("SELECT url FROM linked_files").fetchall()
     assert [row["url"] for row in documents] == [SITE + "guide.pdf"]
-    # Not silent: the log names each page whose images were not read, and why.
+    # Not silent: the progress page says the check did not run on either page,
+    # and the log names each page whose images were not read, and why.
+    assert [page["checks"]["image"] for page in progress] == ["not_run", "not_run"]
     failed = [line for line in logs if line.get("check") == "image"]
     assert [(line["scope"], line["url"]) for line in failed] == [
         ("page", SITE),

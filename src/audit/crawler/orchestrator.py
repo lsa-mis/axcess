@@ -2458,8 +2458,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         and result.is_ok
         and page_id is not None
     ):
-        with live_progress.check("image"):
-            try:
+        try:
+            # Inside the ``try``: an error must leave this block, or the
+            # scan's progress page says "Done" for a check that failed.
+            with live_progress.check("image"):
                 extraction = await process_page(
                     ctx.conn,
                     page_id=page_id,
@@ -2470,22 +2472,21 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     ocr=ctx.ocr,
                     vlm=ctx.vlm,
                 )
-            except Exception as exc:
-                # Costs the page its images and nothing else, like any other
-                # check that fails on a page. Until 2026-12-24 the error went
-                # on from here: the page was loaded three times, and the
-                # results of its other checks, its links and its documents
-                # were lost.
-                log_check_not_run(
-                    ctx,
-                    "image",
-                    scope="page",
-                    url=result.url,
-                    reason=check_log.failure(
-                        "Reading the page's images", exc, protected=ctx.config.browser_only
-                    ),
-                )
-                extraction = PageExtractionResult(errors=1)
+        except Exception as exc:
+            # Costs the page its images and nothing else, like any other
+            # check that fails on a page. Until 2026-12-24 the error went on
+            # from here: the page was loaded three times, and the results of
+            # its other checks, its links and its documents were lost.
+            log_check_not_run(
+                ctx,
+                "image",
+                scope="page",
+                url=result.url,
+                reason=check_log.failure(
+                    "Reading the page's images", exc, protected=ctx.config.browser_only
+                ),
+            )
+            extraction = PageExtractionResult(errors=1)
         ctx.summary.images_persisted += extraction.images_persisted
         ctx.summary.svg_text_hits += extraction.svg_text_hits
         ctx.summary.image_errors += extraction.errors
