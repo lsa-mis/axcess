@@ -17,8 +17,9 @@ that did it right was reported as a failure.
 
   ``keyboard``   it says pause, but the keyboard cannot reach it
                  (umdearborn.edu: text in a ``span``, for the mouse only)
-  ``hidden``     it says pause, but was not visible at that moment, like a
-                 control that shows only under the mouse
+  ``hidden``     it says pause, or its name or code is that of a button that
+                 starts and stops, but it was not visible at that moment, like
+                 a control that shows only under the mouse
   ``shows``      it says pause, but it seems made to show another part of the page: a
                  link to one ("#pause-help"), a ``summary``, or a name that only
                  talks about it ("How to pause the video")
@@ -54,10 +55,15 @@ slideshow is unclear all the same.
 A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
 it clears it, a slider too. No slider stops a video.
 
-The name is worked out much as a browser does it, so hidden words are no part of it.
-A ``title`` next to a name can add a doubt, and never take one away: a button named
-"Unmute" with the title "Mute" says both. The title decides only when the name has no
-letters, such as "❚❚".
+The name is worked out much as a browser does it, so hidden words are no part of it,
+nor words that ``aria-hidden`` keeps from screen readers. A ``title``, or words that
+people read on the button and that are not in its name, can add a doubt, and never take
+one away: a button named "Unmute" with the title "Mute" says both. The title decides
+only when the name has no letters, such as "❚❚".
+
+A control is visible when the boxes around it leave something of it to be seen. They
+leave nothing in a closed panel, on the slides that a slideshow does not show, and in
+a box that keeps its text for screen readers only.
 
 Names are read in English and in the main words of a few other languages; only the
 English ones have been seen on a real page.
@@ -84,12 +90,31 @@ PAUSE_CONTROL_JS = r"""
   const byIds = (el, ids) => squash(ids).split(' ').filter(Boolean)
     .map(id => el.getRootNode().getElementById?.(id) || document.getElementById(id))
     .filter(Boolean);
-  // The words in an element, as a browser takes them for a name: without the hidden
-  // ones, unless all of it is hidden.
   const notHidden = el => el.checkVisibility({visibilityProperty: true});
-  const textOf = el => squash(notHidden(el) ? el.innerText ?? el.textContent : el.textContent);
+  const QUIET = '[aria-hidden=true i]';
+  // What stands for the words in an element: a label, or the name of a picture.
+  const standsFor = el => squash(el.getAttribute('aria-label')) ||
+    (el.matches('img, input[type=image]') ? el.getAttribute('alt') ?? el.title
+      : el.matches('input[type=button], input[type=submit]') ? el.value
+      : el.matches('svg') ? el.querySelector(':scope > title')?.textContent ?? '' : null);
+  // The words in an element, as a browser takes them for a name. Hidden ones do not count,
+  // nor do those with aria-hidden, which people may see and screen readers skip: icons
+  // that are words in a font, such as "chevron_right". "all" is for a text that is hidden
+  // as a whole. Left out: words that only a style sheet writes.
+  const wordsOf = (el, all) => {
+    const style = getComputedStyle(el);
+    if (!all && style.display === 'none') return '';
+    const own = standsFor(el), silent = !all && style.visibility !== 'visible';
+    if (own !== null) return silent ? '' : ` ${own} `;
+    const parts = el.shadowRoot ? el.shadowRoot.childNodes
+      : el.matches('slot') ? el.assignedNodes({flatten: true}) : el.childNodes;
+    const words = [...parts].map(n => n.nodeType === 3 ? (silent ? '' : n.data)
+      : n.nodeType === 1 && (all || !n.matches(QUIET)) ? wordsOf(n, all) : '').join('');
+    return style.display === 'inline' && !el.matches('br') ? words : ` ${words} `;
+  };
+  // An id can point to a text that is hidden as a whole. All of it counts.
   const labelledBy = el => squash(byIds(el, el.getAttribute('aria-labelledby'))
-    .map(n => n.getAttribute('aria-label') || textOf(n)).join(' '));
+    .map(n => wordsOf(n, !notHidden(n))).join(' '));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
   const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|' +
@@ -112,7 +137,8 @@ PAUSE_CONTROL_JS = r"""
     'background|animations?|animated|motions?|movement|moving').source, 'iu');
   const BARE = ['play', 'start', 'resume', 'unpause', 'toggle', 'click', 'tap', 'press', 'here',
     'to', 'and', 'or', 'the', 'this', 'button'];
-  const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+  // An icon's name in a font, such as "pause_circle", is one word.
+  const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}\p{N}_]+/u)
     .every(word => !word || BARE.includes(word) || STOPS.test(word));
   // A name that only talks about stopping: "How to pause the video", "Stop-motion films",
   // a question. The weaker words do so before "pause" ("About the pause button"). After it
@@ -153,29 +179,76 @@ PAUSE_CONTROL_JS = r"""
   const isShow = el => !el.matches('html, body') && SLIDES.test([labelledBy(el), el.id,
     ...['class', 'aria-label', 'aria-roledescription'].map(a => el.getAttribute(a))].join(' '));
 
-  const labelOf = el => labelledBy(el) || squash(el.getAttribute('aria-label')) ||
-    squash([...(el.labels || [])].map(textOf).join(' '));
-  const nameOf = el => labelOf(el) || textOf(el) ||
-    squash(el.matches('input[type=button], input[type=submit]') ? el.value : '') ||
-    squash(el.getAttribute('alt')) ||
-    squash([...el.querySelectorAll('img[alt], svg title')]
-      .filter(n => !notHidden(el) || notHidden(n.matches('img') ? n : n.parentElement))
-      .map(n => n.getAttribute('alt') || n.textContent).join(' ')) ||
-    squash(el.getAttribute('title'));
-  // Hidden words in a control that has no others: no name, but a sign of what it is for.
-  const unseen = el => labelOf(el) || textOf(el) ? '' : squash([el.textContent,
-    ...[...el.querySelectorAll('img[alt]')].map(n => n.alt)].join(' '));
   // A checkbox is often hidden, with its label drawn as the control.
   const faces = el => [el, ...(el.labels || [])];
   const drawn = el => faces(el).some(n => n.checkVisibility());
-  const seen = el => {
-    if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
-    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-    if (r.width <= 1 || r.height <= 1 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) {
-      return false;
+  // The name, but for the title, which a browser takes when there is nothing else.
+  const givenName = el => labelledBy(el) || squash(el.getAttribute('aria-label')) ||
+    squash([...(el.labels || [])].filter(n => !n.matches(QUIET)).map(n => wordsOf(n)).join(' ')) ||
+    squash(wordsOf(el, !notHidden(el)));
+  const nameOf = el => givenName(el) || squash(el.getAttribute('title'));
+  // What people read on a control, whatever its name is.
+  const readOn = el => squash(faces(el).map(n => notHidden(n) ? n.innerText : '').join(' '));
+  // Hidden words in a control without a name: a sign of what it is for.
+  const unseen = el => givenName(el) ? '' : squash(faces(el).flatMap(n => [n.textContent,
+    ...[...n.querySelectorAll('img[alt]')].map(img => img.alt)]).join(' '));
+
+  // What a clip and a clip-path leave of a box, and of all that is in it or sticks out of
+  // it: the left, right, top and bottom edge. Other shapes are not read: on the 61 real
+  // pages looked at, each of them left something to be seen.
+  const clipsOf = (style, {left, right, top, bottom, width, height}) => {
+    const out = [], rect = /^rect\((.*)\)$/.exec(style.clip)?.[1].split(', ');
+    if (rect && /absolute|fixed/.test(style.position)) {
+      const [t, r, b, l] = rect.map((v, i) => v === 'auto' ? [0, width, height, 0][i]
+        : parseFloat(v));
+      out.push([left + l, left + r, top + t, top + b]);
     }
-    return !(s.clip === 'rect(0px, 0px, 0px, 0px)' || s.clipPath === 'inset(50%)');
+    const inset = /^inset\(([^)]*?)( round .*)?\)$/.exec(style.clipPath)?.[1];
+    if (inset) {
+      const size = (v, all) => parseFloat(v) * (v.endsWith('%') ? all / 100 : 1);
+      const [t, r = t, b = t, l = r] = inset.split(' ');
+      out.push([left + size(l, width), right - size(r, width),
+        top + size(t, height), bottom - size(b, height)]);
+    }
+    return out;
   };
+  // What is left of one side of an element, [from, to], in a box that cuts it off. What is
+  // outside a box that scrolls can be scrolled into it.
+  const cut = (side, from, to, overflow) => overflow === 'visible' ? side
+    : /auto|scroll/.test(overflow) && (side[1] <= from || side[0] >= to) ? [from, to]
+    : [Math.max(side[0], from), Math.min(side[1], to)];
+  // The part of an element that the boxes around it leave to be seen: across, and down.
+  const shownPart = el => {
+    const r = el.getBoundingClientRect();
+    let across = [r.left, r.right], down = [r.top, r.bottom], placed = el;
+    const crop = (left, right, top, bottom, style) => {
+      across = cut(across, left, right, style?.overflowX);
+      down = cut(down, top, bottom, style?.overflowY);
+    };
+    for (const box of above(el)) {
+      const style = getComputedStyle(box), edge = box.getBoundingClientRect();
+      if (style.display === 'contents') continue;
+      for (const sides of clipsOf(style, edge)) crop(...sides);
+      // Its overflow cuts off only what it places: an absolute button can have its place
+      // from a box further out.
+      if (box === el || (/absolute|fixed/.test(getComputedStyle(placed).position) &&
+        placed.offsetParent !== box)) continue;
+      placed = box;
+      // The page itself scrolls. In a span and in a drawing, overflow does nothing.
+      if (box.matches('html, body') || !(box instanceof HTMLElement) ||
+        style.display === 'inline') continue;
+      const {clientLeft: left, clientTop: top} = box;
+      crop(edge.left + left, edge.right - box.offsetWidth + left + box.clientWidth,
+        edge.top + top, edge.bottom - box.offsetHeight + top + box.clientHeight, style);
+    }
+    // People can scroll to the right and down, but nothing that is fixed to the window.
+    if (getComputedStyle(placed).position === 'fixed' && !placed.offsetParent) {
+      crop(0, innerWidth, 0, innerHeight);
+    } else crop(-scrollX, Infinity, -scrollY, Infinity);
+    return [across, down];
+  };
+  const seen = el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+    shownPart(el).every(([from, to]) => to - from > 1);
   const reachable = el => el.tabIndex >= 0 && el.checkVisibility({visibilityProperty: true}) &&
     !el.matches(':disabled, [aria-disabled=true]') &&
     !above(el).some(n => n.matches('[inert]'));
@@ -220,10 +293,11 @@ PAUSE_CONTROL_JS = r"""
     const line = above(media);
     const linked = targets.some(t => line.includes(t));
     if (!linked && targets.some(t => everyMedia.some(m => above(m).includes(t)))) return undefined;
-    // The title can add a doubt. It decides only for a name without words.
-    const name = nameOf(el), title = el.getAttribute('title') || '', says = name + ' ' + title;
-    const wordless = !/\p{L}/u.test(name), main = wordless ? says : name;
-    const inside = unseen(el), signs = says + ' ' + inside;
+    // The title, and what people read on it, can add a doubt. The title decides only for
+    // a name without words.
+    const name = nameOf(el), title = el.getAttribute('title') || '', read = readOn(el);
+    const wordless = !/\p{L}/u.test(name), main = wordless ? name + ' ' + title : name;
+    const says = [name, title, read].join(' '), inside = unseen(el), signs = says + ' ' + inside;
     const isAudio = media.tagName === 'AUDIO';
     // A slider can set a sound's volume. One that says something else ("Seek") is
     // not for that.
@@ -235,7 +309,7 @@ PAUSE_CONTROL_JS = r"""
     // Wherever it is and whatever it points to, it may be for help text or a slideshow.
     // The "slider" of a sound's volume is no slideshow.
     const topic = isAudio && VOLUME.test(says) ? says.replace(/slider/gi, '') : says;
-    const other = showsMore(el) || [name, title].some(talks) ? 'shows'
+    const other = showsMore(el) || [name, title, read].some(talks) ? 'shows'
       : SLIDES.test(topic) ? 'subject' : null;
     if (targets.includes(media) && stops) {
       return !face ? 'hidden' : !reachable(el) ? 'keyboard' : other;
@@ -258,17 +332,19 @@ PAUSE_CONTROL_JS = r"""
       // It points to something else, with no video in it: what the page says counts
       // for more than how near it is.
       if (hints && targets.length && !linked) return 'subject';
-      if (!face) return hints ? 'hidden' : undefined;
       if (!stops) {
         const code = [el, ...el.querySelectorAll('*')].map(codeOf).join(' ');
-        const mayStop = hints || MAY_STOP.test(name) || MAY_STOP.test(inside) ||
-          SIGN.test(name) || CODE.test(code) ||
-          (!name && !above(el).some(n => n.matches(APART)));
-        return mayStop ? 'name' : undefined;
+        const mayStop = hints || CODE.test(code) ||
+          [name, read, inside].some(text => MAY_STOP.test(text) || SIGN.test(text)) ||
+          (face && !name && !above(el).some(n => n.matches(APART)));
+        return !mayStop ? undefined : face ? 'name' : 'hidden';
       }
+      if (!face) return 'hidden';
       if (!reachable(el)) return 'keyboard';
       if (other) return other;
-      if (!aboutVideo(main) || !aboutVideo(title)) return 'subject';
+      // People may read "Pause announcements" on a button with the name "Pause".
+      if (!aboutVideo(main) || !aboutVideo(title) ||
+        (STOPS.test(read) && !aboutVideo(read))) return 'subject';
       // "Pause" alone, on a slideshow that lies over the video, or pointing to one
       // that holds it, is the slideshow's.
       if (!VIDEO.test(main) && [...above(el), ...targets].some(isShow)) return 'subject';

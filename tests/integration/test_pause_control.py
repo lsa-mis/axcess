@@ -373,6 +373,15 @@ def _button(name: str, attributes: str = "", style: str = _ON_IT) -> str:
     return f'<button type="button" {attributes} style="{style}">{name}</button>'
 
 
+def _for_the_ear(words: str) -> str:
+    return f'<span style="{HIDDEN_TEXT}">{words}</span>'
+
+
+def _boxed(box: str, button: str = "width:90px;height:30px") -> str:
+    """A Pause button in a box with a style of its own, on the video."""
+    return _hero(f'<div style="{box}">{_button("Pause", style=button)}</div>')
+
+
 _FAR = '<div style="height:900px"></div>'
 _HELP = '<section id="help">Press the space bar to pause the video.</section>'
 
@@ -477,6 +486,133 @@ WRITTEN = [
         ["hidden"],
         id="shown only later",
     ),
+    pytest.param(
+        _hero(_button("Play video", style=f"{_ON_IT};opacity:0")),
+        ["hidden"],
+        id="Play, shown only under the mouse",
+    ),
+    pytest.param(
+        _hero(_button("", 'class="btn-pause"', f"{_ON_IT};opacity:0")),
+        ["hidden"],
+        id="only its code says it, and it is not visible",
+    ),
+    pytest.param(
+        _hero(_button("", style=f"{_ON_IT};opacity:0")), ["none"], id="no name, and not visible"
+    ),
+    pytest.param(
+        _hero(_button("Pause", style=f"{_ON_IT};clip:rect(1px 1px 1px 1px)")),
+        ["hidden"],
+        id="a clip leaves nothing of it",
+    ),
+    # --- the boxes around it can leave nothing of it to be seen
+    pytest.param(_boxed(f"{_ON_IT};clip:rect(0 0 0 0)"), ["hidden"], id="in a box with a clip"),
+    pytest.param(
+        _boxed("clip:rect(0 0 0 0)"), ["clear"], id="a clip does nothing to a box in the text"
+    ),
+    pytest.param(
+        _boxed(f"{_ON_IT};clip-path:inset(50% round 8px)"),
+        ["hidden"],
+        id="in a box with a clip-path",
+    ),
+    pytest.param(
+        _boxed(f"{_ON_IT};clip-path:inset(0 100% 0 0)"),
+        ["hidden"],
+        id="in a box that opens from the left",
+    ),
+    pytest.param(
+        _boxed(f"{_ON_IT};clip-path:inset(0 round 8px)"),
+        ["clear"],
+        id="in a box with round corners",
+    ),
+    pytest.param(
+        _boxed(
+            "position:absolute;left:0;width:200px;height:60px;clip-path:inset(0)",
+            "position:absolute;left:300px",
+        ),
+        ["hidden"],
+        id="a clip-path cuts off what sticks out of the box",
+    ),
+    pytest.param(
+        _boxed(
+            "position:absolute;left:0;width:200px;height:60px;clip:rect(auto auto auto auto)",
+            "position:absolute;left:300px",
+        ),
+        ["hidden"],
+        id="a clip cuts off what sticks out of the box",
+    ),
+    pytest.param(
+        _boxed(f"{_ON_IT};clip:rect(auto auto auto auto)"),
+        ["clear"],
+        id="in a box with a loose clip",
+    ),
+    pytest.param(
+        _boxed(f"{_ON_IT};width:200px;height:60px;clip-path:inset(30px 10px)"),
+        ["hidden"],
+        id="in a box with a clip-path in pixels",
+    ),
+    pytest.param(
+        _boxed("display:contents;clip-path:inset(0)"),
+        ["clear"],
+        id="a clip-path does nothing to an element without a box",
+    ),
+    pytest.param(_boxed("height:0;overflow:hidden"), ["hidden"], id="in a closed panel"),
+    pytest.param(
+        _boxed("height:0;overflow:auto;border:2px solid"),
+        ["hidden"],
+        id="in a closed panel with a border, that scrolls when it is open",
+    ),
+    pytest.param(
+        _boxed("overflow:hidden", _ON_IT),
+        ["clear"],
+        id="in a box without height that does not place it",
+    ),
+    pytest.param(
+        _hero(
+            f'<span style="position:relative;overflow:hidden">{_button("Pause", style="")}</span>'
+        ),
+        ["clear"],
+        id="overflow does nothing to a span",
+    ),
+    pytest.param(
+        _boxed(
+            "position:relative;width:200px;height:60px;overflow:hidden",
+            "position:absolute;left:300px",
+        ),
+        ["hidden"],
+        id="on a slide that is not shown",
+    ),
+    pytest.param(
+        _boxed(
+            "position:relative;width:200px;height:60px;overflow:auto",
+            "position:absolute;left:300px",
+        ),
+        ["clear"],
+        id="in a box that people can scroll",
+    ),
+    pytest.param(
+        _boxed("position:fixed;top:0;right:0;transform:translateX(100%)"),
+        ["hidden"],
+        id="in a drawer beside the window",
+    ),
+    pytest.param(
+        _boxed("position:absolute;left:-100px;width:100px"),
+        ["hidden"],
+        id="in a drawer to the left of the page",
+    ),
+    pytest.param(
+        _hero(_button("Pause", style="position:absolute;right:16px;top:1100px"), height=1200)
+        + "<style>html,body{height:100%;overflow:hidden}</style>",
+        ["clear"],
+        id="further down a page that cannot scroll at the moment",
+    ),
+    pytest.param(
+        _hero(
+            f'<svg width="200" height="60" style="{_ON_IT}"><foreignObject width="200" height="60">'
+            f"{_button('Pause', style='')}</foreignObject></svg>"
+        ),
+        ["clear"],
+        id="in a drawing",
+    ),
     # --- the name
     pytest.param(_hero(_button("")), ["name"], id="no name"),
     pytest.param(_hero(_button("Play")), ["name"], id="Play"),
@@ -501,12 +637,46 @@ WRITTEN = [
         id="the name is a drawing's",
     ),
     pytest.param(
+        _hero(_button('<svg width="20" height="20" aria-label="Pause"></svg>')),
+        ["clear"],
+        id="the name is a drawing's label",
+    ),
+    pytest.param(
+        _hero(_button('<svg width="60" height="20"><text y="15">Pause</text></svg>')),
+        ["name"],
+        id="a word that is drawn is no name",
+    ),
+    pytest.param(
+        _hero(_button('<img alt="Pause" width="20" height="20"> announcements')),
+        ["subject"],
+        id="the name is a picture's and a word",
+    ),
+    pytest.param(
+        _hero(_button('<span role="img" aria-label="Play">Pause</span>')),
+        ["name"],
+        id="a part of it has a label, which counts for its words",
+    ),
+    pytest.param(_hero(_button("Play<br>Pause")), ["clear"], id="the name is on two lines"),
+    pytest.param(
+        _hero(_button('<span style="display:contents">Pause</span>')),
+        ["clear"],
+        id="the name is in a part without a box",
+    ),
+    pytest.param(
         _hero(
             f'<input type="checkbox" id="c" style="{HIDDEN_TEXT}">'
             f'<label for="c" style="{_ON_IT}">Pause video</label>'
         ),
         ["clear"],
         id="a checkbox drawn as its label",
+    ),
+    pytest.param(
+        _hero(
+            f'<header><input type="checkbox" id="c" style="{_ON_IT}">'
+            '<label for="c" hidden>Pause</label></header>'
+        ),
+        ["name"],
+        id="a checkbox whose label is hidden, in the page's header",
     ),
     # --- it stops something else
     pytest.param(_hero(_button("Pause announcements")), ["subject"], id="Pause announcements"),
@@ -588,6 +758,11 @@ WRITTEN = [
         _hero(_button("<span hidden>Pause video</span>")), ["name"], id="its words are hidden"
     ),
     pytest.param(
+        _hero(_button('<span style="visibility:hidden">Pause</span> video')),
+        ["name"],
+        id="the word Pause in it is hidden",
+    ),
+    pytest.param(
         _hero(f"<header>{_button('<span hidden>Pause</span>')}</header>"),
         ["name"],
         id="its words are hidden, in the page's header",
@@ -647,6 +822,95 @@ WRITTEN = [
         + '<ul id="n" aria-label="Stories"><li>Stop smoking, the video</li></ul>',
         ["none"],
         id="named by a list that has a name of its own",
+    ),
+    pytest.param(
+        _hero(
+            _button(
+                '<span style="visibility:hidden">Play '
+                '<b style="visibility:visible">Pause</b></span>'
+            )
+        ),
+        ["clear"],
+        id="a word that is shown, in a part that is hidden",
+    ),
+    # --- aria-hidden: people can see these words, and they are no part of the name
+    pytest.param(
+        _hero(_button(f'<span aria-hidden="true">Pause</span>{_for_the_ear("Play video")}')),
+        ["name"],
+        id="people see Pause, and its name is Play video",
+    ),
+    pytest.param(
+        _hero(_button(f'<i aria-hidden="true">pause_circle</i>{_for_the_ear("Pause")}')),
+        ["clear"],
+        id="people see an icon, and its name is Pause",
+    ),
+    pytest.param(
+        _hero(_button(f'<span aria-hidden="true">Slideshow</span>{_for_the_ear("Pause")}')),
+        ["subject"],
+        id="people see Slideshow, and its name is Pause",
+    ),
+    pytest.param(
+        _hero(_button("Pause announcements", 'aria-label="Pause"')),
+        ["subject"],
+        id="people see Pause announcements, and its name is Pause",
+    ),
+    pytest.param(
+        _hero(_button("II", 'aria-label="Pause"')),
+        ["clear"],
+        id="people see two letters as bars, and its name is Pause",
+    ),
+    pytest.param(
+        _hero(_button('<span aria-hidden="true">How to</span> pause video')),
+        ["shows"],
+        id="people see How to pause video, and its name is pause video",
+    ),
+    pytest.param(
+        _hero(f"<header>{_button('Pause', 'aria-label=Menu')}</header>"),
+        ["name"],
+        id="people see Pause, and its name is Menu",
+    ),
+    pytest.param(
+        _hero(f"""<header>{_button('<b aria-hidden="true">&#10074;&#10074;</b>')}</header>"""),
+        ["name"],
+        id="people see two bars, and it has no name, in the page's header",
+    ),
+    pytest.param(
+        _hero(_button("&#10074;&#10074;", 'aria-label="Hareketi duraklat"')),
+        ["name"],
+        id="people see two bars, and its name is Turkish, which the check cannot read",
+    ),
+    pytest.param(
+        _hero(_button('<svg width="20" height="20" aria-hidden="TRUE"><title>Pause</title></svg>')),
+        ["name"],
+        id="its drawing is named Pause, and it has no name",
+    ),
+    pytest.param(
+        _hero(_button("", 'aria-labelledby="n"'))
+        + '<p id="n">Play <b aria-hidden="true">Pause</b></p>',
+        ["name"],
+        id="named by a text with an aria-hidden Pause in it",
+    ),
+    pytest.param(
+        _hero(_button("", 'aria-labelledby="n"'))
+        + '<div aria-hidden="true"><p id="n">Pause video</p></div>',
+        ["clear"],
+        id="named by a text in a part that is aria-hidden",
+    ),
+    pytest.param(
+        _hero(
+            f'<label style="{_ON_IT}"><input type="checkbox">'
+            f'<span aria-hidden="true">Pause</span>{_for_the_ear("Film")}</label>'
+        ),
+        ["name"],
+        id="a checkbox with an aria-hidden Pause in its label",
+    ),
+    pytest.param(
+        _hero(
+            f'<input type="checkbox" id="c" style="{_ON_IT}">'
+            '<label for="c" aria-hidden="true">Pause video</label>'
+        ),
+        ["name"],
+        id="a checkbox whose label is aria-hidden",
     ),
     # --- it may only show another part of the page
     pytest.param(
@@ -835,13 +1099,18 @@ async def test_each_rule(page: Page, body: str, expected: list[str]) -> None:
     assert [answer for answer, _name in await _judge(page, body)] == expected
 
 
-async def test_a_button_inside_a_web_component_counts(page: Page) -> None:
+@pytest.mark.parametrize(
+    ("outside", "inside"), [("", "Pause"), ("Pause", "<slot></slot>")], ids=["its own", "a slot"]
+)
+async def test_a_button_inside_a_web_component_counts(
+    page: Page, outside: str, inside: str
+) -> None:
     found = await _judge(
         page,
-        _hero("<video-controls></video-controls>")
-        + """<script>
-        document.querySelector('video-controls').attachShadow({mode: 'open'}).innerHTML =
-          '<button style="position:absolute;right:16px;bottom:16px">Pause</button>';
+        _hero(f"<video-controls>{outside}</video-controls>")
+        + f"""<script>
+        document.querySelector('video-controls').attachShadow({{mode: 'open'}}).innerHTML =
+          '<button style="position:absolute;right:16px;bottom:16px">{inside}</button>';
         </script>""",
     )
     assert found == [["clear", "Pause"]]
