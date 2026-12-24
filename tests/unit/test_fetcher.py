@@ -12,6 +12,7 @@ import respx
 from audit.crawler.fetcher import (
     AuthenticatedStaticFetcher,
     FetchError,
+    FetchResult,
     StaticFetcher,
     _parse_retry_after,
 )
@@ -102,6 +103,17 @@ async def test_a_page_is_kept_in_utf_8_and_a_file_as_it_is(signed_in: bool) -> N
     # Nothing does, so its letters decide. A file's bytes are never touched.
     assert await _fetched(signed_in, sent, "text/html") == text.encode()
     assert await _fetched(signed_in, sent, "application/pdf") == sent
+
+
+def test_the_same_file_is_one_page_whatever_encoding_the_server_names() -> None:
+    """Two servers of one site can name different ones for it."""
+    sent = "<p>caf\u00e9</p>".encode()
+    right, wrong = (
+        FetchResult("https://x.test/", 200, f"text/html; charset={name}", sent, None).in_utf_8()
+        for name in ("utf-8", "iso-8859-1")
+    )
+    assert right.body != wrong.body
+    assert right.html_hash == wrong.html_hash
 
 
 @pytest.mark.asyncio

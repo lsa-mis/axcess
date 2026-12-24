@@ -199,8 +199,10 @@ class FetchResult:
     def html_hash(self) -> str:
         """The same for two addresses that gave the same page.
 
-        Not of a ``body`` put into UTF-8: a scan can be continued that an older
-        version began, and that one stored the hash of what the server sent.
+        Of what the server sent, not of a ``body`` put into UTF-8: a scan can be
+        continued that an older version began, and that one stored this hash. And
+        two servers of one site can name different encodings for the same file,
+        which is still one page.
         """
         return self.sent_hash or hashlib.sha256(self.body).hexdigest()
 
