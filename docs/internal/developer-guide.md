@@ -400,21 +400,29 @@ covers those.
 
 ### Add a migration
 
-The newest migration is `0029`, so the next one is `0030`. Every migration is
-a pair of files, as [AGENTS.md](../../AGENTS.md) requires:
+A change to the tables is a pair of SQL files, as
+[AGENTS.md](../../AGENTS.md) requires:
 
 ```text
-src/audit/db/migrations/0030_<description>.sql
-src/audit/db/migrations/0030_<description>.rollback.sql
+src/audit/db/migrations/<number>_<description>.sql
+src/audit/db/migrations/<number>_<description>.rollback.sql
 ```
 
-Write standard SQLite in both. If you need to widen the
-`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in
-`0012_protected_image_pipeline.sql`, which lists every current value, because
-SQLite cannot alter a CHECK in place. Drop and recreate both indexes on
-`pipeline` around it (`idx_a11y_pipeline` and `idx_a11y_rule_lookup`), or the
-rebuild fails. [Adding a check](adding-a-check.md#checklist-a-new-browser-probe)
-has the full recipe.
+Take the number after the newest one in that folder. Look at the open pull
+requests too, because they may already use it.
+
+A few migrations are one Python file that holds both steps, such as
+`0052_strip_start_address_passwords.py`. Use Python only for a repair that
+SQL alone cannot do.
+
+Write standard SQLite in both SQL files. If you need to widen the
+`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in the
+newest migration that did so, today `0038_markup_pipeline.sql`. It lists every
+current value, because SQLite cannot alter a CHECK in place. Drop and recreate
+both indexes on `pipeline` around it (`idx_a11y_pipeline` and
+`idx_a11y_rule_lookup`), or the rebuild fails.
+[Adding a check](adding-a-check.md#checklist-a-new-browser-probe) has the full
+recipe.
 
 Apply it with `make migrate`. The Makefile describes `make migrate-rollback`
 as rolling back the last migration, so try it on a scratch database rather
@@ -425,8 +433,10 @@ make migrate DB=data/scratch.db
 make migrate-rollback DB=data/scratch.db
 ```
 
-The test fixtures pick up new migrations automatically. Each test session runs
-every forward `.sql` file, in filename order, into a template database once.
+The test fixtures pick up new `.sql` migrations automatically. Each test
+session runs every forward `.sql` file, in filename order, into a template
+database once. They skip the Python ones, so a Python migration needs a test of
+its own.
 `tmp_db` copies that template into each test's database with SQLite's backup
 API, and tests that open their own connection get the same copy from
 `migrate_db`.

@@ -30,7 +30,7 @@ has the file-by-file tree.
 | Stage | Package | Main entry point |
 | --- | --- | --- |
 | Crawl and render | `audit.crawler` | `orchestrator.run_crawl`, `js_fetcher.JsFetcher.fetch` |
-| Checks in the browser | `audit.analyzer` (`axe.py`, `keyboard/`, `focus/`, `visual/`, `interaction/`, `responsive/`) | `AxeAnalyzer.run` and each probe's `run` |
+| Checks in the browser | `audit.analyzer` (`axe.py`, `markup/`, `keyboard/`, `focus/`, `visual/`, `interaction/`, `responsive/`, `forms/`) | `AxeAnalyzer.run` and each probe's `run` |
 | Second rule engine (optional) | `audit.analyzer.alfa_worker` and the Node worker in `src/audit/alfa_runner/worker.mjs` | `AlfaWorker.submit` |
 | Image extraction | `audit.extractor` | `pipeline.process_page` |
 | OCR and vision model | `audit.analyzer.ocr`, `audit.analyzer.vlm` | `ocr.pool.OcrPool`, `vlm.ollama.OllamaProvider` |
@@ -74,9 +74,11 @@ it accepts requests.
 3. Reclaims expired job leases, drops queued jobs that fall outside the scope,
    and seeds the queue with the start page, plus the search page when a search
    journey is configured.
-4. Builds each analyzer once for the whole crawl: axe-core, Alfa, the
-   keyboard, responsive, focus, visual, and click-through probes, the lazy
-   Chromium holder, and the AI language checks.
+4. Builds each check once for the whole crawl. `build_page_checks` makes the
+   ones that run in the browser, for public and sign-in scans alike: axe-core,
+   Alfa, and the page code, keyboard, responsive, focus, form error, visual,
+   and click-through checks. Then come the lazy Chromium holder and the AI
+   language checks.
 5. Starts `config.workers` asyncio workers. Each one leases jobs from the
    SQLite queue with a 120 second lease and runs `_process_job`.
 6. After the workers finish, runs `synthesize_findings` if the scan completed,
@@ -91,7 +93,7 @@ it accepts requests.
 1. **Gatekeeping.** Scope, the blocklist and exclusions, and robots.txt are
    checked again. Skipped pages are counted in memory and logged, not stored.
 2. **Fetch.** A plain HTTP fetch, then a render in Chromium. By default
-   (`js_eager=True`) every HTML page is rendered. With `--static-only`, only
+   (`js_eager=True`) every HTML page is rendered. With Fast scan, only
    pages that look like a script-only shell or a bot challenge are rendered.
    `skip_static_when_rendering` (off by default) skips the plain fetch. A
    login scan is browser-only, except when it loads pages without running
@@ -118,8 +120,9 @@ it accepts requests.
    (`AlfaAnalyzer`, `alfa_runner/runner.mjs`) was removed the same day: the
    sign-in companion and the desktop start-up check snapshot their own tab
    too, so Alfa runs one way everywhere.
-6. **Browser checks.** Keyboard, responsive, focus, visual, and click-through
-   results are persisted. These exist only for rendered pages.
+6. **Browser checks.** Keyboard, responsive, focus, page code, form error,
+   visual, and click-through results are persisted. These exist only for
+   rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
    when the page was rendered. They get no screenshots.
 8. **Follow links.** In-scope links from `<a href>`, plus URLs that the
@@ -131,21 +134,24 @@ it accepts requests.
 The browser checks run inside `JsFetcher.fetch` (`src/audit/crawler/js_fetcher.py`)
 while the page is still open, in a fixed order:
 
-1. axe-core, first, because it needs a quiet DOM.
-2. The keyboard check, which presses Tab and Shift+Tab.
-3. The focus check.
-4. The visual check, which may take a screenshot for the vision model.
-5. The click-through check, which operates controls and runs axe-core again on
-   each new state. The load-state results are its baseline, so nothing is
-   reported twice.
-6. The responsive check, last, because it resizes the viewport and injects
-   CSS.
-7. Outlined element screenshots for the findings, up to 100 per page.
-8. The configured search journey, only on its entry page.
+1. axe-core, first, because it needs a quiet DOM. Alfa takes its snapshot
+   right after.
+2. The page code check, which only reads.
+3. The keyboard check, which presses Tab and Shift+Tab.
+4. The focus check.
+5. The visual check, which may take a screenshot for the vision model.
+6. The click-through check, which operates controls and runs axe-core and Alfa
+   again on each new state. The load-state results are its baseline, so
+   nothing is reported twice.
+7. The responsive check, after the checks that read the page, because it
+   resizes the viewport and injects CSS.
+8. Outlined element screenshots for the findings, up to 100 per page.
+9. The configured search journey, only on its entry page.
+10. The form error check, last, because it loads the page again.
 
 Results travel back on `FetchResult` fields (`src/audit/crawler/fetcher.py`).
-Only axe-core runs again in revealed states. The keyboard, focus, responsive,
-and visual checks run once, on the page as it loaded.
+Only axe-core and Alfa run again in revealed states. The other checks run
+once, on the page as it loaded.
 
 ## The image-of-text pipeline in detail
 
@@ -258,8 +264,8 @@ Exports and the review app are views of them.
 
 `audit.db.schema.connect` opens every connection in WAL mode with foreign keys
 on and a 5 second busy timeout. The schema lives in
-`src/audit/db/migrations/` as 29 numbered forward migrations (`0001` to
-`0029`), each paired with a `.rollback.sql` file.
+`src/audit/db/migrations/` as numbered forward migrations. Each `.sql` one is
+paired with a `.rollback.sql` file; the few written in Python hold both steps.
 
 - `make migrate` applies them with yoyo for a source install.
 - The desktop sidecar applies them at startup, under a file lock.
@@ -303,18 +309,20 @@ AI language criteria.
 ### The pipeline discriminator
 
 `page_a11y_findings.pipeline` says which check wrote a row. Its CHECK
-constraint (last widened in `0012`) allows exactly these values:
+constraint (last widened in `0038`) allows exactly these values:
 
 | Value | Written by | Added in |
 | --- | --- | --- |
-| `axe` | axe-core, plus click-through and search results, which carry `revealed_by` | `0003` (the column default) |
+| `axe` | axe-core, plus its click-through and search results, which carry `revealed_by` | `0003` (the column default) |
 | `semantic` | The AI language checks, with `rule_id` set to `semantic:<criterion>` | `0003` |
 | `keyboard` | The keyboard trap check | `0004` |
 | `responsive` | The reflow, zoom, and text spacing checks | `0005` |
 | `focus` | The focus not obscured and positive tabindex checks | `0006` |
 | `visual` | The motion, autoplay audio, and meaningful sequence checks | `0007` |
-| `alfa` | Siteimprove Alfa | `0010` |
+| `alfa` | Siteimprove Alfa, plus its click-through and search results | `0010` |
 | `protected_image` | Image-of-text leads from the protected companion | `0012` |
+| `forms` | The form error check | `0034` |
+| `markup` | The page code check | `0038` |
 
 Two things trip people up:
 
@@ -325,10 +333,10 @@ Two things trip people up:
   the focus check prefixes its IDs.
 
 SQLite cannot change a CHECK constraint in place, so adding a value means
-rebuilding the column. `0012_protected_image_pipeline.sql` is the latest
-rebuild. A new one must also drop and recreate the index
-`idx_a11y_rule_lookup` from `0029_hot_path_indexes.sql`, or SQLite refuses to
-drop the column. [Adding a check](adding-a-check.md) has the full recipe.
+rebuilding the column. `0038_markup_pipeline.sql` is the latest rebuild. It
+also drops and recreates the two indexes that name `pipeline`, or SQLite
+refuses to drop the column. [Adding a check](adding-a-check.md) has the full
+recipe.
 
 ### Content-addressed blobs
 
@@ -413,23 +421,24 @@ Nothing is grouped at write time. `issues.list_issues` in
 `src/audit/web/issues.py` builds issue groups at read time from two sources:
 
 - `_axe_issue_rows` groups `page_a11y_findings` by `(pipeline, rule_id)`
-  through `a11y_queries.grouped_by_rule`. Alfa groups are also split by
-  outcome, so "failed" and "cannot tell" never share a group.
+  through `a11y_queries.grouped_by_rule`. Results a rule engine could not
+  decide ("cannot tell") get their own group, never shared with failures.
 - `_image_issue_rows` groups image findings by `(classification,
   alt_adequacy)` through `image_findings_queries.grouped_by_remediation`.
 
 | Issue key | Source |
 | --- | --- |
-| `axe:<rule_id>` | axe-core, including click-through and search results |
+| `axe:<rule_id>`, `axe:<rule_id>:cant_tell` | axe-core, including click-through and search results |
 | `alfa:<rule_id>:<failed or cant_tell>` | Siteimprove Alfa |
 | `semantic:<criterion>` | AI language checks |
-| `<pipeline>:<rule_id>` | The keyboard, responsive, focus, visual, and protected image checks |
+| `<pipeline>:<rule_id>` | The page code, keyboard, responsive, focus, form error, visual, and protected image checks |
 | `image:<classification>_<adequacy>` | Image-of-text findings |
 
-Each row gets a `review_lane` of `likely_barrier`, `expert_review`, or
-`informational`, which the Issues table shows as
-[Mostly sure](../glossary.md#mostly-sure), [Not sure](../glossary.md#not-sure),
-and [For information](../glossary.md#for-information). By default, rows sort by
+Each row gets a `review_lane` of `likely_barrier`, `measured`,
+`expert_review`, or `informational`, which the Issues table shows as
+[Mostly sure](../glossary.md#mostly-sure), [Measured](../glossary.md#measured),
+[Not sure](../glossary.md#not-sure), and
+[For information](../glossary.md#for-information). By default, rows sort by
 group first, then by priority within a group. [Detection pipelines](detection-pipelines.md)
 explains which checks land in which group and where to change it.
 
@@ -611,9 +620,13 @@ Rules that are fixed for login scans:
 - The start URL must use HTTPS and a DNS name, not an IP address,
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
-- robots.txt is ignored, the crawl is browser-only, the AI language and visual
-  checks are off, the focus check is on, and the scan cannot be resumed.
-- The vision model, if used, must be Ollama on a literal loopback address.
+- The scan cannot be resumed.
+- The AI checks, when chosen, run only on a model service on this computer
+  (`_local_login_model_endpoint` in `src/audit/web/server.py`).
+
+The checks, robots.txt, and Fast scan are choices, as in a public scan. Only
+some defaults differ, such as ignoring robots.txt. The `sign_in` part of
+`src/audit/rules/scan_defaults.json` lists them.
 
 A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By
