@@ -628,15 +628,8 @@ def detail_for_row(
 
     # Help URL preference: YAML card → the row itself (the list builder
     # already resolved the per-finding URL, dequeuniversity for axe,
-    # the WCAG Understanding pages for the dynamic probes) → for axe,
-    # one last look at the grouped data.
+    # the WCAG Understanding pages for the dynamic probes).
     help_url: str | None = meta.get("help_url") or row.help_url
-    if row.pipeline == "axe" and not help_url:
-        rule_id = axe_rule_id(row.issue_key)
-        groups = a11y_queries.grouped_by_rule(conn, scan_id)
-        match = next((g for g in groups if g["rule_id"] == rule_id), None)
-        if match:
-            help_url = match.get("help_url") or None
 
     # The card first; else what the row itself carries (an Alfa rule or an
     # older observation with no card has its own description and steps).
