@@ -35,6 +35,7 @@ from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.export import ProtectedExportError, render_redacted_protected_report
 from audit.protected.models import (
     COMPANION_VERSION,
+    COMPANION_VERSION_HEADER,
     WCAG_SC,
     AgentEnrollmentCreate,
     CompanionEvent,
@@ -780,6 +781,12 @@ def build_protected_router(
         active_vault = _require_vault(vault)
         with get_conn() as conn:
             enrollment = await _require_agent(conn, request, settings, enrollment_id)
+            # Before the lease, which holds up every hosted scan until it runs out.
+            if request.headers.get(COMPANION_VERSION_HEADER) != str(COMPANION_VERSION):
+                raise HTTPException(
+                    status_code=412,
+                    detail="Use the same version of Axcess for the service and the helper app.",
+                )
             # Expired heartbeats are an interruption, not a reason to keep a
             # browser session or let its late events mutate this report.
             recover_stale_protected_run_leases(conn)
@@ -855,7 +862,6 @@ def build_protected_router(
             # and the companion refuses a field that the record does not have
             # (``CompanionWork``): until 2026-12-24 no hosted scan could start.
             "protection": jsonable_encoder(record),
-            "companion_version": COMPANION_VERSION,
         }
 
     @router.post("/agents/{enrollment_id}/heartbeat")

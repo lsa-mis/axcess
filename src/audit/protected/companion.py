@@ -60,6 +60,7 @@ from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
     COMPANION_VERSION,
+    COMPANION_VERSION_HEADER,
     CompanionEvent,
     ProtectedIndexFinding,
     ProtectedIndexPipeline,
@@ -89,6 +90,9 @@ _MAX_OCR_IMAGE_PIXELS = 24_000_000
 _MAX_OCR_STDOUT_BYTES = 1_000_000
 _MAX_OCR_STDERR_BYTES = 64 * 1024
 _HEARTBEAT_INTERVAL_S = 20.0
+_USE_ONE_VERSION = (
+    "The helper app and the service do not fit together. Use the same version of Axcess for both."
+)
 _Awaited = TypeVar("_Awaited")
 
 
@@ -159,7 +163,6 @@ class CompanionWork(BaseModel):
     config: dict[str, Any]
     run_lease_id: str = Field(min_length=24, max_length=200, repr=False)
     protection: ProtectedScanRecord
-    companion_version: int = Field(ge=COMPANION_VERSION, le=COMPANION_VERSION)
 
     @model_validator(mode="after")
     def verify_scan_binding_and_no_session_fields(self) -> CompanionWork:
@@ -244,14 +247,15 @@ class ProtectedCompanionClient:
         return _json_object(response)
 
     async def get_work(self) -> CompanionWork:
-        response = await self._request("GET", f"/api/agents/{self._enrollment_id}/work")
+        response = await self._request(
+            "GET",
+            f"/api/agents/{self._enrollment_id}/work",
+            headers={COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
+        )
         try:
             return CompanionWork.model_validate(_json_object(response))
         except Exception as exc:
-            raise CompanionError(
-                "The helper app cannot read the scan that the service sent. "
-                "Use the same version of Axcess for both."
-            ) from exc
+            raise CompanionError(_USE_ONE_VERSION) from exc
 
     async def heartbeat(self, run_lease_id: str) -> None:
         await self._request(
@@ -296,6 +300,8 @@ class ProtectedCompanionClient:
             # is authoritative. Do not reinterpret it as a crawler failure
             # and overwrite the paused lifecycle with ``failed``.
             raise CompanionServiceStateError(response.status_code)
+        if response.status_code == 412:
+            raise CompanionError(_USE_ONE_VERSION)
         # Never include the body: it might include an upstream reverse-proxy
         # diagnostic or request context. The bounded status is enough for the
         # auditor to retry pairing or contact the deployment owner.

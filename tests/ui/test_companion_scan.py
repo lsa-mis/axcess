@@ -173,10 +173,16 @@ async def test_a_companion_of_another_version_takes_no_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An older one would open delete links as the person who signed in."""
-    monkeypatch.setattr(protected_api, "COMPANION_VERSION", COMPANION_VERSION + 1)
     async with _paired(protected_client) as (client, _):
         with pytest.raises(companion.CompanionError, match="same version of Axcess"):
-            await client.get_work()
+            # One from before 2026-12-24 sends no number.
+            await client._request("GET", f"/api/agents/{client._enrollment_id}/work")
+        with monkeypatch.context() as other:
+            other.setattr(companion, "COMPANION_VERSION", COMPANION_VERSION - 1)
+            with pytest.raises(companion.CompanionError, match="same version of Axcess"):
+                await client.get_work()
+        # Neither may hold the scan, or the right one has to wait for 90 seconds.
+        await client.get_work()
 
 
 @pytest.mark.parametrize("event", CompanionEvent)

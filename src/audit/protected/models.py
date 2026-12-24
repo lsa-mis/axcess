@@ -480,16 +480,17 @@ class ProtectedAuditEvent(BaseModel):
         return value
 
 
-#: A companion takes work only from a service that has this same number. Raise it
+#: The service gives work only to a companion that sends this same number. Raise it
 #: for an event that is new in ``CompanionEvent`` and for a field that is new in
 #: ``ProtectedPageIndex``, because an older service refuses them, which ends the
 #: scan. Raise it too when an older companion must not scan any more.
 #:
 #: 2 (2026-12-24): the companion leaves out the links that
 #: ``url_policy.link_refusal`` names. One from before opens delete links as the
-#: person who signed in. It does not know this field, so it refuses the work.
+#: person who signed in. It sends no number, so it gets no work.
 #: 3 (2026-12-24): ``PAGE_ERROR``, ``PAGE_NOT_HTML`` and ``ai_unanswered``.
 COMPANION_VERSION = 3
+COMPANION_VERSION_HEADER = "X-Axcess-Companion-Version"
 
 
 class CompanionEvent(Enum):

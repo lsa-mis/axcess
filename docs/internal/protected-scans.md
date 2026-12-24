@@ -333,10 +333,12 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    compatible aliases for installations that already use the main Axcess CLI.
 
    Install the same version of Axcess on the service and on the auditor's
-   computer. The service sends its `COMPANION_VERSION`
-   (`src/audit/protected/models.py`) with the work, and the companion starts only
-   when its own is the same. So a companion from before 2026-12-24 gets no scan:
-   it would open links that sign out, delete or remove.
+   computer. The companion sends its `COMPANION_VERSION`
+   (`src/audit/protected/models.py`) when it asks for the scan, in the header
+   `X-Axcess-Companion-Version`. The proxy has to pass that header on. The service
+   refuses every other version, before it hands out the scan or holds it for 90
+   seconds. So a companion from before 2026-12-24 gets no scan: it would open links
+   that sign out, delete or remove.
 
 5. Complete the application sign-in and MFA yourself in the visible browser.
    When the browser has returned to an approved application origin, press
