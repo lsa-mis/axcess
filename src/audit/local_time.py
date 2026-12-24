@@ -8,7 +8,11 @@ date.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
+
+#: Another time zone than this computer's own. Only the tests set one, so a
+#: recorded file names the same day on every computer.
+ZONE: tzinfo | None = None
 
 
 def local_time(stored: str | None) -> datetime | None:
@@ -24,4 +28,4 @@ def local_time(stored: str | None) -> datetime | None:
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone()
+    return moment.astimezone(ZONE)

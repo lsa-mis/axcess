@@ -5,8 +5,8 @@ from __future__ import annotations
 import inspect
 import os
 import sqlite3
-import time
 from collections.abc import Callable, Iterator
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -225,9 +225,7 @@ def _this_computer_is_in_utc() -> Iterator[None]:
     """A file names the day in this computer's own time zone, and the recorded
     files were made in UTC. A test of another zone sets its own."""
     with pytest.MonkeyPatch.context() as patched:
-        patched.setenv("TZ", "UTC")
-        if hasattr(time, "tzset"):
-            time.tzset()
+        patched.setattr("audit.local_time.ZONE", UTC)
         yield
 
 
