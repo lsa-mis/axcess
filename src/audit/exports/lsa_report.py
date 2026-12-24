@@ -291,7 +291,6 @@ the old workbook. How it works, and why:
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import sqlite3
@@ -342,6 +341,7 @@ from audit.exports.its_review import (
     ReferenceSheet,
     _click_chain,
     _criterion_text,
+    _how_opened,
     _human_date,
     _issue_type,
     _link_address,
@@ -1435,7 +1435,7 @@ class _Tools:
     checks: str
 
 
-def _tools(scan: ExportScan, contents: _Contents, *, in_browser: bool) -> _Tools:
+def _tools(conn: sqlite3.Connection, scan: ExportScan, contents: _Contents) -> _Tools:
     """The scan and its checks, named from every issue type of the report.
 
     Not only the issue types listed: a check whose results nobody chose to
@@ -1443,10 +1443,13 @@ def _tools(scan: ExportScan, contents: _Contents, *, in_browser: bool) -> _Tools
     that ran and found nothing is not named, because nothing in a report says
     that every check ran; "About this file" says where to see that.
     """
-    how = "Chromium browser" if in_browser else "fast scan without a browser"
+    scanned = (
+        f"Axcess scan, WCAG {scan.wcag_version} {scan.axe_level}",
+        _how_opened(conn, scan, browser="Chromium browser"),
+    )
     names = [name for pipeline, name in CHECK_LABEL.items() if pipeline in contents.checks]
     return _Tools(
-        scan=f"Axcess scan, WCAG {scan.wcag_version} {scan.axe_level}, {how}",
+        scan=", ".join(filter(None, scanned)),
         checks=", ".join(dict.fromkeys(names)) or "None",
     )
 
@@ -2622,18 +2625,6 @@ def _pages_visited(conn: sqlite3.Connection, scan: ExportScan) -> int:
     return int(row["n"]) if row is not None else int(scan.page_count)
 
 
-def _opened_in_browser(scan_row: dict[str, Any]) -> bool:
-    """Whether the scan opened pages in a browser, as "What was checked" decides it."""
-    try:
-        config = json.loads(scan_row.get("config_json") or "{}")
-    except (TypeError, ValueError):
-        config = {}
-    eager = config.get("js_eager") if isinstance(config, dict) else None
-    return (bool(eager) if eager is not None else True) or int(
-        scan_row.get("axe_pages_scanned") or 0
-    ) > 0
-
-
 def _start_page_warning(conn: sqlite3.Connection, scan: ExportScan) -> str | None:
     """A warning when the scan did not read its start page, or None.
 
@@ -3102,7 +3093,7 @@ def render_lsa_report(
     scan_row = _scan_row(conn, scan.id)
     pages_visited = _pages_visited(conn, scan)
     coverage = scan_coverage(conn, scan_row, page_count=pages_visited)
-    tools = _tools(scan, contents, in_browser=_opened_in_browser(scan_row))
+    tools = _tools(conn, scan, contents)
 
     evaluated = evaluation.get_evaluation(conn, scan.id)
     details = _criterion_details(contents.listed, reference)

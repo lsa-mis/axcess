@@ -469,6 +469,10 @@ merge.
   as a formula.
 - ITS technical review: a page whose title or address has a character
   Excel cannot hold no longer makes the download fail.
+- ITS technical review: it now says how the scan opened the pages: in a Chromium
+  browser, in one for some pages only (and how many), or without one. It used to
+  say "in a Chromium browser" for every scan, also for a **Fast scan**. The LSA
+  audit report now counts the pages in the same way.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.

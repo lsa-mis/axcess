@@ -726,7 +726,47 @@ def _severity(row: issues.IssueRow) -> str | None:
     return None
 
 
-def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
+def _how_opened(conn: sqlite3.Connection, scan: ExportScan, *, browser: str) -> str:
+    """How the scan opened its pages: ``browser``, on how many, or without one.
+
+    This file and the LSA audit report both say it, each with its own words
+    for ``browser``.
+
+    It counts pages, because the scan's settings do not tell. A fast scan
+    still opens the pages that need scripts, and a normal scan keeps the page
+    code of a page its browser could not open: in one report, 681 of 1,081
+    pages. "Chromium browser" alone would claim browser checks those pages
+    never had (AGENTS.md, Interface language rule 5). The numbers are the
+    ones "What was checked" gives for "Opened in a browser". Rejected: only
+    the number not opened, which hides how much of the scan that is.
+
+    A linked file, such as a PDF, and a page that did not load are not pages
+    read without a browser. Neither has a title or saved page code. When no
+    page was read at all, there is nothing to say.
+    """
+    opened, read, visited = conn.execute(
+        """
+        SELECT SUM(render_mode = 'js'),
+               SUM(render_mode = 'js' OR title IS NOT NULL OR rendered_html IS NOT NULL),
+               COUNT(*)
+          FROM pages
+         WHERE scan_id = ?
+        """,
+        (scan.id,),
+    ).fetchone()
+    if not read:
+        return ""
+    # Until 2026-12-07, Alfa opened the pages that a scan read without a
+    # browser in a Chromium of its own, and only its page count shows it.
+    opened = max(opened, scan.alfa_pages_scanned)
+    if not opened:
+        return "without a browser"
+    if opened >= read:
+        return browser
+    return f"{browser} on {opened:,} of {visited:,} pages"
+
+
+def _scan_tools_text(conn: sqlite3.Connection, scan: ExportScan, pipelines: Iterable[str]) -> str:
     """What scanned the site, in a sentence or two: the scan, then its checks.
 
     ``pipelines`` are the checks behind the issue types the caller lists. A
@@ -734,9 +774,6 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
     scan records that; any other check is named only when it is in
     ``pipelines``, because nothing else in a scan says it ran. Each check has
     its interface name (``_CHECK_LABEL``), rule checks first.
-
-    For a scan run as New scan's "Fast scan without a browser" it still says
-    "in a Chromium browser" (reported to the developer, December 2026).
     """
     checks: list[str] = []
     if scan.axe_pages_scanned:
@@ -747,10 +784,11 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
         label = _CHECK_LABEL.get(pipeline)
         if label and label not in checks:
             checks.append(label)
-    tools = (
-        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, "
-        "in a Chromium browser."
+    scanned = (
+        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}",
+        _how_opened(conn, scan, browser="in a Chromium browser"),
     )
+    tools = ", ".join(filter(None, scanned)) + "."
     if checks:
         tools += " Checks with results: " + ", ".join(checks) + "."
     return tools
@@ -758,6 +796,7 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
 
 def _fill_coversheet(
     ws: Worksheet,
+    conn: sqlite3.Connection,
     scan: ExportScan,
     scan_day: datetime | None,
     evaluation_record: dict[str, Any],
@@ -773,7 +812,7 @@ def _fill_coversheet(
     # Login info (B18) is left for the team. A sign-in scan is an ordinary
     # report with no record that it signed in, so the scan cannot say.
 
-    tools = _scan_tools_text(scan, (item.issue.pipeline for item in rows))
+    tools = _scan_tools_text(conn, scan, (item.issue.pipeline for item in rows))
     tools += "\nAdd the screen readers, browsers and tools the team used for manual testing."
     _put_text(ws, "B19", tools)
 
@@ -1170,7 +1209,8 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
     places = _places(rows)
     names = _test_names(places)
 
-    _fill_coversheet(wb[_COVER], scan, scan_day, evaluation.get_evaluation(conn, scan.id), rows)
+    evaluated = evaluation.get_evaluation(conn, scan.id)
+    _fill_coversheet(wb[_COVER], conn, scan, scan_day, evaluated, rows)
     _fix_test_plan_note(wb[_PLAN])
     _fill_test_plan(wb[_PLAN], places, names)
     links = _understanding_links()

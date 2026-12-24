@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sqlite3
 from datetime import datetime
 from importlib import resources
@@ -32,6 +33,8 @@ from audit.exports.its_review import (
     _severity_by_issue_type,
     render_its_review,
 )
+from audit.exports.lsa_report import render_lsa_report
+from audit.labels import LSA_SHEET_COVER
 from audit.occurrence_reviews import Decision, save_review
 from audit.web import issues
 
@@ -818,6 +821,88 @@ def test_coversheet_says_only_what_the_scan_knows(tmp_db: sqlite3.Connection) ->
     # A sign-in scan is not recorded as one, so Login info is the team's to fill.
     assert cover["B18"].value == _template()["Coversheet"]["B18"].value
     assert "Rule check (axe)" in cover["B19"].value
+
+
+# One saved page each. A page read without the browser has a title or its code;
+# a linked file and a page that did not load have neither.
+_OPENED = {"render_mode": "js", "status_code": 200, "title": "Opened"}
+_READ = {"render_mode": "static", "status_code": 200, "title": "Read"}
+_READ_NO_TITLE = {**_READ, "title": None, "rendered_html": b"page code"}
+_FILE = {"render_mode": "static", "status_code": 200, "title": None}
+_NOT_LOADED = {"render_mode": "static", "status_code": None, "title": None}
+
+
+@pytest.mark.parametrize(
+    ("js_eager", "alfa_pages", "pages", "how"),
+    [
+        pytest.param(True, 0, [_OPENED, _OPENED], ", in a Chromium browser", id="normal"),
+        pytest.param(False, 0, [_READ, _READ], ", without a browser", id="fast"),
+        pytest.param(
+            False,
+            0,
+            [_READ, _OPENED, _READ],
+            ", in a Chromium browser on 1 of 3 pages",
+            id="fast, and one page needed scripts",
+        ),
+        pytest.param(
+            True,
+            0,
+            [_OPENED, _OPENED, _READ_NO_TITLE],
+            ", in a Chromium browser on 2 of 3 pages",
+            id="normal, and the browser failed on one page",
+        ),
+        pytest.param(
+            True,
+            0,
+            [_OPENED, _FILE, _NOT_LOADED],
+            ", in a Chromium browser",
+            id="normal, with a linked file and a page that did not load",
+        ),
+        pytest.param(True, 0, [_NOT_LOADED], "", id="no page was read"),
+        # Reports from before June 2026 do not have the setting.
+        pytest.param(None, 0, [_READ], ", without a browser", id="setting not stored"),
+        # Until 2026-12-07 Alfa opened such pages in a browser of its own.
+        pytest.param(
+            False, 2, [_READ, _READ], ", in a Chromium browser", id="fast, and Alfa opened both"
+        ),
+        pytest.param(
+            False,
+            2,
+            [_READ, _READ, _READ],
+            ", in a Chromium browser on 2 of 3 pages",
+            id="fast, and Alfa opened two of three",
+        ),
+    ],
+)
+def test_both_excel_files_say_how_the_pages_were_opened(
+    tmp_db: sqlite3.Connection,
+    js_eager: bool | None,
+    alfa_pages: int,
+    pages: list[dict[str, Any]],
+    how: str,
+) -> None:
+    """The pages decide, not the scan's setting, and the two files agree."""
+    seed_rich_scan(tmp_db)  # another report, whose pages must not count
+    config = {} if js_eager is None else {"js_eager": js_eager}
+    scan_id = tmp_db.execute(
+        "INSERT INTO scans (seed_url, status, page_count, config_json, alfa_pages_scanned) "
+        "VALUES ('https://example.org/', 'completed', ?, ?, ?)",
+        (len(pages), json.dumps(config), alfa_pages),
+    ).lastrowid
+    assert scan_id is not None
+    for number, page in enumerate(pages):
+        repo.upsert_page(
+            tmp_db,
+            scan_id=scan_id,
+            url_normalized=f"https://example.org/{number}",
+            html_hash=None,
+            **page,
+        )
+    its = _render(tmp_db, scan_id)["Coversheet"]["B19"].value
+    report = render_lsa_report(collect_scan(tmp_db, scan_id), conn=tmp_db)
+    lsa = load_workbook(io.BytesIO(report))[LSA_SHEET_COVER]["B15"].value
+    assert its.startswith(f"Axcess automated scan, WCAG 2.2 Level AA{how}.")
+    assert lsa.startswith(f"Axcess scan, WCAG 2.2 AA{how.replace('in a ', '')}\n\n")
 
 
 def test_coversheet_keeps_the_prompts_a_person_must_answer(tmp_db: sqlite3.Connection) -> None:

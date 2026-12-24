@@ -503,6 +503,11 @@ many repeats and unchecked occurrences are left out. If nothing is confirmed
 yet, both files list no issues. Nothing marked not a problem is in them, not
 even in a count.
 
+Both files say how the scan opened the pages. For example, "Chromium browser
+on 8 of 20 pages" means that a browser opened only 8 of them, so checks that
+need a browser did not run on the rest. This happens with **Fast scan**, and
+when the browser cannot open a page.
+
 | File | Best for | What it holds |
 | --- | --- | --- |
 | LSA audit report (Excel, `.xlsx`) | A tester's audit report for the College of Literature, Science, and the Arts (LSA), and an AI agent's skill, such as one that writes tickets | The college's own form, with one row for each issue type to report, and a sheet for an AI agent. See [LSA audit report](#lsa-audit-report). |
