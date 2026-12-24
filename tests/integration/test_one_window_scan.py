@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -225,10 +226,16 @@ def test_skipping_bot_checks_saves_their_pages_and_does_not_ask_again(
 ) -> None:
     site.checked = lambda path: path != "/"
     asked: list[int] = []
+    skipped_at: list[float] = []
 
     async def person(scan_id: int) -> None:
         asked.append(scan_id)
         assert bot_check_pause.skip(scan_id)
+        # At once, so the progress page stops asking.
+        assert not live_progress.waiting_for_bot_check(scan_id)
+        # From here no page waits for its check to clear.
+        js_fetcher.BOT_CHECK_WAIT_SECONDS = 30.0  # type: ignore[misc]
+        skipped_at.append(time.monotonic())
 
     summary = _scan(tmp_db, site, minimized=False, person=person)
 
@@ -237,6 +244,7 @@ def test_skipping_bot_checks_saves_their_pages_and_does_not_ask_again(
     assert saved.pop(site.address) == (200, None)
     assert set(saved.values()) == {(403, "bot_check")}
     assert len(asked) == 1
+    assert time.monotonic() - skipped_at[0] < 15
     # The scan has ended: there is nothing left to skip.
     assert not bot_check_pause.skip(asked[0])
 

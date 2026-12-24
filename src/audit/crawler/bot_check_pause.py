@@ -95,6 +95,9 @@ class BotCheckPause:
     def skip(self) -> None:
         """Stop waiting, and do not ask again in this run."""
         self.asks = False
+        # At once, not when the tab next looks: until then the progress page
+        # would go on asking, with the button that was just pressed.
+        live_progress.bot_check_over(self._scan_id)
         log.info("crawl.bot_checks_skipped", scan_id=self._scan_id)
 
     def forget(self) -> None:

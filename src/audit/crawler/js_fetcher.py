@@ -674,9 +674,15 @@ class JsFetcher:
             return resp
         pause = self._bot_check_pause
         passes = pause.passes if pause is not None else 0
-        cleared = await self._page_after_check(
-            page, url, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
-        )
+
+        def a_moment() -> Callable[[], bool]:
+            # For the check to clear by itself. Not once the person chose to
+            # skip bot checks: 15 seconds a page would add hours to a large
+            # site that blocks every page, after they were told no page waits.
+            in_time = _for_seconds(BOT_CHECK_WAIT_SECONDS)
+            return lambda: in_time() and (pause is None or pause.asks)
+
+        cleared = await self._page_after_check(page, url, answers, waiting=a_moment())
         if cleared is not None or pause is None:
             return cleared or resp
         async with pause.turn:
@@ -686,9 +692,7 @@ class JsFetcher:
                 resp = await self._load_again(page, url) or resp
                 if not _is_bot_check(resp, await _page_bytes(page)):
                     return resp
-                cleared = await self._page_after_check(
-                    page, url, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
-                )
+                cleared = await self._page_after_check(page, url, answers, waiting=a_moment())
                 if cleared is not None:
                     return cleared
             if not pause.asks:
