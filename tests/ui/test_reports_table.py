@@ -713,6 +713,40 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
     assert not violations, _render_violations(violations)
 
 
+async def test_a_running_scans_row_says_how_many_pages_it_has_so_far(new_page: Any) -> None:
+    """The list's own count is written when the scan ends, so the row said 0."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    running = _scan(20, "running", site="https://site3.example/")
+    site = {
+        "site_url": "https://site3.example/",
+        "scan_count": 1,
+        "report_count": 0,
+        "most_recent": running,
+        "most_recent_report": None,
+        "most_recent_report_issue_count": None,
+        "most_recent_report_occurrence_count": None,
+        "scans": [running],
+    }
+    page = await _open_reports(new_page, [site])
+    detail = {**running, "page_count": 12, "coverage": {"page_limit": None}}
+
+    async def scan(route: Any) -> None:
+        await route.fulfill(json=detail)
+
+    await page.route("**/api/scans/20", scan)
+    await page.reload()
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile("site3.example")).click()
+    row = table.locator("tbody tr").filter(has=page.get_by_role("link", name="Open Report #20"))
+    await playwright_async.expect(row.get_by_role("cell", name="12", exact=True)).to_be_visible()
+    # It goes on by itself: the banner asks every few seconds.
+    detail["page_count"] = 1250
+    await playwright_async.expect(row.get_by_role("cell", name="1,250", exact=True)).to_be_visible(
+        timeout=15_000
+    )
+
+
 async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: Any) -> None:
     """The banner and the status badge say it waits, not "Scanning" (2026-12-11).
 

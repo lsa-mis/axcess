@@ -544,6 +544,8 @@ merge.
   page was reloaded.
 - Images, grouped by issue: each thumbnail links to its image's page, and
   a screen reader now reads that link as "Open image #12". It had no name.
+- Reports: while a scan runs, its row says how many pages it has so far. It said
+  0 until the scan ended.
 - Public site, Get started: the yellow note in the download card had grey
   text, below the 7:1 contrast the site keeps for text. It is dark now,
   like the same note everywhere else.
