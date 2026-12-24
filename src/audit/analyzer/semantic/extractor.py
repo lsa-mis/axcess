@@ -111,7 +111,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
         name, source = _accessible_name(anchor)
         out.append(
             LinkRecord(
-                selector=_stable_selector(anchor, idx),
+                selector=_stable_selector_for(anchor, "a", idx),
                 href=href,
                 accessible_name=name,
                 accessible_name_source=source,
@@ -223,27 +223,6 @@ def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list
             out.append(text)
         cur = cur.parent
     return out
-
-
-def _stable_selector(node: Node, ordinal: int) -> str:
-    """Construct a CSS selector the operator can paste into devtools.
-
-    Preference order: id → class chain → tag + ordinal. The ordinal
-    is the document-order index of *this* anchor (not "nth-of-type")
-    because the model sees the index in the input list and must be
-    able to map back. The actual UI doesn't depend on this selector
-    being unique; it's a hint for the human reviewer.
-    """
-    id_attr = node.attributes.get("id")
-    if id_attr:
-        return f"a#{id_attr}"
-    klass = node.attributes.get("class")
-    if klass:
-        # First class only, multi-class selectors get ugly in reports
-        # and the index is what actually disambiguates.
-        first = klass.split()[0]
-        return f"a.{first}[ord={ordinal}]"
-    return f"a[ord={ordinal}]"
 
 
 def _truncated_html(node: Node, *, limit: int) -> str:
@@ -358,7 +337,12 @@ def _following_section_text(node: Node) -> str:
 
 
 def _stable_selector_for(node: Node, tag_hint: str, ordinal: int) -> str:
-    """Like ``_stable_selector`` but for non-anchor elements.
+    """Name an element for the report, and for :func:`locate_ordinals`.
+
+    Preference order: id → first class → tag. Many elements share a class
+    or a tag, so those two end in ``ordinal``: the element's index in its
+    extractor's walk, not an "nth-of-type". First class only, because
+    multi-class selectors get ugly in reports.
 
     Uses the element's real tag (``node.tag``) when available so the hint
     reads naturally in a report (``h2#intro`` rather than ``a#intro``).
@@ -367,9 +351,10 @@ def _stable_selector_for(node: Node, tag_hint: str, ordinal: int) -> str:
     id_attr = node.attributes.get("id")
     if id_attr:
         return f"{tag}#{id_attr}"
-    klass = node.attributes.get("class")
-    if klass:
-        return f"{tag}.{klass.split()[0]}[ord={ordinal}]"
+    # ``class=" "`` is a class attribute that names no class.
+    classes = (node.attributes.get("class") or "").split()
+    if classes:
+        return f"{tag}.{classes[0]}[ord={ordinal}]"
     return f"{tag}[ord={ordinal}]"
 
 

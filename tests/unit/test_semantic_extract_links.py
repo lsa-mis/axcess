@@ -333,6 +333,20 @@ def test_selector_falls_back_to_ordinal_when_no_id_or_class() -> None:
     assert rows[1].selector == "a[ord=1]"
 
 
+@pytest.mark.parametrize(
+    ("extract", "html", "selector"),
+    [
+        (extract_links, b'<a class=" " href="/x">x</a>', "a[ord=0]"),
+        (extract_headings, b'<h2 class=" ">News</h2>', "h2[ord=0]"),
+    ],
+)
+def test_selector_of_an_element_whose_class_is_only_a_space(
+    extract: Callable[[bytes], list[Any]], html: bytes, selector: str
+) -> None:
+    """It raised, so a scan gave up on the page and followed none of its links."""
+    assert [row.selector for row in extract(html)] == [selector]
+
+
 # ---------------------------------------------------------------------
 # Robustness / defensive parsing
 # ---------------------------------------------------------------------

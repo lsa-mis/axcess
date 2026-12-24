@@ -458,6 +458,10 @@ merge.
   scan now follows its links. It could take them for too deep.
 - Scans: a page with thousands of links no longer holds up the whole scan and the
   app window while Axcess reads it. One real page did, for almost three minutes.
+- Scans: a link with only a space as its class in the page code (`class=" "`) no
+  longer makes the scan give up on the page. None of the page's links were
+  followed, so other pages could be missing from the report. The AI review of
+  headings now also runs on a page where a heading has such a class.
 - Fix brief: its check no longer says that a page passed when the page sent the
   browser somewhere else, such as a sign-in page. It says that the page was not
   checked. It also checks pages whose address has a part like `#/menu`.
