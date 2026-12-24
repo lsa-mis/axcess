@@ -97,7 +97,7 @@ class RuntimeStartRequest(BaseModel):
 
 
 def build_ai_router(manager: AIManager) -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(prefix="/api")
 
     @router.get("/ai/runtime")
     def ai_runtime_status() -> AiRuntimeStatus:

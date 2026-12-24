@@ -1480,7 +1480,9 @@ def create_app(
         app.middleware("http")(_serialize_desktop_ai_changes)
         app.router.add_event_handler("startup", _start_ai_runtime)
         app.router.add_event_handler("shutdown", _stop_ai_runtime)
-        app.include_router(build_ai_router(ai_state["manager"]), prefix="/api")
+        # A router has its own prefix. The logs name a request by its route,
+        # and since FastAPI 0.137 that leaves out a prefix given here.
+        app.include_router(build_ai_router(ai_state["manager"]))
 
     @app.middleware("http")
     async def _require_protected_scan_access(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -1657,8 +1659,7 @@ def create_app(
             get_conn=get_conn,
             settings=settings,
             vault=resolved_protected_vault,
-        ),
-        prefix="/api",
+        )
     )
 
     @app.get("/health")
