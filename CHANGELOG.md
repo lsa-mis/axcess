@@ -539,6 +539,9 @@ merge.
   the scan found", as soon as you press Stop. It said "No report was
   produced" for about 15 seconds, even when the scan had saved pages,
   because the page count was written only once the scan had wound down.
+- Scans: a line of a site's robots.txt that cannot be read, such as
+  `Disallow: https://[your-domain]/admin`, no longer ends the scan with no pages.
+  Axcess skips that line and follows the others.
 - Reports: a site's very first scan now shows while it runs. Starting it
   and going straight back to Reports showed "No reports yet" until the
   page was reloaded.
