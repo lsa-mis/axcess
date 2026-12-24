@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
 import pytest
 from support.rich_scan import seed_rich_scan
 
-from audit.web import sites
+from audit.analyzer.markup import base as markup_base
+from audit.db import repo
+from audit.db.reports import end_scan
+from audit.labels import REVIEW_LANES
+from audit.web import issues, sites
+from audit.web.comparison import compare_reports, site_history
 from audit.web.sites import group_scans
 
 
@@ -95,52 +101,222 @@ def test_a_malformed_seed_is_a_site_of_its_own(tmp_db: sqlite3.Connection) -> No
     assert [g.site_url for g in groups] == ["http://[broken/", "https://a.example/"]
 
 
-def test_a_completed_reports_issue_count_is_reused_until_its_evidence_changes(
-    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The reports counted from their evidence, in order, with no count kept yet."""
     calls: list[int] = []
-    real = sites.issues.list_issues
+    real = issues._count_issues
 
-    def counting(conn: sqlite3.Connection, scan_id: int) -> list[Any]:
+    def counting(conn: sqlite3.Connection, scan_id: int) -> tuple[issues.IssueCount, ...]:
         calls.append(scan_id)
         return real(conn, scan_id)
 
-    monkeypatch.setattr(sites.issues, "list_issues", counting)
-    monkeypatch.setattr(sites, "_issue_counts", {})
+    monkeypatch.setattr(issues, "_count_issues", counting)
+    monkeypatch.setattr(issues, "_counted_reports", {})
+    return calls
+
+
+def _of_the_list(conn: sqlite3.Connection, scan_id: int) -> list[issues.IssueCount]:
+    return sorted(
+        issues.IssueCount(row.pipeline, row.issue_key, row.review_lane, row.occurrence_count)
+        for row in issues.list_issues(conn, scan_id)
+    )
+
+
+def test_a_completed_reports_issue_count_is_reused_until_its_evidence_changes(
+    tmp_db: sqlite3.Connection, counted: list[int]
+) -> None:
     scan_id = seed_rich_scan(tmp_db)
     summaries = [_summary(scan_id, "https://a.example/", "completed")]
 
     [first] = group_scans(tmp_db, summaries)
     [again] = group_scans(tmp_db, summaries)
-    assert calls == [scan_id]
+    assert counted == [scan_id]
     assert again.most_recent_report_issue_count == first.most_recent_report_issue_count
     assert again.most_recent_report_occurrence_count == first.most_recent_report_occurrence_count
 
-    # Changed evidence (``audit synthesize`` can rewrite a completed report's
-    # image findings) is counted again.
+    # A status is not evidence: no count depends on it.
+    tmp_db.execute("UPDATE page_a11y_findings SET status = 'remediated'")
+    tmp_db.execute("UPDATE findings SET status = 'remediated'")
+    group_scans(tmp_db, summaries)
+    assert counted == [scan_id]
+
     tmp_db.execute(
         "DELETE FROM findings WHERE id = (SELECT MAX(id) FROM findings WHERE scan_id = ?)",
         (scan_id,),
     )
     group_scans(tmp_db, summaries)
-    assert calls == [scan_id, scan_id]
+    assert counted == [scan_id, scan_id]
+
+
+def test_a_sites_trend_and_the_reports_list_share_one_count(
+    tmp_db: sqlite3.Connection, counted: list[int]
+) -> None:
+    older, newer = seed_rich_scan(tmp_db), seed_rich_scan(tmp_db)
+    # One Alfa rule with two outcomes: two issue types, but one group to compare.
+    tmp_db.execute("UPDATE page_a11y_findings SET rule_id = 'sia-r2' WHERE pipeline = 'alfa'")
+    listed = [sites.report_counts(tmp_db, scan_id) for scan_id in (older, newer)]
+    trend = site_history(tmp_db, newer).scans
+    assert counted == [older, newer]
+
+    assert [point.groups for point in trend] == [report.issue_count - 1 for report in listed]
+    comparison = compare_reports(tmp_db, newer, compare_to=older)
+    assert [(point.groups, point.occurrences) for point in trend] == [
+        (totals.groups, totals.occurrences)
+        for totals in (comparison.before_totals, comparison.after_totals)
+    ]
+
+    tmp_db.execute("DELETE FROM scans WHERE id = ?", (newer,))
+    assert [point.id for point in site_history(tmp_db, older).scans] == [older]
+
+
+def test_an_image_a_later_scan_classifies_again_is_counted_again(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """Axcess keeps what it knows of an image once, for every report that has it."""
+    scan_id = seed_rich_scan(tmp_db)
+    before = issues.issue_counts(tmp_db, scan_id)
+    for image_id, models in tmp_db.execute(
+        "SELECT image_id, model_versions_json FROM analyses"
+    ).fetchall():
+        repo.upsert_analysis(
+            tmp_db,
+            image_id=image_id,
+            vlm_classification="logo",
+            model_versions=json.loads(models),
+        )
+    after = issues.issue_counts(tmp_db, scan_id)
+    assert sorted(after) != sorted(before)
+    assert sorted(after) == _of_the_list(tmp_db, scan_id)
+
+
+def test_an_image_in_one_more_place_is_counted_there_too(tmp_db: sqlite3.Connection) -> None:
+    """A report that is continued can meet an image again, and learn nothing new of it."""
+    scan_id = seed_rich_scan(tmp_db)
+    before = issues.issue_counts(tmp_db, scan_id)
+    tmp_db.execute(
+        "INSERT INTO page_images (page_id, image_id, position) "
+        "SELECT pi.page_id, pi.image_id, 99 FROM page_images pi "
+        "JOIN findings f ON f.image_id = pi.image_id WHERE f.scan_id = ? LIMIT 1",
+        (scan_id,),
+    )
+    after = issues.issue_counts(tmp_db, scan_id)
+    assert sum(count.occurrence_count for count in after) == (
+        sum(count.occurrence_count for count in before) + 1
+    )
+    assert sorted(after) == _of_the_list(tmp_db, scan_id)
+
+
+def test_a_report_still_being_saved_is_counted_again(tmp_db: sqlite3.Connection) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    tmp_db.execute(
+        "UPDATE scans SET status = 'running', finished_at = NULL WHERE id = ?", (scan_id,)
+    )
+    issues.issue_counts(tmp_db, scan_id)
+
+    pages = [row[0] for row in tmp_db.execute("SELECT id FROM pages WHERE scan_id = ?", (scan_id,))]
+    for page_id in pages:
+        _shared_element(tmp_db, scan_id, page_id, markup="<nav>")
+    added = issues.IssueCount("axe", "axe:shared", "likely_barrier", 1)
+    assert added in issues.issue_counts(tmp_db, scan_id)
+
+    # Seen again, and no longer the same on each page. The rows keep their ids,
+    # so the end of the scan is what says that they changed.
+    for page_id in pages:
+        _shared_element(tmp_db, scan_id, page_id, markup=f"<nav id={page_id}>")
+    end_scan(tmp_db, scan_id, "completed")
+    counts = issues.issue_counts(tmp_db, scan_id)
+    assert added._replace(occurrence_count=len(pages)) in counts
+    assert sorted(counts) == _of_the_list(tmp_db, scan_id)
+
+
+def _shared_element(conn: sqlite3.Connection, scan_id: int, page_id: int, *, markup: str) -> None:
+    repo.upsert_axe_violation(
+        conn,
+        page_id=page_id,
+        scan_id=scan_id,
+        rule_id="shared",
+        wcag_sc=None,
+        wcag_scs=None,
+        wcag_level=None,
+        impact="minor",
+        help="",
+        help_url="",
+        target_selector="nav",
+        failure_summary="",
+        html_snippet=markup,
+        target_hash="the same start of the markup",
+    )
+
+
+def test_the_report_counted_longest_ago_is_dropped_first(
+    tmp_db: sqlite3.Connection, counted: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(issues, "_MAX_COUNTED_REPORTS", 2)
+    first, second, third = (seed_rich_scan(tmp_db) for _ in range(3))
+    for scan_id in (first, second, third, second, third, first):
+        issues.issue_counts(tmp_db, scan_id)
+    assert counted == [first, second, third, first]
+    assert len(issues._counted_reports) == 2
 
 
 def test_counts_match_the_issues_page_totals(tmp_db: sqlite3.Connection) -> None:
     """Issues are kinds of problem; occurrences are every place they appear."""
     scan_id = seed_rich_scan(tmp_db)
     [group] = group_scans(tmp_db, [_summary(scan_id, "https://a.example/", "completed")])
-    rows = sites.issues.list_issues(tmp_db, scan_id)
+    rows = issues.list_issues(tmp_db, scan_id)
     assert group.most_recent_report_issue_count == len(rows)
     assert group.most_recent_report_occurrence_count == sum(r.occurrence_count for r in rows)
     assert group.most_recent_report_occurrence_count > group.most_recent_report_issue_count
+
+
+@pytest.mark.parametrize("summary", ["", "Shift+Tab attempts", "Runtime playback measurement:"])
+def test_every_check_is_counted_as_the_issue_list_counts_it(
+    tmp_db: sqlite3.Connection, summary: str
+) -> None:
+    """A count reads less than the list does, so it is held to the list for each kind of row.
+
+    The summary tells the older records of the keyboard and motion checks apart.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    rules = {
+        ("axe", "image-alt"),
+        ("alfa", "sia-r2"),
+        ("semantic", "semantic:2.4.6"),
+        ("keyboard", "keyboard-trap-iframe"),
+        ("focus", "focus-not-obscured"),
+        ("visual", "visual-meaningful-sequence"),
+        ("protected_image", "protected-image-of-text"),
+        ("forms", "form-error-identification"),
+        ("forms", "form-error-not-described"),
+        ("markup", "a rule this version does not know"),
+        *(("markup", rule_id) for rule_id in markup_base.RULES),
+        *issues._MEASURED_RULES,
+    }
+    pages = [row[0] for row in tmp_db.execute("SELECT id FROM pages WHERE scan_id = ?", (scan_id,))]
+    tmp_db.executemany(
+        "INSERT INTO page_a11y_findings (scan_id, page_id, pipeline, rule_id, engine_outcome, "
+        "target_selector, html_snippet, target_hash, failure_summary, help) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '')",
+        [
+            (scan_id, page_id, *rule, outcome, *target, f"{outcome} {target}", summary)
+            for rule in rules
+            for outcome in ("failed", "cant_tell")
+            # An element the pages share, and a result about each page itself.
+            for target in (("#menu", "<nav>"), ("html", "<html>"))
+            for page_id in pages
+        ],
+    )
+    counts = issues.issue_counts(tmp_db, scan_id)
+    assert {count.review_lane for count in counts} == set(REVIEW_LANES)
+    assert sorted(counts) == _of_the_list(tmp_db, scan_id)
 
 
 def test_report_counts_reads_only_the_report_asked_for(tmp_db: sqlite3.Connection) -> None:
     """One report's counts never include another report's evidence."""
     first = seed_rich_scan(tmp_db)
     second = seed_rich_scan(tmp_db)
-    rows = sites.issues.list_issues(tmp_db, first)
+    rows = issues.list_issues(tmp_db, first)
     counts = sites.report_counts(tmp_db, first)
     assert counts.issue_count == len(rows)
     assert counts.occurrence_count == sum(r.occurrence_count for r in rows)

@@ -301,6 +301,12 @@ merge.
   links open What changed. The desktop app now lets Axcess show its own
   pages in a frame, for Compare reports; other websites still cannot frame
   it.
+- **What changed** opens sooner on a site with large reports: for a report of
+  1,937 pages, in 2 seconds instead of 4.5, and in 1 second when you come back to
+  it. **Reports** opens sooner after Axcess starts. Axcess now counts a report's
+  issues once, and again only when the report changes. If a later scan reads an
+  image differently, an earlier report with that image now shows the new count on
+  **Reports**, as its issue list did.
 - Each place a problem appears is called an **occurrence** again, not an
   issue, everywhere you see or hear it: "Occurrences found" over the
   Issues table, the **Occurrences** column on Reports and in the Issues
