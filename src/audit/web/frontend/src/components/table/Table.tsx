@@ -990,3 +990,18 @@ export function Cell({
 export function TableEmpty({ children }: { children: ReactNode }) {
   return <p className="mx-auto max-w-[52ch] px-4 py-8 text-center text-sm text-fg-muted">{children}</p>;
 }
+
+/**
+ * What a table shows when a page of its rows could not load: never "0
+ * occurrences" or an empty table, which would read as a clean result. It is
+ * said as it appears, because the rows it stands for are gone (SC 4.1.3
+ * Status Messages, Level AA; WCAG technique ARIA19).
+ */
+export function TableFailed({ noun }: { noun: string }) {
+  return (
+    <p className="px-4 py-6 text-sm text-sev-critical" role="alert">
+      These {noun} could not load. Nothing in the saved report has changed. Reload the page to try
+      again.
+    </p>
+  );
+}

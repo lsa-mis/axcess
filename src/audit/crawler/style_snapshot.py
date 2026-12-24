@@ -308,7 +308,11 @@ def absolutize_urls(css: str, base: str | None) -> str:
         value = re.sub(r"\\(.)", r"\1", raw).strip()
         if not value or value.startswith("#") or _ABSOLUTE_RE.match(value):
             return match.group(0)
-        return f"url({_css_string(urljoin(base, value))})"
+        try:
+            address = urljoin(base, value)
+        except ValueError:  # no address at all, such as "//[site]/b.png": the text stays
+            return match.group(0)
+        return f"url({_css_string(address)})"
 
     return _URL_RE.sub(replace, css)
 

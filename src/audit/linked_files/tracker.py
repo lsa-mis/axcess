@@ -277,7 +277,7 @@ class LinkedFileTracker:
                         url=url, how="revealed_link", text=item.name, revealed_by=item.revealed_by
                     )
                 )
-            with write_batch(self._conn):
+            with write_batch(self._conn, immediate=True):  # it reads, then writes
                 for link in found:
                     self._record_link(page_id, link)
         except (sqlite3.Error, ValueError) as exc:
@@ -359,7 +359,7 @@ class LinkedFileTracker:
             if file_type is None:
                 return
             found_by = formats.found_by_for_url(url) if by_url else "content_type"
-            with write_batch(self._conn):
+            with write_batch(self._conn, immediate=True):  # it reads, then writes
                 file_id = self._upsert(url, file_type, found_by)
                 if found_by == "content_type":
                     self._by_content_type[url] = file_id
