@@ -66,8 +66,8 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
     """
     typed: set[int] = set()
     # Not ``<=``: one result in five is from the same second as its page's only reading,
-    # and 924 real titles would lose their words (2026-12-24). Two readings are further
-    # apart: each waits until the page has been quiet for 0.7 seconds, then checks it.
+    # and 924 real titles would lose their words (2026-12-24). What ``<`` misses is a page
+    # read again in the very second that its results were stored: none of 12,883 real ones.
     query = """
         SELECT f.id, f.page_id, f.revealed_state_key AS state_key, f.target_selector,
                f.html_snippet, f.created_at < p.fetched_at AS look
