@@ -601,7 +601,8 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 - A video with no such button is marked [Measured](#measured).
 - Sometimes something else on the page may pause the video. Then the result is
   marked [Not sure](#not-sure) and names it. For example, the Tab key does not
-  reach it, or its name does not say pause. Press it to find out.
+  reach it, its name does not say pause, or it is a link within the page. Press
+  it to find out.
 - Sometimes a video is first found playing after Axcess has moved through the
   page for its other checks, such as the keyboard check. That may have started
   it, so the result is marked Not sure. Open the page, and see whether the

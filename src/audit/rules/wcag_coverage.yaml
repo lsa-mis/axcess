@@ -191,8 +191,8 @@ criteria:
     automated_check: >-
       The visual probe measures actual playback advancement and flags audible
       audio longer than three seconds when it has no native controls and no
-      button linked to it that says pause, stop or mute. It names any other
-      control that may stop it, for a person to press. axe separately flags
+      control linked to it that says pause, stop, mute or volume. It names any
+      other control that may stop it, for a person to try. axe separately flags
       autoplaying audio or video markup that lacks controls or a short
       duration (no-autoplay-audio).
     manual_check: >-

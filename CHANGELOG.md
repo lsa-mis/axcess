@@ -666,6 +666,8 @@ merge.
   and Axcess cannot tell, the result is now marked Not sure and names it. For
   example, a pause button that works with the mouse, but that the Tab key does
   not reach.
+- Motion check: a sound that plays by itself is no longer reported when a volume
+  slider is linked to it in the page code (`aria-controls`).
 - Motion check: it now finds a video that a script starts. Many sites start
   the video at the top of a page that way, and the page code says nothing about
   it, so the check did not look at one. When only a key press or scrolling by

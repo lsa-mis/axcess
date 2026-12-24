@@ -8650,13 +8650,14 @@ semantic_criteria:
       autoplay&gt;</code>) or because a script starts it. It reports the
       audio when it is really playing, is not muted, and lasts more than 3
       seconds or has no set end. The audio has no <code>controls</code>
-      attribute, and Axcess found no stop button for it. That is a button
-      people can see and reach with the Tab key, linked to the audio with
-      <code>aria-controls</code>. Its name must include a word such as pause,
-      stop, mute, sound or volume. If something else on the page may stop the
-      audio, the occurrence names it. Axcess does not press it, so a person
-      must. If Axcess may have started the audio itself, by moving through the
-      page for its other checks, the occurrence says so.
+      attribute, and Axcess found no control for it. That is a button or a
+      volume slider that people can see and reach with the Tab key, linked to
+      the audio with <code>aria-controls</code>. Its name must say that it
+      stops the sound or turns it down, with a word such as pause, mute or
+      volume. If something else on the page may stop the audio, the
+      occurrence names it. Axcess does not press it, so a person must. If
+      Axcess may have started the audio itself, by moving through the page
+      for its other checks, the occurrence says so.
     why_matters: >-
       Sound that starts by itself can drown out a screen reader's speech, so
       screen reader users may not hear the page. This is worse for people who
@@ -8702,7 +8703,9 @@ semantic_criteria:
         watch_out: >-
           It must be separate from the computer's volume, because screen
           reader speech uses the computer's volume too. Turning the whole
-          computer down silences the screen reader as well.
+          computer down silences the screen reader as well. Link the control
+          to the sound with aria-controls. If you do not, Axcess reports the
+          sound again as Not sure.
     verify_manual: >-
       Reload the live page with a screen reader on. If sound starts by itself
       and lasts more than 3 seconds, find its control with the keyboard. Check
