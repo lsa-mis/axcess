@@ -225,7 +225,7 @@ ROADMAP: tuple[RoadmapItem, ...] = (
         ai_fit="Strong",
         model_class="Deterministic Playwright",
         what=(
-            "Measure playing video longer than five seconds without detected controls; "
+            "Measure video that plays longer than five seconds without detected controls; "
             "record <marquee> for expert review. Audible autoplay audio is evaluated "
             "separately under 1.4.2."
         ),

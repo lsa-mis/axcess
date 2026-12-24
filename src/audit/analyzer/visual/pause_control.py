@@ -62,7 +62,8 @@ a doubt, and never take one away: a button named "Unmute" with the title "Mute" 
 both. The title decides only when the name has no letters, such as "❚❚".
 
 Names are read in English and in the main words of a few other languages; only the
-English ones have been seen on a real page.
+English and the German ones have been seen on a real page ("Video anhalten" on
+hoherhahn.de).
 """
 
 from __future__ import annotations
@@ -90,8 +91,8 @@ PAUSE_CONTROL_JS = r"""
     .map(n => n.textContent).join(' '));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
-  const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|' +
-    'stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|' +
+  const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausen|pausieren|' +
+    'anhalten|stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|' +
     'pys[äa]yt[äa]|keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
   // About a sound. Only some of these say that it can be stopped or turned down:
   // "Unmute" (or "Un-mute"), "Volume up", "Play audio" and "Sound" do not.

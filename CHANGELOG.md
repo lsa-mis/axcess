@@ -672,6 +672,11 @@ merge.
   the video at the top of a page that way, and the page code says nothing about
   it, so the check did not look at one. When only a key press or scrolling by
   Axcess may have started the video, the result is marked Not sure and says so.
+- Motion check: a short video that repeats is now reported. Before, every video
+  of 5 seconds or less was left out, though one that starts again without end
+  moves for as long as the page is open.
+- Motion check: a slideshow can play the videos of all its slides at the same
+  time. The ones outside the window, which nobody sees, are no longer reported.
 - Motion check: a video at the top of a long page is no longer missed. The
   keyboard check runs first and leaves the page scrolled down, and the browser
   stops a silent video that is out of view. The check now looks from the top.

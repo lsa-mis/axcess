@@ -122,11 +122,14 @@ async (before) => {
   };
   const active = (media) => !media.paused && !media.ended && media.readyState >= 2 &&
     advanced(media) > 0.05;
+  // A slideshow can play the videos of all its slides, with the ones it does not show
+  // to the left or the right of the window (asalaser.com).
   const visible = (media) => {
     const rect = media.getBoundingClientRect();
     const style = getComputedStyle(media);
-    return rect.width > 2 && rect.height > 2 && style.display !== 'none' &&
-      style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+    return rect.width > 2 && rect.height > 2 && rect.right > 0 && rect.left < innerWidth &&
+      style.display !== 'none' && style.visibility !== 'hidden' &&
+      Number(style.opacity || 1) > 0;
   };
   const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
   const candidates = everyMedia.filter((media) => {
@@ -136,8 +139,9 @@ async (before) => {
     // shows it as it opens: it may only be late. Further down, coming into view is
     // what started it, and it plays on out of view because a script started it.
     if (!byItself.includes(media) && !isAudio && !inView(media)) return false;
-    const duration = Number(media.duration);
-    if (Number.isFinite(duration) && duration <= (isAudio ? 3 : 5)) return false;
+    // WCAG allows 3 seconds of sound and 5 of movement. A video that repeats moves for
+    // longer, however short it is: the one behind ecista.com lasts 5.0 seconds.
+    if (isAudio ? media.duration <= 3 : media.duration <= 5 && !media.loop) return false;
     return isAudio ? !media.muted && media.volume > 0 : visible(media);
   });
   const controls = candidates.length ? pressable() : [];
@@ -150,7 +154,8 @@ async (before) => {
       html: (media.outerHTML || '').slice(0, 240),
       detail: `Runtime playback measurement: ${tag} currentTime advanced ` +
         `${advanced(media).toFixed(2)} seconds; duration is ` +
-        `${Number.isFinite(duration) ? duration.toFixed(2) + ' seconds' : 'continuous'}`,
+        (Number.isFinite(duration)
+          ? `${duration.toFixed(2)} seconds${media.loop ? ', and it repeats' : ''}` : 'continuous'),
       by_itself: byItself.includes(media),
       control: pauseControl(media, moving.filter((m) => m !== media), everyMedia, controls),
     };

@@ -163,6 +163,18 @@ NASA = f"""
 </figure>
 """
 
+# "pausen" is the verb for "pause" in German, next to "pausieren" and "anhalten".
+DRFZ = f"""
+<section class="hero-slider" style="position:relative;height:662px">
+  <div class="hero-slider__heading" aria-hidden="true"><div class="hero-slider__slide">
+    Rheuma erforschen. Gesundheit gestalten.</div></div>
+  <video class="hero-slider__image" muted loop preload="none" playsinline style="{FILL}"></video>
+  <button class="pause f_label" aria-label="Video pausen / abspielen"
+    style="position:absolute;right:20px;bottom:68px;width:32px;height:32px">
+    <i class="icon icon--play-pause"></i></button>
+</section>
+"""
+
 # ---------------------------------------------------------- real pages, a control to press first
 
 # Mouse only: people pressed Tab 58 times on the live page and never came to it.
@@ -346,6 +358,7 @@ REAL_PAGES = [
     ),
     pytest.param(LEHIGH, ["clear"], id="lehigh.edu"),
     pytest.param(NASA, ["clear"], id="nasa.gov"),
+    pytest.param(DRFZ, ["clear"], id="drfz.de"),
     pytest.param(DEARBORN, ["keyboard"], id="umdearborn.edu"),
     pytest.param(
         _hero(OLYMPIC_FOODS_SLIDES, height=914),

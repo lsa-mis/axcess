@@ -8732,14 +8732,14 @@ semantic_criteria:
       The first is a visible video that Axcess measured playing and that
       starts by itself, because the page code says so (<code>&lt;video
       autoplay&gt;</code>) or because a script starts it. It lasts more than 5
-      seconds or has no set end. It has no <code>controls</code> attribute,
-      and Axcess found no pause button for it. That is a button named pause
-      or stop that people can see and reach with the Tab key. It must be on
-      or beside the video, or linked to it with <code>aria-controls</code>.
-      If something else on the page may pause the video, the occurrence names
-      it. Axcess does not press it, so a person must. If Axcess may have
-      started the video itself, by moving through the page for its other
-      checks, the occurrence says so. The second is any
+      seconds, repeats, or has no set end. It has no <code>controls</code>
+      attribute, and Axcess found no pause button for it. That is a button
+      named pause or stop that people can see and reach with the Tab key. It
+      must be on or beside the video, or linked to it with
+      <code>aria-controls</code>. If something else on the page may pause the
+      video, the occurrence names it. Axcess does not press it, so a person
+      must. If Axcess may have started the video itself, by moving through the
+      page for its other checks, the occurrence says so. The second is any
       <code>&lt;marquee&gt;</code> (scrolling text). A person must check how
       long it moves and whether it has a control.
     why_matters: >-
@@ -8795,8 +8795,7 @@ semantic_criteria:
           seconds.
         watch_out: >-
           A short clip set to repeat (loop) keeps moving, so it still needs a
-          pause control. Axcess reads only the clip's length, so it does not
-          report a short clip that loops.
+          pause control.
     verify_manual: >-
       Open the page and find the moving content. If the occurrence names a
       control, try that one. Using only the keyboard, Tab to the pause control

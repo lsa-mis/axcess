@@ -594,6 +594,8 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 
 - A video starts by itself when its page code says so (`autoplay`), or when a
   script starts it before anyone presses a key or scrolls.
+- A video of 5 seconds or less is reported only when it repeats. WCAG allows
+  movement that stops within 5 seconds.
 - A video with a pause button is not reported. The button must say pause or
   stop, and people must be able to see it and reach it with the Tab key. It
   must be on or beside the video, or linked to it in the page code

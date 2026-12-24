@@ -419,12 +419,21 @@ async def test_a_video_that_a_check_started_is_not_reported(page) -> None:  # ty
     assert [f.rule_id for f in (await probe.run(page)).findings] == [RULE_MOTION_NO_PAUSE]
 
 
-@pytest.mark.parametrize(("seconds", "expected"), [(5, []), (6, [RULE_MOTION_NO_PAUSE])])
+@pytest.mark.parametrize(
+    ("seconds", "repeats", "expected"),
+    [
+        (5, "", []),
+        (6, "", [RULE_MOTION_NO_PAUSE]),
+        (5, "loop", [RULE_MOTION_NO_PAUSE]),
+    ],
+)
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_clip_that_a_script_plays_once_may_last_five_seconds(  # type: ignore[no-untyped-def]
-    page, seconds: int, expected: list[str]
+async def test_a_short_clip_is_reported_only_when_it_repeats(  # type: ignore[no-untyped-def]
+    page, seconds: int, repeats: str, expected: list[str]
 ) -> None:
-    """apple.com's home page plays one of five seconds, and WCAG 2.2.2 allows that."""
+    """apple.com's home page plays one of five seconds, once, and WCAG 2.2.2 allows that.
+    The one behind ecista.com's home page is as short and starts again without end. Its
+    own statement says that nothing pauses it, and it was not reported."""
     file = io.BytesIO()
     with wave.open(file, "wb") as sound:  # Silence of the right length, with no file to keep.
         sound.setnchannels(1)
@@ -434,12 +443,40 @@ async def test_a_clip_that_a_script_plays_once_may_last_five_seconds(  # type: i
     clip = f"data:audio/wav;base64,{base64.b64encode(file.getvalue()).decode()}"
     await page.set_content(
         f"""<!doctype html><html lang=en><body>
-        <video muted src="{clip}" style="width:400px;height:200px"></video>
+        <video muted {repeats} src="{clip}" style="width:400px;height:200px"></video>
         <script>document.querySelector('video').play()</script></body></html>"""
     )
     await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
     found = (await VisualProbe().run(page)).findings
     assert [f.rule_id for f in found] == expected
+    for finding in found:
+        assert ("seconds, and it repeats." in finding.failure_summary) == bool(repeats)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_slides_outside_the_window_are_not_judged(page) -> None:  # type: ignore[no-untyped-def]
+    """asalaser.com plays the videos of all its slides at the same time. Three that nobody
+    could see were reported as failures, and Pause Slide stops every one of them."""
+    slide = f'''<div class="slick-slide" style="flex:0 0 100%"><video class="covervid-video"
+        autoplay muted loop playsinline src="{_clip("video", "tide-gauge.webm")}"
+        style="width:100%;height:400px"></video></div>'''
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body style="margin:0">
+        <div style="position:relative;overflow:hidden">
+          <div class="slick-track" style="display:flex;transform:translateX(-100%)">
+            {slide * 3}</div>
+          <button id="togglePlay" aria-label="Pause Slide"
+            style="position:absolute;right:20px;bottom:20px">&#10074;&#10074;</button>
+        </div>
+        <script>for (const video of document.querySelectorAll('video')) video.play()</script>
+        </body></html>"""
+    )
+    await page.wait_for_function(
+        "() => [...document.querySelectorAll('video')].every(m => m.currentTime > 0)"
+    )
+    (found,) = (await VisualProbe().run(page)).findings
+    assert found.rule_id == RULE_MOTION_UNCLEAR
+    assert "div:nth-of-type(2)" in found.target_selector
 
 
 @pytest.mark.asyncio(loop_scope="module")
