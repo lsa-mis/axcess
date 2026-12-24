@@ -205,14 +205,13 @@ def usual_field_limit() -> Iterator[None]:
 
 
 @pytest.mark.parametrize("copy", ["draft", "redacted"])
-def test_jira_ticket_that_lists_thousands_of_pages(
+def test_jira_ticket_with_a_very_long_text(
     tmp_db: sqlite3.Connection, scan_fixture: int, usual_field_limit: None, copy: str
 ) -> None:
     """The finished file is read again to mark it, and Python stopped at a long field."""
     scan = collect_scan(tmp_db, scan_fixture)
-    banner = scan.findings[0]
-    everywhere = replace(banner, occurrences=banner.occurrences * 2_000)
-    final = render_jira_csv(replace(scan, findings=[everywhere]))
+    poster = replace(scan.findings[0], ocr_text="Buy widgets now. " * 10_000)
+    final = render_jira_csv(replace(scan, findings=[poster]))
 
     if copy == "draft":
         readiness = PublicExportReadiness("in_progress", is_draft=True)
