@@ -25,7 +25,6 @@ NOT_A_REPORT = {
     "google-sign-in",
     "local-login-scan",
     "local-sign-in",
-    "scans",
     "scope-preview",
     "tracking",
 }

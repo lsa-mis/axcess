@@ -22,6 +22,7 @@ import { cn } from "../lib/cn";
 import { RULE_CHECK_HELP } from "../lib/labels";
 import { isReport, ruleChecksText } from "../lib/terms";
 import { liveSearchParams } from "../lib/liveSearchParams";
+import { nextTry } from "../hooks/reportRefresh";
 import { useRememberedParams } from "../hooks/useRememberedParams";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import type { ProtectedScanStatus, ProtectedScanSummary, ScanSummary, SiteGroup } from "../api/types";
@@ -430,11 +431,11 @@ export default function ScansRoute() {
     queryFn: api.listSites,
     // While a scan runs, refresh so the list and the Last scanned card move on
     // by themselves when it finishes; the desktop app gets no focus event to
-    // refetch on. Nothing running, nothing polled.
+    // refetch on. Nothing running, nothing polled, unless a refresh failed.
     refetchInterval: (query) =>
       query.state.data?.some((site) => site.scans.some((scan) => scan.status === "running"))
         ? RUNNING_REFRESH_MS
-        : false,
+        : nextTry(query),
   });
   const protectedIdentity = useProtectedIdentityContext();
   const protectedReports = useQuery({

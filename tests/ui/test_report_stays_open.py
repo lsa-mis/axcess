@@ -1,10 +1,11 @@
-"""An open report outlives a refresh that fails (``hooks/reportRefresh.ts``).
+"""An open report, or the list of them, outlives a refresh that fails.
 
-A report is loaded again while it is open. When that failed once, an error took
-the place of the whole screen: the reader lost their place, the focus and words
-that were not saved yet. Now the screen stays, and one notice says that Axcess
-tries again. An error takes the place of a screen only when there is nothing to
-show, or when the server says that the report is gone or not theirs to see.
+The rule is in ``hooks/reportRefresh.ts``. A report is loaded again while it is
+open. When that failed once, an error took the place of the whole screen: the
+reader lost their place, the focus and words that were not saved yet. Now the
+screen stays, and one notice says that Axcess tries again. An error takes the
+place of a screen only when there is nothing to show, or when the server says
+that the report is gone or not theirs to see.
 
 The clock is the test's own, so the seconds to the next try pass at once.
 """
@@ -95,19 +96,21 @@ class _Report:
 async def _open(
     new_page: Any,
     live_server: tuple[str, int],
-    screen: str,
+    screen: str | None,  # None: the list of reports
     says: int | None = None,
     **options: Any,
 ) -> _Report:
     base, scan_id = live_server
+    path = "" if screen is None else f"/{scan_id}{screen}"
     page = await new_page(**{"viewport": {"width": 1280, "height": 500}, **options})
     report = _Report(page, says)
     await page.route("**/api/scans/**", report.answer)
+    await page.route("**/api/sites", report.answer)
     await page.clock.install()
     # By a name, as a hosted Axcess is opened: there the browser loads a report
     # again when the network is back. Chromium sends the name to this computer.
     base = base.replace("127.0.0.1", "axcess.localhost")
-    await page.goto(f"{base}/app/scans/{scan_id}{screen}", wait_until="networkidle")
+    await page.goto(f"{base}/app/scans{path}", wait_until="networkidle")
     return report
 
 
@@ -138,6 +141,26 @@ async def test_issues_stay_and_so_does_the_readers_place(
     report.says = None
     await report.page.clock.fast_forward(15_000)
     await expect(report.table.get_by_role("link", name="Edge case")).to_be_visible()
+    await expect(report.notice).to_be_hidden()
+    await expect(report.table).to_have_js_property("mine", True)
+
+
+async def test_the_list_of_reports_stays(live_server: tuple[str, int], new_page: Any) -> None:
+    report = await _open(new_page, live_server, None)
+    await report.table.evaluate(MARK)
+
+    # Also when nothing fails: a hosted Axcess has no settings for AI features to load.
+    async with report.page.expect_response("**/api/ai/preferences") as settings:
+        await report.refresh()
+    assert (await settings.value).status == 404
+    await expect(report.table).to_have_js_property("mine", True)
+
+    await report.refresh_fails()
+
+    await expect(report.table).to_have_js_property("mine", True)
+    # Nothing is running, so nothing else would load it again.
+    report.says = None
+    await report.page.clock.fast_forward(15_000)
     await expect(report.notice).to_be_hidden()
     await expect(report.table).to_have_js_property("mine", True)
 

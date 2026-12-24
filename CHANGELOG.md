@@ -553,10 +553,6 @@ merge.
   its header row. Now its top comes into view, just under the top bar. A
   table that fits the screen is no longer a tab stop of its own, so Tab goes
   straight to its links.
-- An open report stays on screen when Axcess cannot load it again for a moment,
-  for example when the computer wakes up. A short message says that Axcess tries
-  again. Before, an error took the place of the page, and you lost your place
-  and any issue notes that were not saved yet.
 - Inspector: an element with no box of its own is marked where the reader
   can see it. The numbered box used to jump to the top left of the saved
   copy. Now an element styled `display: contents` is marked around what it
@@ -570,6 +566,10 @@ merge.
 - Inspector: a flagged element taller than the view (a whole `<main>`, a
   long form) is scrolled so its top shows, a little below the edge, with
   the box's number above it. Centring it used to hide both.
+- An open report stays on screen when Axcess cannot load it again for a moment,
+  for example when the computer wakes up, and so does the Reports page. A short
+  message says that Axcess tries again. Before, an error took the place of the
+  page, and you lost your place and any issue notes that were not saved yet.
 - Inspector: a skip link placed off the screen until it has keyboard focus
   is shown where it appears with focus, and the box is drawn there. The box
   used to be off the screen with it. Axcess reads how the link looks with

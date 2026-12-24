@@ -6,8 +6,8 @@ import { isIdentityContextKey, NO_IDENTITY_PARTITION } from "./useProtectedIdent
 import { scanQueryKey } from "./useScanQuery";
 
 /**
- * What the screens of a report are drawn from, by the first part of each
- * query's key. The query of a new report screen belongs here.
+ * What the screens of a report, and the list of reports, are drawn from, by the
+ * first part of each query's key. The query of a new report screen belongs here.
  */
 const REPORT_QUERIES = [
   "a11y-by-rule",
@@ -26,6 +26,7 @@ const REPORT_QUERIES = [
   "scan-document",
   "scan-documents",
   "scan-pages",
+  "scans",
   "site-history",
 ];
 
@@ -38,7 +39,7 @@ const INSPECTED_PAGE = "page-inspection";
 const TRY_AGAIN_MS = 15_000;
 
 /**
- * An open report outlives a refresh that fails.
+ * An open report outlives a refresh that fails, and so does the list of reports.
  *
  * A report is loaded again while it is open: every few seconds while its scan
  * runs, after a status changes, on the way back to a tab, when the computer
@@ -73,7 +74,7 @@ export function keepOpenReports(client: QueryClient): void {
   for (const name of REPORT_QUERIES) {
     client.setQueryDefaults([name], {
       retry: (failures, error) => failures < 1 && !isRefusal(error),
-      refetchInterval: (query) => (refreshFailed(query) ? TRY_AGAIN_MS : false),
+      refetchInterval: nextTry,
     });
   }
   client.getQueryCache().subscribe((event) => {
@@ -135,6 +136,9 @@ export function useRefreshFailed(): boolean {
     () => cache.findAll({ type: "active", predicate: (query) => isReportQuery(query) && refreshFailed(query) }).length > 0,
   );
 }
+
+/** When to load it again by itself. A query with a timer of its own asks for this too. */
+export const nextTry = (query: Pick<Query, "state">) => (refreshFailed(query) ? TRY_AGAIN_MS : false);
 
 const isReportQuery = (query: Query) => REPORT_QUERIES.includes(String(query.queryKey[0]));
 
