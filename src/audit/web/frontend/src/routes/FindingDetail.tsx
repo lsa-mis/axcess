@@ -88,8 +88,8 @@ export default function FindingDetailRoute() {
     },
   });
 
-  const attemptSave = useCallback((next: FindingStatus) => {
-    const rationale = requestStatusRationale(next, `image #${id}`);
+  const attemptSave = useCallback(async (next: FindingStatus) => {
+    const rationale = await requestStatusRationale(next, `image #${id}`);
     if (rationale === null) {
       setStatus(data?.status ?? null);
       showToast("Status not changed");
@@ -102,6 +102,8 @@ export default function FindingDetailRoute() {
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      // Not from behind a dialog: 0 and 1 need no reason, so they would save.
+      if (document.querySelector("dialog[open]")) return;
       const target = ev.target as HTMLElement | null;
       if (
         target &&

@@ -297,8 +297,8 @@ function GroupCard({
  *
  * Reused by both the image-of-text grouped view and the WCAG axe
  * grouped view (once that lands), switch by `kind`. The destructive
- * transitions (`accepted_risk`, `false_positive`, `remediated`) get a
- * rationale prompt naming exactly how many findings the action will touch and
+ * transitions (`accepted_risk`, `false_positive`, `remediated`) ask for a
+ * reason, naming exactly how many findings the action will touch and
  * which group. `in_progress` also requires rationale because it now means the
  * expert confirmed an open barrier. UD #5 (Tolerance for Error) applies more
  * here than for single-finding edits because the blast radius is bigger.
@@ -328,10 +328,11 @@ function BulkStatusBar({
       void qc.invalidateQueries({ queryKey: ["scan", scanId] });
     },
   });
-  const onApply = () => {
-    const rationale = requestStatusRationale(
+  const onApply = async () => {
+    mutation.reset();
+    const rationale = await requestStatusRationale(
       target,
-      `all ${findingIds.length} images in "${groupLabel}"`,
+      `${findingIds.length === 1 ? "1 image" : `all ${findingIds.length} images`} in “${groupLabel}”`,
     );
     if (rationale === null) return;
     mutation.mutate({ next: target, rationale });

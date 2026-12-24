@@ -530,8 +530,9 @@ function StatusCell({
         id={`status-${findingId}`}
         label={`Status for occurrence ${findingId}`}
         value={current}
-        onChange={(next) => {
-          const rationale = requestStatusRationale(
+        onChange={async (next) => {
+          mutation.reset();
+          const rationale = await requestStatusRationale(
             next as FindingStatus,
             `occurrence #${findingId}`,
           );

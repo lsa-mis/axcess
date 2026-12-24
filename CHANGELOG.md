@@ -463,6 +463,11 @@ merge.
   search of the issues no longer makes those lines disappear.
 - Desktop app on a Mac: the message about a new version can open the steps for
   the first launch.
+- Desktop app: **In progress**, **Fixed**, **Accepted risk** and **Not a
+  problem** are saved. They need a reason, and the desktop app could not ask
+  for one: the status did not change, and nothing said why. Axcess now asks in
+  a dialog of its own, in a browser too. If a save fails or you cancel, what
+  you typed is there when you choose the same status again.
 - After you change a status, keyboard focus stays on its menu or button. It was
   lost while the status was saved.
 - Public site: when search does not load, a link to all pages takes its place.
