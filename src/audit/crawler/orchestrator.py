@@ -25,7 +25,6 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 import structlog
-from selectolax.parser import HTMLParser
 
 from audit import check_log
 from audit.ai.model_client import Backend, ModelEndpoint, open_model_http_client
@@ -88,6 +87,7 @@ from audit.extractor.downloader import (
     RetryingImageDownloader,
 )
 from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
+from audit.html_tree import HTMLParser
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files import formats as linked_file_formats
 from audit.linked_files.fetch import FileFetcher
@@ -2814,8 +2814,8 @@ def _extract_title(body: bytes) -> str | None:
     except Exception:  # selectolax can raise on exotic inputs
         return None
     node = tree.css_first("title")
-    if node is None:
-        return None
+    if node is None:  # selectolax 0.4.7's type hints leave this out
+        return None  # type: ignore[unreachable]
     text = (node.text() or "").strip()
     return text or None
 

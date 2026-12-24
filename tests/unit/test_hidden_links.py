@@ -64,6 +64,16 @@ def test_prepare_marks_each_link_with_the_file_it_reaches() -> None:
     assert "<style>nav{display:none}<\\/style></style></head>" in html
 
 
+def test_prepare_keeps_the_pages_own_doctype() -> None:
+    # An older one has a browser lay the page out by older rules, as in the scan.
+    old = '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">'
+    for before in ("", "<!-- <!doctype html> -->\n", '<?xml version="1.0"?>\n'):
+        html, _ = hidden_links.prepare(f"{before}{old}<p>Text".encode(), "https://a.test/", {}, "")
+        assert html.startswith(old)
+    html, _ = hidden_links.prepare(b"<p>Text", "https://a.test/", {}, "")
+    assert "<!doctype" not in html.lower()
+
+
 def _scan(
     conn: sqlite3.Connection, host: str, html: bytes | None, config: str = "{}"
 ) -> tuple[int, int]:

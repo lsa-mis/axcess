@@ -16,10 +16,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
-from selectolax.parser import HTMLParser, Node
-
 from audit.analyzer.semantic.extractor import extract_links
 from audit.crawler import url_policy
+from audit.html_tree import HTMLParser, Node
 from audit.linked_files.formats import RefKind
 
 #: Addresses read per page, links and embeds together.

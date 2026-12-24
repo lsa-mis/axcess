@@ -65,6 +65,15 @@ def test_extract_form_fields_captures_describedby_instruction() -> None:
     assert "MM/DD/YYYY" in dob.described_by
 
 
+def test_extract_form_fields_reads_required_however_it_is_written() -> None:
+    # A browser writes a bare ``required`` as ``required=""`` in a saved page.
+    html = (
+        b'<input name="a" required><input name="b" required=""><input name="c" required="required">'
+        b'<input name="d" aria-required="true"><input name="e">'
+    )
+    assert [f.required for f in extract_form_fields(html)] == [True, True, True, True, False]
+
+
 # ---- prompt rendering ----------------------------------------------------
 
 

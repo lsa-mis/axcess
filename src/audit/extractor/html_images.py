@@ -14,9 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
-from selectolax.parser import HTMLParser, Node
-
 from audit.extractor.places import Place, Places
+from audit.html_tree import HTMLParser, Node, css_in_turn
 
 
 @dataclass(frozen=True)
@@ -52,7 +51,7 @@ class ImageElement:
 
 
 def extract_image_refs(body: bytes, base_url: str) -> list[ImageRef]:
-    """Return every image reference on the page, in document order."""
+    """Return every image reference on the page, every ``img`` before any picture source."""
     return [
         ImageRef(
             url=resolved,
@@ -130,12 +129,13 @@ def _walk_refs(tree: HTMLParser, base_url: str) -> Iterator[tuple[int, Node, str
 
 
 def _ordered_image_sources(tree: HTMLParser) -> list[Node]:
-    """Walk ``img`` + ``source`` (inside picture) elements in document order."""
+    """Every ``img``, then every ``source`` inside a ``picture``.
+
+    Each in document order. ``page_images.position`` counts in this order, so
+    a change to it would give the images of stored reports another element.
+    """
     body = tree.body
-    if body is None:
-        return []
-    nodes = body.css("img, picture > source")
-    return list(nodes)
+    return css_in_turn(body, "img", "picture > source") if body is not None else []
 
 
 def _urls_from_node(node: Node) -> list[tuple[str, bool]]:
@@ -179,9 +179,10 @@ def _alt_text(node: Node) -> str | None:
     # <source> elements have no alt; only <img> does.
     if node.tag != "img":
         return None
-    # selectolax maps alt="" to a None value, while a missing attribute is
-    # absent from the dict entirely. That distinction matters for WCAG:
-    # missing alt is a failure, alt="" is a decorative image declaration.
+    # A bare ``alt`` has the value None, and means the same as alt="". A
+    # missing attribute is absent from the dict entirely. That distinction
+    # matters for WCAG: missing alt is a failure, alt="" is a decorative
+    # image declaration.
     if "alt" not in node.attributes:
         return None
     value = node.attributes.get("alt")
@@ -202,8 +203,8 @@ def _figcaption_for(node: Node) -> str | None:
     while parent is not None:
         if parent.tag == "figure":
             cap = parent.css_first("figcaption")
-            if cap is None:
-                return None
+            if cap is None:  # selectolax 0.4.7's type hints leave this out
+                return None  # type: ignore[unreachable]
             text = (cap.text() or "").strip()
             return text or None
         parent = parent.parent

@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from selectolax.parser import HTMLParser
+from audit.html_tree import HTMLParser, find_by_id
 
 MIN_BODY_NODE_COUNT = 15
 
@@ -61,7 +61,7 @@ def _has_noscript_meta_refresh(tree: HTMLParser) -> bool:
 
 def _mount_is_empty(tree: HTMLParser) -> bool:
     for mount_id in _SPA_MOUNT_IDS:
-        node = tree.css_first(f"#{mount_id}")
+        node = find_by_id(tree, mount_id)
         if node is None:
             continue
         children = [c for c in node.iter() if c.tag != "-text"]

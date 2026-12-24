@@ -13,9 +13,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from selectolax.parser import HTMLParser, Node
-
 from audit.extractor.places import Place, Places
+from audit.html_tree import HTMLParser, Node
 
 
 @dataclass(frozen=True)

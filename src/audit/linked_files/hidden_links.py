@@ -60,9 +60,8 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
-from selectolax.parser import HTMLParser
-
 from audit.blob_store import BlobStore
+from audit.html_tree import HTMLParser
 from audit.linked_files.discovery import elements_reaching
 from audit.logging import get_logger
 
@@ -95,6 +94,11 @@ _CAUSE_ORDER = (
 RULE_FILE = "hidden_at_load.js"
 # The file's last statement; everything before it runs as a function body.
 _EXPORT_LINE = re.compile(r"^export \{[^}]*\};?\s*\Z", re.MULTILINE)
+
+# The page's own doctype, after any comments or an XML line.
+_DOCTYPE = re.compile(
+    rb"(?>\s+|<!--.*?-->|<\?[^>]*>)*+(<!doctype[^>]*>)", re.IGNORECASE | re.DOTALL
+)
 
 
 @functools.cache
@@ -222,6 +226,12 @@ def _ready(tree: HTMLParser, css: str) -> str:
         if (meta.attributes.get("http-equiv") or "").lower() == "content-security-policy":
             meta.decompose()
     html = tree.html or ""
+    # The parser writes every doctype as "<!DOCTYPE html>". An older one has a
+    # browser lay the page out by older rules, as it did in the scan, so the
+    # page's own goes first: a browser reads only the first one.
+    doctype = _DOCTYPE.match(tree.raw_html)
+    if doctype is not None:
+        html = doctype[1].decode("utf-8", "replace") + html
     # ``</style`` inside the CSS would end the element early; in CSS, ``\/``
     # is the same character as ``/``.
     style = "<style>" + css.replace("</style", "<\\/style") + "</style>"

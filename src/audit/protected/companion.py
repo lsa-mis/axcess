@@ -37,7 +37,6 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from selectolax.parser import HTMLParser
 
 from audit.ai.model_client import is_literal_loopback_url
 from audit.analyzer.alfa import AlfaFinding, chromium_executable_path
@@ -54,6 +53,7 @@ from audit.crawler.js_fetcher import RenderedPageTooLargeError
 from audit.crawler.render_detect import looks_like_authentication_page
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
+from audit.html_tree import HTMLParser
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (

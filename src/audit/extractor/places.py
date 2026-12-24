@@ -1,10 +1,10 @@
 """Name an element of a saved copy so the inspector's browser can find it again.
 
-The extractors and the AI review read a page with selectolax, and the
-inspector shows the same saved bytes in a browser. The two parsers agree on
-the document but not on how they list it: selectolax returns a selector list
-such as ``img, picture > source`` grouped by selector rather than in document
-order, and it reaches into ``<template>`` content, which a browser's DOM does
+The extractors and the AI review read a page with :mod:`audit.html_tree`, and
+the inspector shows the same saved bytes in a browser. The two agree on the
+document but not on how they list it: the extractors list ``img`` and then
+``picture > source``, one selector after the other, rather than in document
+order, and they reach into ``<template>`` content, which a browser's DOM does
 not. The inspector also removes ``<noscript>`` from the copy it shows.
 
 So an element is named the way a browser can count it: the ``index``th of the
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from selectolax.parser import HTMLParser, Node
+from audit.html_tree import HTMLParser, Node
 
 _HIDDEN_FROM_INSPECTOR = frozenset({"template", "noscript"})
 
