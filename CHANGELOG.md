@@ -162,6 +162,13 @@ merge.
   now name every control to click, in order. They named only the last one,
   which is not on the page when it loads. When the scan saved only the last
   one, they still do.
+- Jira tickets now say how sure Axcess is, in the words of the Issues table
+  (Mostly sure, Measured, Not sure or For information), and how to fix the
+  problem, in a few short steps. They used to call every result that is not
+  from axe or Alfa "Not sure", even one that Issues calls Mostly sure, and a
+  result that axe could not decide a failure. The CSV has both in two new
+  last columns, `how_sure` and `how_to_fix`, and the JSON in two new fields,
+  `review_lane` and `how_to_fix`.
 - A new look for the whole app. Cards float on a softly tinted page with wide,
   faint shadows instead of grey outlines. Page titles are larger and bolder,
   and report numbers are bolder. Buttons have a quiet fill and no outline, and

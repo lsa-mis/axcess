@@ -351,6 +351,7 @@ from audit.exports.its_review import (
     _understanding_links,
     reference_sheet,
 )
+from audit.exports.outcome import numbered as _numbered
 from audit.exports.pictures import Picture, SavedPictures, add_picture, save_workbook
 from audit.labels import (
     CHECK_LABEL,
@@ -767,7 +768,7 @@ def _practices() -> dict[str, _Practice]:
     """
     source = resources.files("audit.rules").joinpath("best_practices.yaml")
     groups = yaml.safe_load(source.read_text(encoding="utf-8"))
-    axe, cards, texts = axe_catalog().by_id(), load_report_rules(), _short_texts()
+    axe, cards, texts = axe_catalog().by_id(), load_report_rules(), issues_mod._short_texts()
     practices: dict[str, _Practice] = {}
     for category, entries in groups.items():
         for key, entry in entries.items():
@@ -957,7 +958,7 @@ def _contents(
             continue
         issue_id = f"I{len(listed) + 1:02d}"
         copies = tuple(pictures.of(place.image_file) for place in found.to_report)
-        short = issues_mod.rule_meta_for(row, _short_texts())
+        short = issues_mod.rule_meta_for(row, issues_mod._short_texts())
         name = _issue_name(row, short)
         practice = _practice_for(row)
         listed.append(
@@ -998,14 +999,6 @@ def _contents(
 
 
 # --- Text helpers ------------------------------------------------------------
-
-
-@cache
-def _short_texts() -> dict[str, Any]:
-    """Each rule's fix, check and impact in a few words, grouped as the cards are."""
-    source = resources.files("audit.rules").joinpath("lsa_report.yaml")
-    texts: dict[str, Any] = yaml.safe_load(source.read_text(encoding="utf-8"))
-    return texts
 
 
 def _own(value: Any) -> str:
@@ -1088,13 +1081,6 @@ def _fix_steps(issue: _Issue) -> list[str]:
     return [step for step in steps if step]
 
 
-def _numbered(steps: list[str]) -> list[str]:
-    """The steps, numbered when there is more than one."""
-    if len(steps) == 1:
-        return steps
-    return [f"{number}. {step}" for number, step in enumerate(steps, start=1)]
-
-
 def _help_url(issue: _Issue) -> str:
     return str(issue.meta.get("help_url") or issue.row.help_url or "")
 
@@ -1160,7 +1146,7 @@ def _options_text(options: tuple[FixOption, ...]) -> str:
 
 def _what_to_fix(issue: _Issue) -> str:
     """The fix in one to three short steps. "AI agent data" has every step."""
-    steps = [str(step) for step in issue.short.get("fix") or ()] or _fix_steps(issue)
+    steps = list(issues_mod.what_to_fix(issue.row)) or _fix_steps(issue)
     if steps:
         return _spaced(_numbered(steps))
     guide = _help_url(issue)

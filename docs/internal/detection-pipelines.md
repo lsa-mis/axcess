@@ -187,13 +187,15 @@ The group feeds these places, so a change to the rule changes all of them:
   `src/audit/web/export_readiness.py` blocks a final export while any finding
   behind a Mostly sure or Not sure group lacks an expert decision. See
   [False-positive safeguards](#false-positive-safeguards) for the full rule.
-
-Some consumers ignore the group. The CSV, JSON, Jira CSV, and Markdown
-evidence inventory exports carry no group field. The read-only report helpers
-in `src/audit/mcp_server.py` drop `review_lane` from their issue rows
-(`_issue_row`). The comment above `ReviewLane` in `issues.py` says the field
-exists to stop UI, MCP, and export renderers from turning review leads into
-failures, so treat that as a gap.
+- **Exports that list every occurrence.** The CSV, JSON, Jira CSV, and
+  Markdown evidence inventory show the group and the short fix steps of each
+  occurrence's issue type. `collect_scan` gets both from `page_check_types`
+  and `image_types` in `issues.py`, which build them with the code above, so
+  these exports decide nothing themselves. `page_check_types` reads one
+  occurrence of each rule. If the group of your rule depends on the words of
+  its occurrences, add its pipeline there, as for `keyboard` and `visual`.
+- **Agent tools.** The read-only report helpers in `src/audit/mcp_server.py`
+  keep `review_lane` in their issue rows (`_issue_row`).
 
 ### Tests that assert report groups
 

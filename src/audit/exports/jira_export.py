@@ -17,7 +17,8 @@ import io
 
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import reproduction_step
-from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
+from audit.exports.outcome import how_to_fix, outcome
+from audit.labels import CHECK_LABEL
 
 JIRA_COLUMNS = (
     "Summary",
@@ -50,6 +51,9 @@ _IMPACT_TO_PRIORITY = {
 
 _ISSUE_TYPE = "Bug"
 _COMPONENT = "Accessibility"
+
+# The most characters Jira Cloud takes in a description.
+_MOST_IN_A_DESCRIPTION = 32_767
 
 # Statuses that mean "we're not opening a ticket for this." Jira import
 # would silently create issues for accepted_risk / false_positive rows
@@ -106,20 +110,7 @@ def _a11y_summary(af: ExportA11yFinding) -> str:
 def _a11y_description(af: ExportA11yFinding) -> str:
     lines: list[str] = []
     lines.append(f"**Source:** {_a11y_source_label(af)}")
-    if af.status == "in_progress":
-        lines.append("**Outcome:** Confirmed as a problem; fix planned")
-    elif af.pipeline == "alfa" and af.engine_outcome == "cant_tell":
-        lines.append(
-            f"**Outcome:** {REVIEW_LANE_LABELS['expert_review']}: a person must decide "
-            "(Alfa could not tell; not a WCAG failure)"
-        )
-    elif af.pipeline not in {"axe", "alfa"}:
-        lines.append(
-            f"**Outcome:** {REVIEW_LANE_LABELS['expert_review']}: a person must decide "
-            "(a check that cannot be sure; not a WCAG failure)"
-        )
-    else:
-        lines.append("**Outcome:** Failed automated rule outcome")
+    lines.append(f"**Outcome:** {outcome(af)}")
     lines.append(f"**Rule:** {af.rule_id}")
     if af.impact:
         lines.append(f"**Impact:** {af.impact}")
@@ -149,9 +140,14 @@ def _a11y_description(af: ExportA11yFinding) -> str:
         lines.append("```")
     if af.help_url:
         lines.append(f"**Rule docs:** {af.help_url}")
-    lines.append("")
-    lines.append(f"Review locally: {af.ui_url}")
-    return "\n".join(lines)
+    # Last, so that the empty line after them ends the list of steps.
+    steps = how_to_fix(af)
+    link = ["", f"Review locally: {af.ui_url}"]
+    description = "\n".join([*lines, *steps, *link])
+    if steps and len(description) > _MOST_IN_A_DESCRIPTION:
+        # Jira would refuse the ticket: it is worth more than its steps.
+        description = "\n".join([*lines, *link])
+    return description
 
 
 def _a11y_labels(af: ExportA11yFinding) -> list[str]:
@@ -194,6 +190,7 @@ def _description(finding: ExportFinding) -> str:
     well enough for a non-curated issue; Linear and YouTrack do too.
     """
     lines: list[str] = []
+    lines.append(f"**Outcome:** {outcome(finding)}")
     lines.append(f"**Severity:** {finding.severity}  (priority score {finding.priority_score:.2f})")
     lines.append(f"**Criterion:** WCAG {finding.wcag_criterion}")
     if finding.vlm_classification:

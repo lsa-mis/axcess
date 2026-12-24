@@ -24,6 +24,8 @@ import io
 
 from audit import click_paths
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
+from audit.exports.outcome import numbered
+from audit.labels import REVIEW_LANE_LABELS
 
 CSV_COLUMNS = (
     "finding_kind",
@@ -66,6 +68,11 @@ CSV_COLUMNS = (
     # “Menu” → “Help”. Without the ones before it, revealed_by is not on the
     # page yet. Blank when the scan did not save them. Appended last too.
     "click_path",
+    # What Issues says of the row's issue type: how sure Axcess is, in the
+    # table's own words ("Mostly sure"), because people filter this file, and
+    # the fix in short steps. Blank steps: nothing to fix, or none written.
+    "how_sure",
+    "how_to_fix",
 )
 
 
@@ -110,6 +117,7 @@ def render_csv(scan: ExportScan) -> str:
                 *_axe_row(af),
                 (scan.axe_core_version or "") if af.pipeline == "axe" else "",
                 click_paths.chain(af.click_path or (), limit=None),
+                *_from_issues(af),
             ]
         )
 
@@ -153,6 +161,7 @@ def _image_row(
         "",
         "",  # axe_core_version
         "",  # click_path
+        *_from_issues(finding),
     ]
 
 
@@ -189,6 +198,11 @@ def _axe_row(af: ExportA11yFinding) -> list[str]:
         af.help_url,
         af.revealed_by or "",
     ]
+
+
+def _from_issues(finding: ExportFinding | ExportA11yFinding) -> list[str]:
+    """The ``how_sure`` and ``how_to_fix`` cells."""
+    return [REVIEW_LANE_LABELS[finding.review_lane], " ".join(numbered(finding.how_to_fix))]
 
 
 def _one_line(value: str | None) -> str:

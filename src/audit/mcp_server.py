@@ -201,6 +201,7 @@ def _issue_row(row: issues.IssueRow) -> dict[str, Any]:
         "issue_key": row.issue_key,
         "title": row.title,
         "pipeline": row.pipeline,
+        "review_lane": row.review_lane,
         "wcag_sc": row.wcag_sc,
         "conformance": row.conformance,
         "priority": row.priority,
