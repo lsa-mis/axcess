@@ -14,14 +14,34 @@ or to update migration 0029 to match the new one.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
+
+import pytest
 
 from audit.db import queue
+from audit.web.program_access import picture_is_shown
+from audit.web.server import _public_report_has_screenshot
 
 
 def _plan(conn: sqlite3.Connection, sql: str, args: tuple[object, ...] = ()) -> str:
     """The query plan for ``sql``, as one lowercase string."""
     rows = conn.execute(f"EXPLAIN QUERY PLAN {sql}", args).fetchall()
     return " | ".join(str(row[-1]) for row in rows).lower()
+
+
+def _plan_of(conn: sqlite3.Connection, call: Callable[[], object]) -> str:
+    """The plans of the queries that ``call`` runs, as the code spells them.
+
+    A copy of a query in a test goes on passing when the code changes. The
+    screenshot lookup got a second column in 0035, and its copy here did not.
+    """
+    ran: list[str] = []
+    conn.set_trace_callback(ran.append)
+    try:
+        call()
+    finally:
+        conn.set_trace_callback(None)
+    return " | ".join(_plan(conn, sql) for sql in ran)
 
 
 def test_queue_lease_uses_the_scan_index(tmp_db: sqlite3.Connection) -> None:
@@ -53,15 +73,14 @@ def test_queue_pending_count_uses_the_scan_index(tmp_db: sqlite3.Connection) -> 
     assert "idx_jobs_scan" in plan
 
 
-def test_screenshot_hash_lookup_is_indexed(tmp_db: sqlite3.Connection) -> None:
-    """serve_blob resolves a hash to its finding once per evidence thumbnail."""
-    plan = _plan(
-        tmp_db,
-        "SELECT scan_id FROM page_a11y_findings WHERE screenshot_hash = ? LIMIT 1",
-        ("deadbeef",),
-    )
-    assert "idx_a11y_screenshot" in plan
-    assert "scan page_a11y_findings" not in plan
+@pytest.mark.parametrize("lookup", [_public_report_has_screenshot, picture_is_shown])
+def test_screenshot_hash_lookup_is_indexed(
+    tmp_db: sqlite3.Connection, lookup: Callable[[sqlite3.Connection, str], bool]
+) -> None:
+    """Every picture on a page's evidence is looked up by its hash, in two columns."""
+    plan = _plan_of(tmp_db, lambda: lookup(tmp_db, "0" * 64))
+    assert "idx_a11y_screenshot (screenshot_hash=?)" in plan
+    assert "idx_a11y_before_screenshot (before_screenshot_hash=?)" in plan
 
 
 def test_findings_grouped_by_rule_is_covered(tmp_db: sqlite3.Connection) -> None:
