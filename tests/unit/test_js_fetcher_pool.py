@@ -339,6 +339,16 @@ async def test_an_error_on_the_first_load_is_kept(trouble: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_error_page_with_a_password_field_closes_no_tab() -> None:
+    """Another tab is asked, but no tab showed a sign-in page, so none was signed out."""
+    tabs = [_SignedInTab(troubles=[ERROR_LIKE_SIGN_IN]), _SignedInTab()]
+    fetcher, pool = _with_copies(*tabs)
+
+    assert await _saved(fetcher) == "real page"
+    assert not pool.fell_back and not any(tab.closed for tab in tabs)
+
+
+@pytest.mark.asyncio
 async def test_an_extra_load_waits_for_the_request_limit_with_its_tab_in_hand() -> None:
     """The first load of a page has its turn already (``HostLimiter.throttle``).
 
