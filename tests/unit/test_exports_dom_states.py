@@ -132,7 +132,12 @@ def test_coverage_projection_reports_operated_against_found(
     # rather than being counted as swept.
     assert [p.page_url for p in cov.limited_pages] == ["https://example.test/"]
     assert "click limit" in cov.limited_pages[0].limit_text
-    assert "not yet compared across scans" in " ".join(cov.caveats)
+    # What shows after a click is compared with a later report
+    # (``test_report_comparison.py``). Its absence there is still no proof.
+    assert cov.caveats[-1] == (
+        "If a problem behind a click is absent from a later report, confirm the fix "
+        "directly, absence is not proof of repair."
+    )
 
 
 def test_what_is_not_a_problem_counts_only_where_it_is_listed(

@@ -2,7 +2,8 @@
 
 Returns every completed HTTP response as a :class:`FetchResult`, 4xx/5xx are
 not raised, since the caller wants to persist the status. Only genuine network
-failures (DNS, timeout, connection reset) raise :class:`FetchError`.
+failures (DNS, timeout, connection reset), and an address no request can be
+made to, raise :class:`FetchError`.
 """
 
 from __future__ import annotations
@@ -38,7 +39,8 @@ _HTML_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
 
 class FetchError(Exception):
-    """Raised when a URL cannot be fetched at all (timeout, DNS, connection error)."""
+    """Raised when a URL cannot be fetched at all: timeout, DNS, connection
+    error, or an address no request can be made to."""
 
 
 class AddressRefusedError(httpx.RequestError):
@@ -50,6 +52,18 @@ class AddressRefusedError(httpx.RequestError):
     Here and not in ``egress.py`` because ``linked_files.fetch`` needs it, and
     the ``audit.protected`` package imports that module.
     """
+
+
+#: What a request can raise when it fails, for each part of the crawl that
+#: asks with httpx for an address the site gave: pages, documents, robots.txt
+#: and sitemaps. ``httpx.HTTPError`` is not all of it. For an address no
+#: request can be made to (a control character in it, a host name that cannot
+#: be written, a redirect to ``mailto:``) httpx raises an ``InvalidURL`` or a
+#: ``ValueError``, neither of them its ``HTTPError``. Until 2026-12-24 such a
+#: link was asked for three times and was in no list, and such a sitemap lost
+#: every other one. Not ``Exception``, nor ``ExceptionGroup``, which can hold
+#: anything: an error in Axcess itself must not read as a broken link.
+REQUEST_FAILED = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 
 
 @dataclass(frozen=True)
@@ -84,15 +98,21 @@ class FetchResult:
     responsive_findings: tuple[ResponsiveFinding, ...] = field(default=())
     # SC 2.4.11 Focus Not Obscured, live-page focus probe results. Same
     # population rules: JsFetcher only, default on, ``--skip-focus`` disables.
+    # ``ran`` says the check gave an answer on this page (``FocusResult``), so
+    # a page with nothing found counts and a page where it failed does not.
     focus_findings: tuple[FocusFinding, ...] = field(default=())
+    focus_check_ran: bool = False
     # Page code check results (``pipeline='markup'``). JsFetcher only, run
     # right after axe; default on, ``--skip-markup`` disables. ``ran`` says
     # the check ran on this page, so a page with nothing found still counts.
     markup_findings: tuple[MarkupFinding, ...] = field(default=())
     markup_check_ran: bool = False
     # SC 1.3.2 Meaningful Sequence, visual (VLM) probe. JsFetcher only;
-    # no-op without a vision model. ``--skip-visual`` disables.
+    # no-op without a vision model. ``--skip-visual`` disables. Its two parts
+    # say apart whether they gave an answer here (``VisualResult``).
     visual_findings: tuple[VisualFinding, ...] = field(default=())
+    motion_check_ran: bool = False
+    reading_order_check_ran: bool = False
     # Violations reachable only by operating a control (opening a menu,
     # expanding a form). Same population rules as the probes above;
     # opt-in via ``--interaction``. Each carries the accessible name of
@@ -189,7 +209,7 @@ class StaticFetcher:
         """Fetch ``url``. Raises :class:`FetchError` on network failure."""
         try:
             resp = await self._client.get(url, follow_redirects=True)
-        except httpx.HTTPError as exc:
+        except REQUEST_FAILED as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
         content_type = resp.headers.get("content-type", "")

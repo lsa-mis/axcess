@@ -37,13 +37,16 @@ const METHOD_STATE_LABEL: Record<ScanMethodState, string> = {
  * what did it find?" rather than only "did it run?". ``rendered`` and
  * ``interaction`` are not detectors, they are how a page is reached, and
  * whatever they expose is then checked by axe and Alfa, so they are counted
- * differently below.
+ * differently below. ``documents`` is not here either: what it finds is not in
+ * the Issues table (see MethodRow).
  */
 const METHOD_PIPELINE: Partial<Record<ScanMethodCoverage["key"], IssueRow["pipeline"][]>> = {
   axe: ["axe"],
   alfa: ["alfa"],
   keyboard: ["keyboard"],
+  focus: ["focus"],
   responsive: ["responsive"],
+  visual: ["visual"],
   image: ["image", "protected_image"],
   semantic: ["semantic"],
   forms: ["forms"],
@@ -54,6 +57,16 @@ const METHOD_PIPELINE: Partial<Record<ScanMethodCoverage["key"], IssueRow["pipel
  *  coverage summary and this ledger count the same set. */
 export function methodsRan(methods: ScanMethodCoverage[]): ScanMethodCoverage[] {
   return methods.filter((method) => method.state === "checked" || method.state === "partial");
+}
+
+/** ", 1 not recorded", to follow "6 of 14 checks ran", or nothing. A report
+ *  made before Axcess counted a check's pages cannot say how many it ran on.
+ *  Rejected: the first number alone. It read as if that check had not run,
+ *  also over an Issues table that lists what it found (AGENTS.md, Interface
+ *  language, rule 5: "Keep text accurate to the code"). */
+export function checksNotRecorded(methods: ScanMethodCoverage[]): string {
+  const count = methods.filter((method) => method.state === "coverage_unknown").length;
+  return count > 0 ? `, ${count} not recorded` : "";
 }
 
 const CAPTION = "What each check ran on, what it found, and its limits.";
@@ -93,7 +106,7 @@ export default function MethodCoverageLedger({
           What was checked
         </h2>
         <p className="mt-1 text-sm text-fg-muted">
-          {ran.length} of {methods.length} checks ran.
+          {ran.length} of {methods.length} checks ran{checksNotRecorded(methods)}.
         </p>
       </div>
       {table}
@@ -155,7 +168,9 @@ function MethodRow({
   rows: IssueRow[] | undefined;
 }) {
   const ran = method.state === "checked" || method.state === "partial";
-  const found = findingsFor(method, rows);
+  const counted = findingsFor(method, rows);
+  // Where its pages were not recorded, "no issues" would claim that it ran.
+  const found = ran || counted?.count ? counted : null;
   // Top-aligned: the last column holds a paragraph, and every other cell
   // should start on its first line rather than float in the middle of it.
   const top = "align-top";
@@ -169,25 +184,41 @@ function MethodRow({
         <StateChip state={method.state} />
       </Cell>
       {/* What it ran on, then what it found: one column, since a check
-          that did not run has neither. */}
+          that did not run has neither. A check whose pages were not recorded
+          has only the second: "No result" denied the issue types that an
+          older report's focus check had found. */}
       <Cell className={cn(top, "w-[14rem] text-sm")}>
-        {!ran ? (
+        {!ran && !found ? (
           <span className="text-fg-muted">No result</span>
         ) : (
           <>
-            <span className="block text-fg-muted">{method.result}</span>
+            {/* What the document check finds is not in the Issues table: its
+                result says it, and the link after it goes to the tab that
+                lists the files, in the words of the other rows' links (SC
+                3.2.4 Consistent Identification, Level AA). It shows with no
+                problem found too, because the tab also says which documents
+                could not be checked, and why. Rejected: no row for this check,
+                as until 2026-12-24, when nothing here said that it had run;
+                and the link on a line of its own, where it would need the
+                44 px of SC 2.5.5 Target Size (Enhanced), Level AAA, which
+                leaves out a link in a sentence. */}
+            {ran && (
+              <span className="block text-fg-muted">
+                {method.result}
+                {method.key === "documents" && method.total_count > 0 && (
+                  <>
+                    . <SeeThem to={`/scans/${scanId}/documents`} place="Documents tab" />
+                  </>
+                )}
+              </span>
+            )}
             {found && (
-              <span className="mt-1 block text-fg">
+              <span className={cn("block text-fg", ran && "mt-1")}>
                 {found.text}
                 {found.count > 0 && (
                   <>
                     {" "}
-                    <Link
-                      to={`/scans/${scanId}/issues`}
-                      className="font-semibold text-umich-blue underline underline-offset-2"
-                    >
-                      See them in the Issues table
-                    </Link>
+                    <SeeThem to={`/scans/${scanId}/issues`} place="Issues table" />
                   </>
                 )}
               </span>
@@ -222,6 +253,15 @@ function MethodRow({
   );
 }
 
+/** The link from what a check found to the place in the report that lists it. */
+function SeeThem({ to, place }: { to: string; place: string }) {
+  return (
+    <Link to={to} className="font-semibold text-umich-blue underline underline-offset-2">
+      See them in the {place}
+    </Link>
+  );
+}
+
 /**
  * What one method found, under its result in the Result column.
  *
@@ -249,7 +289,8 @@ function findingsFor(
   method: ScanMethodCoverage,
   rows: IssueRow[] | undefined,
 ): { text: string; count: number } | null {
-  if (!rows || (method.state !== "checked" && method.state !== "partial")) return null;
+  const ran = method.state === "checked" || method.state === "partial";
+  if (!rows || (!ran && method.state !== "coverage_unknown")) return null;
 
   if (method.key === "interaction") {
     const revealed = rows.filter((row) => row.click_through_occurrence_count > 0);

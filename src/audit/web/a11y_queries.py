@@ -22,14 +22,31 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from functools import lru_cache
+from operator import itemgetter
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 
 # Impact ordering, for sorting "worst first", axe doesn't always set
 # impact (best-practice rules and a few WCAG rules leave it None), so
 # None ranks last.
 _IMPACT_RANK = {"critical": 0, "serious": 1, "moderate": 2, "minor": 3, None: 4}
+
+
+def outcome_group(pipeline: str, engine_outcome: str) -> str | None:
+    """Which of its rule's groups an occurrence is in: most rules have one.
+
+    Non-Alfa pipelines keep their established per-rule grouping. Alfa's two
+    outcome types have materially different evidentiary meaning and therefore
+    may never share a group or a list of bulk-action ids. The same holds for
+    axe's "needs review" (cant_tell) rows; an axe failure keeps ``None`` so its
+    group, and its ``axe:<rule>`` issue key, are what they were.
+    """
+    if pipeline == "alfa":
+        return engine_outcome
+    return "cant_tell" if engine_outcome == "cant_tell" else None
 
 
 def coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
@@ -302,14 +319,15 @@ def findings_for_sc(
         params.append(status)
     where = " AND ".join(clauses)
     params.extend([limit, offset])
-    # The f-string only interpolates `where`, which is itself built from
-    # a fixed set of string literals defined above, never from caller
-    # input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
+    # The f-string only interpolates `where` and the clicks' subquery, which
+    # are themselves built from a fixed set of string literals, never from
+    # caller input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
     # `limit`, `offset`) all flow through parameter binding.
     sql = f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.impact, a.help, a.help_url,
                a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json,
                a.status, a.wcag_sc, a.wcag_level, a.revealed_by,
+               {click_paths.saved_sql(conn)} AS click_path,
                p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
@@ -326,8 +344,43 @@ def findings_for_sc(
                )
          ORDER BY {_WORST_FIRST}
         """  # noqa: S608
-    rows = conn.execute(sql, tuple(params)).fetchall()
-    return [normalize_finding(dict(r)) for r in rows]
+    findings = [normalize_finding(dict(r)) for r in conn.execute(sql, tuple(params))]
+    for finding in findings:
+        finding["click_path"] = click_paths.read(finding["click_path"])
+    return findings
+
+
+@lru_cache(maxsize=256)
+def _read_alfa(
+    outcome: str, summary: str | None, target: str, evidence: str | None
+) -> dict[str, Any]:
+    """What :func:`normalize_finding` makes of an Alfa occurrence, kept for repeats.
+
+    Alfa stores the same evidence for a shared header or menu on every page,
+    and reading it took a third of an issue list's time. In a report with
+    55,439 Alfa occurrences, 33,350 repeat one of the 256 before them.
+    """
+    return normalize_finding(
+        {
+            "pipeline": "alfa",
+            "engine_outcome": outcome,
+            "failure_summary": summary,
+            "target_selector": target,
+            "engine_evidence_json": evidence,
+        }
+    )
+
+
+def _normalized(finding: dict[str, Any]) -> dict[str, Any]:
+    """:func:`normalize_finding`, reading Alfa evidence that repeats only once."""
+    if finding["pipeline"] != "alfa":
+        return finding
+    return finding | _read_alfa(
+        finding["engine_outcome"],
+        finding["failure_summary"],
+        finding["target_selector"],
+        finding["engine_evidence_json"],
+    )
 
 
 def grouped_by_rule(
@@ -336,6 +389,7 @@ def grouped_by_rule(
     *,
     ids_only: bool = False,
     status: str | None = None,
+    rule: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Per-rule rollup, the actionable WCAG cut.
 
@@ -367,12 +421,17 @@ def grouped_by_rule(
 
     Ordered worst-impact-first, then largest page_count (most spread →
     biggest payoff for the fix).
+
+    ``rule``, a pipeline and its rule id, reads that rule's rows only.
     """
     extra_clause = ""
     params: list[Any] = [scan_id]
     if status and status in _STATUSES:
         extra_clause = " AND a.status = ?"
         params.append(status)
+    if rule is not None:
+        extra_clause += " AND a.pipeline = ? AND a.rule_id = ?"
+        params.extend(rule)
 
     # What only a row needs, which is nearly all there is to read. A fixed string too.
     row_columns = (
@@ -389,35 +448,25 @@ def grouped_by_rule(
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
          WHERE a.scan_id = ?{extra_clause}
-         ORDER BY a.pipeline, a.rule_id, p.url_normalized
-        """,  # noqa: S608, extra_clause is one of two fixed strings
+        """,  # noqa: S608, extra_clause is built from fixed strings
         tuple(params),
     ).fetchall()
+    # Not in the SQL: to sort, SQLite copies every row, evidence included.
+    rows.sort(key=itemgetter("pipeline", "rule_id", "page_url", "id"))
 
     groups: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for r in rows:
         rule_id = str(r["rule_id"])
         pipeline = str(r["pipeline"])
         raw_outcome = str(r["engine_outcome"] or "failed")
-        # Non-Alfa pipelines keep their established per-rule grouping. Alfa's
-        # two outcome types have materially different evidentiary meaning and
-        # therefore may never share a group or a list of bulk-action ids. The
-        # same holds for axe's "needs review" (cant_tell) rows; an axe failure
-        # keeps ``None`` so its group, and its ``axe:<rule>`` issue key, are
-        # what they were.
-        if pipeline == "alfa":
-            outcome_group: str | None = raw_outcome
-        elif raw_outcome == "cant_tell":
-            outcome_group = "cant_tell"
-        else:
-            outcome_group = None
-        key = (pipeline, rule_id, outcome_group)
+        group = outcome_group(pipeline, raw_outcome)
+        key = (pipeline, rule_id, group)
         entry = groups.setdefault(
             key,
             {
                 "rule_id": rule_id,
                 "pipeline": pipeline,
-                "outcome_group": outcome_group,
+                "outcome_group": group,
                 "impact": r["impact"],
                 "help": str(r["help"] or ""),
                 "help_url": str(r["help_url"] or ""),
@@ -443,7 +492,7 @@ def grouped_by_rule(
             entry["finding_ids"].append(int(r["id"]))
             continue
         entry["findings"].append(
-            normalize_finding(
+            _normalized(
                 {
                     "id": int(r["id"]),
                     "pipeline": pipeline,

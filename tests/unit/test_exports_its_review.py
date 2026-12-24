@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sqlite3
 from datetime import datetime
 from importlib import resources
@@ -32,6 +33,8 @@ from audit.exports.its_review import (
     _severity_by_issue_type,
     render_its_review,
 )
+from audit.exports.lsa_report import render_lsa_report
+from audit.labels import LSA_SHEET_COVER
 from audit.occurrence_reviews import Decision, save_review
 from audit.web import issues
 
@@ -364,6 +367,57 @@ def test_rows_the_lookups_cannot_fill_keep_the_exports_text(
             assert ws[f"{col}{r}"].data_type != "f", f"{col}{r}"
 
 
+def _set_wcag_version(conn: sqlite3.Connection, scan_id: int, version: str) -> None:
+    conn.execute(
+        "UPDATE scans SET config_json = json_set(config_json, '$.wcag_version', ?) WHERE id = ?",
+        (version, scan_id),
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "note"),
+    [("2.2", ""), ("2.1", "\n\nBest practice: WCAG 2.1 does not require 2.4.11")],
+)
+def test_a_criterion_new_in_wcag_22_is_no_failure_of_wcag_21(
+    tmp_db: sqlite3.Connection, version: str, note: str
+) -> None:
+    """The row says Critical for both versions, so for 2.1 its notes say why."""
+    scan_id = seed_rich_scan(tmp_db)
+    _set_wcag_version(tmp_db, scan_id, version)
+    page_id = tmp_db.execute("SELECT MIN(id) FROM pages").fetchone()[0]
+    for target, notes in (("#under-the-bar", "The top bar covers it."), ("#under-the-chat", "")):
+        dom_finding(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=page_id,
+            rule_id="focus-not-obscured",
+            help_text="Focused control is hidden",
+            target=target,
+            impact="serious",
+            wcag_sc="2.4.11",
+            wcag_level="AA",
+            pipeline="focus",
+        )
+        _review(tmp_db, scan_id, [_finding_id(tmp_db, scan_id, target)], notes=notes)
+    rows = _issue_rows(_render(tmp_db, scan_id))
+    assert {(r["criterion"], r["severity"]) for r in rows} == {
+        ("2.4.11 \u2013 Focus Not Obscured (Minimum)", "4  Critical")
+    }
+    # A paragraph of its own, after the person's notes or, without any, the issue's name.
+    title = _title(tmp_db, scan_id, "focus:focus-not-obscured")
+    assert sorted(r["notes"] for r in rows) == sorted(
+        [f"The top bar covers it.{note}", f"{title}{note}"]
+    )
+
+
+def test_other_notes_are_the_same_for_both_wcag_versions(tmp_db: sqlite3.Connection) -> None:
+    """With no such problem confirmed, a WCAG 2.1 report's notes are only the person's."""
+    scan_id = _rich(tmp_db)
+    notes = [r["notes"] for r in _issue_rows(_render(tmp_db, scan_id))]
+    _set_wcag_version(tmp_db, scan_id, "2.1")
+    assert [r["notes"] for r in _issue_rows(_render(tmp_db, scan_id))] == notes
+
+
 def test_one_row_per_element(tmp_db: sqlite3.Connection) -> None:
     """Several occurrences on one element, reviewed together, are one row."""
     scan_id = seed_rich_scan(tmp_db)
@@ -614,8 +668,10 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
 
     The auto-fill replaces Findings Issues' Criterion dropdown and gives the
     Info cells F2's link font (see ``test_every_row_fills_in_from_its_criterion``),
-    and Test Plan's tutorial links move to row 2 (see
-    ``test_test_plan_note_keeps_its_formatting_and_both_tutorial_links``).
+    Test Plan's tutorial links move to row 2 (see
+    ``test_test_plan_note_keeps_its_formatting_and_both_tutorial_links``),
+    and Coversheet's Testing tools are no longer a link, nor look like one (see
+    ``test_coversheet_says_only_what_the_scan_knows``).
 
     The baseline is the template after one openpyxl load and save, so the
     comparison sees what this exporter changed, not openpyxl's own rewrite.
@@ -663,6 +719,9 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
             for cell in row:
                 mine = got[cell.coordinate]
                 if name == "Findings Issues" and cell.column_letter == "F" and cell.row > 1:
+                    assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
+                    continue
+                if name == "Coversheet" and cell.coordinate == "B19":  # only its font differs
                     assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
                     continue
                 if name == "Test Plan" and cell.coordinate in {"A2", "B2", "C2", "A3"}:
@@ -818,6 +877,100 @@ def test_coversheet_says_only_what_the_scan_knows(tmp_db: sqlite3.Connection) ->
     # A sign-in scan is not recorded as one, so Login info is the team's to fill.
     assert cover["B18"].value == _template()["Coversheet"]["B18"].value
     assert "Rule check (axe)" in cover["B19"].value
+    # The form's own link on this cell opens axe DevTools, which Axcess does not use.
+    assert _template()["Coversheet"]["B19"].hyperlink is not None
+    assert cover["B19"].hyperlink is None
+    assert not cover["B19"].font.u
+    assert cover["B19"].font.color.rgb == "FF000000"
+
+
+# One saved page each. A page with no title, whose code the scan did not keep,
+# differs from a file only in its address.
+_OPENED = {"render_mode": "js", "status_code": 200, "title": "Opened"}
+_READ = {"render_mode": "static", "status_code": 200, "title": "Read"}
+_READ_NO_TITLE = {**_READ, "title": None}
+_FILE = {**_READ_NO_TITLE, "url_normalized": "https://example.org/photo.jpg"}
+_NOT_LOADED = {"render_mode": "static", "status_code": None, "title": None}
+# A sign-in scan has no other way to open a page, so it saves 'js' here too.
+_NOT_LOADED_SIGNED_IN = {**_NOT_LOADED, "render_mode": "js"}
+
+
+@pytest.mark.parametrize(
+    ("js_eager", "alfa_pages", "pages", "how"),
+    [
+        pytest.param(True, 0, [_OPENED, _OPENED], ", in a Chromium browser", id="normal"),
+        pytest.param(False, 0, [_READ, _READ], ", without a browser", id="fast"),
+        pytest.param(
+            False,
+            0,
+            [_READ, _OPENED, _READ],
+            ", in a Chromium browser on 1 of 3 pages",
+            id="fast, and one page needed scripts",
+        ),
+        pytest.param(
+            True,
+            0,
+            [_OPENED, _OPENED, _READ_NO_TITLE],
+            ", in a Chromium browser on 2 of 3 pages",
+            id="normal, and the browser failed on one page",
+        ),
+        pytest.param(
+            True,
+            0,
+            [_OPENED, _FILE, _NOT_LOADED],
+            ", in a Chromium browser",
+            id="normal, with a linked file and a page that did not load",
+        ),
+        pytest.param(True, 0, [_NOT_LOADED], "", id="no page was read"),
+        pytest.param(
+            True,
+            0,
+            [_OPENED, _NOT_LOADED_SIGNED_IN],
+            ", in a Chromium browser",
+            id="sign-in, and one page did not load",
+        ),
+        pytest.param(
+            True, 0, [_NOT_LOADED_SIGNED_IN], "", id="sign-in, and its only page did not load"
+        ),
+        # Reports from before June 2026 do not have the setting.
+        pytest.param(None, 0, [_READ], ", without a browser", id="setting not stored"),
+        # Until 2026-12-07 Alfa opened such pages in a browser of its own.
+        pytest.param(
+            False, 2, [_READ, _READ], ", in a Chromium browser", id="fast, and Alfa opened both"
+        ),
+        pytest.param(
+            False,
+            2,
+            [_READ, _READ, _READ],
+            ", in a Chromium browser on 2 of 3 pages",
+            id="fast, and Alfa opened two of three",
+        ),
+    ],
+)
+def test_both_excel_files_say_how_the_pages_were_opened(
+    tmp_db: sqlite3.Connection,
+    js_eager: bool | None,
+    alfa_pages: int,
+    pages: list[dict[str, Any]],
+    how: str,
+) -> None:
+    """The pages decide, not the scan's setting, and the two files agree."""
+    seed_rich_scan(tmp_db)  # another report, whose pages must not count
+    config = {} if js_eager is None else {"js_eager": js_eager}
+    scan_id = tmp_db.execute(
+        "INSERT INTO scans (seed_url, status, page_count, config_json, alfa_pages_scanned) "
+        "VALUES ('https://example.org/', 'completed', ?, ?, ?)",
+        (len(pages), json.dumps(config), alfa_pages),
+    ).lastrowid
+    assert scan_id is not None
+    for number, page in enumerate(pages):
+        address = {"url_normalized": f"https://example.org/{number}"}
+        repo.upsert_page(tmp_db, scan_id=scan_id, html_hash=None, **{**address, **page})
+    its = _render(tmp_db, scan_id)["Coversheet"]["B19"].value
+    report = render_lsa_report(collect_scan(tmp_db, scan_id), conn=tmp_db)
+    lsa = load_workbook(io.BytesIO(report))[LSA_SHEET_COVER]["B15"].value
+    assert its.startswith(f"Axcess automated scan, WCAG 2.2 Level AA{how}.")
+    assert lsa.startswith(f"Axcess scan, WCAG 2.2 AA{how.replace('in a ', '')}\n\n")
 
 
 def test_coversheet_keeps_the_prompts_a_person_must_answer(tmp_db: sqlite3.Connection) -> None:

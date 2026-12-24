@@ -135,7 +135,7 @@ def had_start_sign_in(config_json: str | bytes | None) -> bool:
 
 def sign_in_to_continue(
     seed_url: str, config_json: str | bytes | None, request: ContinueScanRequest | None
-) -> StartSignIn | None | str:
+) -> StartSignIn | str | None:
     """The sign-in to continue with, ``None`` when the report had none, or
     the refusal message when it had one and none was given.
 

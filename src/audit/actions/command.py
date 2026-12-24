@@ -47,7 +47,8 @@ _PLAIN: dict[str, Any] = {
     "pretty_exceptions_enable": False,
 }
 
-# Not names an action's input may use.
+# What a command has besides its action's input. A command cannot have a name
+# twice: Python refuses such a signature as this module loads.
 _JSON = "as_json"
 _SERVER = "server"
 _YES = "yes"
@@ -165,13 +166,15 @@ def _command(action: Action[Any]) -> Any:
     """A function Typer can read: its signature is the action's input."""
 
     def command(**options: Any) -> None:
+        # The action's own names first: ``report export`` has a ``file`` of its own.
+        typed = {name: options.pop(name) for name in action.input.model_fields}
         as_json = options.pop(_JSON)
         address = options.pop(_SERVER)
         yes = options.pop(_YES, False)
         to = options.pop(_TO, None)
         path = options.pop(_FILE, "")
         try:
-            given = read_input(action, options)
+            given = read_input(action, typed)
             server = find_server(get_settings(), address, start=start_in_background)
             if action.confirm is not None and not yes:
                 _ask(action.confirm(given))

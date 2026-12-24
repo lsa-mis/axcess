@@ -11,7 +11,6 @@ otherwise carry terminal codes that move the cursor or forge a line of output.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
@@ -49,6 +48,7 @@ from audit.labels import (
     SUGGESTION_OPTION_LABEL,
     SUGGESTION_STATUS_LABEL,
 )
+from audit.local_time import local_time
 
 if TYPE_CHECKING:
     from audit.actions import catalogue
@@ -114,13 +114,8 @@ def _when(value: str | None) -> str:
     """A stored time, which is UTC, in this computer's own time."""
     if not value:
         return "Not recorded"
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return text(value)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+    moment = local_time(value)
+    return moment.strftime("%Y-%m-%d %H:%M") if moment else text(value)
 
 
 def _scan_status(report: dict[str, Any]) -> str:
@@ -464,10 +459,9 @@ def occurrence_list(given: catalogue.OccurrenceList, result: Any) -> Iterator[st
         yield "No occurrences match."
         return
     for row in rows:
-        after = f", after clicking {text(row['revealed_by'])}" if row["revealed_by"] else ""
         yield (
             f"Occurrence #{row['id']}: {text(row['help'])} "
-            f"({STATUS_LABEL.get(row['status'], text(row['status']))}{after}) "
+            f"({STATUS_LABEL.get(row['status'], text(row['status']))}{_after_clicks(row)}) "
             f"at {text(row['target_selector'])} on {text(row['page_url'])} {row['app_address']}"
         )
     if result["total"] is not None:
@@ -475,6 +469,22 @@ def occurrence_list(given: catalogue.OccurrenceList, result: Any) -> Iterator[st
     elif len(rows) == given.limit:
         yield f"There may be more. To see them, add --offset {given.offset + given.limit}."
     yield PAGE_TEXT_NOTICE
+
+
+def _after_clicks(row: dict[str, Any]) -> str:
+    """What to click to see an occurrence, in order. Empty if the page shows it as it loads.
+
+    An Axcess older than this command (``--server``) sends the last control only.
+    """
+    clicks = row.get("click_path") or [row["revealed_by"]]
+    if len(clicks) > 1:
+        return f", after clicking {_clicks(clicks)}"
+    return f", after clicking {text(clicks[0])}" if clicks[0] else ""
+
+
+def _clicks(names: list[str]) -> str:
+    """“Menu” then “Help”: quoted, so that it is clear where each name ends."""
+    return " then ".join(f"“{text(name)}”" for name in names)
 
 
 def occurrence_status(given: catalogue.OccurrenceSetStatus, result: Any) -> Iterator[str]:
@@ -674,11 +684,10 @@ def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
     for row in result["occurrences"]:
         criterion = f", WCAG {row['wcag_sc']}" if row["wcag_sc"] else ""
         impact = f", {IMPACT_LABEL[row['impact']]}" if row["impact"] in IMPACT_LABEL else ""
-        after = f", after clicking {text(row['revealed_by'])}" if row["revealed_by"] else ""
         yield (
             f"Occurrence #{row['occurrence']}: {text(row['help'])} "
             f"({CHECK_LABEL.get(row['pipeline'], text(row['pipeline']))}{criterion}{impact}, "
-            f"{STATUS_LABEL.get(row['status'], text(row['status']))}{after}) "
+            f"{STATUS_LABEL.get(row['status'], text(row['status']))}{_after_clicks(row)}) "
             f"at {text(row['target_selector'])}{_decided(row['review'])}"
         )
     yield from _shown(len(result["occurrences"]), result["total_occurrences"], "occurrences")
@@ -719,7 +728,7 @@ def page_states(given: catalogue.PageStates, result: Any) -> Iterator[str]:
         return
     yield f"Page states of page #{given.page}, {text(result['url'])}: {result['total']:,}"
     for state in result["states"]:
-        path = " then ".join(f"“{text(label)}”" for label in state["path_labels"])
+        path = _clicks(state["path_labels"])
         # The key whole: it is what is typed to see the state.
         key = _one_line(state["state_key"])
         yield f"After clicking {path or text(state['revealed_by'])}: {key}"

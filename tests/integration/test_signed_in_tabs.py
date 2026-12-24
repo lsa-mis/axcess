@@ -2,12 +2,13 @@
 
 A real Chromium and the real handoff (``switch_to_headless``) and crawl. The
 site keeps its sign-in in sessionStorage, the kind that used to get one tab
-only. Three cases:
+only. Four cases:
 
 * the copies work: every tab is used and every page is signed in;
-* the site signs the copies out partway: the first copy that lands on a
-  sign-in page is checked in the first tab, the scan falls back to the first
-  tab, and every page is still the signed-in page;
+* the site signs the copies out partway: a sign-in page in one tab is
+  checked in the others, the scan falls back to the first tab, which still
+  works, and every page is still the signed-in page;
+* the same, but another tab still works and the first is signed out;
 * a page that really is a sign-in page: no fall-back, and it is recorded as
   a sign-in page, as before.
 
@@ -32,8 +33,8 @@ ORIGIN = "https://app.example.test"
 ROUTES = ["/dashboard", "/a", "/b", "/c", "/d", "/e", "/f"]
 
 # Signed in when this tab's sessionStorage says so. Once the server turns
-# "strict" on, a tab also needs the "fresh" key, which only the first scan
-# tab is given: the copies are now stale, as after a token refresh. A
+# "strict" on, a tab also needs the "fresh" key, which only one scan tab
+# is given: the other copies are now stale, as after a token refresh. A
 # signed-out tab shows a password field, as a real sign-in page does.
 _APP = """<!doctype html><html lang="en"><title>Fixture</title><body><main></main><script>
 const strict = STRICT;
@@ -58,6 +59,7 @@ async def _scan(
     strict_after: int | None,
     password_page: bool = False,
     tabs: int = 3,
+    works: int = 0,
 ):  # type: ignore[no-untyped-def]
     served = 0
     routes = json.dumps(ROUTES + (["/account/password"] if password_page else []))
@@ -94,10 +96,10 @@ async def _scan(
         try:
             session.enter_scan_mode()
             pages = await session.switch_to_headless(tabs)
-            # Only the first tab gets the fresh token; the copies keep the
-            # one they were given, which "strict" no longer accepts.
-            await pages[0].goto(ORIGIN + "/dashboard")
-            await pages[0].evaluate("sessionStorage.setItem('fresh', 'yes')")
+            # Only one tab gets the fresh token; the others keep the one
+            # they were given, which "strict" no longer accepts.
+            await pages[works].goto(ORIGIN + "/dashboard")
+            await pages[works].evaluate("sessionStorage.setItem('fresh', 'yes')")
             fetcher = session.create_shared_js_fetcher(shared_pages=pages)
             summary = await run_crawl(
                 tmp_db,
@@ -162,6 +164,17 @@ async def test_a_signed_out_copy_falls_back_to_the_first_tab(
     assert set(titles.values()) == set(ROUTES), "every page must be the signed-in page"
 
 
+async def test_the_first_tab_can_be_the_one_signed_out(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A copy refreshed its token first, so the first tab is stale with the rest.
+    summary, titles, pool, _, _ = await _scan(tmp_db, monkeypatch, strict_after=4, works=1)
+
+    assert pool.fell_back, "a signed-out tab landed on a sign-in page; the scan must fall back"
+    assert summary.pages_auth_wall == 0, "a page was kept as a signed-out tab saw it"
+    assert set(titles.values()) == set(ROUTES), "every page must be the signed-in page"
+
+
 async def test_a_real_sign_in_page_is_kept_and_does_not_fall_back(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -169,6 +182,6 @@ async def test_a_real_sign_in_page_is_kept_and_does_not_fall_back(
         tmp_db, monkeypatch, strict_after=None, password_page=True
     )
 
-    assert not pool.fell_back, "the first tab showed a sign-in page too: no fall-back"
+    assert not pool.fell_back, "every tab showed a sign-in page: no fall-back"
     assert summary.pages_auth_wall == 1
     assert titles[ORIGIN + "/account/password"] == "Fixture"

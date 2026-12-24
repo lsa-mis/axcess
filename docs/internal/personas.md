@@ -193,7 +193,7 @@ What we owe the maintainer:
   reflows to 320 px because AAA reflow demands it, but we're not
   optimizing the experience for thumb navigation.
 * **Bulk-orchestration users (CI / "audit every site nightly").**
-  v1 ships a `audit crawl` CLI that *can* be cron'd, but the UI is
+  v1 ships an `axcess scan start` command that *can* be cron'd, but the UI is
   designed for one-at-a-time triage. If a CI persona emerges, that's
   a real product expansion, not a UI tweak.
 

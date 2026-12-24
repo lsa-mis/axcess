@@ -51,6 +51,7 @@ from audit.crawler import url_policy
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.js_fetcher import RenderedPageTooLargeError
 from audit.crawler.render_detect import looks_like_authentication_page
+from audit.crawler.stuck_page import PageGivenUpError
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
 from audit.html_tree import HTMLParser, link_attribute
@@ -594,6 +595,16 @@ class _ProtectedBrowserCrawler:
                             "companion.page_skipped",
                             details={"reason": "rendered_content_too_large"},
                             run_lease_id=self._work.run_lease_id,
+                        )
+                        stats = _replace_stats(stats, pages_failed=stats.pages_failed + 1)
+                        continue
+                    except PageGivenUpError:
+                        # It crashed or stopped answering, which says nothing
+                        # about the sign-in. The event gives no reason: the
+                        # service refuses a detail that it does not know
+                        # (``protected_api.AgentEventRequest``).
+                        await self._client.event(
+                            "companion.page_skipped", run_lease_id=self._work.run_lease_id
                         )
                         stats = _replace_stats(stats, pages_failed=stats.pages_failed + 1)
                         continue

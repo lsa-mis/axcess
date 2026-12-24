@@ -18,7 +18,7 @@ from audit.analyzer.vlm.base import VlmLabel
 from audit.db import repo
 from audit.logging import get_logger
 from audit.occurrence_reviews import follow_new_places
-from audit.synthesizer.alt_compare import compare, worst
+from audit.synthesizer.alt_compare import compare, text_shown, worst
 from audit.synthesizer.diff import materialize_history
 from audit.synthesizer.priority import compute_priority_score, severity_for
 from audit.synthesizer.rules import RemediationRules
@@ -66,10 +66,7 @@ def synthesize_findings(
         if not occurrences:
             continue
 
-        # Visible text for alt comparison: prefer OCR, fall back to the
-        # snippet captured for the SVG-text case.
-        svg_snippet = occurrences[0]["context_snippet"] or "" if has_svg_text else ""
-        visible_text = ocr_text or svg_snippet
+        visible_text = text_shown(ocr_text, occurrences[0]["context_snippet"], drawing=has_svg_text)
 
         adequacy = worst([compare(row["alt_text"], visible_text) for row in occurrences])
         above_fold = any(bool(row["above_fold"]) for row in occurrences)

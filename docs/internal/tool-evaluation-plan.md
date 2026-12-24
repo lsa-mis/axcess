@@ -91,7 +91,8 @@ So there are two comparisons:
 - **Pages found**, on a whole site: Axcess and Siteimprove only.
 
 Axcess has no option to scan a fixed list of pages (checked: the options of
-`audit crawl`). It starts from one address and follows links and the sitemap.
+`axcess scan start`). It starts from one address and follows links and the
+sitemap.
 So the set of pages is picked from pages both crawlers reached (step 20).
 
 ## Steps
@@ -527,9 +528,9 @@ Read in this repository on 2026-12-07:
 - which checks are on by default, in
   [Detection pipelines](detection-pipelines.md), and the check names in the
   New scan form's code;
-- every option of `audit crawl`, the path settings and request rate in
-  `src/audit/config.py`, and the scan window in
-  `src/audit/crawler/js_fetcher.py`;
+- every option of the scan command of that date (now `axcess scan start`), the
+  path settings and request rate in `src/audit/config.py`, and the scan window
+  in `src/audit/crawler/js_fetcher.py`;
 - the form error check's safety rules, in
   [Form error check](form-error-check.md);
 - the rows of the coverage table, and its note on sources.

@@ -1104,6 +1104,7 @@
       },
       "findings": [
         {
+          "click_path": {"anyOf": ["null", ["string"]]},
           "engine_evidence_json": "null",
           "engine_outcome": "string",
           "failure_summary": "string",
@@ -1141,6 +1142,7 @@
       },
       "findings": [
         {
+          "click_path": "null",
           "engine_evidence_json": "string",
           "engine_evidence_status": "string",
           "engine_outcome": "string",
@@ -1175,6 +1177,7 @@
         {
           "before_screenshot_hash": "null|string",
           "can_suggest": "boolean",
+          "click_path": {"anyOf": ["null", ["string"]]},
           "criterion_sc": "null|string",
           "element_place": "null",
           "engine_evidence_json": "null|string",

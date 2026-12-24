@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from audit.crawler.fetcher import REQUEST_FAILED
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -32,6 +33,39 @@ class RobotsInfo:
 def _origin_of(url: str) -> str:
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}"
+
+
+# Takes the place of a line that cannot be read. It is not a path, so it
+# matches no page. The line is not just left out, because a rule also ends the
+# list of names a group is for: without it, the next group's names would join.
+_NO_RULE = "Disallow: a-line-that-cannot-be-read"
+
+
+def _can_be_read(line: str) -> bool:
+    try:
+        urllib.robotparser.RobotFileParser().parse(["User-agent: *", line])
+    except ValueError:
+        return False
+    return True
+
+
+def _parse_rules(robots_url: str, lines: list[str]) -> urllib.robotparser.RobotFileParser:
+    """The rules in a robots.txt, also when some of its lines cannot be read.
+
+    Python's reader raises ValueError for an address it cannot split, such as
+    the unfilled template ``Disallow: https://[your-domain]/admin``, and one
+    such line ended the whole scan with no pages. A crawler has to follow the
+    rules that can be read (RFC 9309, section 2.3.1.1).
+    """
+    parser = urllib.robotparser.RobotFileParser(robots_url)
+    try:
+        parser.parse(lines)
+    except ValueError:
+        skipped = {n for n, line in enumerate(lines) if not _can_be_read(line)}
+        log.warning("robots.lines_skipped", url=robots_url, count=len(skipped))
+        parser = urllib.robotparser.RobotFileParser(robots_url)
+        parser.parse([_NO_RULE if n in skipped else line for n, line in enumerate(lines)])
+    return parser
 
 
 def _extract_sitemaps(robots_text: str) -> list[str]:
@@ -106,7 +140,7 @@ class RobotsChecker:
         parser.set_url(robots_url)
         try:
             resp = await self._client.get(robots_url, follow_redirects=True)
-        except httpx.HTTPError as exc:
+        except REQUEST_FAILED as exc:
             log.warning("robots.fetch_failed", origin=origin, error=str(exc))
             parser.allow_all = True  # type: ignore[attr-defined]
             parser.parse([])
@@ -123,6 +157,8 @@ class RobotsChecker:
             return RobotsInfo(parser=parser, fetched_at=time.monotonic())
 
         text = resp.text
-        parser.parse(text.splitlines())
-        sitemaps = _extract_sitemaps(text)
-        return RobotsInfo(parser=parser, sitemaps=sitemaps, fetched_at=time.monotonic())
+        return RobotsInfo(
+            parser=_parse_rules(robots_url, text.splitlines()),
+            sitemaps=_extract_sitemaps(text),
+            fetched_at=time.monotonic(),
+        )

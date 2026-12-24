@@ -1,6 +1,6 @@
 --- rich_scan.json
 +++ rich_scan_DRAFT.json
-@@ -2083,2 +2083,8 @@
+@@ -2410,2 +2410,8 @@
    ],
 +  "export_notice": {
 +    "draft": true,

@@ -13,7 +13,9 @@ pytestmark = pytest.mark.integration
 BASE = "https://search.example.test/"
 
 
-@pytest.mark.parametrize("scenario", ["delayed_route", "dom_state", "empty", "unsafe", "limit"])
+@pytest.mark.parametrize(
+    "scenario", ["delayed_route", "dom_state", "empty", "unsafe", "limit", "unreadable"]
+)
 async def test_search_submits_selected_fields_and_records_outcomes(scenario: str) -> None:
     actions = {
         "delayed_route": "setTimeout(()=>location.href='/report',700)",
@@ -29,7 +31,9 @@ async def test_search_submits_selected_fields_and_records_outcomes(scenario: str
             f'<button type="button" role="option" onclick="{actions[scenario]}">'
             "Open report</button>"
         )
-    if scenario == "limit":
+    if scenario == "unreadable":  # a template nobody filled in, before a good address
+        results = '<a role="option" href="https://[site]/report">First report</a>'
+    if scenario in ("limit", "unreadable"):
         results += '<a role="option" href="/second">Second report</a>'
     input_type = "password" if scenario == "unsafe" else "search"
     html = f"""<!doctype html><html lang=en><title>Search fixture</title><main><h1>Reports</h1>
@@ -76,6 +80,9 @@ async def test_search_submits_selected_fields_and_records_outcomes(scenario: str
                 assert result.outcome.states == 2
                 assert BASE + "details" in result.urls
                 assert any(item.violation.rule_id == "image-alt" for item in result.findings)
+            elif scenario == "unreadable":
+                assert result.outcome.status == "completed"
+                assert result.urls == (BASE + "second",)
             else:
                 assert result.outcome.status == ("limited" if scenario == "limit" else "completed")
                 assert BASE + "report" in result.urls

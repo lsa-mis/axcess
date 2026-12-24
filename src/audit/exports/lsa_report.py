@@ -291,7 +291,6 @@ the old workbook. How it works, and why:
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import sqlite3
@@ -314,7 +313,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
-from audit import coverage_matrix, evaluation
+from audit import click_paths, coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import NOT_SAVED
 from audit.blob_store import BlobStore
 from audit.db.reports import ScanCoverage, scan_coverage
@@ -328,6 +327,7 @@ from audit.exports.audit_report import (
     reviewed_locations,
 )
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan
+from audit.exports.collector import numbered as _numbered
 from audit.exports.fix_brief import (
     CUT_MARK,
     MAX_SNIPPET_CHARS,
@@ -340,8 +340,8 @@ from audit.exports.its_review import (
     _EN_DASH,
     _EXTRA_CATEGORY,
     ReferenceSheet,
-    _click_chain,
     _criterion_text,
+    _how_opened,
     _human_date,
     _issue_type,
     _link_address,
@@ -476,6 +476,7 @@ AGENT_COLUMNS = (
     "scanned_page_url",
     "scanned_page_title",
     "scanned_click_to_show",
+    "scanned_click_path",
     "scanned_element",
     "scanned_element_locator",
     "scanned_element_code",
@@ -519,7 +520,8 @@ _AGENT_COLUMN_HELP: dict[str, str] = {
     SUGGESTED_ALT: "From a local AI model, for a person to check. It can quote the website.",
     "scanned_page_url": "The page's address.",
     "scanned_page_title": "The page's title.",
-    "scanned_click_to_show": "The control clicked to show the element.",
+    "scanned_click_to_show": "The last control clicked to show the element.",
+    "scanned_click_path": "Every control to click, in order, if the scan saved them.",
     "scanned_element": "The element in words. For an image: where it is on the page.",
     "scanned_element_locator": "A CSS selector, or an XPath for the rule check (Alfa).",
     # "three dots", because a screen reader can skip the sign itself.
@@ -766,7 +768,7 @@ def _practices() -> dict[str, _Practice]:
     """
     source = resources.files("audit.rules").joinpath("best_practices.yaml")
     groups = yaml.safe_load(source.read_text(encoding="utf-8"))
-    axe, cards, texts = axe_catalog().by_id(), load_report_rules(), _short_texts()
+    axe, cards, texts = axe_catalog().by_id(), load_report_rules(), issues_mod._short_texts()
     practices: dict[str, _Practice] = {}
     for category, entries in groups.items():
         for key, entry in entries.items():
@@ -956,7 +958,7 @@ def _contents(
             continue
         issue_id = f"I{len(listed) + 1:02d}"
         copies = tuple(pictures.of(place.image_file) for place in found.to_report)
-        short = issues_mod.rule_meta_for(row, _short_texts())
+        short = issues_mod.rule_meta_for(row, issues_mod._short_texts())
         name = _issue_name(row, short)
         practice = _practice_for(row)
         listed.append(
@@ -997,14 +999,6 @@ def _contents(
 
 
 # --- Text helpers ------------------------------------------------------------
-
-
-@cache
-def _short_texts() -> dict[str, Any]:
-    """Each rule's fix, check and impact in a few words, grouped as the cards are."""
-    source = resources.files("audit.rules").joinpath("lsa_report.yaml")
-    texts: dict[str, Any] = yaml.safe_load(source.read_text(encoding="utf-8"))
-    return texts
 
 
 def _own(value: Any) -> str:
@@ -1087,29 +1081,15 @@ def _fix_steps(issue: _Issue) -> list[str]:
     return [step for step in steps if step]
 
 
-def _numbered(steps: list[str]) -> list[str]:
-    """The steps, numbered when there is more than one."""
-    if len(steps) == 1:
-        return steps
-    return [f"{number}. {step}" for number, step in enumerate(steps, start=1)]
-
-
 def _help_url(issue: _Issue) -> str:
     return str(issue.meta.get("help_url") or issue.row.help_url or "")
 
 
 def _level_words(issue: _Issue) -> str:
-    """The WCAG level, or "Best practice", with why when the row names a criterion.
-
-    A WCAG 2.1 scan can find a problem with a criterion that is new in WCAG
-    2.2. Its row names the criterion and can say Critical, so without the
-    reason it reads as a failure of the version the scan checked.
-    """
+    """The WCAG level, or "Best practice", with why when the row names a criterion."""
     if issue.level:
         return f"WCAG {issue.level}"
-    if issues_mod.wcag21_note(issue.row):
-        return f"Best practice: WCAG 2.1 does not require {issue.row.wcag_sc}"
-    return "Best practice"
+    return issues_mod.wcag21_short_note(issue.row) or "Best practice"
 
 
 def _what_is_wrong(issue: _Issue) -> str:
@@ -1159,7 +1139,7 @@ def _options_text(options: tuple[FixOption, ...]) -> str:
 
 def _what_to_fix(issue: _Issue) -> str:
     """The fix in one to three short steps. "AI agent data" has every step."""
-    steps = [str(step) for step in issue.short.get("fix") or ()] or _fix_steps(issue)
+    steps = list(issues_mod.what_to_fix(issue.row)) or _fix_steps(issue)
     if steps:
         return _spaced(_numbered(steps))
     guide = _help_url(issue)
@@ -1237,11 +1217,14 @@ def _how_to_reproduce(issue: _Issue) -> str:
     them, and "AI agent data" and Axcess have them.
     """
     place = issue.places[0]
-    steps = [f"Open {place.page_url}"]
-    if place.revealed_by:
-        # Without this a tester loads the page, does not see the element,
-        # and reports that the problem cannot be found.
-        steps.append(f"Click {_click_chain(None, place.revealed_by)}")
+    # One step for each click. Without them a tester loads the page, does not
+    # see the element, and reports that the problem cannot be found. With only
+    # the last one, that control is not on the page either (2026-12-23).
+    # Whole names, here and at each place: two controls on a page can begin
+    # with the same 40 letters, as on a real one. Of 751 names in saved
+    # reports, 95% have 74 letters or fewer.
+    clicks = [f"Click “{click_paths.short_name(name, None)}”" for name in place.clicks]
+    steps = [f"Open {place.page_url}", *clicks]
     if place.selector not in _WHOLE_PAGE:
         steps.append(f"Find: {_which_element(place)}")
     check = str(issue.short.get("check") or "") or _own(issue.meta.get("verify_manual"))
@@ -1298,7 +1281,8 @@ def _image_address(image_url: str | None) -> str:
 
 def _place_lines(place: IssueLocation, *, image: bool) -> list[str]:
     """One place under its page's address: its code, then its element locator."""
-    lines = [f"After clicking {_click_chain(None, place.revealed_by)}"] if place.revealed_by else []
+    clicks = click_paths.chain(place.clicks, limit=None)
+    lines = [f"After clicking {clicks}"] if clicks else []
     suggested = [f"{_SUGGESTED_ALT_HEADER}: {place.suggested_alt}"] if place.suggested_alt else []
     if image:
         # An image place is a description Axcess wrote ("Image 2, near the
@@ -1435,7 +1419,7 @@ class _Tools:
     checks: str
 
 
-def _tools(scan: ExportScan, contents: _Contents, *, in_browser: bool) -> _Tools:
+def _tools(conn: sqlite3.Connection, scan: ExportScan, contents: _Contents) -> _Tools:
     """The scan and its checks, named from every issue type of the report.
 
     Not only the issue types listed: a check whose results nobody chose to
@@ -1443,10 +1427,13 @@ def _tools(scan: ExportScan, contents: _Contents, *, in_browser: bool) -> _Tools
     that ran and found nothing is not named, because nothing in a report says
     that every check ran; "About this file" says where to see that.
     """
-    how = "Chromium browser" if in_browser else "fast scan without a browser"
+    scanned = (
+        f"Axcess scan, WCAG {scan.wcag_version} {scan.axe_level}",
+        _how_opened(conn, scan, browser="Chromium browser"),
+    )
     names = [name for pipeline, name in CHECK_LABEL.items() if pipeline in contents.checks]
     return _Tools(
-        scan=f"Axcess scan, WCAG {scan.wcag_version} {scan.axe_level}, {how}",
+        scan=", ".join(filter(None, scanned)),
         checks=", ".join(dict.fromkeys(names)) or "None",
     )
 
@@ -2246,6 +2233,7 @@ _AGENT_WIDE = frozenset(
         SUGGESTED_ALT,
         "scanned_page_url",
         "scanned_page_title",
+        "scanned_click_path",
         "scanned_element",
         "scanned_element_locator",
         "scanned_element_code",
@@ -2319,6 +2307,10 @@ def _agent_place_values(issue: _Issue, place: IssueLocation, number: int) -> _Ag
         "scanned_page_url": place.page_url,
         "scanned_page_title": place.page_title,
         "scanned_click_to_show": place.revealed_by,
+        # Each name on one line, so that a line is a click.
+        "scanned_click_path": "\n".join(
+            _numbered([click_paths.short_name(name, None) for name in place.click_path or ()])
+        ),
         "scanned_element": place.description,
         "scanned_element_locator": place.selector,
         "scanned_element_code": _code(place.html_snippet),
@@ -2422,8 +2414,8 @@ def _place_values(
         values["Image address"] = _INLINE_SVG_TEXT if raw.startswith(_INLINE_SVG) else raw
         return values
     values["Where it shows"] = (
-        f"{FINDING_TYPE_LABELS['click_through']} {_click_chain(None, place.revealed_by)}"
-        if place.revealed_by
+        f"{FINDING_TYPE_LABELS['click_through']} {click_paths.chain(place.clicks, limit=None)}"
+        if place.clicks
         else FINDING_TYPE_LABELS["wcag"]
     )
     values["Element"] = _element_words(place)
@@ -2620,18 +2612,6 @@ def _pages_visited(conn: sqlite3.Connection, scan: ExportScan) -> int:
         return int(scan.page_count)
     row = conn.execute("SELECT COUNT(*) AS n FROM pages WHERE scan_id = ?", (scan.id,)).fetchone()
     return int(row["n"]) if row is not None else int(scan.page_count)
-
-
-def _opened_in_browser(scan_row: dict[str, Any]) -> bool:
-    """Whether the scan opened pages in a browser, as "What was checked" decides it."""
-    try:
-        config = json.loads(scan_row.get("config_json") or "{}")
-    except (TypeError, ValueError):
-        config = {}
-    eager = config.get("js_eager") if isinstance(config, dict) else None
-    return (bool(eager) if eager is not None else True) or int(
-        scan_row.get("axe_pages_scanned") or 0
-    ) > 0
 
 
 def _start_page_warning(conn: sqlite3.Connection, scan: ExportScan) -> str | None:
@@ -3102,7 +3082,7 @@ def render_lsa_report(
     scan_row = _scan_row(conn, scan.id)
     pages_visited = _pages_visited(conn, scan)
     coverage = scan_coverage(conn, scan_row, page_count=pages_visited)
-    tools = _tools(scan, contents, in_browser=_opened_in_browser(scan_row))
+    tools = _tools(conn, scan, contents)
 
     evaluated = evaluation.get_evaluation(conn, scan.id)
     details = _criterion_details(contents.listed, reference)

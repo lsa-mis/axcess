@@ -99,6 +99,14 @@ export default tseslint.config(
           ],
         },
       ],
+      // The desktop app refuses navigator.clipboard, and a page opened over
+      // plain http has none. Until 2026-12-23 the page inspector's "Copy
+      // element locator" called it, so in both it never copied. No object is
+      // named here, so that window.navigator.clipboard counts too.
+      "no-restricted-properties": [
+        "error",
+        { property: "clipboard", message: "the desktop app refuses it, and plain http has none: use copyText from lib/clipboard.ts" },
+      ],
       // A raw role="status" puts its text straight in the status, which
       // Orca with Firefox skips (see StatusMessage in components/ui.tsx).
       "no-restricted-syntax": [
@@ -127,6 +135,11 @@ export default tseslint.config(
   {
     files: ["src/components/ui.tsx", "src/components/table/**"],
     rules: { "react/forbid-elements": "off", "no-restricted-syntax": "off" },
+  },
+  // copyText is where the clipboard is used.
+  {
+    files: ["src/lib/clipboard.ts"],
+    rules: { "no-restricted-properties": "off" },
   },
   // Test files have looser rules — they often need raw DOM access patterns
   // that look like a11y violations (e.g. clicking on non-interactive

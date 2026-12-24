@@ -78,7 +78,9 @@ What each sheet receives:
   the team tracks, fixes and verifies each barrier on its own row. Issue
   notes are the notes the auditor saved in Axcess, as written; a reported
   element saved without notes gets the issue's plain-language title, so no
-  row is blank. An element carrying several occurrences of one issue (the
+  row is blank. When the scan checked WCAG 2.1 and the criterion is new in
+  WCAG 2.2, a second paragraph says that WCAG 2.1 does not require it.
+  An element carrying several occurrences of one issue (the
   inspector saves one review for all of them) is one row. An issue's rows
   sit together, in the app's priority order, and each row's Test is the
   page or page state it is in. Category, Criterion, Impact and "Most
@@ -107,7 +109,6 @@ not become a live formula in the team's spreadsheet.
 from __future__ import annotations
 
 import io
-import json
 import re
 import sqlite3
 from collections.abc import Iterable
@@ -121,6 +122,7 @@ from urllib.parse import quote, urlsplit
 
 import yaml
 from openpyxl import load_workbook
+from openpyxl.cell.cell import Cell
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -129,13 +131,15 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.worksheet import Worksheet
 
-from audit import coverage_matrix, evaluation
+from audit import click_paths, coverage_matrix, evaluation
 from audit.exports.audit_report import plain_text
 from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
+from audit.exports.redaction import redact_field, redact_url
 from audit.labels import CHECK_LABEL
+from audit.local_time import local_time
 from audit.logging import get_logger
-from audit.web import issues
+from audit.web import issues, pages_queries
 
 log = get_logger(__name__)
 
@@ -204,7 +208,7 @@ _LINK_COLOR = "FF1155CC"
 # wider font and may cut off the note's last lines: LibreOffice with a
 # fallback font needed about 200.
 _PLAN_NOTE_HEIGHT = 150.0
-# Text colour of the note once it is no longer a link: black, as in the
+# Text colour of a cell once it is no longer a link: black, as in the
 # team's Google Sheet.
 _TEXT_COLOR = "FF000000"
 
@@ -379,15 +383,19 @@ def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:
     ws[coordinate].hyperlink = _link_address(url)
 
 
+def _remove_link(cell: Cell) -> None:
+    """Take the template's link off a cell, and its look: blue and underlined."""
+    cell.hyperlink = None
+    font = copy(cell.font)
+    font.u = None
+    font.color = _TEXT_COLOR
+    cell.font = font
+
+
 def _scan_date(scan: ExportScan) -> datetime | None:
-    raw = scan.finished_at or scan.started_at
-    if not raw:
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except (ValueError, TypeError):
-        return None
-    return datetime(parsed.year, parsed.month, parsed.day)
+    """The day the scan ended, on this computer's calendar."""
+    ended = local_time(scan.finished_at or scan.started_at)
+    return datetime(ended.year, ended.month, ended.day) if ended else None
 
 
 def _human_date(when: datetime | None) -> str:
@@ -483,26 +491,6 @@ def reference_sheet() -> ReferenceSheet:
     )
 
 
-def _short_name(name: str, limit: int = 40) -> str:
-    """A control's name cut at a word near ``limit``, as the inspector cuts it."""
-    text = " ".join(name.split())
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    space = cut.rfind(" ")
-    return (cut[:space] if space > limit / 2 else cut).rstrip(" ·,.;:\u2013-") + "…"
-
-
-def _click_chain(path_labels: str | None, revealed_by: str | None) -> str:
-    """The controls clicked to reach a page state, as the inspector says it."""
-    try:
-        labels = json.loads(path_labels or "[]")
-    except json.JSONDecodeError:
-        labels = []
-    names = [str(label) for label in labels if label] or [str(revealed_by or "")]
-    return " → ".join(f"“{_short_name(name)}”" for name in names)
-
-
 def _reported_reviews(
     conn: sqlite3.Connection, scan_id: int
 ) -> list[tuple[int | None, int | None, str]]:
@@ -527,7 +515,7 @@ def _in_batches(ids: list[int], size: int = 500) -> list[list[int]]:
     return [ids[start : start + size] for start in range(0, len(ids), size)]
 
 
-def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
+def _collect_rows(conn: sqlite3.Connection, scan_id: int, *, redact: bool = False) -> list[_Row]:
     """One row per element a person reported, in the app's priority order.
 
     Occurrences are grouped into elements the way the inspector outlines
@@ -556,38 +544,34 @@ def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
             "SELECT id, url_normalized, title FROM pages WHERE scan_id = ?", (scan_id,)
         )
     }
-    states: dict[tuple[int, str], str] = {}
-    try:
-        for r in conn.execute(
-            "SELECT page_id, state_key, path_labels, revealed_by FROM page_dom_states "
-            "WHERE scan_id = ?",
-            (scan_id,),
-        ):
-            states[(int(r[0]), str(r[1]))] = _click_chain(r[2], r[3])
-    except sqlite3.OperationalError:
-        pass  # A report from before page states were saved.
 
-    def place(page_id: int, state_key: str | None) -> _Place | None:
+    def place(page_id: int, state_key: str | None = None, chain: str = "") -> _Place | None:
         if page_id not in pages:
             return None
         url, title = pages[page_id]
-        chain = states.get((page_id, state_key)) if state_key else None
-        return _Place(page_id, url, title, state_key if chain else None, chain)
+        return _Place(page_id, url, title, state_key if chain else None, chain or None)
 
     notes_by_a11y = {int(a): notes for a, _, notes in reviews if a is not None}
     notes_by_image = {int(i): notes for _, i, notes in reviews if i is not None}
     # element key -> (issue, place, notes, sort key)
     elements: dict[tuple[Any, ...], tuple[issues.IssueRow, _Place, str, tuple[Any, ...]]] = {}
 
+    saved_clicks = click_paths.saved_sql(conn)
     for batch in _in_batches(sorted(notes_by_a11y)):
         marks = ",".join("?" for _ in batch)
         for r in conn.execute(
-            f"SELECT id, page_id, revealed_state_key, target_selector, html_snippet "  # noqa: S608
-            f"FROM page_a11y_findings WHERE scan_id = ? AND id IN ({marks})",
+            f"SELECT a.id, a.page_id, a.revealed_state_key, a.target_selector, "  # noqa: S608
+            f"a.html_snippet, a.revealed_by, {saved_clicks} "
+            f"FROM page_a11y_findings a WHERE a.scan_id = ? AND a.id IN ({marks})",
             (scan_id, *batch),
         ):
             a11y_issue = by_a11y.get(int(r[0]))
-            a11y_place = place(int(r[1]), r[2])
+            # A page state the scan did not save is not a place of its own.
+            clicks = click_paths.known(click_paths.read(r[6]), r[5]) if r[6] is not None else ()
+            if redact:
+                # Before ``chain`` cuts them: half an address no longer looks like one.
+                clicks = tuple(redact_field(name) for name in clicks)
+            a11y_place = place(int(r[1]), r[2], click_paths.chain(clicks))
             if a11y_issue is None or a11y_place is None:
                 continue
             snippet = " ".join(str(r[4] or "").split())
@@ -621,7 +605,7 @@ def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
             (scan_id, *batch),
         ):
             image_issue = by_image_finding.get(int(r[2]))
-            image_place = place(int(r[1]), None)
+            image_place = place(int(r[1]))
             if image_issue is None or image_place is None:
                 continue
             image_key: tuple[Any, ...] = (
@@ -638,13 +622,20 @@ def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
     return [_Row(issue=row, place=where, notes=notes) for row, where, notes, _ in ordered]
 
 
-def _test_names(places: list[_Place]) -> dict[tuple[int, str | None], str]:
-    """A unique Test name per place: the page's title, then the clicks to the state."""
+def _test_names(places: list[_Place], *, redact: bool) -> dict[tuple[int, str | None], str]:
+    """A unique Test name per place: the page's title, then the clicks to the state.
+
+    With ``redact``, titles and paths are redacted first. Two of them can be the
+    same once an address is taken out, and a row would not say which page it is on.
+    """
     taken: set[str] = set()
     names: dict[tuple[int, str | None], str] = {}
     for where in places:
         path = urlsplit(where.url).path or "/"
-        base = " ".join(str(where.title or "").split()) or path
+        title = " ".join(str(where.title or "").split())
+        if redact:
+            title, path = redact_field(title), redact_url(path)
+        base = title or path
         if where.click_chain:
             base = f"{base}, after clicking {where.click_chain}"
         name = base
@@ -726,7 +717,42 @@ def _severity(row: issues.IssueRow) -> str | None:
     return None
 
 
-def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
+def _how_opened(conn: sqlite3.Connection, scan: ExportScan, *, browser: str) -> str:
+    """How the scan opened its pages: ``browser``, on how many, or without one.
+
+    This file and the LSA audit report both say it, each with its own words
+    for ``browser``.
+
+    It counts pages, because the scan's settings do not tell. A fast scan
+    still opens the pages that need scripts, and a normal scan keeps the page
+    code of a page its browser could not open: in one report, 681 of 1,081
+    pages. "Chromium browser" alone would claim browser checks those pages
+    never had (AGENTS.md, Interface language rule 5). The numbers are the
+    ones "What was checked" gives for "Opened in a browser". Rejected: only
+    the number not opened, which hides how much of the scan that is.
+
+    A linked file, such as a PDF, and a page that did not load are not pages
+    read without a browser. When no page was read at all, there is nothing to
+    say.
+    """
+    opened = pages_queries.opened_in_browser(conn, scan.id)
+    read = opened + pages_queries.read_without_browser(conn, scan.id)
+    if not read:
+        return ""
+    # Until 2026-12-07, Alfa opened the pages that a scan read without a
+    # browser in a Chromium of its own, and only its page count shows it. That
+    # count has the pages the scan's browser opened too, so the two are not
+    # added. If Alfa failed on one of those, this says too few, never too many.
+    opened = max(opened, scan.alfa_pages_scanned)
+    if not opened:
+        return "without a browser"
+    if opened >= read:
+        return browser
+    (visited,) = conn.execute("SELECT COUNT(*) FROM pages WHERE scan_id = ?", (scan.id,)).fetchone()
+    return f"{browser} on {opened:,} of {visited:,} pages"
+
+
+def _scan_tools_text(conn: sqlite3.Connection, scan: ExportScan, pipelines: Iterable[str]) -> str:
     """What scanned the site, in a sentence or two: the scan, then its checks.
 
     ``pipelines`` are the checks behind the issue types the caller lists. A
@@ -734,9 +760,6 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
     scan records that; any other check is named only when it is in
     ``pipelines``, because nothing else in a scan says it ran. Each check has
     its interface name (``_CHECK_LABEL``), rule checks first.
-
-    For a scan run as New scan's "Fast scan without a browser" it still says
-    "in a Chromium browser" (reported to the developer, December 2026).
     """
     checks: list[str] = []
     if scan.axe_pages_scanned:
@@ -747,10 +770,11 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
         label = _CHECK_LABEL.get(pipeline)
         if label and label not in checks:
             checks.append(label)
-    tools = (
-        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, "
-        "in a Chromium browser."
+    scanned = (
+        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}",
+        _how_opened(conn, scan, browser="in a Chromium browser"),
     )
+    tools = ", ".join(filter(None, scanned)) + "."
     if checks:
         tools += " Checks with results: " + ", ".join(checks) + "."
     return tools
@@ -758,6 +782,7 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
 
 def _fill_coversheet(
     ws: Worksheet,
+    conn: sqlite3.Connection,
     scan: ExportScan,
     scan_day: datetime | None,
     evaluation_record: dict[str, Any],
@@ -773,9 +798,12 @@ def _fill_coversheet(
     # Login info (B18) is left for the team. A sign-in scan is an ordinary
     # report with no record that it signed in, so the scan cannot say.
 
-    tools = _scan_tools_text(scan, (item.issue.pipeline for item in rows))
+    tools = _scan_tools_text(conn, scan, (item.issue.pipeline for item in rows))
     tools += "\nAdd the screen readers, browsers and tools the team used for manual testing."
     _put_text(ws, "B19", tools)
+    # The form suggests tools here, and links the cell to one of them: axe
+    # DevTools. Axcess does not use it, so its own sentence must not open it.
+    _remove_link(ws["B19"])
 
 
 def _places(rows: list[_Row]) -> list[_Place]:
@@ -804,15 +832,11 @@ def _fix_test_plan_note(ws: Worksheet) -> None:
     alone (WCAG 2.2 SC 1.3.3 Sensory Characteristics, Level A).
     """
     note = ws["A3"]
-    note.hyperlink = None
-    # The cell's own font is still the link's (blue, underlined). Google
+    # With the link goes the cell's own font (blue, underlined). Google
     # Sheets gives it to every part of the note that does not set its own
     # colour and underline, so the whole note looked like a link; Excel and
     # LibreOffice ignore it there.
-    cell_font = copy(note.font)
-    cell_font.u = None
-    cell_font.color = _TEXT_COLOR
-    note.font = cell_font
+    _remove_link(note)
     if isinstance(note.value, CellRichText):
         parts: list[str | TextBlock] = []
         for part in note.value:
@@ -1082,7 +1106,12 @@ def _fill_findings(
         sc = row.wcag_sc or ""
         _put_text(ws, f"B{r}", names[(item.place.page_id, item.place.state_key)])
         # The auditor's own notes, as saved; with none, what the problem is.
-        _put_text(ws, f"C{r}", item.notes.strip() or plain_text(row.title))
+        # The LSA audit report's words for a criterion that WCAG 2.1 does not
+        # have follow them, in a paragraph of their own, so nobody takes them
+        # for the auditor's. Rejected: the Severity or Criterion cell. The
+        # Summary's counts and the row's formulas look for their exact text.
+        notes = item.notes.strip() or plain_text(row.title)
+        _put_text(ws, f"C{r}", "\n\n".join(filter(None, (notes, issues.wcag21_short_note(row)))))
         _put_text(ws, f"D{r}", ref.category.get(sc) or _EXTRA_CATEGORY.get(sc))
         criterion = _criterion_text(row, ref)
         _put_text(ws, f"E{r}", criterion)
@@ -1151,12 +1180,18 @@ def _fill_summary(
     )
 
 
-def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
+def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection, redact: bool = False) -> bytes:
     """Fill the U-M ITS Technical Review template from ``scan``; return .xlsx bytes.
 
     ``conn`` is required: the rows are the elements a person reported in the
     page inspector, matched to the issues of the same ``issues.list_issues()``
     projection the app's Issues table shows.
+
+    ``redact`` is for a redacted download: page titles, paths and the names of
+    the clicked controls are then redacted before they are cut or made into a
+    Test name. The caller still runs
+    :func:`audit.exports.redaction.redact_export` over the finished file; this
+    flag alone does not make the file redacted.
     """
     source = resources.files(_TEMPLATE_PACKAGE).joinpath(*_TEMPLATE_PATH)
     # rich_text keeps the template's formatted words (the bold headings and
@@ -1166,11 +1201,12 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
 
     scan_day = _scan_date(scan)
     scan_date = _human_date(scan_day)
-    rows = _collect_rows(conn, scan.id)
+    rows = _collect_rows(conn, scan.id, redact=redact)
     places = _places(rows)
-    names = _test_names(places)
+    names = _test_names(places, redact=redact)
 
-    _fill_coversheet(wb[_COVER], scan, scan_day, evaluation.get_evaluation(conn, scan.id), rows)
+    evaluated = evaluation.get_evaluation(conn, scan.id)
+    _fill_coversheet(wb[_COVER], conn, scan, scan_day, evaluated, rows)
     _fix_test_plan_note(wb[_PLAN])
     _fill_test_plan(wb[_PLAN], places, names)
     links = _understanding_links()

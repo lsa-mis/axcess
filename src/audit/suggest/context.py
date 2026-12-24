@@ -293,26 +293,25 @@ def suggestable(
     conn: sqlite3.Connection,
     scan_id: int,
     *,
-    finding_ids: list[int],
+    rules: list[tuple[str, str]],
     image_issue_keys: list[str | None],
 ) -> tuple[list[bool], list[bool]]:
     """Which occurrences may get a fix suggestion, by the rule ``locate`` uses.
+
+    ``rules`` is the pipeline and the rule id of each occurrence, and
+    ``image_issue_keys`` the issue of each image, None when it has none.
 
     An occurrence of an issue marked "for information" has nothing to fix,
     and ``create`` refuses it (409). Screens ask this first so they do not
     offer a button that can only be refused (end-to-end test, 2026-11-17: an
     image whose alt text already matches showed "Suggest a fix (AI)").
     """
-    if not finding_ids and not any(image_issue_keys):
-        return [], [False] * len(image_issue_keys)
-    rows = issues.list_issues(conn, scan_id)
-
-    def ok(row: issues.IssueRow | None) -> bool:
-        return row is None or row.review_lane != "informational"
-
-    findings = [ok(_issue_row_for(rows, finding_id=f)) for f in finding_ids]
-    images = [key is not None and ok(_issue_row_for(rows, key=key)) for key in image_issue_keys]
-    return findings, images
+    records = {rule for rule in set(rules) if issues.nothing_to_fix(conn, scan_id, *rule)}
+    images = [
+        key is not None and not image_findings_queries.alt_text_matches(key)
+        for key in image_issue_keys
+    ]
+    return [rule not in records for rule in rules], images
 
 
 def _audience(row: issues.IssueRow | None) -> Audience:
@@ -332,14 +331,15 @@ def locate(
     Cheap enough to run inside the request, so a bad id is refused at once
     rather than failing later in the queue.
     """
-    rows = issues.list_issues(conn, scan_id)
     if occurrence_kind == "a11y":
         f = conn.execute(
-            "SELECT page_id FROM page_a11y_findings WHERE id = ? AND scan_id = ?",
+            "SELECT page_id, pipeline, rule_id FROM page_a11y_findings "
+            "WHERE id = ? AND scan_id = ?",
             (occurrence_id, scan_id),
         ).fetchone()
         if f is None:
             raise OccurrenceNotFoundError
+        rows = issues.list_issues(conn, scan_id, rule=(f["pipeline"], f["rule_id"]))
         row = _issue_row_for(rows, finding_id=occurrence_id)
         page_id = int(f["page_id"])
     else:
@@ -349,6 +349,7 @@ def locate(
             # The scan made no finding for this image, so there is no issue
             # to suggest a fix for.
             raise OccurrenceNotFoundError
+        rows = issues.list_issues(conn, scan_id, rule=("image", key))
         row = _issue_row_for(rows, key=key)
     if row is not None and row.review_lane == "informational":
         raise NothingToFixError
@@ -398,16 +399,14 @@ def build(
     occurrence_kind: OccurrenceKind,
     occurrence_id: int,
 ) -> EvidenceBundle:
-    rows = issues.list_issues(conn, scan_id)
     if occurrence_kind == "a11y":
-        return _build_a11y(conn, blob_dir, rows, scan_id, occurrence_id)
-    return _build_image(conn, blob_dir, rows, scan_id, occurrence_id)
+        return _build_a11y(conn, blob_dir, scan_id, occurrence_id)
+    return _build_image(conn, blob_dir, scan_id, occurrence_id)
 
 
 def _build_a11y(
     conn: sqlite3.Connection,
     blob_dir: Path,
-    rows: list[issues.IssueRow],
     scan_id: int,
     finding_id: int,
 ) -> EvidenceBundle:
@@ -422,6 +421,7 @@ def _build_a11y(
     if f is None:
         raise OccurrenceNotFoundError
     page = _page_row(conn, scan_id, int(f["page_id"]))
+    rows = issues.list_issues(conn, scan_id, rule=(f["pipeline"], f["rule_id"]))
     row = _issue_row_for(rows, finding_id=finding_id)
     if row is not None and row.review_lane == "informational":
         raise NothingToFixError
@@ -461,7 +461,6 @@ def _build_a11y(
 def _build_image(
     conn: sqlite3.Connection,
     blob_dir: Path,
-    rows: list[issues.IssueRow],
     scan_id: int,
     occurrence_id: int,
 ) -> EvidenceBundle:
@@ -484,6 +483,7 @@ def _build_image(
         (occurrence_id,),
     ).fetchone()
     page = _page_row(conn, scan_id, page_id)
+    rows = issues.list_issues(conn, scan_id, rule=("image", key))
     row = _issue_row_for(rows, key=key)
     image_bytes: bytes | None = None
     if occ["blob_path"]:
