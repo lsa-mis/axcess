@@ -426,10 +426,10 @@ def _is_structured(value: str) -> bool:
     return isinstance(parsed, (dict, list))
 
 
-def scan_locators(findings: Iterable[Any]) -> frozenset[str]:
+def scan_locators(targets: Iterable[str]) -> frozenset[str]:
     """The element locators a scan recorded, for :func:`redact_export` to keep.
 
-    A locator is the ``target_selector`` a check saved as text (a CSS
+    A locator is a target (``target_selector``) a check saved as text (a CSS
     selector or an XPath). Structured targets (the JSON a rule check such as
     Alfa saves) are evidence, not locators: their values are redacted, and
     the label made from them is too. ``target_display`` counts only when it
@@ -437,12 +437,7 @@ def scan_locators(findings: Iterable[Any]) -> frozenset[str]:
     evidence.
     """
 
-    locators: set[str] = set()
-    for finding in findings:
-        selector = str(getattr(finding, "target_selector", "") or "")
-        if selector and not _is_structured(selector):
-            locators.add(selector)
-    return frozenset(locators)
+    return frozenset(target for target in targets if target and not _is_structured(target))
 
 
 @lru_cache(maxsize=65536)

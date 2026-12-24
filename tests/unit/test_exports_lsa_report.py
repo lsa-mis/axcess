@@ -1342,7 +1342,7 @@ def test_scanned_text_is_never_a_formula(tmp_db: sqlite3.Connection, rich: int) 
     redacted = redact_export(
         _render(tmp_db, rich, redact=True),
         export_format="xlsx",
-        locators=scan_locators(collect_scan(tmp_db, rich).a11y_findings),
+        locators=scan_locators(collect_scan(tmp_db, rich).element_targets),
     )
     draft = label_draft_export(
         redacted,
@@ -1643,7 +1643,7 @@ def _draft_and_redacted(conn: sqlite3.Connection, scan_id: int) -> bytes:
     redacted = redact_export(
         _render(conn, scan_id, redact=True),
         export_format="xlsx",
-        locators=scan_locators(collect_scan(conn, scan_id).a11y_findings),
+        locators=scan_locators(collect_scan(conn, scan_id).element_targets),
     )
     draft = label_draft_export(
         redacted,

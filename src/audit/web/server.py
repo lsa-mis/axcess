@@ -4602,8 +4602,8 @@ def create_app(
     ) -> str | bytes:
         """Render one export format, redact it if asked, then label drafts."""
         # The audit-report renderer needs the live connection so it
-        # can call the grouping helpers. The other renderers operate
-        # on the pre-collected `scan` only.
+        # can call the grouping helpers. The other renderers need only
+        # `scan`, which reads its occurrences from the same connection.
         rendered: str | bytes
         if fmt == "audit":
             # ``redact`` here and for the workbook: these two write sentences
@@ -4636,7 +4636,7 @@ def create_app(
             # The scan's element locators are kept whole, so each still
             # finds its element; the notice in the file says so.
             rendered = redact_export(
-                rendered, export_format=fmt, locators=scan_locators(scan.a11y_findings)
+                rendered, export_format=fmt, locators=scan_locators(scan.element_targets)
             )
         return label_draft_export(rendered, export_format=fmt, readiness=readiness)
 

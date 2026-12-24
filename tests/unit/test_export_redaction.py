@@ -602,14 +602,9 @@ def test_a_locator_quoting_any_kind_of_private_value_is_kept(locator: str) -> No
 
 
 def test_scan_locators_are_text_targets_not_structured_evidence() -> None:
-    class Finding:
-        def __init__(self, target_selector: str) -> None:
-            self.target_selector = target_selector
-
     structured = json.dumps({"type": "attribute", "name": "value", "value": "private_suffix"})
-    assert scan_locators(
-        [Finding(_LOCATOR), Finding('[data-user="x"]'), Finding(structured), Finding("")]
-    ) == frozenset({_LOCATOR, '[data-user="x"]'})
+    targets = [_LOCATOR, '[data-user="x"]', structured, ""]
+    assert scan_locators(targets) == {_LOCATOR, '[data-user="x"]'}
 
 
 # --- PR #58 review: structured evidence (JSON) -------------------------------------
