@@ -522,6 +522,8 @@ merge.
 - Alt+1 to 3 no longer leave the page while you type. On a Mac they type
   characters, such as "#" on a British keyboard. A shortcut held down acts once.
 - Public site: when search does not load, a link to all pages takes its place.
+- Jira export: an image on about a thousand pages or more no longer makes
+  the download fail.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
   as a formula.

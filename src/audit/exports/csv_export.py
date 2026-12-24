@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Callable
 
 from audit import click_paths
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
@@ -113,6 +114,31 @@ def render_csv(scan: ExportScan) -> str:
             ]
         )
 
+    return buf.getvalue()
+
+
+def add_column(
+    rendered: str, header: str, value: str, *, cell: Callable[[str], str] | None = None
+) -> str:
+    """A rendered CSV file with one more column, the same ``value`` in each row.
+
+    For what the whole file has to say: that it is a draft, or redacted. A new
+    column keeps the file rectangular and valid for importers, which can map
+    or ignore it. ``cell`` rewrites every other cell below the headers.
+    """
+    # Python stops at a field over 131,072 characters, a guard for files from
+    # elsewhere. Axcess reads no CSV but the one it has just written, and a Jira
+    # ticket lists every page an image is on: 373,612 characters in one report.
+    # This is the highest limit that Python takes on every system. It stays set:
+    # it holds for every thread, and another export may be reading at this moment.
+    csv.field_size_limit(2**31 - 1)
+    # An empty file gets a header and one row as well.
+    rows = list(csv.reader(io.StringIO(rendered, newline=""))) or [[], []]
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow([*rows[0], header])
+    for row in rows[1:]:
+        writer.writerow([*(map(cell, row) if cell else row), value])
     return buf.getvalue()
 
 
