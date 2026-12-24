@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from audit.analyzer.alfa_evidence import parse_evidence
 from audit.analyzer.forms import base as forms_base
+from audit.analyzer.visual.base import RULE_MEANINGFUL_SEQUENCE
 from audit.crawler import url_policy
 from audit.labels import CHECK_TYPES, CLICK_THROUGH_STATES
 from audit.wcag_version import stored_wcag_version
@@ -437,9 +438,23 @@ _COUNTERS = {
     "semantic": "semantic_pages_analyzed",
     "keyboard": "keyboard_pages_probed",
     "responsive": "responsive_pages_probed",
+    "focus": "focus_pages_checked",
+    # The check's motion part. Its reading-order part has a count of its own.
+    "visual": "motion_pages_checked",
     "forms": "forms_pages_checked",
     "markup": "markup_pages_checked",
 }
+# The setting that says a report kept a check's page count. In a report
+# without it the count is zero, or leaves pages out, and says nothing.
+_COUNT_MARKS = {
+    "focus": "focus_visual_coverage_version",
+    "visual": "focus_visual_coverage_version",
+    "forms": "form_check_coverage_version",
+}
+# These checks' settings are stored since the checks exist: a report without
+# the setting was made before the check, and never ran it.
+_ABSENT_IS_OFF = {"focus", "visual", "forms", "markup"}
+_READING_ORDER = f"visual:{RULE_MEANINGFUL_SEQUENCE}"
 _FLAGS = {
     "axe": "axe_enabled",
     "alfa": "alfa_enabled",
@@ -515,10 +530,9 @@ def _coverage(
         flag = _FLAGS.get(pipeline)
         if flag and cfg.get(flag) is False:
             limitations.append(note(f"{pipeline} was disabled.", in_table=True))
-        elif pipeline == "markup" and flag and cfg.get(flag) is None:
-            # Reports made before the page code check existed never ran it.
-            limitations.append(note("markup was not run in this report.", in_table=True))
-        elif pipeline in {"focus", "visual", "forms"}:
+        elif flag and pipeline in _ABSENT_IS_OFF and cfg.get(flag) is None:
+            limitations.append(note(f"{pipeline} was not run in this report.", in_table=True))
+        elif pipeline in _COUNT_MARKS and not cfg.get(_COUNT_MARKS[pipeline]):
             limitations.append(
                 note(f"completed {pipeline} coverage was not recorded.", in_table=True)
             )
@@ -540,6 +554,15 @@ def _coverage(
                 limitations.append(
                     note(f"{pipeline} checked {checked} of {len(rows)} pages.", in_table=True)
                 )
+            compared = int(scan.get("reading_order_pages_checked") or 0)
+            if pipeline == "visual" and compared < len(rows):
+                # Its reading-order part needs a model, which can be off or
+                # fail, so that issue type alone has this limit.
+                by_pipeline[_READING_ORDER] = [
+                    note(f"The reading order was compared on {compared} of {_pages(len(rows))}.")
+                ]
+            if pipeline == "forms" and scan.get("forms_not_checked"):
+                limitations.append(note("Some forms the check pressed could not be judged."))
         if pipeline in {"keyboard", "responsive"} and not (flag and cfg.get(flag) is False):
             # The table marks these counts "tried" and explains the word.
             limitations.append(
@@ -620,11 +643,13 @@ def _method_coverage(
 ) -> MethodCoverage:
     cfg = _config(scan)
     flag = _FLAGS.get(pipeline)
-    # A report from before the page code check existed did not run it.
-    if flag and (cfg.get(flag) is False or (pipeline == "markup" and cfg.get(flag) is None)):
+    counted = pipeline in _COUNTERS and (
+        pipeline not in _COUNT_MARKS or bool(cfg.get(_COUNT_MARKS[pipeline]))
+    )
+    if flag and (cfg.get(flag) is False or (pipeline in _ABSENT_IS_OFF and cfg.get(flag) is None)):
         state: Literal["complete", "incomplete", "unknown", "disabled"] = "disabled"
     elif (
-        pipeline not in _COUNTERS
+        not counted
         or pipeline in {"keyboard", "responsive"}
         or (pipeline == "semantic" and not cfg.get("method_coverage_version"))
     ):
@@ -633,7 +658,7 @@ def _method_coverage(
         state = "incomplete" if limitations else "complete"
     return MethodCoverage(
         state=state,
-        checked=int(scan.get(_COUNTERS[pipeline]) or 0) if pipeline in _COUNTERS else None,
+        checked=int(scan.get(_COUNTERS[pipeline]) or 0) if counted else None,
         total=total,
     )
 
@@ -747,6 +772,8 @@ def compare_reports(
                     *common,
                     *old_methods[group.pipeline],
                     *new_methods[group.pipeline],
+                    *old_methods.get(key, ()),
+                    *new_methods.get(key, ()),
                     *sorted(old.limitations if old else []),
                     *sorted(new.limitations if new else []),
                 ]
