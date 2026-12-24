@@ -11,7 +11,6 @@ otherwise carry terminal codes that move the cursor or forge a line of output.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
@@ -49,6 +48,7 @@ from audit.labels import (
     SUGGESTION_OPTION_LABEL,
     SUGGESTION_STATUS_LABEL,
 )
+from audit.local_time import local_time
 
 if TYPE_CHECKING:
     from audit.actions import catalogue
@@ -114,13 +114,8 @@ def _when(value: str | None) -> str:
     """A stored time, which is UTC, in this computer's own time."""
     if not value:
         return "Not recorded"
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return text(value)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+    moment = local_time(value)
+    return moment.strftime("%Y-%m-%d %H:%M") if moment else text(value)
 
 
 def _scan_status(report: dict[str, Any]) -> str:
