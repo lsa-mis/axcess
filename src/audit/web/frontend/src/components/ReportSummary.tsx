@@ -359,11 +359,8 @@ export function SummaryNumbers({ children, className }: { children: ReactNode; c
 
 /**
  * "What was checked", as a closed row of ``ReportNotes``, with how many
- * checks ran on the row itself. ``rows`` is the unfiltered issue list (the
- * per-check "Found" lines count it); undefined while it loads, which the
- * ledger already handles. With ``rowsFailed`` it could not load: the lines
- * are then missing, so a sentence over the table says so. Without it, a
- * check with no "Found" line read as one with nothing to say (PR #29 review).
+ * checks ran on the row itself. ``rows`` is the unfiltered issue list: the
+ * per-check "Found" lines count the whole report, not what a filter left.
  *
  * Where it sits (Issues page): under the table, with what the labels mean,
  * since user testing (2026-10-28). Testers wanted the table to follow the
@@ -380,15 +377,7 @@ export function SummaryNumbers({ children, className }: { children: ReactNode; c
  * drop the count from the row to make it shorter (AGENTS.md, Interface
  * language rule 4).
  */
-export function ReportCoverageNote({
-  scan,
-  rows,
-  rowsFailed = false,
-}: {
-  scan: ScanDetail;
-  rows: IssueRow[] | undefined;
-  rowsFailed?: boolean;
-}) {
+export function ReportCoverageNote({ scan, rows }: { scan: ScanDetail; rows: IssueRow[] }) {
   const ran = methodsRan(scan.methods_used).length;
   return (
     <ReportNote
@@ -400,12 +389,6 @@ export function ReportCoverageNote({
         </span>
       }
     >
-      {rowsFailed && (
-        <p className="mb-3 max-w-prose text-sm text-fg">
-          What each check found could not load. Nothing in the saved report has changed. Reload the page to try
-          again.
-        </p>
-      )}
       <MethodCoverageLedger scanId={scan.id} methods={scan.methods_used} rows={rows} embedded />
     </ReportNote>
   );
