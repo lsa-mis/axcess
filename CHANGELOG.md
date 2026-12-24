@@ -17,8 +17,10 @@ merge.
   Axcess then blocks nothing a button sends, so a press can start, change, or
   delete things. It goes through what opened in the same tab, embedded parts
   such as a graph tool included. Buttons named Submit, Save, Delete, or Pay are
-  still never pressed, nor are "Check my work", "Hint", "Renew", "Free trial",
-  "Chat", and language menus. In the sign-in form too, and in `axcess scan start` as
+  still never pressed, nor are "Check my work", "Turn in", "Finish", "Hint",
+  "Renew", "Free trial", "Chat", and language menus, nor "Send", "Save",
+  "Delete" and "Pay" in Spanish, French, and German. A name counts whether it
+  is shown, read out, or part of a picture. In the sign-in form too, and in `axcess scan start` as
   `--let-buttons-send`.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200

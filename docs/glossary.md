@@ -469,8 +469,10 @@ the scan covers that page's site. It also goes through that page right away, in
 the tab where it opened, and presses its buttons too, because some sites show a
 homework or a question only there. The report keeps these as page states of the
 page the scan started from. It also leaves alone buttons that would act on the
-account or use up something: "Check my work", "Hint", "Renew", "Free trial",
-"Chat", and the language menu.
+account or use up something: "Check my work", "Turn in", "Finish", "Hint",
+"Renew", "Free trial", "Chat", and the language menu, and the common words for
+sending, saving, deleting, and paying in Spanish, French, and German. It cannot
+know every name: a button called "Yes" or "Complete" is pressed.
 
 ### Browser the site sees
 

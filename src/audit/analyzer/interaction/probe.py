@@ -249,8 +249,14 @@ _DESCRIBE_JS = (
   return {
     // From the top of the page: it is looked up again after clicks.
     selector: elementPath(el, false), tag, label: label.slice(0, 300),
+    // Every name a person could know it by: a picture's "Submit", or a visible
+    // "Submit" under another aria-label. A long text is a card's, not a name.
     safetyLabel: [label, el.getAttribute('title'), el.getAttribute('name'),
-      el.id, el.getAttribute('formaction')].filter(Boolean).join(' ').slice(0, 4000),
+      el.id, el.getAttribute('formaction'), el.getAttribute('aria-label'),
+      (el.innerText || '').trim().length <= 80 ? el.innerText : '',
+      ...Array.from(el.querySelectorAll('img[alt], [aria-label]'))
+        .map(part => part.getAttribute('alt') || part.getAttribute('aria-label')),
+    ].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 4000),
     shape: tag + (el.id ? '#' + el.id : '.' + classes.join('.')),
     isGlobal: !!el.closest('header, nav, footer, [role="banner"], [role="navigation"]'),
     fresh: !el.__axcessSeen,
@@ -412,9 +418,20 @@ _FRAME_BLOCKED_WORDS = re.compile(r"\b(like|unlike|follow|unfollow)\b")
 # real course site (2026-12-23): "Check my work" and "Hint" in a homework,
 # "Yes, renew access", "Start Your Free Trial", "Open chat", and a Language
 # menu that left the account, and the rest of the report, in Spanish.
+#
+# Then the other names of handing work in, and of sending, saving, deleting and
+# paying in Spanish, French and German: with sending allowed, only the name
+# keeps a homework from being handed in.
 _SEND_BLOCKED_WORDS = re.compile(
-    r"\b(check my work|hint|hints|renew|free trial|chat|language|idioma)\b"
+    r"\b(check( my)? (work|answers?)|new attempt|hint|hints|renew|free trial|chat|language|idioma"
+    r"|(turn|hand)( it| this)? in|finish|end (test|exam|quiz|attempt|assignment)"
+    r"|(leave|drop) (class|course)|unenrol|español|français"
+    r"|enviar|entregar|guardar|eliminar|borrar|comprar|pagar"
+    r"|soumettre|envoyer|rendre|enregistrer|supprimer|acheter|payer"
+    r"|absenden|abschicken|abgeben|senden|speichern|löschen|kaufen|bezahlen)\b"
 )
+# Characters that are in a name but not seen: "Sub\u00admit" reads "Submit".
+_UNSEEN = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")
 
 DEFAULT_MAX_CLICKS = 100
 DEFAULT_MAX_REPEATED = 20
@@ -763,6 +780,7 @@ class InteractionProbe:
         evaluated = False
         stopped_by = ""
         started = time.perf_counter()
+        start = page.url
         try:
             async with exploration_guard(
                 page,
@@ -771,19 +789,26 @@ class InteractionProbe:
                 refused=budget.refused,
                 sends=budget.sends,
             ):
-                async with asyncio.timeout(self.timeout_s):
-                    await page.evaluate(_RESET_MARKS_JS, _CANDIDATE_SELECTOR)
-                    evaluated = True
-                    await self._explore(
-                        page.main_frame,
-                        budget,
-                        found,
-                        pinned=page.url,
-                        depth=0,
-                        fresh_only=False,
-                        shot=capture_screenshot,
-                    )
-                    await self._explore_frames(page, budget, found)
+                try:
+                    async with asyncio.timeout(self.timeout_s):
+                        await page.evaluate(_RESET_MARKS_JS, _CANDIDATE_SELECTOR)
+                        evaluated = True
+                        await self._explore(
+                            page.main_frame,
+                            budget,
+                            found,
+                            pinned=start,
+                            depth=0,
+                            fresh_only=False,
+                            shot=capture_screenshot,
+                        )
+                        await self._explore_frames(page, budget, found)
+                finally:
+                    # The time can run out inside a homework. The checks after
+                    # this one read the page this tab shows, and would report
+                    # the homework's as this page's.
+                    if budget.sends is not None and page.url != start:
+                        await self._restore(page.main_frame, budget, start, loaded=True)
         except TimeoutError:
             budget.limits.add("time")
             log.info("interaction.limited", reason="time_limit")
@@ -889,16 +914,19 @@ class InteractionProbe:
         the clicks inside it: that check named each element by its frame
         first, so the two would not match.
         """
-        outer = budget.frame
-        for index, frame in enumerate(page.frames):
-            if frame is page.main_frame:
-                continue
+        outer, home, index = budget.frame, page.url, 0
+        while (index := index + 1) < len(page.frames):
+            # Read again each time: opening the page again replaces its frames.
+            frame = page.frames[index]
             if budget.remaining <= 0 or budget.halted:
                 return
             try:
-                if frame.is_detached():
-                    continue
                 element = await frame.frame_element()
+                # No script runs in such a frame, so no control does anything,
+                # and axe never answers: each cost half a minute.
+                sandbox = await element.get_attribute("sandbox")
+                if sandbox is not None and "allow-scripts" not in sandbox.casefold():
+                    continue
                 # A hidden frame's controls cannot be clicked; each would only
                 # spend its timeout.
                 if not await element.is_visible():
@@ -918,6 +946,14 @@ class InteractionProbe:
                 continue
             budget.frame = f"{outer}frame{index}"
             await self._explore(frame, budget, found, pinned=frame.url, depth=0, fresh_only=False)
+            if budget.sends is not None and page.url != home:
+                # A tool in a frame can load its page in the whole tab. That
+                # page is the crawl's, and the frame's other controls are
+                # still to press; those already pressed are not pressed again.
+                self._keep_address(page.main_frame, budget)
+                await self._restore(page.main_frame, budget, home, loaded=True)
+                if page.url == home:
+                    index -= 1
         budget.frame = outer
 
     async def _explore(
@@ -987,7 +1023,9 @@ class InteractionProbe:
             return
 
         for control in controls:
-            if budget.remaining <= 0 or budget.halted:
+            # A detached frame went with the page it was on: what is left in
+            # it is pressed when that page is open again, not claimed here.
+            if budget.remaining <= 0 or page.is_detached() or budget.halted:
                 break
             if self._is_blocked(
                 control.get("safetyLabel", control["label"]),
@@ -1194,7 +1232,7 @@ class InteractionProbe:
         return "other_site"
 
     def _is_blocked(self, label: str, *, in_frame: bool = False) -> bool:
-        lowered = re.sub(r"[-_]+", " ", label).casefold()
+        lowered = re.sub(r"[-_]+", " ", _UNSEEN.sub("", label)).casefold()
         if in_frame and _FRAME_BLOCKED_WORDS.search(lowered):
             return True
         if self.may_send is not None and _SEND_BLOCKED_WORDS.search(lowered):

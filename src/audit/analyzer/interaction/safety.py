@@ -92,6 +92,9 @@ _MAX_REFUSED = 500
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # How long a press's requests, and then the page they load, may take.
 _SEND_TIMEOUT_S = 10.0
+# Requests to one address after one press before they count as the page asking
+# again and again by itself, which no press started and nothing waits for.
+_MAX_ASKED = 3
 
 
 @dataclass
@@ -120,17 +123,26 @@ class Sends:
     _shown: list[str] = field(default_factory=list, repr=False)
     #: Requested since the last press, reads too, and not answered yet.
     _waiting: set[Request] = field(default_factory=set, repr=False)
+    #: How often each address was asked since the last press.
+    _asked: dict[str, int] = field(default_factory=dict, repr=False)
+    #: Addresses that once did not answer in time. Waited for once a page:
+    #: a page that holds a request open cost every press the whole wait.
+    _silent: set[str] = field(default_factory=set, repr=False)
 
     def new_press(self) -> None:
         self.loaded_page = False
         self.refused_write = False
         self._shown.clear()
         self._waiting.clear()
+        self._asked.clear()
 
     def let_through(self, request: Request) -> None:
         if request.is_navigation_request() and request.frame.parent_frame is None:
             self.loaded_page = True
-        self._waiting.add(request)
+        address = request.url.split("?")[0]
+        self._asked[address] = self._asked.get(address, 0) + 1
+        if self._asked[address] <= _MAX_ASKED and address not in self._silent:
+            self._waiting.add(request)
 
     def answered(self, request: Request) -> None:
         self._waiting.discard(request)
@@ -150,6 +162,7 @@ class Sends:
             if not self._waiting:
                 # Time for the app to act on the answer.
                 await page.wait_for_timeout(500)
+        self._silent.update(request.url.split("?")[0] for request in self._waiting)
         if self.loaded_page:
             with suppress(Exception):
                 await page.wait_for_load_state("networkidle", timeout=_SEND_TIMEOUT_S * 1000)
@@ -378,7 +391,12 @@ async def exploration_guard(
         blocked += 1
         note("browser_dialog", dialog.type, "")
         with suppress(Exception):
-            await dialog.dismiss()
+            if dialog.type == "beforeunload":
+                # "Leave this page?" Dismissing it means staying: a homework
+                # that asks kept Click-Through on it for the rest of the page.
+                await dialog.accept()
+            else:
+                await dialog.dismiss()
 
     def remember_popup(popup: Page) -> None:
         # Do not close before its first request is attributed: closing can

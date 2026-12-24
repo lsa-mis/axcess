@@ -543,6 +543,117 @@ async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None
     ]
 
 
+async def _sending_page(browser, html, *, home="https://class.fixture.test/", **probe):  # type: ignore[no-untyped-def]
+    """Click-Through with presses that may send, on ``html``; any other
+    address of the site shows a homework that asks before it is left."""
+    work = """<!doctype html><title>Homework</title><h1>Homework</h1>
+      <button onclick="this.after('Opened')">Tool</button>
+      <script>onbeforeunload = e => { e.preventDefault(); return 'Leave?'; }</script>"""
+    context = await browser.new_context(service_workers="block")
+    sent: list[str] = []
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        request = route.request
+        if request.method != "GET":
+            sent.append(request.url)
+        if "/poll" in request.url:
+            await asyncio.sleep(0.4)
+        await route.fulfill(
+            status=200, content_type="text/html", body=html if request.url == home else work
+        )
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto(home)
+        may_send = lambda url: "fixture.test" in url  # noqa: E731
+        settings = {"settle_ms": 50, "may_send": may_send, **probe}
+        result = await InteractionProbe(axe=_NoopAxe(), **settings).run(page)  # type: ignore[arg-type]
+        return sent, result, page.url, await page.inner_text("body")
+    finally:
+        await context.close()
+
+
+_LAUNCH = """const form = document.createElement('form'); form.method = 'post';
+  form.action = 'https://work.fixture.test/open'; document.body.append(form); form.submit()"""
+
+
+async def test_a_homework_that_asks_before_it_is_left_is_left(browser) -> None:  # type: ignore[no-untyped-def]
+    _, result, at, text = await _sending_page(
+        browser,
+        f"""<title>Class</title><button onclick="{_LAUNCH}">Launch</button>
+        <button onclick="this.after('Reached')">Second</button>""",
+    )
+    assert at == "https://class.fixture.test/" and "Reached" in text
+    assert [capture.path_labels for capture in result.captures] == [("Launch",)]
+
+
+async def test_running_out_of_time_in_a_homework_ends_on_the_page_checked(browser) -> None:  # type: ignore[no-untyped-def]
+    """The checks after Click-Through read the page this tab shows."""
+    _, result, at, _ = await _sending_page(
+        browser,
+        """<title>Class</title><button id="next">Next</button><script>let i = 0;
+        next.onclick = () => { location.hash = '#/question/' + (++i); next.after(i); }</script>""",
+        timeout_s=6,
+    )
+    assert "time" in result.limits and at == "https://class.fixture.test/"
+
+
+async def test_a_frame_that_takes_over_the_tab_costs_nothing_after_it(browser) -> None:  # type: ignore[no-untyped-def]
+    _, result, at, _ = await _sending_page(
+        browser,
+        """<title>Class</title><iframe title="Tool" srcdoc="
+        <form method=post target=_top action=https://work.fixture.test/open>
+        <button type=button onclick='this.form.submit()'>Open tool</button></form>
+        <button onclick='parent.name += 1'>Second</button>"></iframe>""",
+    )
+    assert "https://work.fixture.test/open" in result.urls
+    assert at == "https://class.fixture.test/" and result.controls_operated == 2
+
+
+async def test_a_name_a_person_sees_or_hears_keeps_a_button_from_being_pressed(browser) -> None:  # type: ignore[no-untyped-def]
+    names = (
+        "><img alt='Submit' src='data:,'>",
+        " aria-label='Go'>Submit",
+        ">Sub&shy;mit",
+        ">CHECK<br>MY WORK",
+        ">Turn in",
+        ">Finish attempt",
+        ">Entregar",
+    )
+    buttons = "".join(
+        f"<button onclick=\"fetch('/act', {{method: 'POST'}})\"{n}</button>" for n in names
+    )
+    sent, result, _, _ = await _sending_page(browser, f"<title>Class</title>{buttons}")
+    assert sent == [] and result.blocked_controls == len(names)
+
+
+async def test_a_page_that_keeps_asking_its_server_does_not_use_up_the_time(browser) -> None:  # type: ignore[no-untyped-def]
+    buttons = "".join(f"<button onclick=\"this.after('x')\">Tool {n}</button>" for n in range(6))
+    _, result, _, text = await _sending_page(
+        browser,
+        f"<title>Class</title>{buttons}<script>setInterval(() => fetch('/poll'), 100)</script>",
+        timeout_s=30,
+    )
+    # Ten seconds a press before: three buttons, then the time was up.
+    assert text.count("x") == 6 and "time" not in result.limits
+
+
+async def test_a_frame_whose_scripts_cannot_run_is_passed_over(browser, axe) -> None:  # type: ignore[no-untyped-def]
+    """Axe never answered in one, and each cost half a minute."""
+    context = await browser.new_context(service_workers="block")
+    try:
+        page = await context.new_page()
+        await page.set_content(
+            "<title>Class</title><iframe sandbox srcdoc='<button>Menu</button>'></iframe>"
+        )
+        async with asyncio.timeout(10):
+            result = await InteractionProbe(axe=axe, settle_ms=50).run(page)
+        assert result.clicks_attempted == 0 and not result.limits
+    finally:
+        await context.close()
+
+
 async def test_a_link_whose_address_is_only_a_script_is_pressed(browser) -> None:  # type: ignore[no-untyped-def]
     """The course site's menu lists each class as such a link (2026-12-23);
     the crawler drops the address, so only a press leads to the class."""
