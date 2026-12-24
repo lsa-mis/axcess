@@ -4,8 +4,8 @@ Redaction is defence in depth, not a licence to store session material.  The
 vault rejects browser state outright; these helpers remove common accidental
 secrets and identifiers from otherwise eligible audit notes and text evidence.
 
-They also serve what the AI model and agents are given (:mod:`audit.suggest`,
-:mod:`audit.image_addresses`) and the notes and reasons that a person saves.
+They also serve what the AI model is given (:mod:`audit.suggest`) and the notes
+and reasons that a person saves.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ _HEADER_PATTERN = re.compile(
 _BEARER_PATTERN = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]+=*")
 # Not "%3Credacted%3E@example.org": that is our own marker, where a link had a
 # user name.
-_EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+(?<!%3E)@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+_EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@(?<!%3E@)[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _SSN_PATTERN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+?1[ .-]?)?(?:\(?\d{3}\)?[ .-]?)\d{3}[ .-]\d{4}(?!\d)")
 

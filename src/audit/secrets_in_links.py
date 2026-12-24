@@ -9,8 +9,8 @@ Two redactors share this rule. Each has a marker, patterns for private details
 such as email addresses, and first steps of its own:
 
 * :mod:`audit.exports.redaction`, for the files a person downloads;
-* :mod:`audit.protected.redaction`, for what the AI model and agents are given,
-  for notes and reasons when they are saved, and for sign-in scans.
+* :mod:`audit.protected.redaction`, for what the AI model is given, for notes
+  and reasons when they are saved, and for sign-in scans.
 
 The order of :class:`SecretsInLinks` matters. A user name and a password go
 first, because a pattern for email addresses would take only the end of a
@@ -47,24 +47,31 @@ _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
 
 # --- What a link holds -------------------------------------------------------
 
-# A user name in an address, with or without a password: "://me:secret@". An
-# address inside a link is often encoded, as a whole or in part, once or more
-# often: "https%3A//me%3Asecret%40example.org/".
-#
-# A "/", "?" or "#" ends it, but not one that is encoded more often than the
-# address: that is a character of the password ("https%3A%2F%2Fme%3Aa%252Fb%40").
-# An "&" with a name and a "=" after it starts the next value of the link,
-# "?url=https://example.org&via=@name", unless a password has begun before it.
-_END = "(?:2F|3F|23)"  # "/", "?" and "#", encoded.
+# A user name in an address, with or without a password: "://me:secret@". In an
+# address inside a link, each sign can be encoded, once or more often:
+# "https%3A//me%3Asecret%40example.org/".
+_COLON = "(?::|%(?:25)*3A)"
 _AND = "(?:&|%(?:25)*26)"
-_AND_A_NAME = rf"{_AND}(?:[^\s\"<>/?#&=%]|%(?!(?:25)*(?:{_END}|26|3D)))*(?:=|%(?:25)*3D)"
-_IN_USER = rf"{_MARKER}|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}|%(?!(?:25)*(?:{_END}|26))"
+_AT = "(?:@|%(?:25)*40)"
+_END = "(?:2F|3F|23)"  # "/", "?" and "#", encoded.
+# "&via=" starts the next value of a link: "?url=https://example.org&via=@name".
+_NEXT = rf"{_AND}(?:[^\s\"<>/?#&=%]|%(?!(?:25)*(?:{_END}|26|3D)))*+(?:=|%(?:25)*3D)"
+# A character of a user name or a password. A "/", "?" or "#" ends them, but not
+# one that is encoded more often than the address: that is a character of the
+# password ("https%3A%2F%2Fme%3Aa%252Fb%40").
+_CHARACTER = (
+    rf"(?:{_MARKER}|[^\s\"<>/?#&%]"
+    rf"|(?(deep)(?P=deep)(?:25)+|%(?:25)*){_END}|%(?!(?:25)*(?:{_END}|26)))"
+)
+# Each step is atomic, "(?>...)", because a marker can also be read as single
+# characters. Without that, a text with many markers takes for ever.
 _USER_INFO = re.compile(
-    r"(?P<start>(?::|%(?:25)*3A)(?://|(?P<deep>%(?:25)*)2F(?P=deep)2F))"
-    rf"(?:(?:{_IN_USER}|[^\s\"<>/?#&%]|(?!{_AND_A_NAME}){_AND})+"
-    rf"|(?:(?!%(?:25)*3A)(?:{_IN_USER}|[^\s\"<>/?#&%:]))+(?::|%(?:25)*3A)(?!\d+{_AND})"
-    rf"(?:{_IN_USER}|[^\s\"<>/?#&%]|{_AND})+)"
-    r"(?P<at>@|%(?:25)*40)",
+    rf"(?P<start>{_COLON}(?://|(?P<deep>%(?:25)*)2F(?P=deep)2F))(?!{_AT})"
+    # The user name. Then the password, which can have any "&". A number that
+    # stands before the next value is a port.
+    rf"(?>(?!{_COLON}){_CHARACTER}|(?!{_NEXT}){_AND})*"
+    rf"(?:{_COLON}(?!\d+{_NEXT})(?>{_CHARACTER}|{_AND})*)?"
+    rf"(?P<at>{_AT})",
     re.IGNORECASE,
 )
 # A value's name in one part of an address. It stands at the start of the part,
@@ -236,6 +243,11 @@ class SecretsInLinks:
         character of it.
         """
 
+        for inner in _NAME_IN_ADDRESS.finditer(part):
+            named = _NESTED_PERCENT.sub("%", inner[1])
+            if self.is_secret(named) and not _nothing_left(part[inner.end() :]):
+                part = part[: inner.end()] + self.marker
+                break
         name, sep, value = part.partition("=")
         # The redactor's own steps have seen a name, or a step of the path, as it
         # is written. Only what it reads as is new.
@@ -243,10 +255,6 @@ class SecretsInLinks:
             return self.marker
         if sep and self._is_private(_decoded(value)):
             return f"{name}={self.marker}"
-        for inner in _NAME_IN_ADDRESS.finditer(part):
-            named = _NESTED_PERCENT.sub("%", inner[1])
-            if self.is_secret(named) and not _nothing_left(part[inner.end() :]):
-                return part[: inner.end()] + self.marker
         return part
 
     def _is_private(self, value: str) -> bool:
