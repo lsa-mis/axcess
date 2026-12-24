@@ -1073,7 +1073,8 @@ async def test_the_document_check_is_on_by_default_and_says_what_it_keeps(
     # The privacy facts are read with it, as its description.
     await playwright_async.expect(switch).to_have_accessible_description(
         re.compile(
-            "Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file.*"
+            r"Checks each PDF, Word \(\.docx\) and PowerPoint \(\.pptx\) file, Google Doc and "
+            r"Google Slides file.*"
             "downloads each of them once to this computer.*also from other sites.*"
             "keeps the result and a picture of a PDF.s first page, not the file"
         )
@@ -1111,7 +1112,8 @@ async def test_the_document_check_is_on_by_default_and_says_what_it_keeps(
     await playwright_async.expect(signed_in).to_be_checked()
     await playwright_async.expect(signed_in).to_have_accessible_description(
         re.compile(
-            "Checks each PDF, Word and PowerPoint file during the scan.*"
+            r"Checks each PDF, Word \(\.docx\) and PowerPoint \(\.pptx\) file, Google Doc and "
+            r"Google Slides file during the scan.*"
             "downloads each of them once through your signed-in browser, as you, also from "
             "other sites.*Another site you are also signed in to sees the download as you"
         )

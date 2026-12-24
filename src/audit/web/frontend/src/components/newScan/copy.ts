@@ -234,14 +234,21 @@ export const SWITCHES = {
   // hurt someone (AGENTS.md, Interface language rule 4: never drop a safety
   // fact); and a list of every movement it misses, too long to be read. The
   // two examples are the ones many sites have.
+  // "That Axcess can recognize", because a pause button the site made itself
+  // can be missed (analyzer/visual/probe.py), and the video is then reported
+  // as one without controls.
   // Sound that starts by itself is not named: the check measures it, but the
-  // scan's browser never starts sound by itself, so the check finds none.
-  // The last sentence names the switch it depends on: the scan gives this
-  // check a vision model only while that one is on (crawler/orchestrator.py).
+  // scan's browser blocks sound until a page gets a key press or a click, so
+  // most of it is missed.
+  // The last sentence names what it depends on, in the words of the switch
+  // above, "(vision model)": the scan gives this check a vision model only
+  // while that one is on (crawler/orchestrator.py). Rejected: that switch's
+  // whole name in quotation marks, which made the sentence hard to read
+  // ("With “Compare … with …” on, it also compares … with …").
   motion: {
     label: "Check motion and animation",
     hint:
-      "Finds video that plays by itself (autoplay) without controls, and scrolling text (marquee). It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video. Check those yourself. With “Compare image text with alt text” on, it also compares the reading order on screen with the page code.",
+      "Finds video that plays by itself (autoplay) without controls that Axcess can recognize, and scrolling text (marquee). It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
   },
   static_only: {
     label: "Fast scan",

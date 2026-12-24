@@ -1120,10 +1120,10 @@ class ScanChoices(ActionInput):
     )
     motion_check: bool | None = _choice(
         "skip_visual",
-        "Check motion and animation: video that plays by itself without controls, and scrolling "
-        "text (marquee). It does not look for flashing, which can cause seizures, or for other "
-        "movement. With the AI image check on, it also compares the reading order on screen "
-        "with the page code.",
+        "Check motion and animation: video that plays by itself without controls that Axcess "
+        "can recognize, and scrolling text (marquee). It does not look for flashing, which can "
+        "cause seizures, or for other movement. With the AI image check on, it also compares "
+        "the reading order on screen with the page code.",
     )
     fast: bool | None = _choice(
         "static_only",

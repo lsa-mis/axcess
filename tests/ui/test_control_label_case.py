@@ -59,6 +59,8 @@ _NAMES = {
     "Sheet",
     "Sheets",
     "Siteimprove",
+    # Named in the motion check's hint, as a kind of video it misses (2026-12-23).
+    "YouTube",
     "XPath",
     "Level",
     "Enter",

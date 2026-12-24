@@ -593,9 +593,11 @@ and in the app it runs only when you turn on **Check motion and animation**.
   a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
 - It misses other movement, such as a carousel, an animated picture (GIF), an
   embedded YouTube video, or a video that a script starts.
-- It does not find sound that plays by itself (WCAG 1.4.2), because the scan's
-  browser does not start sound. [axe-core](#axe-core) looks for it in the page
-  code.
+- It can report a video that has a pause button, when the site made the button
+  itself. Look for one on the page.
+- It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
+  browser blocks sound until a page gets a key press or a click.
+  [axe-core](#axe-core) looks for it in the page code.
 
 ### Form error check
 
