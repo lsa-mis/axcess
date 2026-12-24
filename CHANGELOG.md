@@ -446,6 +446,9 @@ merge.
   as required, however the page writes it. The most common way was missed.
 - Pages in the older Japanese encodings Shift_JIS and ISO-2022-JP are now read
   with the right letters.
+- Fast scan: a page that is not in UTF-8 is now read with the right letters when
+  only the server names its encoding. The page inspector shows them too: it
+  showed wrong ones for every such page.
 - The address of an image is now the one its own page has for it, on every
   screen and in every export. Axcess keeps a file that several sites share
   once, so it used to give the address where a scan first found it, often on

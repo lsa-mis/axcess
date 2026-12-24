@@ -2424,8 +2424,9 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             content_type=result.content_type,
             body=result.body,
             # Only a plain HTTP response carries the file's own bytes; a
-            # browser's is the page it rendered around them.
-            complete=render_mode == "static",
+            # browser's is the page it rendered around them, and one sent as
+            # a page is kept in UTF-8.
+            complete=render_mode == "static" and not result.is_html,
         )
     redirected = bool(result.url and result.url != url)
     landing: str | None = None

@@ -8,7 +8,15 @@ import sys
 
 import pytest
 
-from audit.html_tree import HTMLParser, css_in_turn, find_by_id, link_attribute
+from audit.html_tree import (
+    _CODECS,
+    _NAMES,
+    HTMLParser,
+    as_utf_8,
+    css_in_turn,
+    find_by_id,
+    link_attribute,
+)
 
 
 def _texts(tree: HTMLParser, selector: str) -> list[str]:
@@ -23,6 +31,10 @@ def _texts(tree: HTMLParser, selector: str) -> list[str]:
     [
         # Browsers read this as windows-1252, which also has curly quotes.
         ("iso-8859-1", "cp1252", "caf\u00e9 \u201cmenu\u201d"),
+        # Names that Python does not know.
+        ("iso88591", "cp1252", "caf\u00e9"),
+        ("x-user-defined", "cp1252", "caf\u00e9"),
+        ("visual", "iso8859-8", "\u05e9\u05dc\u05d5\u05dd"),
         ("iso-8859-9", "cp1254", "\u0130stanbul"),
         ("windows-1251", "cp1251", "\u041f\u0440\u0438\u0432\u0435\u0442"),
         ("windows-874", "cp874", "\u0e44\u0e17\u0e22"),
@@ -42,9 +54,76 @@ def test_a_page_is_read_in_the_encoding_it_names(label: str, codec: str, text: s
         f'<meta http-equiv="Content-Type" content="text/html; charset={label}">',
         f"<!-- {'x' * 2000} --><meta charset={label}>",
     ):
-        tree = HTMLParser(f'{meta}<img alt="{text}"><p>{text}</p>'.encode(codec))
-        assert _texts(tree, "p") == [text]
-        assert [img.attributes["alt"] for img in tree.css("img")] == [text]
+        sent = f'{meta}<img alt="{text}"><p>{text}</p>'.encode(codec)
+        # As a scan keeps it, and as an older report can hold it.
+        for saved in (as_utf_8(sent), sent):
+            tree = HTMLParser(saved)
+            assert _texts(tree, "p") == [text]
+            assert [img.attributes["alt"] for img in tree.css("img")] == [text]
+
+
+def test_each_name_stands_for_one_encoding_that_python_reads() -> None:
+    assert len(_CODECS) == sum(len(names.split()) for names in _NAMES.values())
+    for codec in _NAMES:
+        assert as_utf_8(b"abc", f"text/html; charset={codec}") == b"abc"
+        assert b"abc".decode(codec) == "abc"
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        '<!-- <meta charset="windows-1251"> -->',
+        "<script>var a = '<meta charset=\"windows-1251\">'</script>",
+        '<title><meta charset="windows-1251"></title>',
+        '<meta name="x" data-charset="windows-1251">',
+        '<meta name="description" content="charset=windows-1251">',
+        '<meta charset="nonsense">',
+        "<meta charset>",
+    ],
+)
+def test_only_a_tag_that_names_a_known_encoding_counts(head: str) -> None:
+    page = f'{head}<meta charset="windows-1252"><p>caf\u00e9</p>'.encode("cp1252")
+    assert _texts(HTMLParser(page), "p") == ["caf\u00e9"]
+
+
+@pytest.mark.parametrize(
+    ("content_type", "meta", "codec"),
+    [
+        # What a browser goes by, first to last: the page's mark, the header, the tag.
+        ("text/html; charset=windows-1251", "", "cp1251"),
+        ("text/html; charset=windows-1251", '<meta charset="koi8-r">', "cp1251"),
+        ('text/html;Charset="WINDOWS-1251"', "", "cp1251"),
+        ("text/html; charset=nonsense", '<meta charset="koi8-r">', "koi8_r"),
+        ("text/html; charset=utf-8", '<meta charset="windows-1251">', "utf-8"),
+        ("text/html; charset=windows-1251", '<meta charset="koi8-r">', "utf-8-sig"),
+        ("text/html; charset=windows-1251", '<meta charset="koi8-r">', "utf-16"),
+    ],
+)
+def test_a_sent_page_is_kept_in_utf_8(content_type: str, meta: str, codec: str) -> None:
+    word = "\u041f\u0440\u0438\u0432\u0435\u0442"
+    kept = as_utf_8(f"{meta}<p>{word}</p>".encode(codec), content_type)
+    assert f"<p>{word}</p>" in kept.decode()
+    assert _texts(HTMLParser(kept), "p") == [word]
+
+
+def test_a_sent_page_that_would_pass_as_utf_8_is_read_as_it_says() -> None:
+    kept = as_utf_8(b"<meta charset=big5><p>\xc2\xa9</p>")
+    assert _texts(HTMLParser(kept), "p") == ["\u7a62"]
+
+
+def test_a_sent_page_that_names_no_encoding_is_kept_as_it_is() -> None:
+    page = b"<p>caf\xe9</p>"
+    assert as_utf_8(page, "text/html") == page
+
+
+def test_a_long_run_of_spaces_does_not_hold_up_a_scan() -> None:
+    # A pattern that tries every way to share out the spaces needs hours here.
+    spaces = b" " * 1_000_000
+    for page in (
+        b"<meta charset=" + spaces + b"\xe9>",
+        b'<meta http-equiv=content-type content="charset=' + spaces + b'\xe9">',
+    ):
+        assert as_utf_8(page) == page
 
 
 def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:

@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
 import httpx
 import pytest
 import respx
 
-from audit.crawler.fetcher import FetchError, StaticFetcher, _parse_retry_after
+from audit.crawler.fetcher import (
+    AuthenticatedStaticFetcher,
+    FetchError,
+    StaticFetcher,
+    _parse_retry_after,
+)
 
 
 @pytest.mark.asyncio
@@ -60,6 +68,37 @@ async def test_fetch_html_with_charset_param_is_html() -> None:
     async with httpx.AsyncClient() as client:
         result = await StaticFetcher(client).fetch("https://example.com/")
     assert result.is_html
+
+
+async def _fetched(signed_in: bool, content: bytes, content_type: str) -> bytes:
+    """What a scan keeps of this answer, with and without a sign-in."""
+    url = "https://example.com/"
+    headers = {"content-type": content_type}
+    if not signed_in:
+        respx.get(url).mock(return_value=httpx.Response(200, content=content, headers=headers))
+        async with httpx.AsyncClient() as client:
+            return (await StaticFetcher(client).fetch(url)).body
+
+    async def give(value: Any = None) -> Any:
+        return value
+
+    answer = SimpleNamespace(
+        status=200, headers=headers, body=lambda: give(content), dispose=lambda: give()
+    )
+    context: Any = SimpleNamespace(get=lambda *_args, **_options: give(answer))
+    fetcher = AuthenticatedStaticFetcher(context, validate_url=lambda address: address)
+    return (await fetcher.fetch(url)).body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signed_in", [False, True])
+@respx.mock
+async def test_a_page_is_kept_in_utf_8_and_a_file_as_it_is(signed_in: bool) -> None:
+    text = "<p>\u041f\u0440\u0438\u0432\u0435\u0442</p>"
+    sent = text.encode("cp1251")
+    # Only the server names the encoding.
+    assert await _fetched(signed_in, sent, "text/html; charset=windows-1251") == text.encode()
+    assert await _fetched(signed_in, sent, "application/pdf; charset=windows-1251") == sent
 
 
 @pytest.mark.asyncio

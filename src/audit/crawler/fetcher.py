@@ -15,6 +15,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from audit.html_tree import as_utf_8
+
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext
 
@@ -164,7 +166,7 @@ class FetchResult:
 
     @property
     def is_html(self) -> bool:
-        return self.content_type.split(";", 1)[0].strip().lower() in _HTML_CONTENT_TYPES
+        return _is_html(self.content_type)
 
     @property
     def is_ok(self) -> bool:
@@ -190,12 +192,12 @@ class StaticFetcher:
         except httpx.HTTPError as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
-        body = resp.content[: self._max_body_bytes]
+        content_type = resp.headers.get("content-type", "")
         return FetchResult(
             url=str(resp.url),
             status_code=resp.status_code,
-            content_type=resp.headers.get("content-type", ""),
-            body=body,
+            content_type=content_type,
+            body=_body_to_keep(resp.content, content_type, self._max_body_bytes),
             retry_after=_parse_retry_after(resp.headers.get("retry-after")),
         )
 
@@ -257,12 +259,12 @@ class AuthenticatedStaticFetcher:
                     except Exception as exc:
                         raise FetchError("redirect left the scan's scope") from exc
                     continue
-                body = (await response.body())[: self._max_body_bytes]
+                content_type = headers.get("content-type", "")
                 return FetchResult(
                     url=current,
                     status_code=status,
-                    content_type=headers.get("content-type", ""),
-                    body=body,
+                    content_type=content_type,
+                    body=_body_to_keep(await response.body(), content_type, self._max_body_bytes),
                     retry_after=_parse_retry_after(headers.get("retry-after")),
                 )
             except FetchError:
@@ -275,6 +277,16 @@ class AuthenticatedStaticFetcher:
                 if response is not None:
                     await response.dispose()
         raise FetchError("too many redirects")
+
+
+def _is_html(content_type: str) -> bool:
+    return content_type.split(";", 1)[0].strip().lower() in _HTML_CONTENT_TYPES
+
+
+def _body_to_keep(content: bytes, content_type: str, limit: int) -> bytes:
+    """A response's first ``limit`` bytes; a page in UTF-8, like the copy a browser gives."""
+    content = content[:limit]
+    return as_utf_8(content, content_type) if _is_html(content_type) else content
 
 
 def _parse_retry_after(raw: str | None) -> float | None:
