@@ -49,6 +49,12 @@ def test_extract_media_captures_kind_src_and_nearby_links() -> None:
     assert any("transcript" in link.lower() for link in m.nearby_links)
 
 
+def test_extract_media_treats_a_class_of_only_spaces_as_no_class() -> None:
+    # It raised IndexError, so none of the page's players were reviewed.
+    html = b'<audio class="player big" src="a.mp3"></audio><audio class=" " src="b.mp3"></audio>'
+    assert [m.selector for m in extract_media(html)] == ["audio.player[ord=0]", "audio[ord=1]"]
+
+
 def test_extract_media_handles_source_child_and_video() -> None:
     html = b"<video><source src='v.webm'></video><audio><source src='a.ogg'></audio>"
     media = extract_media(html)
