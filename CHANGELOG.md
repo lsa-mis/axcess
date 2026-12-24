@@ -506,7 +506,7 @@ merge.
 - AI features: Axcess hides secrets in more parts of a link before the AI model
   reads it, by the same rule as **Remove private details**. It missed a password
   or a token in a link that is part of another link, a session in the path, and
-  a secret in a link that starts with "/" or in a list of image files
+  a secret in a link that starts with "/" or "#" or in a list of image files
   (`srcset`). The same goes for the notes and reasons you save.
 - Scans: **AI review** gave the AI model the address of every link and every
   audio file with any secret in it. Now it hides those secrets as well.

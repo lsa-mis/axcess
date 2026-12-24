@@ -177,6 +177,15 @@ def redact_page_link(value: str) -> str:
     return redact_url(page) + redact_url(mark + place)
 
 
+def _redact_plain(text: str) -> str:
+    """Redact links, then auth values and direct identifiers, in text that is not code."""
+
+    def own_steps(text: str) -> str:
+        return _redact_patterns(_URL_PATTERN.sub(lambda link: _redact_url_parts(link[0]), text))
+
+    return _LINKS.in_text(text, own_steps)
+
+
 def redact_text(value: str) -> str:
     """Redact common auth values, URLs, and direct identifiers from text.
 
@@ -184,13 +193,10 @@ def redact_text(value: str) -> str:
     is a link, and a marker in it could hide where the attribute ends.
     """
 
-    def own_steps(text: str) -> str:
-        return _redact_patterns(_URL_PATTERN.sub(lambda link: _redact_url_parts(link[0]), text))
+    def in_attribute(name: str, item: str) -> str | None:
+        return _LINKS.in_attribute(name, item, _redact_url_parts)
 
-    code = each_attribute(
-        value, lambda name, item: _LINKS.in_attribute(name, item, _redact_url_parts)
-    )
-    return _LINKS.in_text(code, own_steps)
+    return _redact_plain(each_attribute(value, in_attribute, _redact_plain))
 
 
 def contains_auth_material(value: str) -> bool:

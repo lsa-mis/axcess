@@ -333,7 +333,7 @@ def redact_text(text: str) -> str:
 
     if not text:
         return text
-    return _redact_plain(each_attribute(_redact_textareas(text), _attribute_value))
+    return _redact_plain(each_attribute(_redact_textareas(text), _attribute_value, _redact_plain))
 
 
 def _is_structured(value: str) -> bool:

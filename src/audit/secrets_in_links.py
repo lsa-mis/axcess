@@ -43,17 +43,21 @@ _LISTED_LINK = re.compile(r"[^\s,\"<>\\]++(?:,++[^\s,\"<>\\]++)*+")
 #: can have brackets and spaces.
 MARKER = r"(?:\[redacted[A-Za-z ]*\]|(?:<|%3C)redacted[a-z-]*(?:>|%3E))"
 # Where a link starts in a text: at "https://", or, for a link of the same site, at
-# a "/" or at a word with a "?" behind it, "reset?token=...". That finds one in
-# quotes, in a sentence or in element code that was cut short. A "/" inside a word,
-# as in "and/or", starts none, nor does the one in "</a>".
-_START = r"(?:https?://|(?<![\w%./<~@+-])(?:\.{0,2}/|[\w%./~+-]*+\?))"
-_URL_START = re.compile(_START, re.IGNORECASE)
-# What can end it. A "[@" always does: it starts an attribute in an element locator
-# (XPath), "//li[@id='menu']/a", which starts with a "/" as well.
-_URL_STOP = re.compile(rf"(?P<marker>{MARKER})|(?P<bracket>(?!\[@)[()\[\]])|\[@|[\s\"'<>]")
-# A text that is a URL and nothing else, such as a cell of a table. The second
-# "+" keeps this to one read: a "[" can match both ways.
-_ONLY_A_URL = re.compile(rf"{_START}(?:{MARKER}|(?!\[@)[^\s\"<>])++", re.IGNORECASE)
+# a "/" or at a word with a "?" or a "#" behind it: "reset?token=...", "#token=...".
+# That finds one in quotes, in a sentence or in element code that was cut short. A
+# "/" inside a word, as in "and/or", starts none, nor does the one in "</a>".
+_WORD = r"[\w%./~+-]*+"
+_URL_START = re.compile(
+    rf"https?://|(?<![\w%./<~@+-])(?:{_WORD}(?:\?|(?<!&)#)|\.{{0,2}}/)", re.IGNORECASE
+)
+# What can end it. An "attribute" is one of an element locator, which can start like a
+# link: "//li[@id='menu']/a", "#menu[data-tab='1']".
+_URL_STOP = re.compile(
+    rf"(?P<marker>{MARKER})|(?P<attribute>\[(?:@|[\w:-]++[~|^$*]?=))|[\s\"'<>()\[\]]"
+)
+# A text that is a URL and nothing else, such as a cell of a table. The last "+"
+# keeps this to one read: a "[" can match both ways.
+_ONLY_A_URL = re.compile(rf"(?:https?://|{_WORD}\?)(?:{MARKER}|[^\s\"<>])++", re.IGNORECASE)
 _BRACKET = re.compile(r"[()\[\]]")
 _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
 
@@ -93,13 +97,15 @@ def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
         # read as single characters. Without that, many markers take for ever.
         return rf"(?>(?!{'|'.join(stops)})(?:{_CHARACTER}|{and_sign}))"
 
-    dot = r"\."
+    dot = r"(?:\.|%(?:25)*2E)"
     host = rf"(?:localhost|{until(dot, _COLON, site_end)}*{dot}{until(_COLON, site_end)}*)"
     # A port, and what can be left of a sentence: "localhost:8080, by @me".
     port = rf"{_COLON}\d*(?!\w){until(site_end)}*"
     site = rf"(?:{host}(?:{port})?|(?:\[|%(?:25)*5B){until(site_end)}*)"
-    # "+", because "https://@example.org" has no user name. One can start with an "@".
-    user = rf"(?:{until(site_end)}+|(?!{site}{site_end}){_AT}?{until(_AT)}+)"
+    # "+", because "https://@example.org" has no user name. One can start with an "@". With
+    # a space or an "&" in it, only one with a password counts: "https://intranet by @me".
+    with_password = rf"{_AT}?(?={until(_AT, _COLON)}*{_COLON}){until(_AT)}+"
+    user = rf"(?:{until(site_end)}+|(?!{site}{site_end}){with_password})"
     return re.compile(rf"{_ADDRESS}{user}(?P<at>{_AT})", re.IGNORECASE)
 
 
@@ -107,8 +113,12 @@ def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
 # an address that is not encoded.
 _USER_IN_PATH = _user_pattern("&", rf"(?(deep)(?:{_SPACE}|{_OUTER_AND})|(?!))")
 # In a query, an "&" can start the next value ("?url=https://example.org&via=@me"),
-# and always does so after an address that is encoded.
-_USER_IN_QUERY = _user_pattern("(?(deep)(?!)|&)", rf"(?:&|{_SPACE}|{_OUTER_AND})")
+# and always does so after an address that is encoded. The value has a name.
+_NEXT_VALUE = "&(?=[^=&@/?#]*+[=&])"
+_USER_IN_QUERY = _user_pattern("(?(deep)(?!)|&)", rf"(?:{_NEXT_VALUE}|{_SPACE}|{_OUTER_AND})")
+# A password in an address without "https:", "//me:secret@example.org". An element
+# locator (XPath) has a "[" first: "//svg:a[@id]".
+_USER_WITHOUT_SCHEME = re.compile(r"(?<![^=?#])//[^\s/?#&@:\[]++:[^\s/?#&@\[]++(?=@)")
 # The path of a link, its query or its fragment, with the sign that starts it.
 _PIECE = re.compile(r"[?#]?[^?#]*")
 # A value's name in one part of an address. It stands at the start of the part,
@@ -193,8 +203,8 @@ def _count_bracket(bracket: str, opened: Counter[str]) -> bool:
     return True
 
 
-def _url_end(text: str, start: int, around: Counter[str]) -> int:
-    """Where the URL that starts at ``start`` ends in a text.
+def _url_end(text: str, link: re.Match[str], around: Counter[str]) -> int:
+    """Where a URL ends in a text. ``link`` is its start.
 
     Whitespace, a double quote or an angle bracket ends it. So does the mark
     that closes one from before the URL: the ")" of "[text](https://x/?a=1)",
@@ -203,14 +213,19 @@ def _url_end(text: str, start: int, around: Counter[str]) -> int:
     single quote is a part of it: "?ids[]=1&token=a(b)c", "?q=women's+health".
     """
 
+    start = link.start()
     in_quotes = text[max(start - 1, 0) : start] == "'"
+    # No element locator starts with "https://", or with a word and a "?" behind it.
+    can_be_locator = not link[0].endswith(("://", "?"))
     inside: Counter[str] = Counter()
     end = len(text)
     for stop in _URL_STOP.finditer(text, start):
-        mark = stop[0]
+        mark = stop[0][0]
         if stop["marker"]:
             continue
-        if stop["bracket"]:
+        if stop["attribute"] and can_be_locator:
+            ends = True
+        elif _BRACKET.match(mark):
             ends = not _count_bracket(mark, inside) and around[_OPENS[mark]] > 0
         else:
             ends = mark != "'" or (in_quotes and not text[stop.end() : stop.end() + 1].isalnum())
@@ -236,7 +251,7 @@ def _each_link(text: str, hide: Callable[[str], str]) -> str:
         before = text[position : link.start()]
         for bracket in _BRACKET.findall(before):
             _count_bracket(bracket, around)
-        end = _url_end(text, link.start(), around)
+        end = _url_end(text, link, around)
         done += [before, hide(text[link.start() : end])]
         position = end
     return "".join([*done, text[position:]])
@@ -302,7 +317,8 @@ class SecretsInLinks:
             # After "#/" or "#!/" comes a path, on a site that keeps its pages there.
             is_path = piece[0][:1] not in ("?", "#") or piece[0][:2] in ("#/", "#!")
             users = _USER_IN_PATH if is_path else _USER_IN_QUERY
-            return users.sub(rf"\g<start>{self.marker}\g<at>", piece[0])
+            text = _USER_WITHOUT_SCHEME.sub(f"//{self.marker}", piece[0])
+            return users.sub(rf"\g<start>{self.marker}\g<at>", text)
 
         return _PIECE.sub(in_piece, url)
 
@@ -346,7 +362,7 @@ class SecretsInLinks:
 def has_user(value: str) -> bool:
     """Whether a value of a link, as it is written there, has an address with a user name."""
 
-    return bool(_USER_IN_QUERY.search(value))
+    return bool(_USER_IN_QUERY.search(value) or _USER_WITHOUT_SCHEME.search(_decoded(value)))
 
 
 def has_link(name: str) -> bool:
@@ -355,18 +371,22 @@ def has_link(name: str) -> bool:
     return name.strip().lower() in _LINK_ATTRIBUTES | _LINK_LISTS
 
 
-def each_attribute(text: str, hide: Callable[[str, str], str | None]) -> str:
+def each_attribute(
+    text: str, hide: Callable[[str, str], str | None], in_plain: Callable[[str], str]
+) -> str:
     """A text with ``hide(name, value)`` applied to every attribute in it.
 
     In element code (``<a href="...">``), in a locator (``[href="..."]``) and in
     structured evidence (``{"name": "href", "value": "..."}``). ``None`` leaves
-    the attribute as it is.
+    the attribute as it is. In element code it is then a text for ``in_plain``.
     """
 
     if "<" in text and "=" in text:
         # Attributes only inside a tag: "?value=x" in a sentence's link is a
         # query, not an attribute.
-        text = _TAG.sub(lambda tag: _ATTRIBUTE.sub(lambda one: _in_code(one, hide), tag[0]), text)
+        text = _TAG.sub(
+            lambda tag: _ATTRIBUTE.sub(lambda one: _in_code(one, hide, in_plain), tag[0]), text
+        )
     if "[" in text and "=" in text:
         text = _hide_values(text, _locator_values(text), hide)
     if '"name' in text and '"value' in text:
@@ -376,7 +396,17 @@ def each_attribute(text: str, hide: Callable[[str, str], str | None]) -> str:
     return text
 
 
-def _in_code(match: re.Match[str], hide: Callable[[str, str], str | None]) -> str:
+def _as_read(value: str) -> str:
+    """An attribute's value without named characters, as the browser reads it."""
+
+    return _NAMED_CHARACTER.sub(
+        lambda sign: html5.get(sign[1], sign[0]) if sign[1] else html.unescape(sign[0]), value
+    )
+
+
+def _in_code(
+    match: re.Match[str], hide: Callable[[str, str], str | None], in_plain: Callable[[str], str]
+) -> str:
     """One attribute of element code."""
 
     name, eq, quote, cut = match["name"], match["eq"], match["q"], match["oq"]
@@ -384,10 +414,13 @@ def _in_code(match: re.Match[str], hide: Callable[[str, str], str | None]) -> st
     # Element code writes "&" as "&amp;". Read the value as the browser would,
     # so "?tab=2&amp;session_id=..." is seen as two parts, and write it back
     # escaped. One with nothing to hide keeps its exact characters.
-    value = _NAMED_CHARACTER.sub(
-        lambda sign: html5.get(sign[1], sign[0]) if sign[1] else html.unescape(sign[0]), raw
-    )
+    value = _as_read(raw)
     hidden = hide(name, value) if raw else None
+    if hidden is None and value != raw:
+        # A text, as it is written first: a "<" would end a link in it, a "&lt;" does not.
+        # Then as the browser reads it, where "token&#61;abc" is "token=abc".
+        value = _as_read(in_plain(raw))
+        hidden = in_plain(value)
     if hidden is None or hidden == value:
         return match[0]
     if value != raw:
