@@ -884,13 +884,15 @@ def test_coversheet_says_only_what_the_scan_knows(tmp_db: sqlite3.Connection) ->
     assert cover["B19"].font.color.rgb == "FF000000"
 
 
-# One saved page each. A page read without the browser has a title or its code;
-# a linked file and a page that did not load have neither.
+# One saved page each. A page with no title, whose code the scan did not keep,
+# differs from a file only in its address.
 _OPENED = {"render_mode": "js", "status_code": 200, "title": "Opened"}
 _READ = {"render_mode": "static", "status_code": 200, "title": "Read"}
-_READ_NO_TITLE = {**_READ, "title": None, "rendered_html": b"page code"}
-_FILE = {"render_mode": "static", "status_code": 200, "title": None}
+_READ_NO_TITLE = {**_READ, "title": None}
+_FILE = {**_READ_NO_TITLE, "url_normalized": "https://example.org/photo.jpg"}
 _NOT_LOADED = {"render_mode": "static", "status_code": None, "title": None}
+# A sign-in scan has no other way to open a page, so it saves 'js' here too.
+_NOT_LOADED_SIGNED_IN = {**_NOT_LOADED, "render_mode": "js"}
 
 
 @pytest.mark.parametrize(
@@ -920,6 +922,16 @@ _NOT_LOADED = {"render_mode": "static", "status_code": None, "title": None}
             id="normal, with a linked file and a page that did not load",
         ),
         pytest.param(True, 0, [_NOT_LOADED], "", id="no page was read"),
+        pytest.param(
+            True,
+            0,
+            [_OPENED, _NOT_LOADED_SIGNED_IN],
+            ", in a Chromium browser",
+            id="sign-in, and one page did not load",
+        ),
+        pytest.param(
+            True, 0, [_NOT_LOADED_SIGNED_IN], "", id="sign-in, and its only page did not load"
+        ),
         # Reports from before June 2026 do not have the setting.
         pytest.param(None, 0, [_READ], ", without a browser", id="setting not stored"),
         # Until 2026-12-07 Alfa opened such pages in a browser of its own.
@@ -952,13 +964,8 @@ def test_both_excel_files_say_how_the_pages_were_opened(
     ).lastrowid
     assert scan_id is not None
     for number, page in enumerate(pages):
-        repo.upsert_page(
-            tmp_db,
-            scan_id=scan_id,
-            url_normalized=f"https://example.org/{number}",
-            html_hash=None,
-            **page,
-        )
+        address = {"url_normalized": f"https://example.org/{number}"}
+        repo.upsert_page(tmp_db, scan_id=scan_id, html_hash=None, **{**address, **page})
     its = _render(tmp_db, scan_id)["Coversheet"]["B19"].value
     report = render_lsa_report(collect_scan(tmp_db, scan_id), conn=tmp_db)
     lsa = load_workbook(io.BytesIO(report))[LSA_SHEET_COVER]["B15"].value

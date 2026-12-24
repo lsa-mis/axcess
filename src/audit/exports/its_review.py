@@ -138,7 +138,7 @@ from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
 from audit.labels import CHECK_LABEL
 from audit.logging import get_logger
-from audit.web import issues
+from audit.web import issues, pages_queries
 
 log = get_logger(__name__)
 
@@ -753,19 +753,11 @@ def _how_opened(conn: sqlite3.Connection, scan: ExportScan, *, browser: str) -> 
     the number not opened, which hides how much of the scan that is.
 
     A linked file, such as a PDF, and a page that did not load are not pages
-    read without a browser. Neither has a title or saved page code. When no
-    page was read at all, there is nothing to say.
+    read without a browser. When no page was read at all, there is nothing to
+    say.
     """
-    opened, read, visited = conn.execute(
-        """
-        SELECT SUM(render_mode = 'js'),
-               SUM(render_mode = 'js' OR title IS NOT NULL OR rendered_html IS NOT NULL),
-               COUNT(*)
-          FROM pages
-         WHERE scan_id = ?
-        """,
-        (scan.id,),
-    ).fetchone()
+    opened = pages_queries.opened_in_browser(conn, scan.id)
+    read = opened + pages_queries.read_without_browser(conn, scan.id)
     if not read:
         return ""
     # Until 2026-12-07, Alfa opened the pages that a scan read without a
@@ -775,6 +767,7 @@ def _how_opened(conn: sqlite3.Connection, scan: ExportScan, *, browser: str) -> 
         return "without a browser"
     if opened >= read:
         return browser
+    (visited,) = conn.execute("SELECT COUNT(*) FROM pages WHERE scan_id = ?", (scan.id,)).fetchone()
     return f"{browser} on {opened:,} of {visited:,} pages"
 
 

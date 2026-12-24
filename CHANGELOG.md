@@ -461,6 +461,8 @@ merge.
   checked. It also checks pages whose address has a part like `#/menu`.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
+- **What was checked**: a page that a sign-in scan could not load no longer
+  counts as opened in a browser.
 - Desktop app on a Mac: the message about a new version can open the steps for
   the first launch.
 - Public site: when search does not load, a link to all pages takes its place.
