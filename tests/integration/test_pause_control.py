@@ -389,6 +389,10 @@ def _boxed(box: str, button: str = "width:90px;height:30px") -> str:
 
 _FAR = '<div style="height:900px"></div>'
 _HELP = '<section id="help">Press the space bar to pause the video.</section>'
+_COOKIES = (
+    "We use cookies to count visits and to show you videos that you may like. "
+    "You can stop this at any time on our cookie page."
+)
 # A setting in a closed menu of wwu.edu, with its own markup. The page seen has no video.
 _SETTING = """
 <div style="display:none"><fieldset class="animation-selection">
@@ -1109,6 +1113,180 @@ WRITTEN = [
         ),
         ["name"],
         id="a checkbox whose label is aria-hidden",
+    ),
+    # --- a part of it can point to its words, as a button can
+    pytest.param(
+        _hero(
+            f"""<header>{_button('<svg aria-labelledby="n" width="20" height="20"/>')}</header>"""
+        )
+        + '<p id="n" hidden>Pause video</p>',
+        ["clear"],
+        id="its drawing points to its words, in the page's header",
+    ),
+    pytest.param(
+        _hero(_button('<svg aria-label="Pause" aria-labelledby="n" width="20" height="20"></svg>'))
+        + '<p id="n">Play video</p>',
+        ["name"],
+        id="its drawing has the label Pause, and points to Play video",
+    ),
+    pytest.param(
+        _hero(
+            f'<input type="checkbox" id="c" style="{_ON_IT}">'
+            '<label for="c"><i aria-labelledby="n"></i></label>'
+        )
+        + '<p id="n" hidden>Pause video</p>',
+        ["clear"],
+        id="a checkbox with a part in its label that points to the words",
+    ),
+    pytest.param(
+        _hero(_button("", 'aria-labelledby="n"'))
+        + '<p id="n" aria-labelledby="m">Pause <i aria-labelledby="m"></i></p>'
+        + '<p id="m" aria-labelledby="n">announcements</p>',
+        ["clear"],
+        id="named by a text that points to another, which points back",
+    ),
+    # --- other names that a browser takes, and one that it does not
+    pytest.param(
+        _hero(_button('<img role="presentation" alt="Pause video" width="20" height="20">')),
+        ["name"],
+        id="its picture is for decoration only",
+    ),
+    pytest.param(
+        _hero(_button('<svg role="none" width="20" height="20"><title>Pause</title></svg>')),
+        ["name"],
+        id="its drawing is for decoration only",
+    ),
+    pytest.param(
+        _hero(_button('<svg title="Pause video" width="20" height="20"></svg>')),
+        ["clear"],
+        id="its drawing has a title attribute",
+    ),
+    pytest.param(
+        _hero(_button('<svg title="Pause" width="20" height="20"><title>Play</title></svg>')),
+        ["name"],
+        id="its drawing has the title Play, and another one as an attribute",
+    ),
+    pytest.param(
+        _hero(
+            f'<input type="checkbox" id="c" style="{_ON_IT}">'
+            '<label for="c" title="Pause video"></label>'
+        ),
+        ["clear"],
+        id="a checkbox whose label has only a title",
+    ),
+    pytest.param(
+        _hero(
+            f'<input type="checkbox" id="c" style="{_ON_IT}">'
+            '<label for="c" title="Pause video">Play</label>'
+        ),
+        ["name"],
+        id="a checkbox whose label says Play, with another title",
+    ),
+    pytest.param(
+        _hero(f'<input type="reset" value="Pause video" style="{_ON_IT}">'),
+        ["clear"],
+        id="a reset button",
+    ),
+    pytest.param(
+        _hero(f'<input type="image" alt="Pause video" value="1" style="{_ON_IT}">'),
+        ["clear"],
+        id="a picture as a button, with a value",
+    ),
+    pytest.param(
+        _hero(f'<input type="button" alt="Pause video" value="Play" style="{_ON_IT}">'),
+        ["name"],
+        id="a button that is no picture, and has the words for one",
+    ),
+    # --- a description can add a doubt, and never take one away
+    pytest.param(
+        _hero(_button("Pause", 'aria-describedby="n"'))
+        + '<p id="n" hidden>Pause announcements</p>',
+        ["subject"],
+        id="described as a button for announcements",
+    ),
+    pytest.param(
+        _hero(_button("Pause video", 'aria-description="Pauses the announcements"')),
+        ["subject"],
+        id="Pause video, described as a button for announcements",
+    ),
+    pytest.param(
+        _hero(_button("Pause video", 'aria-describedby="n"'))
+        + '<p id="n">Pauses the announcements that move across the top of the page, '
+        "so that you can read them at your own speed.</p>",
+        ["subject"],
+        id="Pause video, described by a long text about announcements",
+    ),
+    pytest.param(
+        _hero(_button("Pause video", 'aria-description="Learn how to pause the video"')),
+        ["shows"],
+        id="described as help text",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'aria-description="Pauses the video. Read about it below."')),
+        ["clear"],
+        id="Pause, described as a button for the video",
+    ),
+    pytest.param(
+        _hero(_button("Pause video", 'aria-description="Aerial view of the campus"')),
+        ["clear"],
+        id="Pause video, described by what the video shows",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'aria-description="Campus news"')),
+        ["subject"],
+        id="Pause, and only the description says what",
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause", 'aria-controls="v" aria-description="Stops the slideshow"'),
+            video='id="v" autoplay muted loop',
+        ),
+        ["subject"],
+        id="it points to the video, described as a button for a slideshow",
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause", 'aria-controls="v" aria-description="Aerial view of the campus"'),
+            video='id="v" autoplay muted loop',
+        ),
+        ["clear"],
+        id="it points to the video, described by what the video shows",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'aria-describedby="n" aria-description="Pause announcements"'))
+        + '<p id="n">Pause video</p>',
+        ["clear"],
+        id="two descriptions, and browsers take the text on the page",
+    ),
+    pytest.param(
+        _hero(_button("&#10074;&#10074;", 'aria-description="Pause video"')),
+        ["name"],
+        id="the name is two bars, and only the description says pause",
+    ),
+    pytest.param(
+        _hero(_button("Effects", 'aria-description="Stops the video"', _ON_IT + ";opacity:0")),
+        ["hidden"],
+        id="only the description says stop, and it is not visible",
+    ),
+    pytest.param(
+        _for_the_mouse("Effects", 'aria-description="Stops the video"'),
+        ["name"],
+        id="for the mouse only, and only the description says stop",
+    ),
+    pytest.param(
+        _hero("") + _FAR + '<button aria-description="Stops the video">Effects</button>',
+        ["elsewhere"],
+        id="far from the video, and only the description says stop",
+    ),
+    pytest.param(
+        _hero("") + _FAR + '<button aria-description="For the video of the campus">Pause</button>',
+        ["elsewhere"],
+        id="far from the video, and only the description says video",
+    ),
+    pytest.param(
+        _hero("") + _FAR + f'<button aria-describedby="n">Accept</button><p id="n">{_COOKIES}</p>',
+        ["none"],
+        id="a cookie button, described by a long text about videos and stopping",
     ),
     # --- it may only show another part of the page
     pytest.param(

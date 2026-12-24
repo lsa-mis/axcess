@@ -66,11 +66,17 @@ slideshow is unclear all the same.
 A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
 it clears it, a slider too. No slider stops a video.
 
-The name is worked out much as a browser does it, so hidden words are no part of it,
-nor words that ``aria-hidden`` keeps from screen readers. A ``title``, or words that
-people read on the button and that are not in its name, can add a doubt, and never take
-one away: a button named "Unmute" with the title "Mute" says both. The title decides
-only when the name has no letters, such as "❚❚".
+The name is worked out much as a browser does it. A drawing in the button can point to
+its words with ``aria-labelledby``, as the button can. Hidden words are no part of the
+name, nor words that ``aria-hidden`` keeps from screen readers.
+
+A ``title``, a description, or words that people read on the button and that are not in
+its name, can add a doubt, and never take one away: a button named "Unmute" with the title
+"Mute" says both. The title decides only when the name has no letters, such as "❚❚".
+
+A description next to the name "Pause" must be about a video too. Next to "Pause video" it
+counts only when it says that something stops: others are about a key to press, or about
+what the video shows. On the 61 real pages looked at, no button that pauses had one.
 
 A control is visible when the boxes around it leave something of it to be seen. They
 leave nothing in a closed panel, on the slides that a slideshow does not show, and in
@@ -104,34 +110,43 @@ PAUSE_CONTROL_JS = r"""
     .filter(Boolean);
   const notHidden = el => el.checkVisibility({visibilityProperty: true});
   const QUIET = '[aria-hidden=true i]';
-  // What stands for the words in an element: a label, or the name of a picture.
-  const standsFor = el => squash(el.getAttribute('aria-label')) ||
-    (el.matches('img, input[type=image]') ? el.getAttribute('alt') ?? el.title
-      : el.matches('input[type=button], input[type=submit]') ? el.value
-      : el.matches('svg') ? el.querySelector(':scope > title')?.textContent ?? '' : null);
+  // A text of more letters is not the name of a button.
+  const LONG = 80;
+  const INPUTS = 'input:is([type=button], [type=submit], [type=reset], [type=image])';
+  // The words an attribute points to. They can be hidden as a whole: then all of them count.
+  const wordsBy = (el, attribute) => squash(byIds(el, el.getAttribute(attribute))
+    .map(n => wordsOf(n, !notHidden(n), true)).join(' '));
+  const labelledBy = el => wordsBy(el, 'aria-labelledby');
+  // What stands for the words in an element: a text it points to, a label, or the name of a
+  // picture that is not there for decoration only.
+  const standsFor = (el, pointedTo) => (!pointedTo && labelledBy(el)) ||
+    squash(el.getAttribute('aria-label')) ||
+    (el.matches(':is(img, svg):is([role=presentation], [role=none])') ? ''
+      : el.matches('img') ? el.getAttribute('alt') ?? el.title
+      : el.matches(INPUTS) ? (el.type === 'image' && el.alt) || el.value
+      : el.matches('svg') ? el.querySelector(':scope > title')?.textContent ||
+        el.getAttribute('title') || '' : null);
   // The words in an element, as a browser takes them for a name. Hidden ones do not count,
   // nor do those with aria-hidden, which people may see and screen readers skip: icons
   // that are words in a font, such as "chevron_right". "all" is for a text that is hidden
-  // as a whole. Left out: words that only a style sheet writes.
-  const wordsOf = (el, all) => {
+  // as a whole. In a text that something points to, nothing points further. Left out:
+  // words that only a style sheet writes.
+  const wordsOf = (el, all, pointedTo) => {
     const style = getComputedStyle(el);
     if (!all && style.display === 'none') return '';
-    const own = standsFor(el), silent = !all && style.visibility !== 'visible';
+    const own = standsFor(el, pointedTo), silent = !all && style.visibility !== 'visible';
     if (own !== null) return silent ? '' : ` ${own} `;
     const parts = el.shadowRoot ? el.shadowRoot.childNodes
       : el.matches('slot') ? el.assignedNodes({flatten: true}) : el.childNodes;
     const words = [...parts].map(n => n.nodeType === 3 ? (silent ? '' : n.data)
-      : n.nodeType === 1 && (all || !n.matches(QUIET)) ? wordsOf(n, all) : '').join('');
+      : n.nodeType === 1 && (all || !n.matches(QUIET)) ? wordsOf(n, all, pointedTo) : '').join('');
     return style.display === 'inline' && !el.matches('br') ? words : ` ${words} `;
   };
-  // An id can point to a text that is hidden as a whole. All of it counts.
-  const labelledBy = el => squash(byIds(el, el.getAttribute('aria-labelledby'))
-    .map(n => wordsOf(n, !notHidden(n))).join(' '));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
-  const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|' +
-    'stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|' +
-    'pys[äa]yt[äa]|keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
+  const STOPS = letters('(?<!un[- ])pauses?|stops?|pausa|paus|pauze|pauza|stopp|pausieren|' +
+    'anhalten|stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|' +
+    'stoppa|pys[äa]yt[äa]|keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
   // About a sound. Only some of these say that it can be stopped or turned down:
   // "Unmute" (or "Un-mute"), "Volume up", "Play audio" and "Sound" do not. A slider
   // goes both ways, whatever its name says.
@@ -161,7 +176,7 @@ PAUSE_CONTROL_JS = r"""
   // may not: "First stop: watch the video".
   const TALKS = letters('how|why|learn|help|stop-motion|stop motion(?= \\p{L})');
   const MAY_TALK = letters('watch|see|view|about|do|don|not|never');
-  const PAUSE = letters('pause');
+  const PAUSE = letters('pauses?');
   const talks = text => text.includes('?') || TALKS.test(text) ||
     MAY_TALK.test(text.split(PAUSE)[0]);
   // A slideshow, as pages call one in a name, a class, an id or a label.
@@ -186,8 +201,8 @@ PAUSE_CONTROL_JS = r"""
   const mayStop = text => STOPS.test(text) || turnsOff(text) || MAY_STOP.test(text) ||
     SIGN.test(text);
 
-  const REAL = 'button, summary, input[type=button], input[type=submit], input[type=image], ' +
-    'input[type=checkbox], [role=button], [role=switch], [role=checkbox]';
+  const REAL = 'button, summary, ' + INPUTS +
+    ', input[type=checkbox], [role=button], [role=switch], [role=checkbox]';
   const SLIDER = 'input[type=range], [role=slider]';
   const leadsAway = el => el.matches('a[href]') &&
     !/^\s*(#|javascript:|$)/i.test(el.getAttribute('href'));
@@ -205,9 +220,19 @@ PAUSE_CONTROL_JS = r"""
   const faces = el => [el, ...(el.labels || [])];
   // The name, but for the title, which a browser takes when there is nothing else.
   const givenName = el => labelledBy(el) || squash(el.getAttribute('aria-label')) ||
-    squash([...(el.labels || [])].filter(n => !n.matches(QUIET)).map(n => wordsOf(n)).join(' ')) ||
+    squash([...(el.labels || [])].filter(n => !n.matches(QUIET))
+      .map(n => squash(wordsOf(n)) || n.title).join(' ')) ||
     squash(wordsOf(el, !notHidden(el)));
   const nameOf = el => givenName(el) || squash(el.getAttribute('title'));
+  // What a screen reader says after the name.
+  const describedAs = el => wordsBy(el, 'aria-describedby') ||
+    squash(el.getAttribute('aria-description'));
+  // The same, as a sign of what a control is for. A long one is none: the buttons of a
+  // cookie banner can have all of its text.
+  const noteOn = el => {
+    const text = describedAs(el);
+    return text.length <= LONG ? text : '';
+  };
   // What people read on a control, whatever its name is.
   const readOn = el => squash(faces(el).map(n => notHidden(n) ? n.innerText : '').join(' '));
   // Hidden words in a control without a name: a sign of what it is for.
@@ -317,9 +342,9 @@ PAUSE_CONTROL_JS = r"""
         if (isPart || isBox) continue;
         const name = nameOf(el), code = codeOf(el);
         const sign = CODE.test(code) || (!name && SOUND.test(code)) ||
-          [name, unseen(el), squash(el.getAttribute('title'))]
+          [name, unseen(el), squash(el.getAttribute('title')), noteOn(el)]
             .some(text => mayStop(text) || quiets(text) || aboutSound(text));
-        if (sign && name.length <= 80) found.add(el);
+        if (sign && name.length <= LONG) found.add(el);
       }
     }
     return [...found];
@@ -335,11 +360,13 @@ PAUSE_CONTROL_JS = r"""
     const line = above(media);
     const linked = targets.some(t => line.includes(t));
     if (!linked && targets.some(t => everyMedia.some(m => above(m).includes(t)))) return undefined;
-    // The title, and what people read on it, can add a doubt. The title decides only for
-    // a name without words.
+    // The title, what people read on it, and a description can add a doubt. The title
+    // decides only for a name without words.
     const name = nameOf(el), title = el.getAttribute('title') || '', read = readOn(el);
     const wordless = !/\p{L}/u.test(name), main = wordless ? name + ' ' + title : name;
-    const says = [name, title, read].join(' '), inside = unseen(el), signs = says + ' ' + inside;
+    const stopping = text => STOPS.test(text) ? text : '', told = describedAs(el);
+    const texts = [name, title, read, stopping(told)], says = texts.join(' ');
+    const clues = [name, title, read, unseen(el), noteOn(el)], signs = clues.join(' ');
     const isAudio = media.tagName === 'AUDIO';
     // A slider can set a sound's volume. One that says something else ("Seek") is
     // not for that.
@@ -352,7 +379,7 @@ PAUSE_CONTROL_JS = r"""
     // Wherever it is and whatever it points to, it may be for help text or a slideshow.
     // The "slider" of a sound's volume is no slideshow.
     const topic = isAudio && VOLUME.test(says) ? says.replace(/slider/gi, '') : says;
-    const other = showsMore(el) || [name, title, read].some(talks) ? 'shows'
+    const other = showsMore(el) || texts.some(talks) ? 'shows'
       : SLIDES.test(topic) ? 'subject' : null;
     if (targets.includes(media) && stops) {
       return !face ? 'hidden' : !reachable(el) ? 'keyboard' : other;
@@ -360,7 +387,7 @@ PAUSE_CONTROL_JS = r"""
     // A sound has no place on the page, so nothing can be beside it.
     if (isAudio && linked) return !face ? 'hidden' : stops ? 'elsewhere' : 'name';
     if (!isAudio && (linked || beside(media, el, everyMedia))) {
-      const sign = [name, title, read, inside].some(mayStop) || CODE.test(codeOf(el));
+      const sign = clues.some(mayStop) || CODE.test(codeOf(el));
       if (!face) return sign ? 'hidden' : undefined;
       // It points to something else, with no video in it: what the page says counts
       // for more than how near it is.
@@ -371,9 +398,10 @@ PAUSE_CONTROL_JS = r"""
       }
       if (!reachable(el)) return 'keyboard';
       if (other) return other;
-      // People may read "Pause announcements" on a button with the name "Pause".
-      if (!aboutVideo(main) || !aboutVideo(title) ||
-        (STOPS.test(read) && !aboutVideo(read))) return 'subject';
+      // People may read "Pause announcements" on a button with the name "Pause", or hear
+      // it. Whatever describes "Pause" alone says what it is for.
+      if (![main, title, stopping(read), VIDEO.test(main) ? stopping(told) : told]
+        .every(aboutVideo)) return 'subject';
       // "Pause" alone, on a slideshow that lies over the video, or pointing to one
       // that holds it, is the slideshow's.
       if (!VIDEO.test(main) && [...above(el), ...targets].some(isShow)) return 'subject';
