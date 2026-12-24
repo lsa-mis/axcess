@@ -17,8 +17,15 @@
  * copy said "DOM states", "interaction states", "Click-Through states" and
  * "views opened by clicking"; those should not reach a reader.
  */
-import type { FindingType, ReviewLane, UnvisitedCounts, WcagRef } from "../api/types";
-import { REVIEW_TYPE_LABEL } from "./terms";
+import type {
+  FindingType,
+  ProtectedLeftOut,
+  ProtectedPageLeftOutReason,
+  ReviewLane,
+  UnvisitedCounts,
+  WcagRef,
+} from "../api/types";
+import { AI_OFF_REASON, CHECK_LABEL, PAGE_LEFT_OUT_REASON, REVIEW_TYPE_LABEL } from "./terms";
 
 export const CLICK_THROUGH = "Click-Through";
 /** Page states reached by operating a control. Lower case, for use
@@ -30,6 +37,9 @@ export const CLICK_THROUGH_STATES_LABEL = "Page states opened by clicking";
 export function clickThroughStates(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? CLICK_THROUGH_STATE : CLICK_THROUGH_STATES}`;
 }
+
+/** "1 page", "1,024 pages". */
+export const pages = (n: number) => `${n.toLocaleString()} ${n === 1 ? "page" : "pages"}`;
 
 /**
  * Pages a scan found but did not visit, by reason, as the value of the
@@ -74,7 +84,50 @@ export function unvisitedPagesText(counts: UnvisitedCounts | null): string | nul
   // One reason already carries the total; "18 pages: 18 over the page
   // limit" said the number twice.
   if (reasons.length === 1) return reasons[0];
-  return `${n(total)} ${total === 1 ? "page" : "pages"}: ${reasons.join(", ")}`;
+  return `${pages(total)}: ${reasons.join(", ")}`;
+}
+
+/**
+ * What a hosted sign-in scan could not check, in a sentence for each thing,
+ * for the list on the report's page (routes/ProtectedCompanion.tsx). Empty
+ * when there is nothing to say.
+ *
+ * Every sentence has its own count and reason, so that it makes sense alone:
+ * the list is in a live region while the scan runs, and a screen reader then
+ * reads out only the sentence that changed (SC 4.1.3 Status Messages, Level
+ * AA). Rejected: a term and its value, as "How this scan ran" has for the
+ * pages a public scan did not visit, because the value would be read out
+ * without its term.
+ *
+ * Alfa and the AI help are counted in pages too, not said to be "off": after
+ * a second sign-in they can have worked for some pages and not for others.
+ * Never "skipped", which sounds like a choice (docs/plain-language.md).
+ *
+ * Mirrored by `left_out_lines` in src/audit/labels.py, for the download and
+ * for the helper app's last message.
+ */
+export function leftOutLines(leftOut: ProtectedLeftOut): string[] {
+  const lines: string[] = [];
+  const named = (Object.keys(PAGE_LEFT_OUT_REASON) as ProtectedPageLeftOutReason[])
+    .map((reason) => ({ count: leftOut.pages[reason], words: PAGE_LEFT_OUT_REASON[reason] }))
+    .filter(({ count }) => count > 0);
+  if (named.length > 0) {
+    const total = named.reduce((sum, { count }) => sum + count, 0);
+    // One reason already carries the total.
+    const reasons = named.map(({ count, words }) =>
+      named.length === 1 ? words : `${count.toLocaleString()} ${words}`,
+    );
+    lines.push(`${pages(total)} could not be checked: ${reasons.join(", ")}.`);
+  }
+  if (leftOut.pages_without_alfa > 0) {
+    lines.push(`${CHECK_LABEL.alfa} could not run on ${pages(leftOut.pages_without_alfa)}.`);
+  }
+  if (leftOut.pages_without_ai > 0 && leftOut.ai_off_reason) {
+    lines.push(
+      `${CHECK_LABEL.protected_image} had no AI help on ${pages(leftOut.pages_without_ai)}: ${AI_OFF_REASON[leftOut.ai_off_reason]}.`,
+    );
+  }
+  return lines;
 }
 
 /** Which family of checks produced an issue type's evidence. Table order. */

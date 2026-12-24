@@ -346,10 +346,20 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    re-verification, it stops with `authentication_required`, closes the
    session, and requires a new manual sign-in before any continuation.
 
-   A page that is too large, crashes or stops answering does not stop the run:
-   it is skipped. If the local AI service is not on the auditor's computer, the
-   run goes on without AI help. The table `protected_audit_events` keeps the
-   reason, but the report does not show it.
+   The run goes on without a page that is too large, crashes, stops answering,
+   answers with an error, or is a file that the browser shows, such as a PDF. It
+   also goes on without AI help when the auditor's computer has no local AI
+   service, and without Alfa on a page where Alfa cannot run. The report, its
+   redacted summary and the companion's last message count these pages for each
+   reason. They never name one.
+
+   After a new sign-in the run starts over at the first page and comes to the same
+   pages again. So the report counts the pages that could not be checked in the
+   latest run only, and the companion's last message is about its own run.
+
+   Every other page that does not load counts as an ended sign-in, and stops the
+   run. That includes a link to a file that the browser downloads, such as a Word
+   file.
 7. Review the protected report through the proxy-authorized UI. Public list,
    token-only, normal export, diff, MCP/chat, webhook, and external-model paths
    must not be used for protected evidence. After a report is completed and

@@ -60,6 +60,22 @@ def test_labels_are_the_canonical_spelling() -> None:
     assert labels.click_through_states(3) == "3 page states opened by clicking"
 
 
+def test_what_a_hosted_scan_left_out_is_said_with_its_count_and_reason() -> None:
+    """Several reasons at once: tests/ui/test_companion_scan.py."""
+    none = dict.fromkeys(labels.PAGE_LEFT_OUT_REASON, 0)
+    assert labels.left_out_lines(
+        pages={**none, "not_html": 1200},
+        pages_without_alfa=1,
+        pages_without_ai=1,
+        ai_off_reason="loopback_required",
+    ) == [
+        "1,200 pages could not be checked: opened a file instead of a web page.",
+        "Rule check (Alfa) could not run on 1 page.",
+        "Image text check had no AI help on 1 page: "
+        "the helper app uses only an AI service on its own computer.",
+    ]
+
+
 @pytest.fixture
 def rich_scan(tmp_db: sqlite3.Connection) -> int:
     return seed_rich_scan(tmp_db)

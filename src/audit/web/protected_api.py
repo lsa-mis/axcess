@@ -55,6 +55,7 @@ from audit.protected.repository import (
     create_protected_scan,
     find_active_protected_scan_by_seed_locator,
     get_claimed_agent_enrollment,
+    get_protected_left_out,
     get_protected_scan,
     get_protected_scan_for_owner,
     get_protected_work_spec,
@@ -409,11 +410,13 @@ def build_protected_router(
                 """,
                 (scan_id,),
             ).fetchone()
+            left_out = get_protected_left_out(conn, scan_id=scan_id)
         if record is None:
             raise HTTPException(status_code=403, detail="Protected-report permission required.")
         _browser_report_identity(request, settings, record=record, identity=identity)
         payload = _record_payload(record)
         payload["progress"] = _protected_progress_payload(progress_row)
+        payload["left_out"] = left_out.model_dump()
         return payload
 
     @router.get("/protected-scans/{scan_id:int}/issue-index")

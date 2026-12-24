@@ -271,6 +271,59 @@ def unvisited_pages_text(
 
 
 # --------------------------------------------------------------------------
+# A hosted sign-in scan: what it could not check.
+# --------------------------------------------------------------------------
+
+LEFT_OUT_TITLE = "What this scan could not check"
+
+#: Why a page could not be checked, for each reason of a ``page_skipped`` event
+#: (``audit.protected.models.CompanionEvent``). Each reads the same after a
+#: count and on its own, for one page and for many.
+PAGE_LEFT_OUT_REASON: dict[str, str] = {
+    "rendered_content_too_large": "too large",
+    "page_stopped_answering": "crashed or stopped answering",
+    "error_status": "answered with an error",
+    "not_html": "opened a file instead of a web page",
+}
+
+#: Why there was no AI help, for each reason of a ``local_ai_disabled`` event.
+AI_OFF_REASON: dict[str, str] = {
+    "socket_unavailable": "the helper app found no private AI service on its computer",
+    "loopback_required": "the helper app uses only an AI service on its own computer",
+}
+
+
+def left_out_lines(
+    *,
+    pages: Mapping[str, int],
+    pages_without_alfa: int,
+    pages_without_ai: int,
+    ai_off_reason: str | None,
+) -> list[str]:
+    """What a hosted sign-in scan could not check, in a sentence for each thing.
+
+    For the download and the helper app's last message. Mirrors ``leftOutLines``
+    in frontend/src/lib/labels.ts, which records why they say what they say.
+    """
+    lines = []
+    named = [(pages[why], words) for why, words in PAGE_LEFT_OUT_REASON.items() if pages[why]]
+    if named:
+        total = sum(count for count, _ in named)
+        counted = ", ".join(f"{count:,} {words}" for count, words in named)
+        # One reason already carries the total.
+        reasons = counted if len(named) > 1 else named[0][1]
+        lines.append(f"{_pages(total)} could not be checked: {reasons}.")
+    if pages_without_alfa:
+        lines.append(f"{CHECK_LABEL['alfa']} could not run on {_pages(pages_without_alfa)}.")
+    if pages_without_ai and ai_off_reason:
+        lines.append(
+            f"{CHECK_LABEL['protected_image']} had no AI help on {_pages(pages_without_ai)}: "
+            f"{AI_OFF_REASON[ai_off_reason]}."
+        )
+    return lines
+
+
+# --------------------------------------------------------------------------
 # The LSA audit report: the Excel download, and the sheets it holds.
 # --------------------------------------------------------------------------
 

@@ -19,8 +19,9 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from audit import coverage_matrix, evaluation
-from audit.labels import CHECK_LABEL
+from audit.labels import CHECK_LABEL, LEFT_OUT_TITLE, left_out_lines
 from audit.protected.models import WCAG_SC, ProtectedScanRecord, ProtectedScanStatus
+from audit.protected.repository import get_protected_left_out
 
 
 class ProtectedExportError(ValueError):
@@ -99,6 +100,9 @@ def render_redacted_protected_report(
     # This is deliberately the protected, outcome-only projection.  It never
     # loads free-text rationale, page references, or manual-evidence records.
     manual_checks = evaluation.list_manual_check_outcomes(conn, scan_id)
+    left_out = left_out_lines(**get_protected_left_out(conn, scan_id=scan_id).model_dump())
+    if left_out:  # Else no heading either, as on the report's page.
+        left_out = [f"### {LEFT_OUT_TITLE}", "", *(f"- {line}" for line in left_out), ""]
 
     created = (generated_at or datetime.now(UTC)).astimezone(UTC).isoformat()
     lines = [
@@ -135,6 +139,7 @@ def render_redacted_protected_report(
         f"- Alfa failed outcomes: {_safe_count(scan['alfa_failed_total'])}",
         f"- Alfa `cant_tell` outcomes: {_safe_count(scan['alfa_cant_tell_total'])}",
         "",
+        *left_out,
         "## Manually documented WCAG check outcomes",
         "",
         "These outcomes are manually documented by the authorized reviewer; they are not "

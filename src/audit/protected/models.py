@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from enum import Enum, StrEnum
 from typing import Any, Literal
@@ -510,6 +511,10 @@ class CompanionEvent(Enum):
     PAGE_TOO_LARGE = ("companion.page_skipped", None, {"reason": "rendered_content_too_large"})
     #: It crashed, or did not answer for too long (``crawler.stuck_page``).
     PAGE_GIVEN_UP = ("companion.page_skipped", None, {"reason": "page_stopped_answering"})
+    #: The site answered with an error, such as "not found".
+    PAGE_ERROR = ("companion.page_skipped", None, {"reason": "error_status"})
+    #: A file that the browser shows, such as a PDF.
+    PAGE_NOT_HTML = ("companion.page_skipped", None, {"reason": "not_html"})
     ALFA_UNAVAILABLE = ("companion.alfa_unavailable", None, {"page": "omitted"})
     AI_NOT_ON_THIS_COMPUTER = ("companion.local_ai_disabled", None, {"reason": "loopback_required"})
     AI_SOCKET_MISSING = ("companion.local_ai_disabled", None, {"reason": "socket_unavailable"})
@@ -523,6 +528,43 @@ class CompanionEvent(Enum):
         self.event_type = event_type
         self.status = status
         self.details = details or {}
+
+    @property
+    def reason(self) -> str | None:
+        return self.details.get("reason")
+
+
+class ProtectedLeftOut(BaseModel):
+    """What a hosted sign-in scan could not check: counts and fixed reasons only.
+
+    The report, its redacted download and the companion's last message say it, in
+    the words of ``audit.labels.left_out_lines``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    #: Pages that could not be checked, for each reason that an event can give.
+    pages: dict[str, int]
+    #: Pages that were checked, but not by Alfa.
+    pages_without_alfa: int
+    #: Pages whose images were checked without AI help, and why.
+    pages_without_ai: int
+    ai_off_reason: str | None
+
+    @classmethod
+    def in_one_run(cls, sent: Counter[CompanionEvent]) -> ProtectedLeftOut:
+        """Counted from how often the companion sent each event in one run."""
+        ai_off = next((e for e in sent if e.event_type == "companion.local_ai_disabled"), None)
+        return cls(
+            pages={
+                str(event.reason): sent[event]
+                for event in CompanionEvent
+                if event.event_type == "companion.page_skipped"
+            },
+            pages_without_alfa=sent[CompanionEvent.ALFA_UNAVAILABLE],
+            pages_without_ai=sent[CompanionEvent.PAGE_INDEXED] if ai_off else 0,
+            ai_off_reason=ai_off.reason if ai_off else None,
+        )
 
 
 class ProtectedIndexPipeline(StrEnum):

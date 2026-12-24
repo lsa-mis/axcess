@@ -769,6 +769,26 @@ export interface ProtectedScanProgress {
   probe_occurrences: number;
 }
 
+/** Why a hosted sign-in scan could not check a page (`CompanionEvent`, src/audit/protected/models.py). */
+export type ProtectedPageLeftOutReason =
+  | "rendered_content_too_large"
+  | "page_stopped_answering"
+  | "error_status"
+  | "not_html";
+
+/** Why its image text check had no AI help. */
+export type ProtectedAiOffReason = "socket_unavailable" | "loopback_required";
+
+/** What a hosted sign-in scan could not check (`ProtectedLeftOut` in the same file): counts and fixed reasons only. */
+export interface ProtectedLeftOut {
+  pages: Record<ProtectedPageLeftOutReason, number>;
+  /** Pages that were checked, but not by Alfa. */
+  pages_without_alfa: number;
+  /** Pages whose images were checked without AI help, and why. */
+  pages_without_ai: number;
+  ai_off_reason: ProtectedAiOffReason | null;
+}
+
 /**
  * Browser request for a protected-scan draft. Authentication happens only
  * in the local companion's headed browser after this request succeeds.
@@ -832,6 +852,7 @@ export interface ProtectedScanRecord {
   updated_at: string;
   /** Page-anonymous progress counts; protected URLs and selectors never appear here. */
   progress: ProtectedScanProgress;
+  left_out: ProtectedLeftOut;
 }
 
 /** Deliberately page-anonymous report card returned by the protected list. */
