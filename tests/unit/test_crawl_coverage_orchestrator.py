@@ -392,7 +392,7 @@ _FROM_THE_SERVER = "\u041a\u0430\u0440\u0442\u0430"
 
 
 @pytest.mark.parametrize(
-    ("config", "browser", "title"),
+    ("config", "drawn_by", "title"),
     [
         # A default scan keeps the browser's copy, so nothing reads the server's.
         ({}, _Browser(works=True), "From the browser"),
@@ -408,7 +408,7 @@ async def test_a_page_goes_into_utf_8_once_and_only_where_it_is_read(
     tmp_db: sqlite3.Connection,
     monkeypatch: pytest.MonkeyPatch,
     config: dict[str, Any],
-    browser: _Browser | None,
+    drawn_by: _Browser | None,
     title: str,
 ) -> None:
     """PR #167 review: a default scan did it to every page, for a copy that nothing
@@ -425,7 +425,7 @@ async def test_a_page_goes_into_utf_8_once_and_only_where_it_is_read(
     answer = httpx.Response(200, content=sent, headers=headers)
     ctx = _site(tmp_db, {})
     ctx.config = replace(ctx.config, **config)
-    ctx.js = _LazyJs(user_agent="test", injected=cast(Any, browser)) if browser else None
+    ctx.js = _LazyJs(user_agent="test", injected=cast(Any, drawn_by)) if drawn_by else None
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: answer)) as client:
         ctx.static = StaticFetcher(client)
         await _learn(ctx, "map", via="link")
