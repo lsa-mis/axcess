@@ -598,6 +598,8 @@ merge.
   outlined. A page that draws on a drawing area (canvas) is said to show no
   drawing in the saved copy, which runs no scripts, and a flagged canvas
   says the same.
+- A screen you reload, open in a new tab, or open from a saved link shows about
+  a quarter of a second sooner.
 - On a phone, the Issues page scrolled sideways (to 615 pixels at 320):
   words kept for screen readers in the table were placed against the page,
   outside the table's scrolling box. They now stay inside it.
