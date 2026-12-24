@@ -158,7 +158,7 @@ Pages carrying the most (and most severe) open occurrences. Fixing shared templa
 |---|---:|---:|
 | http://example.com/ (Home) | 10 | 3 |
 
-_Weighted load: each open occurrence on the page adds the weight of its severity (Critical 4 · Serious 3 · Moderate 2 · Minor 1). An element repeated on many pages, such as a shared menu, counts only on the first page it was found on._
+_Weighted load: each open occurrence on the page adds the weight of its severity (Critical 4 · Serious 3 · Moderate 2 · Minor 1). An element repeated on many pages, such as a shared menu, counts only on the first page it was found on. An image counts at every place it is shown._
 
 ## Remediation worklist by owner
 

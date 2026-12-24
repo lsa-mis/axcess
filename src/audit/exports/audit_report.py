@@ -1217,7 +1217,8 @@ def _page_hotspots(conn: sqlite3.Connection, cards: list[AuditCard]) -> list[str
     lines.append(
         "_Weighted load: each open occurrence on the page adds the weight of its severity "
         "(Critical 4 · Serious 3 · Moderate 2 · Minor 1). An element repeated on many pages, "
-        "such as a shared menu, counts only on the first page it was found on._"
+        "such as a shared menu, counts only on the first page it was found on. An image counts "
+        "at every place it is shown._"
     )
     return lines
 
