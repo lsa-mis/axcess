@@ -250,3 +250,42 @@ async def test_a_check_nobody_waits_for_does_not_spoil_the_ones_after_it(
             assert result.url == f"https://example.test/{name}"
     finally:
         await worker.close()
+
+
+class _SilentProcess:
+    """Takes a check and never answers it."""
+
+    def __init__(self) -> None:
+        self.returncode: int | None = None
+        self.stdin = self.stdout = self
+        self.asked = asyncio.Event()
+
+    def write(self, _request: bytes) -> None:
+        self.asked.set()
+
+    async def drain(self) -> None:
+        return None
+
+    async def readline(self) -> bytes:
+        await asyncio.Event().wait()
+        raise AssertionError("never set")
+
+    def kill(self) -> None:
+        self.returncode = -9
+
+
+async def test_a_check_given_up_late_leaves_a_newer_process_alone() -> None:
+    """Its own process stopped by itself, and the next page started another."""
+    worker = AlfaWorker()
+    old, new = _SilentProcess(), _SilentProcess()
+    worker._process = old
+    snap = AlfaSnapshot(url="https://example.test/", payload="{}")
+    check = asyncio.create_task(worker.evaluate(snap, level="AA"))
+    async with asyncio.timeout(20):
+        await old.asked.wait()
+    old.returncode = 1
+    worker._process = new
+    check.cancel()
+    await asyncio.wait({check})
+    assert worker._process is new
+    assert new.returncode is None
