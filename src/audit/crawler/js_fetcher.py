@@ -628,7 +628,9 @@ class JsFetcher:
                     page.url, html.encode("utf-8", errors="replace")
                 )
                 if on_sign_in or (asked and not 200 <= resp.status < 300):
-                    if not pool.settles(page, asked, sign_in=on_sign_in):
+                    # A server's error (5xx) can have a password field too, and
+                    # is an error all the same: the tab may be signed in.
+                    if not pool.settles(page, asked, sign_in=on_sign_in and resp.status < 500):
                         raise _AskAnotherTabError
                 elif asked:
                     # This tab shows the real page where others showed a
