@@ -1085,6 +1085,7 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
         status_code=200,
         axe_evaluated=True,
         axe_violations_total=1,
+        ai_unanswered=True,
         findings=(
             ProtectedIndexFinding(
                 pipeline=ProtectedIndexPipeline.AXE,
@@ -1108,7 +1109,7 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
     second_page_id = record_protected_page_index(
         tmp_db,
         scan_id=scan_id,
-        page=page,
+        page=page.model_copy(update={"ai_unanswered": False}),  # The first result stays.
         actor_subject="wolverineid:auditor",
         enrollment_id=claimed.id,
     )
@@ -1127,6 +1128,7 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
         )
         == 1
     )
+    assert get_protected_left_out(tmp_db, scan_id=scan_id).pages_ai_unanswered == 1
 
 
 def test_what_two_runs_left_out_counts_each_page_once(tmp_db: sqlite3.Connection) -> None:

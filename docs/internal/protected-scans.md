@@ -348,10 +348,12 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
 
    The run goes on without a page that is too large, crashes, stops answering,
    answers with an error, or is a file that the browser shows, such as a PDF. It
-   also goes on without AI help when the auditor's computer has no local AI
-   service, and without Alfa on a page where Alfa cannot run. The report, its
-   redacted summary and the companion's last message count these pages for each
-   reason. They never name one.
+   also goes on without Alfa on a page where Alfa cannot run, and without AI help
+   when the auditor's computer has no local AI service. The same goes when that
+   service gives no usable answer about an image: it is not running, does not have
+   the model, takes too long, or answers in another form. The report, its redacted
+   summary and the companion's last message count these pages for each reason. They
+   never name one.
 
    After a new sign-in the run starts over at the first page and comes to the same
    pages again. So the report counts the pages that could not be checked in the

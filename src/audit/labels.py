@@ -299,6 +299,7 @@ def left_out_lines(
     pages_without_alfa: int,
     pages_without_ai: int,
     ai_off_reason: str | None,
+    pages_ai_unanswered: int,
 ) -> list[str]:
     """What a hosted sign-in scan could not check, in a sentence for each thing.
 
@@ -319,6 +320,12 @@ def left_out_lines(
         lines.append(
             f"{CHECK_LABEL['protected_image']} had no AI help on {_pages(pages_without_ai)}: "
             f"{AI_OFF_REASON[ai_off_reason]}."
+        )
+    if pages_ai_unanswered:
+        lines.append(
+            f"{CHECK_LABEL['protected_image']} had no AI help for some images on "
+            f"{_pages(pages_ai_unanswered)}: "
+            "the helper app got no usable answer from its AI service."
         )
     return lines
 

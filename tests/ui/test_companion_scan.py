@@ -16,6 +16,7 @@ import json
 import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -31,6 +32,7 @@ from audit.crawler.fetcher import FetchResult
 from audit.crawler.js_fetcher import RenderedPageTooLargeError
 from audit.crawler.stuck_page import PageGivenUpError
 from audit.protected import companion
+from audit.protected.local_ai import ProtectedImageAssessment
 from audit.protected.models import CompanionEvent, ProtectedPageIndex
 from audit.web import protected_api
 
@@ -239,6 +241,37 @@ async def test_a_scan_goes_on_without_its_ai_service(
     noted = _noted(protected_client, scan_id)
     assert ("companion.local_ai_disabled", "socket_unavailable") in noted
     assert noted[-1] == ("companion.completed", None)
+
+
+@pytest.mark.parametrize(
+    ("answers", "pages"),
+    [
+        ([None, None], 2),
+        ([ProtectedImageAssessment(contains_meaningful_text=False), None], 1),
+        ([ProtectedImageAssessment(contains_meaningful_text=False)] * 2, 0),
+    ],
+)
+async def test_a_page_counts_when_the_ai_service_gives_no_usable_answer(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    answers: list[ProtectedImageAssessment | None],
+    pages: int,
+) -> None:
+    """Until 2026-12-24 a service that was not running went without a word."""
+    crawler = companion._ProtectedBrowserCrawler
+    image = SimpleNamespace(url="https://app.example.test/secure/sign.png", position=0)
+    monkeypatch.setattr(companion, "extract_image_refs", lambda *_: [image])
+    fetch = AsyncMock(side_effect=lambda *_, **__: bytearray(b"image"))
+    monkeypatch.setattr(crawler, "_fetch_image_in_memory", fetch)
+    asked = AsyncMock(side_effect=answers)
+    monkeypatch.setattr(companion.ProtectedLocalOllama, "assess_image", asked)
+    ai = {"allow_local_ai": True, "local_ai_acknowledged": True}
+    stats, scan_id = await _scan(protected_client, monkeypatch, **ai)
+
+    assert asked.await_count == stats.images_checked == 2
+    report = _ask(protected_client, "GET", f"/api/protected-scans/{scan_id}").json()
+    assert report["left_out"]["pages_ai_unanswered"] == pages
+    assert stats.left_out.pages_ai_unanswered == pages
 
 
 async def test_the_report_its_download_and_the_last_message_say_what_was_left_out(

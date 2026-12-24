@@ -859,8 +859,9 @@ def get_protected_left_out(conn: sqlite3.Connection, *, scan_id: int) -> Protect
     """
     rows = conn.execute(
         """
-        SELECT run, event_type, reason, COUNT(*) AS times
+        SELECT run, event_type, reason, COUNT(*) AS times, SUM(ai_unanswered) AS ai_unanswered
           FROM (SELECT event_type, json_extract(details_json, '$.reason') AS reason,
+                       json_extract(details_json, '$.ai_unanswered') AS ai_unanswered,
                        SUM(event_type = ?) OVER (ORDER BY id) AS run
                   FROM protected_audit_events
                  WHERE scan_id = ?)
@@ -889,6 +890,7 @@ def get_protected_left_out(conn: sqlite3.Connection, *, scan_id: int) -> Protect
         pages_without_alfa=max(0, without_alfa["pages"]) if without_alfa else 0,
         pages_without_ai=sum(run.pages_without_ai for run in runs),
         ai_off_reason=next((run.ai_off_reason for run in runs if run.ai_off_reason), None),
+        pages_ai_unanswered=sum(row["ai_unanswered"] or 0 for row in rows),
     )
 
 
@@ -987,6 +989,7 @@ def record_protected_page_index(
                     "finding_count": len(page.findings),
                     "axe_evaluated": page.axe_evaluated,
                     "alfa_evaluated": page.alfa_evaluated,
+                    "ai_unanswered": page.ai_unanswered,
                 },
             ),
         )

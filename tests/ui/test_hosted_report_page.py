@@ -50,6 +50,7 @@ async def test_it_says_what_was_left_out_in_the_words_of_the_download(
         "pages_without_alfa": 1,
         "pages_without_ai": 1,
         "ai_off_reason": "loopback_required",
+        "pages_ai_unanswered": 1,
     }
     for left_out in (in_this_scan, the_other_sentences, nothing):
         report["left_out"] = left_out

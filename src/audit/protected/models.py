@@ -550,10 +550,17 @@ class ProtectedLeftOut(BaseModel):
     #: Pages whose images were checked without AI help, and why.
     pages_without_ai: int
     ai_off_reason: str | None
+    #: Pages with an image about which the AI service gave no usable answer.
+    pages_ai_unanswered: int
 
     @classmethod
-    def in_one_run(cls, sent: Counter[CompanionEvent]) -> ProtectedLeftOut:
-        """Counted from how often the companion sent each event in one run."""
+    def in_one_run(
+        cls, sent: Counter[CompanionEvent], *, ai_unanswered: int = 0
+    ) -> ProtectedLeftOut:
+        """Counted from how often the companion sent each event in one run.
+
+        ``ai_unanswered`` counts the page records that say so.
+        """
         ai_off = next((e for e in sent if e.event_type == "companion.local_ai_disabled"), None)
         return cls(
             pages={
@@ -564,6 +571,7 @@ class ProtectedLeftOut(BaseModel):
             pages_without_alfa=sent[CompanionEvent.ALFA_UNAVAILABLE],
             pages_without_ai=sent[CompanionEvent.PAGE_INDEXED] if ai_off else 0,
             ai_off_reason=ai_off.reason if ai_off else None,
+            pages_ai_unanswered=ai_unanswered,
         )
 
 
@@ -662,6 +670,8 @@ class ProtectedPageIndex(BaseModel):
     alfa_evaluated: bool = False
     alfa_failed_total: int = Field(default=0, ge=0, le=100_000)
     alfa_cant_tell_total: int = Field(default=0, ge=0, le=100_000)
+    #: The AI service was asked about an image, and gave no usable answer.
+    ai_unanswered: bool = False
     findings: tuple[ProtectedIndexFinding, ...] = Field(default=(), max_length=250)
 
     @field_validator("page_key")

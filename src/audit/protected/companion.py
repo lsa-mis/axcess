@@ -509,6 +509,7 @@ class _ProtectedBrowserCrawler:
         # response or a manual re-authentication handoff.
         self._index_hmac_key = bytes.fromhex(work.index_hmac_key)
         self._sent: Counter[CompanionEvent] = Counter()
+        self._ai_unanswered = 0
 
     async def _tell(
         self, event: CompanionEvent, page_index: ProtectedPageIndex | None = None
@@ -520,6 +521,8 @@ class _ProtectedBrowserCrawler:
         """
         await self._client.event(event, page_index=page_index, run_lease_id=self._work.run_lease_id)
         self._sent[event] += 1
+        if page_index is not None and page_index.ai_unanswered:
+            self._ai_unanswered += 1
 
     async def crawl(self) -> CompanionCrawlStats:
         axe = (
@@ -639,7 +642,7 @@ class _ProtectedBrowserCrawler:
                                 )
                             )
 
-                    image_findings, images_checked = await self._image_text_leads(
+                    image_findings, images_checked, ai_unanswered = await self._image_text_leads(
                         result.body,
                         result.url,
                         local_ai=local_ai,
@@ -655,6 +658,7 @@ class _ProtectedBrowserCrawler:
                         alfa_evaluated=alfa_evaluated,
                         alfa_failed_total=alfa_failed,
                         alfa_cant_tell_total=alfa_cant_tell,
+                        ai_unanswered=ai_unanswered,
                         findings=kept,
                     )
                     await self._tell(CompanionEvent.PAGE_INDEXED, page_index)
@@ -683,7 +687,8 @@ class _ProtectedBrowserCrawler:
                 await local_ai.__aexit__(None, None, None)
             if alfa is not None:
                 await alfa.close()
-        return replace(stats, left_out=ProtectedLeftOut.in_one_run(self._sent))
+        left_out = ProtectedLeftOut.in_one_run(self._sent, ai_unanswered=self._ai_unanswered)
+        return replace(stats, left_out=left_out)
 
     def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> None:
         try:
@@ -783,14 +788,16 @@ class _ProtectedBrowserCrawler:
         *,
         local_ai: ProtectedLocalOllama | None,
         index_hmac_key: bytes,
-    ) -> tuple[list[ProtectedIndexFinding], int]:
+    ) -> tuple[list[ProtectedIndexFinding], int, bool]:
+        """What was found, how many images were checked, and ``ai_unanswered``."""
         findings: list[ProtectedIndexFinding] = []
         checked = 0
+        ai_unanswered = False
         try:
             refs = extract_image_refs(body, base_url)
             inline_svg = find_inline_svg_text(body)
         except Exception:
-            return findings, checked
+            return findings, checked, ai_unanswered
         for hit in inline_svg[:_MAX_IMAGES_PER_PAGE]:
             findings.append(
                 _image_index_finding(
@@ -813,11 +820,12 @@ class _ProtectedBrowserCrawler:
                 ocr_lead = await _image_has_text(
                     image, language=_config_text(self._config, "ocr_language", "eng")
                 )
-                assessment = (
-                    await local_ai.assess_image(image)
-                    if local_ai is not None and checked <= _MAX_LOCAL_AI_IMAGES_PER_PAGE
-                    else None
-                )
+                assessment = None
+                if local_ai is not None and checked <= _MAX_LOCAL_AI_IMAGES_PER_PAGE:
+                    assessment = await local_ai.assess_image(image)
+                    # Nothing else tells that the service is not running, does
+                    # not have the model, or answers in another form.
+                    ai_unanswered = ai_unanswered or assessment is None
                 # Local AI is an additional lead, never a reason to discard
                 # deterministic OCR output.  We retain only its bounded
                 # severity suggestion—not labels, rationale, OCR, or image
@@ -837,7 +845,7 @@ class _ProtectedBrowserCrawler:
                 # cannot guarantee physical zeroization, but this avoids any
                 # deliberate retention or blob/temp-file path.
                 image.clear()
-        return findings, checked
+        return findings, checked, ai_unanswered
 
     async def _fetch_image_in_memory(self, url: str, *, page_url: str) -> bytearray:
         """Read one same-origin protected image through a bounded JS stream.

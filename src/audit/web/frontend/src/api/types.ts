@@ -787,6 +787,8 @@ export interface ProtectedLeftOut {
   /** Pages whose images were checked without AI help, and why. */
   pages_without_ai: number;
   ai_off_reason: ProtectedAiOffReason | null;
+  /** Pages with an image about which the AI service gave no usable answer. */
+  pages_ai_unanswered: number;
 }
 
 /**

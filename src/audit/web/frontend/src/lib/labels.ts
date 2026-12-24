@@ -101,6 +101,9 @@ export function unvisitedPagesText(counts: UnvisitedCounts | null): string | nul
  *
  * Alfa and the AI help are counted in pages too, not said to be "off": after
  * a second sign-in they can have worked for some pages and not for others.
+ * An AI service that is there can still give no usable answer about an image,
+ * and answer about the next one: hence "for some images", in a sentence of
+ * its own.
  * Never "skipped", which sounds like a choice (docs/plain-language.md).
  *
  * Mirrored by `left_out_lines` in src/audit/labels.py, for the download and
@@ -125,6 +128,11 @@ export function leftOutLines(leftOut: ProtectedLeftOut): string[] {
   if (leftOut.pages_without_ai > 0 && leftOut.ai_off_reason) {
     lines.push(
       `${CHECK_LABEL.protected_image} had no AI help on ${pages(leftOut.pages_without_ai)}: ${AI_OFF_REASON[leftOut.ai_off_reason]}.`,
+    );
+  }
+  if (leftOut.pages_ai_unanswered > 0) {
+    lines.push(
+      `${CHECK_LABEL.protected_image} had no AI help for some images on ${pages(leftOut.pages_ai_unanswered)}: the helper app got no usable answer from its AI service.`,
     );
   }
   return lines;
