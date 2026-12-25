@@ -105,12 +105,9 @@ const look = async (everyMedia, byItself) => {
   const active = (media) => !media.paused && !media.ended && media.readyState >= 2 &&
     advanced(media) > 0.05;
   // A slideshow can play the videos of all its slides, and only one of them shows
-  // (asalaser.com).
-  const visible = (media) => {
-    const style = getComputedStyle(media);
-    return shownPart(media, true).every(([from, to]) => to - from > 2) &&
-      style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
-  };
+  // (asalaser.com). One that fades hides a slide with the opacity of a box around it.
+  const visible = (media) => shownPart(media, true).every(([from, to]) => to - from > 2) &&
+    media.checkVisibility({opacityProperty: true, visibilityProperty: true});
   const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
   const candidates = everyMedia.filter((media) => {
     if (media.controls || !active(media)) return false;

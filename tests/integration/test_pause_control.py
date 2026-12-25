@@ -938,6 +938,28 @@ WRITTEN = [
         ["clear"],
         id="the name of the video",
     ),
+    # Its only word for stopping is part of the video's name.
+    pytest.param(
+        _hero(
+            _button("Play How we stop climate change"),
+            video='autoplay muted title="How we stop climate change"',
+        ),
+        ["name"],
+        id="play, on a video whose name says stop",
+    ),
+    pytest.param(
+        _hero(_button("Non-stop Berlin"), video='autoplay muted title="Non-stop Berlin"'),
+        ["name"],
+        id="only the name of a video whose name says stop",
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause How we stop climate change"),
+            video='autoplay muted title="How we stop climate change"',
+        ),
+        ["clear"],
+        id="pause, on a video whose name says stop",
+    ),
     pytest.param(
         _hero("", video='autoplay muted title="Campus tour"')
         + _button("Stop campus tour", style="margin:70px"),

@@ -416,8 +416,9 @@ PAUSE_CONTROL_JS = r"""
     // not for that.
     const slider = el.matches(SLIDER);
     if (slider && !(isAudio && (wordless || SOUND.test(says)))) return undefined;
-    const stops = STOPS.test(main) || (isAudio && quiets(main, slider));
-    const hints = STOPS.test(signs) || (isAudio
+    // Not a word of the video's own name: "Play How we stop climate change" stops nothing.
+    const stops = STOPS.test(besides(main, media)) || (isAudio && quiets(main, slider));
+    const hints = STOPS.test(besides(signs, media)) || (isAudio
       ? SOUND.test(signs) || (!name && SOUND.test(codeOf(el))) : turnsOff(signs));
     const names = text => VIDEO.test(text) || saysItsName(text, media);
     const face = faces(el).find(seen);

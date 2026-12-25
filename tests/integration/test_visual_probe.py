@@ -528,6 +528,11 @@ async def test_only_the_slide_that_shows_is_judged(page) -> None:  # type: ignor
             ["video#one"],
             id="a closed panel",
         ),
+        pytest.param(
+            "%s<div style='opacity:0'>%s</div>",
+            ["video#one"],
+            id="a slide that has faded out",
+        ),
         # People read a page downwards, so they come to this one.
         pytest.param(
             "<main style='display:block;height:300px;overflow-y:auto'>%s%s</main>",
