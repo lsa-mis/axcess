@@ -26,8 +26,20 @@ function errorText(error: unknown): string {
  * "Open browser to sign in" no longer creates a scan. Until the person
  * presses "I'm signed in, start scan" this is a sign-in with its own ID, so
  * Reports shows nothing for it and an abandoned attempt leaves no stopped,
- * empty report behind. The card's label is "Sign-in"; "Sign-in scan #N"
- * appears only once the scan exists and has a number.
+ * empty report behind. "Sign-in scan #N" appears only once the scan exists
+ * and has a number.
+ *
+ * The card says only what to do next (the developer's request, 2026-12-25).
+ * Removed: a "Sign-in" label over a heading that says "Sign in" already, the
+ * line "You have a sign-in in progress for (site)", and the box "What
+ * happens when you start" (W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/, paraphrased: keep to what the person
+ * needs for the step they are on). The limits that box held are said where
+ * they apply: how long a sign-in is kept, on the closed face below; that the
+ * signed-in window must stay open, on the scan's page (SignInScanNote); and
+ * where the scan runs, at "Scanning browser window" on the form. The cost:
+ * nobody reads, before closing the window, that the sign-in is kept for 30
+ * minutes.
  *
  * The card has three faces, chosen by what the server reports:
  *
@@ -41,8 +53,8 @@ function errorText(error: unknown): string {
  *
  * With "Sign in to Google for Google files" on (2026-11-26, the developer's
  * decision: "one flow, two separate browsers, one after another"), the
- * same card has two steps, and says which in words in place of the
- * "Sign-in" label: "Step 1 of 2: sign in to the site", then "Step 2 of 2:
+ * same card has two steps, and says which in words over the heading:
+ * "Step 1 of 2: sign in to the site", then "Step 2 of 2:
  * sign in to Google", so the two windows are never confused (W3C COGA,
  * "Making Content Usable": help users know where they are in a process,
  * paraphrased). Step 1 is the three faces above, with the primary button
@@ -225,26 +237,29 @@ export function LocalSignInCard({
 
   const content = (
     <>
-      <p className="text-xs font-semibold text-umich-blue">
-        {withGoogle ? words.steps[step] : words.eyebrow}
-      </p>
+      {withGoogle && (
+        <p className="text-xs font-semibold text-umich-blue">{words.steps[step]}</p>
+      )}
       <Heading
         ref={heading}
         tabIndex={-1}
-        className={`mt-1 ${inDialog ? "text-lg" : "text-xl"} font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue`}
+        className={`${withGoogle ? "mt-1 " : ""}${inDialog ? "text-lg" : "text-xl"} font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue`}
       >
         {copy.title}
       </Heading>
-      {data?.site && (
-        <p className="mt-2 text-sm font-semibold text-fg">{words.site(data.site)}</p>
+      {/* When the form was submitted while this one waited, say why no
+          second window opened: Axcess keeps one sign-in at a time (W3C
+          COGA, "Making Content Usable": tell people what happened and why).
+          Only then is the site named: the form may have asked for another
+          site, and start scans this one. */}
+      {alreadyWaiting && (
+        <>
+          {data?.site && (
+            <p className="mt-2 text-sm font-semibold text-fg">{words.site(data.site)}</p>
+          )}
+          <p className="mt-2 text-sm text-fg-muted">{words.alreadyWaiting}</p>
+        </>
       )}
-      {/* The site line says which sign-in this is, so a person who comes
-          back through the New scan link, or who submitted the form again
-          for another site, knows what they are looking at. When the form
-          was submitted while this one waited, say why no second window
-          opened: Axcess keeps one sign-in at a time (W3C COGA, "Making
-          Content Usable": tell people what happened and why). */}
-      {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{words.alreadyWaiting}</p>}
       <StatusMessage className="mt-2 text-sm text-fg-muted">
         {copy.detail}
       </StatusMessage>
@@ -279,35 +294,21 @@ export function LocalSignInCard({
             Check that the browser window shows the site you signed in to, not
             the U-M or Duo sign-in screen.
           </p>
-          <div className="ax-panel mt-4 p-3">
-            <InnerHeading className="text-sm font-semibold text-fg">
-              {withGoogle ? words.whatHappensNext : whatHappens}
-            </InnerHeading>
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
-              {withGoogle ? (
-                <>
-                  {words.nextSteps.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                  <li>{words.keepOpen(keepMinutes)}</li>
-                </>
-              ) : (
-                <>
-                  <li>
-                    If &ldquo;Show the scanning browser window&rdquo; is off,
-                    Axcess moves your sign-in to a hidden browser and closes the
-                    sign-in window.
-                  </li>
-                  <li>
-                    If it is on, the scan runs in this signed-in window. Leave it
-                    open. Closing it ends the scan.
-                  </li>
-                  <li>{words.progress}</li>
-                  <li>{words.keepOpen(keepMinutes)}</li>
-                </>
-              )}
-            </ul>
-          </div>
+          {/* Only with the Google sign-in, where a second window opens next
+              and the first must be left alone. */}
+          {withGoogle && (
+            <div className="ax-panel mt-4 p-3">
+              <InnerHeading className="text-sm font-semibold text-fg">
+                {words.whatHappensNext}
+              </InnerHeading>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
+                {words.nextSteps.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                <li>{words.keepOpen(keepMinutes)}</li>
+              </ul>
+            </div>
+          )}
         </div>
       )}
 

@@ -176,6 +176,12 @@ merge.
 
 ### Changed
 
+- Desktop app: the loading screen is dark when Axcess opens in dark mode.
+- Sign-in scan: the card you see while you sign in is shorter. It no longer
+  shows the "Sign-in" label, the line that names the site, or the box "What
+  happens when you start". It still names the site when Axcess shows a sign-in
+  that was already in progress instead of opening a new one.
+- A running scan: **Pages and checks** no longer has a paragraph over its table.
 - A report whose address had wildcards, such as `*.mheducation.com`, is
   listed and named by that address everywhere: in Reports, where it is a site
   of its own, in its title and breadcrumb, and in `axcess report list`. Before,
@@ -465,8 +471,7 @@ merge.
   window, forgets the sign-in, and takes you back to the form with your
   entries kept.
 - **New scan returns to a waiting sign-in.** The New scan link shows the
-  card for your sign-in in progress, with the site's name, instead of an
-  empty form. The "Public website" tab is still one click away.
+  card for your sign-in in progress instead of an empty form. The "Public website" tab is still one click away.
 
 - Versions: 0.2.0 starts a release line the team chooses, and each release
   counts up the last part (0.2.1, 0.2.2 ...). The previews 0.60 to 0.63
