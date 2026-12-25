@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { NewScanPayload } from "../api/types";
 import { Checkbox, PageHeader, StatusMessage } from "../components/ui";
-import { LocalSignInCard, type SignInEnd } from "../components/LocalLoginScan";
+import { LocalSignInCard } from "../components/LocalLoginScan";
 import { GoogleSignInCard } from "../components/GoogleSignInCard";
 import { AUTHORIZATION, GOOGLE_SIGN_IN, IMAGE_ACK, RECOVERY, SIGN_IN, START_AT } from "../components/newScan/copy";
 import ScanForm, { SCAN_FORM_ID } from "../components/newScan/ScanForm";
@@ -25,6 +25,7 @@ import {
 } from "../components/newScan/scanPolicy";
 import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
+import type { SignInEnd } from "../hooks/useSignIn";
 import { withScheme } from "../lib/webAddress";
 
 const FIELD_IDS = {

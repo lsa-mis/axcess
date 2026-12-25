@@ -927,6 +927,9 @@ merge.
 - Sign-in scans in the app: **New scan** says at once that a search page cannot have
   such a parameter in its address, as in `search?state=MI`. Before, you signed in, and
   then that page could not be loaded.
+- Sign-in scans in the app: the window stays with a scan that has just started.
+  Rarely, it went back to **New scan** and said "This sign-in has ended", while the
+  scan went on.
 - Hosted Axcess behind a sign-in proxy: when Axcess looks for text in images, it no
   longer opens a page again for each of its images.
 - Hosted Axcess behind a sign-in proxy: a page that sends the browser on to another
