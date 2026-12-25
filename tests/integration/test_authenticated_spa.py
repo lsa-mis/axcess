@@ -9,14 +9,19 @@ import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from playwright.async_api import Browser, BrowserContext, Playwright, Route, async_playwright
 
+from audit.crawler import connection
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import CrawlConfig, PageChecks, run_crawl
-from audit.protected.session import ManualAuthenticationSession, ManualAuthState
+from audit.crawler.search import SearchConfig, SearchField, SearchTarget
+from audit.protected.companion import _ProtectedBrowserCrawler
+from audit.protected.egress import ProtectedEgressPolicy
+from audit.protected.session import ManualAuthenticationSession, ManualAuthState, _KeptSignIn
 
 pytestmark = pytest.mark.integration
 
@@ -291,6 +296,171 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
         finally:
             await session.close()
             await browser.close()
+
+
+async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An application checks its session with ``?key=``, and moves to ``?state=MI``.
+
+    Until 2026-12-24 a sign-in scan refused both. So the page looked signed out,
+    or the browser's own error page was checked in its place. A link with a token can
+    change something, and so can a button or a field that sends one: Axcess still opens
+    no such address, and still refuses what its own clicks and keys set off.
+    """
+    origin = "https://app.example.test"
+    monkeypatch.setenv("AUDIT_BLOB_DIR", str(tmp_path / "blobs"))
+    # What Axcess uses on a page asks for two addresses, one of them with a token.
+    ask = """<script>ask = name => ['/' + name, '/accept?token=' + name].forEach(
+        address => fetch(address).catch(() => {}))</script>"""
+    form = "<form action='/send'><label>Name <input required></label><button>Send</button></form>"
+    site = {
+        "/": "<a href='/moves'>1</a> <a href='/buttons'>2</a> <a href='/session'>3</a>"
+        "<a href='/route'>4</a> <a href='/accept?token=1'>5</a> <a href='/#/accept?token=1'>6</a>"
+        "<a href='/accept?by=me;token=1'>7</a> <a href='/go?next=/accept?token=1'>8</a>"
+        "<a href='/far'>9</a>",
+        "/moves": "<script>location.replace('/courses?state=MI')</script>",
+        "/courses": form,
+        "/route": "<script>location.hash = '/form?token=1'</script>" + form,
+        "/buttons": ask
+        + """<input aria-label="A" onfocus="ask('focus')" onkeydown="ask('key')">
+        <button onclick="history.back()">Go back</button>
+        <button onclick="setInterval(ask, 50, 'later'); document.body.append('More')">
+        Show more</button>""",
+        # The form check opens this page again, and its first picture scrolls to the form.
+        "/far": ask
+        + "<script>addEventListener('scroll', () => ask('scrolled'))</script>"
+        + f"<div style='height: 3000px'>Far</div>{form}",
+        "/session": "<script>fetch('/me?key=1').then("
+        "() => { document.title = 'Signed in' }, () => { document.title = 'Signed out' })</script>",
+        # The first field leads to another page, which has the second one. So Axcess can be
+        # why that page asks for anything at all.
+        "/search": """<label>Place <select onchange="location.href = '/words'">
+        <option>There</option><option>Here</option></select></label>""",
+        "/words": ask
+        + """<script>ask('moved')</script><label>Words <input oninput="ask('typed')"></label>
+        <button onclick="ask('find')">Find</button>
+        <p role="option" onclick="ask('result'); this.append('Shown')">Result</p>""",
+    }
+    asked: list[str] = []
+
+    class Checked:
+        """A request for the real check. What the check lets through is answered here."""
+
+        def __init__(self, route: Route) -> None:
+            self.request, self.abort, self._fulfill = route.request, route.abort, route.fulfill
+
+        async def continue_(self) -> None:
+            address = self.request.url.removeprefix(origin)
+            asked.append(address)
+            if address == "/words":
+                await asyncio.sleep(0.3)  # So the page before it is still there for a while.
+            body = f"<title>{address}</title>" + site.get(address.partition("?")[0], "")
+            await self._fulfill(status=200, content_type="text/html", body=body)
+
+    async def site_answers(*_: object, **__: object) -> bool:
+        return True
+
+    monkeypatch.setattr(connection, "can_reach", site_answers)
+    async with async_playwright() as pw:
+        session = ManualAuthenticationSession(
+            seed_url=origin,
+            approved_target_origins=(origin,),
+            resolver=lambda _host: ("8.8.8.8",),
+        )
+        check: Any = session._route_guard.handle_route
+        monkeypatch.setattr(
+            session._route_guard, "handle_route", lambda route: check(Checked(route))
+        )
+        session._playwright = pw
+        session._kept = _KeptSignIn({"cookies": [], "origins": []}, {}, f"{origin}/?ticket=ST-1")
+        session._state = ManualAuthState.AWAITING_MANUAL_AUTHENTICATION
+        try:
+            landed = session.enter_scan_mode()
+            tabs = await session.switch_to_headless(1)
+            summary = await run_crawl(
+                tmp_db,
+                CrawlConfig(
+                    seed_url=origin,
+                    start_url=landed,
+                    browser_only=True,
+                    whole_host=True,
+                    workers=1,
+                    rps=100,
+                    ignore_robots=True,
+                    image_extraction_enabled=False,
+                    vlm_enabled=False,
+                    semantic_enabled=False,
+                    synthesize_enabled=False,
+                    keyboard_probe_enabled=True,
+                    responsive_checks_enabled=False,
+                    focus_checks_enabled=True,
+                    visual_checks_enabled=False,
+                    interaction_checks_enabled=True,
+                    form_error_checks_enabled=True,
+                    search=SearchConfig(
+                        confirmed=True,
+                        page_url=f"{origin}/search",
+                        fields=(
+                            SearchField(target="Place", value="Here", kind="select"),
+                            SearchField(target="Words", value="a"),
+                        ),
+                        submit=SearchTarget(target="Find"),
+                        results_selector="[role=option]",
+                    ),
+                    capture_screenshots=True,
+                ),
+                signed_in_fetcher=lambda checks: session.create_shared_js_fetcher(
+                    shared_pages=tabs, **checks.fetcher_kwargs()
+                ),
+            )
+        finally:
+            await session.close()
+
+    rows = tmp_db.execute("SELECT url_normalized, title FROM pages").fetchall()
+    assert {row["url_normalized"].removeprefix(origin): row["title"] for row in rows} == {
+        "/": "/",  # Where the sign-in ended, without its ticket.
+        "/search": "/search",
+        "/moves": "/courses?state=MI",
+        "/buttons": "/buttons",
+        "/session": "Signed in",  # In the same tab, right after "Show more".
+        "/route": "/route",
+        "/far": "/far",
+    }
+    assert (summary.unvisited_blocked, summary.errors) == (4, 0)  # The links with a token.
+    used = {"/later", "/focus", "/key", "/scrolled", "/moved", "/typed", "/find", "/result"}
+    assert used <= set(asked)
+    assert not [address for address in asked if "token" in address or "ticket" in address]
+    # The form check opens a page again first. These two had given themselves an address
+    # that Axcess does not open, so it left them out, and the report says so.
+    assert asked.count("/courses?state=MI") == asked.count("/route") == 1
+    forms = tmp_db.execute("SELECT forms_pages_checked FROM scans").fetchone()
+    assert forms[0] == len(rows) - 2
+
+
+async def test_a_picture_for_a_hosted_scan_is_read_without_opening_its_page_again() -> None:
+    """The page's address is without its secret then. That can be another page, one that
+    leads to the sign-in, and from there no picture could be read."""
+    origin = "https://app.example.test"
+    asked: list[str] = []
+
+    async def site(route: Route) -> None:
+        asked.append(route.request.url.removeprefix(origin))
+        await route.fulfill(status=200, content_type="image/png", body=b"a picture")
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        context = await browser.new_context()
+        await context.route("**/*", site)
+        crawler: Any = SimpleNamespace(
+            _session=SimpleNamespace(context=context),
+            _target_policy=ProtectedEgressPolicy((origin,), resolver=lambda _host: ("8.8.8.8",)),
+        )
+        read = _ProtectedBrowserCrawler._fetch_image_in_memory
+        picture = await read(crawler, f"{origin}/logo.png", page_url=f"{origin}/courses?state=MI")
+        await browser.close()
+    assert bytes(picture) == b"a picture"
+    assert asked == ["/logo.png"]
 
 
 @pytest.mark.asyncio
