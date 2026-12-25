@@ -49,6 +49,7 @@ from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.ocr.pool import OcrPool
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
+from audit.analyzer.state_checks import StateFinding
 from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.analyzer.vlm.base import VlmProvider
 from audit.analyzer.vlm.ollama import OllamaProvider
@@ -1257,7 +1258,9 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # 1: scan-level probed/states counters are persisted.
             # 2: adds the per-page scan_interaction_runs ledger, so a
             # report may state controls operated and the bounds hit.
-            "interaction_coverage_version": 2,
+            # 3: the other checks run in page states too
+            # (``analyzer.state_checks``), not only axe and Alfa.
+            "interaction_coverage_version": 3,
             # 1: the form error check's scan counts are kept (migration 0036),
             # so a zero is a count, not a missing record.
             "form_check_coverage_version": 1,
@@ -2777,7 +2780,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # Responsive/zoom/text-spacing probe (SC 1.4.4/1.4.10/1.4.12).
         # Same gating shape as the keyboard probe; rows are tagged
         # ``pipeline='responsive'``.
-        if render_mode == "js" and ctx.config.responsive_checks_enabled:
+        if (
+            render_mode == "js"
+            and ctx.config.responsive_checks_enabled
+            and result.responsive_check_ran
+        ):
             _persist_responsive(
                 ctx,
                 page_id=page_id,
@@ -2849,8 +2856,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 captures=_states_to_keep(
                     result.interaction_captures,
                     result.interaction_tentative_captures,
-                    alfa_state_keys,
+                    alfa_state_keys | {item.state_key for item in result.state_findings},
                 ),
+            )
+            _persist_state_findings(
+                ctx, page_id=page_id, url=result.url, findings=result.state_findings
             )
             # The per-page ledger is written even when the sweep produced no
             # findings: "37 of 52 controls operated, stopped by the click
@@ -4191,6 +4201,46 @@ def _persist_interaction(
     )
 
 
+#: The summary's total for each check that also runs in page states.
+_STATE_TOTALS = {
+    "keyboard": "keyboard_traps_total",
+    "responsive": "responsive_findings_total",
+    "focus": "focus_findings_total",
+    "markup": "markup_findings_total",
+    "visual": "visual_findings_total",
+    "forms": "form_error_findings_total",
+}
+
+
+@_batched_writes
+def _persist_state_findings(
+    ctx: _WorkerContext, *, page_id: int, url: str, findings: tuple[StateFinding, ...]
+) -> None:
+    """Save what the checks other than axe and Alfa found in opened page states.
+
+    Each with the click that opened its state, as Click-Through saves axe's. The
+    page counts as checked by its load alone, so no page is counted here.
+    """
+    for item in findings:
+        row = item.to_repo_kwargs()
+        try:
+            repo.upsert_keyboard_finding(
+                ctx.conn,
+                page_id=page_id,
+                scan_id=ctx.scan_id,
+                screenshot_hash=_store_png(ctx, item.screenshot, row["target_hash"]),
+                before_screenshot_hash=_store_png(ctx, item.before_screenshot, row["target_hash"]),
+                **row,
+            )
+        except sqlite3.Error as exc:
+            log.warning("state_checks.persist_failed", rule_id=row["rule_id"], error=str(exc))
+            continue
+        total = _STATE_TOTALS[row["pipeline"]]
+        setattr(ctx.summary, total, getattr(ctx.summary, total) + 1)
+    if findings:
+        log.info("state_checks.saved", **_page_fields(ctx, url), findings=len(findings))
+
+
 @_batched_writes
 def _persist_alfa(
     ctx: _WorkerContext,
@@ -4249,12 +4299,14 @@ def _persist_alfa(
 def _states_to_keep(
     captures: tuple[StateCapture, ...],
     tentative: tuple[StateCapture, ...],
-    alfa_state_keys: set[str],
+    needed: set[str],
 ) -> tuple[StateCapture, ...]:
-    """The page states to save: axe's, plus the tentative ones Alfa needs.
+    """The page states to save: axe's, plus the tentative ones that turned out to be needed.
 
     A tentative capture was taken because Alfa was checking that state in
-    the background; it is kept only when Alfa first saw an occurrence there.
+    the background, or because other checks would come back to it
+    (``audit.analyzer.state_checks``); it is kept only when one of them first
+    saw an occurrence there.
     The rest are dropped, unsaved, so a state nothing points to is never
     stored. Axe's own capture wins when both exist for one state.
     """
@@ -4262,7 +4314,7 @@ def _states_to_keep(
     extra = tuple(
         capture
         for capture in tentative
-        if capture.state_key in alfa_state_keys and capture.state_key not in kept
+        if capture.state_key in needed and capture.state_key not in kept
     )
     return (*captures, *extra)
 

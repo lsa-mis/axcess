@@ -176,6 +176,11 @@ merge.
 
 ### Changed
 
+- Click-Through now runs more checks on the menus, tabs and dialogs it opens:
+  page code, keyboard traps, hidden focus, moving content, narrow screens and
+  zoom, and form errors. Before, only the rule check ran there. A scan opens some
+  of them a second time for this, so a page with many takes longer. An empty form
+  in a dialog is never sent, even when you let a scan send empty forms.
 - A report whose address had wildcards, such as `*.mheducation.com`, is
   listed and named by that address everywhere: in Reports, where it is a site
   of its own, in its title and breadcrumb, and in `axcess report list`. Before,
@@ -560,6 +565,8 @@ merge.
 
 ### Fixed
 
+- **Check narrow screens and zoom** now looks at each page as it opens. Before,
+  it could blame the page for a menu or panel that Click-Through had left open.
 - A scan with its browser window shown no longer opens print dialogs. A page
   that prints itself as it opens stopped the scan until someone closed the
   dialog.

@@ -584,8 +584,10 @@ Escape or the close button returns you to the page.
 ## The note that shows which button revealed a problem
 
 By default, Axcess opens menus, tabs, dialogs, and other controls (the
-[Click-Through](glossary.md#click-through) check), then runs axe-core on each
-new [page state](glossary.md#page-state). When a problem was first flagged
+[Click-Through](glossary.md#click-through) check), then checks each new
+[page state](glossary.md#page-state): with the rule check, and with the page
+code, keyboard, focus, motion, zoom and form checks where they have something to
+check. When a problem was first flagged
 after a control was used, the report names that control (here, "Menu"). When it
 took more than one, the inspector and the files below name each, in order
 (here, "Menu", then "Settings"). A problem visible at page load never gets

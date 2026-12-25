@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from audit.analyzer.keyboard import KeyboardTrap
     from audit.analyzer.markup import MarkupFinding
     from audit.analyzer.responsive import ResponsiveFinding
+    from audit.analyzer.state_checks import StateFinding
     from audit.analyzer.visual import VisualFinding
     from audit.crawler.frame_snapshot import SavedFrame
     from audit.crawler.search import SearchResult
@@ -126,6 +127,11 @@ class FetchResult:
     # 1.4.12). Same population rules as the keyboard probe; default on,
     # ``--skip-responsive`` disables.
     responsive_findings: tuple[ResponsiveFinding, ...] = field(default=())
+    # False when the page could not be loaded again for it after Click-Through.
+    responsive_check_ran: bool = True
+    # What the page's other checks found in the states that Click-Through
+    # opened (``audit.analyzer.state_checks``), each with the click it took.
+    state_findings: tuple[StateFinding, ...] = field(default=())
     # SC 2.4.11 Focus Not Obscured, live-page focus probe results. Same
     # population rules: JsFetcher only, default on, ``--skip-focus`` disables.
     # ``ran`` says the check gave an answer on this page (``FocusResult``), so

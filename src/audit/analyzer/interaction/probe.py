@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from playwright.async_api import Frame, Locator, Page
 
     from audit.analyzer.alfa_worker import AlfaWorker
+    from audit.analyzer.state_checks import StateChecks
     from audit.crawler.style_snapshot import StyleSnapshot
 
     #: Takes an element screenshot for a CSS selector, or returns None. Supplied
@@ -342,6 +343,10 @@ _OPEN_DIALOGS_JS = (
 """
 )
 
+# How long a page just loaded may take to show the first control of a path
+# (``open_again``).
+_FIRST_CONTROL_S = 3.0
+
 # How long a dialog may take to go after Escape or its close control.
 _DIALOG_CLOSE_MS = 3000
 
@@ -579,6 +584,8 @@ class _Budget:
     #: Run axe in each state. False when there is no axe, or when axe failed
     #: on the loaded page and there is no baseline to compare states with.
     use_axe: bool = True
+    #: The page's other checks, or None when the scan runs none of them.
+    state_checks: StateChecks | None = None
     #: Consecutive clicks per shape that changed nothing. A date grid answers
     #: every cell the same way, so once a few have done nothing the rest will
     #: too, and the page's remaining budget is better spent elsewhere. Reset
@@ -694,6 +701,7 @@ class InteractionProbe:
         capture_styles: StylesFn | None = None,
         alfa_checks: AlfaPageChecks | None = None,
         use_axe: bool = True,
+        state_checks: StateChecks | None = None,
     ) -> InteractionResult:
         """Return violations reachable only by operating the page.
 
@@ -709,6 +717,10 @@ class InteractionProbe:
 
         ``use_axe`` is False when axe failed on the loaded page: without its
         baseline every state would look new, so states get no axe check.
+
+        ``state_checks`` runs the page's other checks in each state: the ones
+        that only read while the state is open here, and the rest after this
+        returns (``audit.analyzer.state_checks``).
         """
         budget = _Budget(
             remaining=self.max_clicks,
@@ -716,6 +728,7 @@ class InteractionProbe:
             capture_styles=capture_styles,
             alfa_checks=alfa_checks if self.alfa is not None else None,
             use_axe=use_axe and self.axe is not None,
+            state_checks=state_checks,
         )
         found: list[RevealedViolation] = []
         evaluated = False
@@ -1023,6 +1036,39 @@ class InteractionProbe:
         with _timed(budget, "find_controls"):
             return await self._resolve_control(page, control)
 
+    async def open_again(
+        self,
+        page: Page,
+        path: Sequence[dict[str, Any]],
+        *,
+        before_last: Callable[[], Awaitable[None]],
+    ) -> bool:
+        """Click ``path``, the controls that led to a state, on a page just loaded.
+
+        ``before_last`` runs right before the click that opens the state itself.
+        False when a control on the way is not there, or not the same any more: a
+        state can also rest on clicks that are not on its path. The caller holds
+        the guard (``exploration_guard``) and has loaded the page.
+        """
+        frame = page.main_frame
+        pinned = page.url
+        for index, control in enumerate(path):
+            locator = await self._resolve_control(frame, control)
+            deadline = time.monotonic() + (_FIRST_CONTROL_S if index == 0 else 0)
+            while locator is None and time.monotonic() < deadline:
+                # The page's own code may still be building it.
+                await page.wait_for_timeout(200)
+                locator = await self._resolve_control(frame, control)
+            if locator is None:
+                return False
+            if index == len(path) - 1:
+                await before_last()
+            await locator.click(timeout=3000)
+            await page.wait_for_timeout(self.settle_ms)
+            if page.url != pinned:
+                return False
+        return True
+
     async def _log_unreachable(
         self,
         page: Frame,
@@ -1168,6 +1214,11 @@ class InteractionProbe:
             with _timed(budget, "dialogs"):
                 before_dialogs = {item["id"] for item in await self._open_dialogs(page)}
             refused_before = len(budget.refused)
+            # Not in a frame: at load too, these checks read the page alone.
+            checks = budget.state_checks if page.parent_frame is None else None
+            if checks is not None:
+                with _timed(budget, "other_checks"):
+                    await checks.before_click(page.page)
             budget.remaining -= 1
             with _timed(budget, "click"):
                 await locator.click(timeout=3000)
@@ -1253,10 +1304,16 @@ class InteractionProbe:
             state_key = self._interaction_key(control, pinned)
             with _timed(budget, "axe"):
                 await self._collect(page, budget, found, label, state_key)
+            kept_for = None
+            if checks is not None:
+                with _timed(budget, "other_checks"):
+                    kept_for = await checks.in_open_state(
+                        page.page, state_key=state_key, label=label, path=(*path, control)
+                    )
             # Only states that held something new are worth keeping: a state
             # nothing was found in is real coverage, but no finding points at
             # it, so nothing would ever ask the inspector to show it.
-            if len(found) > before_found:
+            if len(found) > before_found or kept_for == "found":
                 # Before the nested sweep and before any dialog is dismissed:
                 # this is the only moment the revealed element is on screen.
                 with _timed(budget, "screenshots"):
@@ -1269,12 +1326,14 @@ class InteractionProbe:
                         label=label,
                         path_labels=tuple(_control_label(item) for item in (*path, control)),
                     )
-            elif budget.alfa_checks is not None and any(
-                check.state_key == state_key for check in budget.alfa_checks.states
+            elif kept_for == "later" or (
+                budget.alfa_checks is not None
+                and any(check.state_key == state_key for check in budget.alfa_checks.states)
             ):
-                # Alfa is checking this state in the background and may find
+                # Alfa is checking this state in the background, or the checks
+                # that use the page come back to it later. Either may find
                 # something new in it after it closes: keep its markup now,
-                # tentatively. The orchestrator keeps it only if Alfa does.
+                # tentatively. The orchestrator keeps it only if they do.
                 with _timed(budget, "save_state"):
                     await self._capture_state(
                         page,

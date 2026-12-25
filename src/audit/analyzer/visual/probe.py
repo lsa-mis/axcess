@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from audit import check_log
 from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.ollama_base import OllamaError
+from audit.analyzer.revealed import SCOPE_JS
 from audit.analyzer.visual.base import (
     RULE_AUTOPLAY_AUDIO_NO_CONTROL,
     RULE_AUTOPLAY_AUDIO_UNCLEAR,
@@ -110,7 +111,7 @@ const look = async (everyMedia, byItself) => {
     media.checkVisibility({opacityProperty: true, visibilityProperty: true});
   const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
   const candidates = everyMedia.filter((media) => {
-    if (media.controls || !active(media)) return false;
+    if (media.controls || !inScope(media) || !active(media)) return false;
     const isAudio = media.tagName === 'AUDIO';
     // One that a check may have started is still a person's to look at, when the page
     // shows it as it opens: it may only be late. Further down, coming into view is
@@ -137,7 +138,7 @@ const look = async (everyMedia, byItself) => {
       control: pauseControl(media, moving.filter((m) => m !== media), everyMedia, controls),
     };
   });
-  for (const m of document.querySelectorAll('marquee')) {
+  for (const m of scoped(document.querySelectorAll('marquee'))) {
     out.push({
       kind: 'motion_review',
       selector: cssPath(m),
@@ -160,10 +161,17 @@ const look = async (everyMedia, byItself) => {
 _MOTION_JS = (
     "async (before) => {"
     + ELEMENT_PATH_JS
+    + SCOPE_JS
     + PAUSE_CONTROL_JS
     + _LOOK_JS
     + r"""
   const everyMedia = [...document.querySelectorAll('video, audio')];
+  // Nothing to judge, so none of the waits below. Asked here and not before the check:
+  // the keyboard check can bring a video that was not there yet.
+  if (!everyMedia.length && !document.querySelector('marquee')) return [];
+  // In what a click opened, nothing started by itself: the click may have asked for it.
+  // The page stays as it is scrolled, because scrolling closes many menus.
+  if (window.__axcessOnlyRevealed) return await look(everyMedia, []);
   // What started by itself: its code says autoplay, or it played before any check
   // had touched the page. Many sites start a video with a script instead (nasa.gov,
   // maversystem.com), and nothing in the page's code shows that. A script can also
@@ -212,6 +220,11 @@ _MAY_START = (
     "The {thing} was first found playing after Axcess had moved through the page for its other "
     "checks. That may have started it. Open the page and see whether the {thing} starts when "
     "nobody asks for it. If it does, it needs a way to stop it."
+)
+
+_AFTER_CLICK = (
+    "The {thing} was playing in a part of the page that a click opened. If the click asked for "
+    "it, as a Play button does, it did not start by itself. If not, it needs a way to stop it."
 )
 
 
@@ -305,7 +318,26 @@ class VisualProbe:
             reading_order_checked=reading_order is not None,
         )
 
-    async def _check_motion(self, page: Page, playing: Playing = None) -> list[VisualFinding]:
+    async def run_after_click(self, page: Page) -> list[VisualFinding]:
+        """The motion check in what a click opened (``only_revealed``). Never raises.
+
+        Not the reading order: a model takes seconds for one page state, and a page
+        can have dozens.
+        """
+        try:
+            return await self._check_motion(page, after_click=True)
+        except Exception as exc:
+            check_log.not_run(
+                "visual",
+                scope="page_state",
+                part="motion",
+                reason=check_log.failure("The motion check", exc, protected=True),
+            )
+            return []
+
+    async def _check_motion(
+        self, page: Page, playing: Playing = None, *, after_click: bool = False
+    ) -> list[VisualFinding]:
         """SC 1.4.2 / 2.2.2, measured media that started by itself and marquee leads."""
         findings: list[VisualFinding] = []
         seen: set[str] = set()
@@ -349,7 +381,8 @@ class VisualProbe:
             if unclear:
                 criterion_note = what_was_found(kind, control) if may_stop else "Axcess found none."
             if may_start:
-                criterion_note = f"{_MAY_START.format(thing=thing_of(kind))} {criterion_note}"
+                doubt = _AFTER_CLICK if after_click else _MAY_START
+                criterion_note = f"{doubt.format(thing=thing_of(kind))} {criterion_note}"
             findings.append(
                 VisualFinding(
                     rule_id=rule_id,

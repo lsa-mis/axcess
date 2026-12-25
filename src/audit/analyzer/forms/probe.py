@@ -25,6 +25,12 @@ For each form on a rendered page, at most ``max_forms``:
 5. Load the page again before the next form, so each form starts as the page
    first showed it.
 
+In a page state that Click-Through opened (``opened``), loading the page again
+closes the state, so the caller's ``opened`` opens it anew after each load. A
+form found there is never sent to the site, also when the scan may send empty
+forms: the person who allowed that saw the page's own forms, and what a click
+opens in a signed-in site can be a form that creates something.
+
 A form that appears on many pages (a footer sign-up) is checked once per
 probe instance, which lives for one scan, keyed by its fields and its submit
 control. Never raises: a form the probe could not finish is left out.
@@ -64,6 +70,8 @@ log = get_logger(__name__)
 # Photographs the element at a CSS selector on the page, outlined, or returns
 # None (the fetcher's ``_capture_element``).
 Capture = Callable[["Page", str], Awaitable[bytes | None]]
+# Opens a page state again on a page that was just loaded; False when it cannot.
+Opened = Callable[[], Awaitable[bool]]
 
 DEFAULT_MAX_FORMS = 5
 # Long enough for validation that runs a moment after the click (a debounce or
@@ -702,17 +710,26 @@ class ErrorIdentificationProbe:
             reason=check_log.failure(what, exc, protected=self.private),
         )
 
-    async def run(self, page: Page, *, capture: Capture | None = None) -> list[FormResult]:
+    async def run(
+        self, page: Page, *, capture: Capture | None = None, opened: Opened | None = None
+    ) -> list[FormResult]:
         """Check the page's forms. ``capture``, when given, photographs each
         form pressed, before and after the press (``FormResult.before_png``,
-        ``after_png``)."""
+        ``after_png``). ``opened``: the page is in a state a click opened, and
+        this opens it again after the page is loaded."""
         results: list[FormResult] = []
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(self.timeout_s):
-                await self._run(page, results, capture)
+                await self._run(page, results, capture, opened)
         return results
 
-    async def _run(self, page: Page, results: list[FormResult], capture: Capture | None) -> None:
+    async def _run(
+        self,
+        page: Page,
+        results: list[FormResult],
+        capture: Capture | None,
+        opened: Opened | None,
+    ) -> None:
         pinned = page.url
         attempted = 0
         plan = await self._plan(page)
@@ -729,7 +746,7 @@ class ErrorIdentificationProbe:
             # a form on a timer may have locked itself. Only when a form will
             # be pressed, or a field was changed, which can turn a form that
             # looked filled in back into one to press.
-            if not await self._reload(page, pinned):
+            if not await self._reload(page, pinned, opened):
                 return
             # The forms just planned are this page's own: plan them again,
             # once the page has built them again.
@@ -755,7 +772,7 @@ class ErrorIdentificationProbe:
             if attempted:
                 # Start from the page as it first loaded, not as the last
                 # attempt left it. Outside the guard, which blocks navigation.
-                if not await self._reload(page, pinned):
+                if not await self._reload(page, pinned, opened):
                     return
                 await self._wait_for_forms(page, {self._key(info)})
             attempted += 1
@@ -763,7 +780,9 @@ class ErrorIdentificationProbe:
             if frame is None:
                 continue
             try:
-                outcome = await self._attempt(page, frame, form_index, info, capture)
+                outcome = await self._attempt(
+                    page, frame, form_index, info, capture, may_send=opened is None
+                )
             except Exception as exc:
                 self._not_run(page, "Pressing one form's submit control", exc)
                 # Counted, not dropped: shoelace.style covers its forms with
@@ -805,14 +824,16 @@ class ErrorIdentificationProbe:
                         reply_title=outcome.reply_title[:80],
                     )
 
-    async def _reload(self, page: Page, address: str) -> bool:
-        """Load the page as it first was. False, and noted in the log, if that fails."""
+    async def _reload(self, page: Page, address: str, opened: Opened | None = None) -> bool:
+        """Load the page as it first was, and open the state being checked again.
+
+        False, and noted in the log, if that fails."""
         try:
             await open_page(page, address, timeout_ms=15000)
         except Exception as exc:
             self._not_run(page, "Reloading the page before the next form", exc)
             return False
-        return True
+        return opened is None or await opened()
 
     async def _wait_for_forms(self, page: Page, keys: Set[str]) -> None:
         """After a reload, wait until the page has built ``keys`` again.
@@ -908,6 +929,8 @@ class ErrorIdentificationProbe:
         form_index: int,
         info: dict[str, Any],
         capture: Capture | None = None,
+        *,
+        may_send: bool = True,
     ) -> FormResult | None:
         # Collect again: a reload replaced the elements the plan described.
         forms = await frame.evaluate(_COLLECT_JS)
@@ -925,7 +948,7 @@ class ErrorIdentificationProbe:
         dialogs: list[tuple[str, float]] = []
         submission = (
             Submission(info["action"], info["method"])
-            if self._may_send(page, frame, info)
+            if may_send and self._may_send(page, frame, info)
             else None
         )
 

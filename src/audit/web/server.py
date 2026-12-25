@@ -7037,6 +7037,10 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     # A scan that reads pages without a browser first still opens some in one, and
     # runs the browser checks on them.
     rendered = flag("js_eager") or coverage["rendered_pages"] > 0
+    checks_in_states = (
+        flag("interaction_checks_enabled", default=False)
+        and int(cfg.get("interaction_coverage_version") or 0) >= 3
+    )
     method_specs = [
         {
             "key": "search",
@@ -7110,7 +7114,9 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             ),
             # One sentence, as every limit in this table.
             "caveat": (
-                "It reads each page only as it loads, not after clicking, and a person "
+                "A person checks its guesses about text that looks like a heading."
+                if checks_in_states
+                else "It reads each page only as it loads, not after clicking, and a person "
                 "checks its guesses about text that looks like a heading."
             ),
         },
@@ -7227,7 +7233,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             or int(cfg.get("interaction_coverage_version") or 0) >= 1,
             "description": (
                 "Opens menus, tabs and dialogs, then runs "
-                f"{_state_rule_checks(cfg)} on each {CLICK_THROUGH_STATE}."
+                f"{_state_rule_checks(cfg)}{' and the other checks' if checks_in_states else ''} "
+                f"on each {CLICK_THROUGH_STATE}."
             ),
             # One sentence, as every limit in the report's "What was checked"
             # table; the website's card for this check has the rest (safety

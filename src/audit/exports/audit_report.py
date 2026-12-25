@@ -226,8 +226,8 @@ _PIPELINE_COVERAGE = [
         "changing the page, and asks questions axe-core does not.",
         "checks": "Each rule is its own issue type; its card names the WCAG criterion, "
         "or says it is a best practice.",
-        "confidence": "Depends on the rule: each issue type says how sure it is. "
-        "It reads the page only as it loaded, not after clicking.",
+        # ``{page_states}`` too: older scans ran this check at page load alone.
+        "confidence": "Depends on the rule: each issue type says how sure it is. {page_states}",
     },
     {
         "key": "interaction",
@@ -1014,7 +1014,13 @@ def _coverage_and_method(
                 " SC 2.4.11 is a WCAG 2.2 criterion, not required under WCAG 2.1; "
                 "its findings are reported as best practice."
             )
-        lines.append(f"| **{p['name']}** | {ran} | {checks} | {p['confidence']} |")
+        confidence = p["confidence"].replace(
+            "{page_states}",
+            "It reads the page as it loaded, and what each Click-Through click opens."
+            if interaction.other_checks_ran
+            else "It reads the page only as it loaded, not after clicking.",
+        )
+        lines.append(f"| **{p['name']}** | {ran} | {checks} | {confidence} |")
     lines.append("")
     lines.append(
         "_A “n/a” means this method produced no findings on this scan, it may "

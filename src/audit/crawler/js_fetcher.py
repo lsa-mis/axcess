@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import gzip
 import io
 import math
@@ -47,6 +48,9 @@ from audit.analyzer.interaction.safety import mark_operated, open_page
 from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
+from audit.analyzer.revealed import page_has_focusable
+from audit.analyzer.state_checks import LIMIT as STATE_CHECKS_LIMIT
+from audit.analyzer.state_checks import CleanStates, StateChecks
 from audit.analyzer.visual import VisualProbe, VisualResult
 from audit.crawler import live_progress
 from audit.crawler.bot_check_pause import BotCheckPause
@@ -495,6 +499,11 @@ def _same_page(address: str, other: str) -> bool:
     )
 
 
+def _route(address: str) -> str:
+    """The page an address names after its "#", as in "#/projects?open=1"."""
+    return urlsplit(address).fragment.partition("?")[0]
+
+
 def _is_bot_check(answer: Response, body: bytes) -> bool:
     """Whether a page's answer, with the page's code as it is now, is a bot check."""
     return is_challenge_response(answer.status, body, header=bot_check_from_headers(answer.headers))
@@ -618,9 +627,10 @@ class JsFetcher:
         # matters: the probe presses Tab/Esc and alters focus state,
         # so axe must come first.
         self._keyboard_probe = keyboard_probe
-        # Responsive/zoom probe. Runs LAST of all: it resizes the
-        # viewport and injects CSS, the most page-mutating step —
-        # and restores the viewport when done.
+        # Responsive/zoom probe. Runs after Click-Through, because it
+        # resizes the viewport and injects CSS, and restores the viewport
+        # when done. Until 2026-12-25 it measured whatever Click-Through had
+        # left open; now the page is loaded again first (``_load_for_checks``).
         self._responsive_probe = responsive_probe
         # SC 2.4.11 focus probe. Runs before the responsive probe (it reads
         # geometry at the normal viewport) but after axe/keyboard. It only
@@ -646,6 +656,9 @@ class JsFetcher:
         # it. Off unless attached, and never in a sign-in scan's private
         # context.
         self._form_error_probe = form_error_probe
+        # Page states already found clean by the checks that use the page, on
+        # any page of this scan (``audit.analyzer.state_checks``).
+        self._clean_states: CleanStates = set()
         # When set, capture an outlined screenshot of each live-page
         # finding's element before the context closes (see ``_capture_element``).
         self._capture_screenshots = capture_screenshots
@@ -1025,7 +1038,7 @@ class JsFetcher:
                         page, self._address_rule, credentials=self._http_credentials
                     )
             # Watched from here: the waits above are not the page's doing.
-            visit = self._visit(page, guard, url, asked)
+            visit = self._visit(page, guard, url, asked, pace)
             pause = self._bot_check_pause
             try:
                 fetched, in_doubt = await visit_while_it_answers(
@@ -1054,7 +1067,12 @@ class JsFetcher:
                     await asyncio.wait_for(page.close(), CLOSE_LIMIT_S)
 
     async def _visit(
-        self, page: Page, guard: PageGuard | None, url: str, asked: dict[Page, bool]
+        self,
+        page: Page,
+        guard: PageGuard | None,
+        url: str,
+        asked: dict[Page, bool],
+        pace: Pace | None = None,
     ) -> FetchResult:
         """Load ``url`` in ``page`` and run every check on it.
 
@@ -1271,20 +1289,26 @@ class JsFetcher:
             )
             if uses_the_page and _not_checked_reason(status, headers) is None:
                 mark_operated(page)
+            # Neither the keyboard nor the focus check can find anything on a page
+            # where Tab has nowhere to stop.
+            focusable = (
+                self._keyboard_probe is not None or self._focus_probe is not None
+            ) and await page_has_focusable(page)
             if (
                 self._keyboard_probe is not None
+                and focusable
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
                 with live_progress.check("keyboard"):
                     keyboard_traps = await self._keyboard_probe.run(page)
-            # Responsive probe LAST, it resizes the viewport and
-            # injects CSS, so every read-only/quiet-DOM consumer must
-            # already be done. Probe never raises; restores viewport.
             # Focus probe runs before the viewport-mutating responsive probe.
-            focus = FocusResult(findings=[], checked=False)
+            focus = FocusResult(
+                findings=[], checked=self._focus_probe is not None and not focusable
+            )
             if (
                 self._focus_probe is not None
+                and focusable
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
@@ -1314,6 +1338,20 @@ class JsFetcher:
             # concurrent worker, so a count stored on it is raced.
             interaction = InteractionResult()
             interaction_evaluated = False
+            # The page's other checks, for the states that Click-Through opens.
+            state_checks = StateChecks(
+                markup=self._markup_probe,
+                visual=self._visual_probe,
+                keyboard=self._keyboard_probe,
+                focus=self._focus_probe,
+                responsive=self._responsive_probe,
+                forms=self._form_error_probe,
+                photograph=self._capture_element if self._capture_screenshots else None,
+                private=self._private_context,
+                clean=self._clean_states,
+            )
+            for found in (keyboard_traps, focus.findings, markup_findings, visual.findings):
+                state_checks.already_reported(found)
             search_result = None
             if (
                 self._interaction_probe is not None
@@ -1335,15 +1373,25 @@ class JsFetcher:
                         capture_styles=self._snapshot_styles,
                         alfa_checks=alfa_checks,
                         use_axe=axe_checked is not False,
+                        state_checks=state_checks,
                     )
                 interaction_evaluated = interaction.evaluated
 
             responsive_findings: list[ResponsiveFinding] = []
+            responsive_check_ran = False
+
+            async def load_again(check: str = "interaction") -> bool:
+                return await self._load_for_checks(page, url, final_url, pace, check)
+
             if (
                 self._responsive_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
+                # Click-Through leaves menus and panels open, and this check
+                # judges the page as it opens.
+                and (not interaction.states or await load_again("responsive"))
             ):
+                responsive_check_ran = True
                 with live_progress.check("responsive"):
                     # Photographed inside the probe, while each failure holds:
                     # the pass below runs after the page is restored, when
@@ -1504,6 +1552,16 @@ class JsFetcher:
                     if r.before_png or r.after_png
                 }
 
+            # LAST of all: it loads the page again for each state it opens.
+            if state_checks.wants_revisits and self._interaction_probe is not None:
+                state_checks.already_reported(responsive_findings)
+                state_checks.already_reported(form_findings)
+                if not await state_checks.revisit(page, self._interaction_probe, load_again):
+                    interaction = dataclasses.replace(
+                        interaction,
+                        limits=tuple(sorted({*interaction.limits, STATE_CHECKS_LIMIT})),
+                    )
+
             fetched = FetchResult(
                 url=final_url,
                 status_code=status,
@@ -1515,6 +1573,8 @@ class JsFetcher:
                 axe_checked=axe_checked,
                 keyboard_traps=tuple(keyboard_traps),
                 responsive_findings=tuple(responsive_findings),
+                responsive_check_ran=responsive_check_ran,
+                state_findings=tuple(state_checks.findings),
                 focus_findings=tuple(focus.findings),
                 focus_check_ran=focus.checked,
                 markup_findings=tuple(markup_findings),
@@ -1639,6 +1699,48 @@ class JsFetcher:
                 await self._capture_in_saved_state(
                     page, (saved_states or {})[state_key], targets, screenshots
                 )
+
+    async def _load_for_checks(
+        self, page: Page, url: str, landed: str, pace: Pace | None, check: str
+    ) -> bool:
+        """Load the page anew after Click-Through used it, for the checks after it.
+
+        ``url`` is what the scan opened first, and ``landed`` where that led. The
+        same address is opened again, because the one a page gives itself may not
+        load. False, and logged, when the site does not show the same page now: it
+        failed, asks for a sign-in, or shows a bot check. ``check`` is the one that
+        needs it, for the log.
+        """
+        reason = "The page did not load again after Click-Through."
+        try:
+            if pace is not None:
+                await pace(url)  # Each load takes its turn of the request limit.
+            answer = await open_page(page, url, timeout_ms=self._nav_timeout_ms)
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("networkidle", timeout=self._idle_timeout_ms)
+            await settle_dom(page)
+            mark_operated(page)
+            if (
+                answer is not None
+                and 200 <= answer.status < 300
+                and _same_page(page.url, landed)
+                and _route(page.url) == _route(landed)
+                and not _is_bot_check(answer, await _page_bytes(page))
+            ):
+                return True
+            reason = "The site showed another page when it was loaded again after Click-Through."
+        except Exception as exc:
+            reason = check_log.failure(
+                "Loading the page again after Click-Through", exc, protected=self._private_context
+            )
+        check_log.not_run(
+            check,
+            scope="page",
+            url=None if self._private_context else landed,
+            protected=self._private_context,
+            reason=reason,
+        )
+        return False
 
     def _may_open_again(self, page: Page) -> bool:
         """Whether the form check may open the page's address again. Logged if not.

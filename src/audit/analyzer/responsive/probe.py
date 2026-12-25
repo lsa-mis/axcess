@@ -74,6 +74,7 @@ from audit.analyzer.responsive.base import (
     RULE_TEXT_CLIPPED,
     ResponsiveFinding,
 )
+from audit.analyzer.revealed import SCOPE_JS
 
 if TYPE_CHECKING:
     from playwright.async_api import JSHandle, Page
@@ -120,7 +121,9 @@ _MAX_CLIP_CANDIDATES = 200
 #
 # ``hiddenOnPurpose`` has a twin in audit/analyzer/focus/probe.py
 # (``paintsNothing``). Keep the two in step.
-_CLIP_HELPERS_JS = """
+_CLIP_HELPERS_JS = (
+    SCOPE_JS
+    + """
   const sel = (el) => {
     const tag = el.tagName.toLowerCase();
     if (el.id) return tag + '#' + el.id;
@@ -196,6 +199,7 @@ _CLIP_HELPERS_JS = """
     return false;
   };
 """
+)
 
 # First half, run UNDER the test condition (zoom viewport, or spacing
 # override): leaf elements whose text their own box cuts off, leaving out
@@ -205,7 +209,7 @@ _CLIP_CANDIDATES_JS = """
 (maxCandidates) => {
 %(helpers)s
   const out = [];
-  const els = document.querySelectorAll('body *');
+  const els = scoped(document.querySelectorAll('body *'));
   const limit = Math.min(els.length, %(scan_cap)d);
   for (let i = 0; i < limit && out.length < maxCandidates; i++) {
     const el = els[i];
@@ -247,7 +251,7 @@ _FOCUS_CLIP_JS = """
   const focusTarget = (el) =>
     el.closest('a[href], button, input, select, textarea, summary, [tabindex]');
   const out = [];
-  const els = document.querySelectorAll('body *');
+  const els = scoped(document.querySelectorAll('body *'));
   const limit = Math.min(els.length, %(scan_cap)d);
   const previous = document.activeElement;
   for (let i = 0; i < limit && out.length < maxOffenders; i++) {
@@ -317,11 +321,12 @@ _CLIP_CONFIRM_JS = """
 # current (320px) viewport, and which elements are wider than it?
 _REFLOW_JS = """
 () => {
+%(scope)s
   const doc = document.scrollingElement || document.documentElement;
   const overflow = doc.scrollWidth - doc.clientWidth;
   if (overflow <= %(tolerance)d) return null;
   const out = [];
-  const els = document.querySelectorAll('body *');
+  const els = scoped(document.querySelectorAll('body *'));
   const limit = Math.min(els.length, %(scan_cap)d);
   const sel = (el) => {
     const tag = el.tagName.toLowerCase();
@@ -346,9 +351,12 @@ _REFLOW_JS = """
       });
     }
   }
+  // The page can scroll sideways because of something else than what a click opened.
+  if (!out.length && window.__axcessOnlyRevealed) return null;
   return { overflow: overflow, viewport: doc.clientWidth, offenders: out };
 }
 """ % {
+    "scope": SCOPE_JS,
     "tolerance": _OVERFLOW_TOLERANCE_PX,
     "scan_cap": _MAX_ELEMENTS_SCANNED,
     "max_offenders": _MAX_OFFENDERS_PER_CHECK,

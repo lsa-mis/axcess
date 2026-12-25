@@ -51,9 +51,11 @@ and fewer if the walks run out of time (``_WALK_BUDGET_MS``; logged when it
 happens, and the report does not count the page as checked); DOM order stands
 in for tab order; a bar whose code reacts to scrolling later than two frames
 (a handler on a timer), or changes for longer than ``_OVERLAY_SETTLE_MS``, is
-judged before it has finished; overlays opened by a click are not tested
-here. The check restores the scroll position and focus it found, so later
-checks see the page as this one received it.
+judged before it has finished. In a page state that Click-Through opened, the
+check runs on what the click opened alone (``audit.analyzer.revealed``): what a
+dialog covers around it is meant to be covered. The check restores the scroll
+position and focus it found, so later checks see the page as this one received
+it.
 """
 
 from __future__ import annotations
@@ -69,6 +71,7 @@ from audit.analyzer.focus.base import (
     RULE_POSITIVE_TABINDEX,
     FocusFinding,
 )
+from audit.analyzer.revealed import SCOPE_JS
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -94,8 +97,10 @@ _OVERLAY_SETTLE_MS = 600
 #
 # ``paintsNothing`` has a twin in audit/analyzer/responsive/probe.py
 # (``hiddenOnPurpose``). Keep the two in step.
-_OBSCURED_JS = """
-async ([cap, budgetMs, settleMs]) => {
+_OBSCURED_JS = (
+    "async ([cap, budgetMs, settleMs]) => {"
+    + SCOPE_JS
+    + """
   const sel = 'a[href], button, input:not([type=hidden]), select, textarea, [tabindex]';
   const cssPath = (el) => {
     if (el.id) return el.tagName.toLowerCase() + '#' + el.id;
@@ -346,7 +351,7 @@ async ([cap, budgetMs, settleMs]) => {
   };
 
   // --- The two walks -----------------------------------------------------
-  const els = Array.from(document.querySelectorAll(sel)).slice(0, cap).filter((el) => {
+  const els = scoped(document.querySelectorAll(sel)).slice(0, cap).filter((el) => {
     if (el.disabled) return false;
     if (typeof el.tabIndex === 'number' && el.tabIndex < 0) return false;
     return el.getClientRects().length > 0;
@@ -410,13 +415,16 @@ async ([cap, budgetMs, settleMs]) => {
   };
 }
 """
+)
 
 
 # SC 2.4.3 (WCAG F44): positive tabindex forces a manual tab order that
 # overrides DOM order. Deterministic + high-confidence, return every
 # element whose tabindex attribute parses to a value > 0.
-_POSITIVE_TABINDEX_JS = """
-(cap) => {
+_POSITIVE_TABINDEX_JS = (
+    "(cap) => {"
+    + SCOPE_JS
+    + """
   const cssPath = (el) => {
     if (el.id) return el.tagName.toLowerCase() + '#' + el.id;
     let p = el.tagName.toLowerCase();
@@ -427,7 +435,7 @@ _POSITIVE_TABINDEX_JS = """
     return p;
   };
   const out = [];
-  const els = Array.from(document.querySelectorAll('[tabindex]')).slice(0, cap);
+  const els = scoped(document.querySelectorAll('[tabindex]')).slice(0, cap);
   for (const el of els) {
     const ti = parseInt(el.getAttribute('tabindex'), 10);
     if (!Number.isFinite(ti) || ti <= 0) continue;
@@ -440,6 +448,7 @@ _POSITIVE_TABINDEX_JS = """
   return out;
 }
 """
+)
 
 # How the stored summary names the walk that found the element. The words
 # say what the check did (it moved focus itself, in the order the key

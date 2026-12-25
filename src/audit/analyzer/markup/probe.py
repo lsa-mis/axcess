@@ -30,6 +30,7 @@ from audit.analyzer.markup.base import (
     RULES,
     MarkupFinding,
 )
+from audit.analyzer.revealed import SCOPE_JS
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -51,8 +52,10 @@ MAX_ELEMENTS = 5000
 #                clipped one-pixel box (the "screen-reader-only" pattern),
 #                and not inside aria-hidden="true".
 #   snippet(el)  the element's code (HTML), cut to the snippet cap.
+#   scoped(list) the elements the rule may report (``audit.analyzer.revealed``).
 _HELPERS = (
     ELEMENT_PATH_JS
+    + SCOPE_JS
     + """
   const path = el => elementPath(el, true);
   const squash = s => (s || '').replace(/\\s+/g, ' ').trim();
@@ -113,7 +116,7 @@ _RULE_JS[RULE_PLACEHOLDER_ONLY] = """
     return !!target && !!squash(target.getAttribute('aria-label') || target.textContent);
   };
   const out = [];
-  const fields = Array.from(
+  const fields = scoped(
     document.querySelectorAll('input[placeholder], textarea[placeholder], select[placeholder]')
   ).slice(0, limit);
   for (const el of fields) {
@@ -162,7 +165,7 @@ _RULE_JS[RULE_LABEL_FOR_MISSING] = """
     return null;
   };
   const out = [];
-  const labels = Array.from(document.querySelectorAll('label[for]')).slice(0, limit);
+  const labels = scoped(document.querySelectorAll('label[for]')).slice(0, limit);
   for (const label of labels) {
     if (out.length >= cap) break;
     if (label.control) continue;
@@ -221,7 +224,7 @@ _RULE_JS[RULE_TITLE_REPEATS_TEXT] = """
     return squash(el.innerText);
   };
   const out = [];
-  const els = Array.from(document.querySelectorAll(
+  const els = scoped(document.querySelectorAll(
     'a[href][title], button[title], input[title], [role=link][title], [role=button][title]'
   )).slice(0, limit);
   for (const el of els) {
@@ -315,7 +318,7 @@ _RULE_JS[RULE_STYLED_AS_HEADING] = """
   };
   const out = [];
   const taken = [];
-  const els = Array.from(document.querySelectorAll('p, div, span')).slice(0, limit);
+  const els = scoped(document.querySelectorAll('p, div, span')).slice(0, limit);
   for (const el of els) {
     if (out.length >= cap) break;
     if (taken.some(t => t.contains(el))) continue;

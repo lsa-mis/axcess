@@ -44,6 +44,9 @@ LIMIT_LABELS: dict[str, str] = {
     "depth": "reached the nesting limit for newly revealed controls",
     "repeated_controls": "sampled only some of a repeated control",
     "dialog_not_dismissed": "stopped early because a dialog would not close",
+    "state_checks": (
+        "ran the keyboard, focus, zoom and layout, and form checks in only some of the states"
+    ),
 }
 
 
@@ -123,6 +126,9 @@ class InteractionCoverage:
     #: "not a problem": no report counts one (the developer's rule, 2026-12-23).
     findings_revealed: int
     pages: list[PageInteraction] = field(default_factory=list)
+    #: Whether the scan's other checks ran in page states too, not only the rule
+    #: checks (``analyzer.state_checks``, reports from 2026-12-25).
+    other_checks_ran: bool = False
 
     @property
     def limited_pages(self) -> list[PageInteraction]:
@@ -294,6 +300,7 @@ def load(
 
     return InteractionCoverage(
         enabled=enabled,
+        other_checks_ran=enabled and coverage_version >= 3,
         ledger_recorded=bool(pages) or (has_ledger and coverage_version >= 2),
         pages_probed=int(scan["interaction_pages_probed"] or 0),
         states_total=int(scan["interaction_states_total"] or 0),
