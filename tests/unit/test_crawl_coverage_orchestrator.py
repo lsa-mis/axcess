@@ -21,6 +21,7 @@ from urllib.parse import urljoin
 
 import httpx
 import pytest
+from structlog.testing import capture_logs
 
 from audit.crawler import fetcher, orchestrator, url_policy
 from audit.crawler.fetcher import FetchError, FetchResult, StaticFetcher
@@ -345,6 +346,43 @@ def test_a_long_page_in_another_encoding_keeps_its_copy(tmp_db: sqlite3.Connecti
     assert gzip.decompress(row["rendered_html"]) == page.body
     # A fix suggestion reads the copy too, with a limit of its own.
     assert context._saved_html(row["rendered_html"]) == page.body
+
+
+_SIGN_IN_FORM = '<form><input type="password"></form>'
+
+
+@pytest.mark.parametrize(
+    ("page", "charset"),
+    [
+        # Only the first 512,000 bytes are searched. These letters take one byte
+        # each as sent, and two in UTF-8.
+        ("\u00e9" * 300_000 + _SIGN_IN_FORM, "windows-1252"),
+        # In the bytes of UTF-16 no field can be found, only in the copy in UTF-8.
+        (_SIGN_IN_FORM, "utf-16"),
+    ],
+)
+async def test_a_sign_in_page_in_another_encoding_is_known_as_one(
+    tmp_db: sqlite3.Connection, page: str, charset: str
+) -> None:
+    """PR #167 review: only the longer copy in UTF-8 was searched, so a scan that
+    met nothing but a sign-in page could end as if it had checked the site."""
+    sent = page.encode(charset)
+
+    async def fetch(_url: str) -> FetchResult:
+        return replace(_html(SEED + "home", sent), content_type=f"text/html; charset={charset}")
+
+    ctx = _site(tmp_db, {})
+    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
+    with capture_logs() as logs:
+        for asked in ("grades", "courses"):
+            await _learn(ctx, asked, via="link")
+            await _visit_next(ctx)
+    assert ctx.summary.pages_auth_wall == 2
+    # Each address keeps a row of its own, which shows that it led there.
+    rows = tmp_db.execute("SELECT url_normalized FROM pages ORDER BY id")
+    assert [row[0] for row in rows] == [SEED + "grades", SEED + "courses"]
+    # The log says how much the server sent.
+    assert [line["bytes"] for line in logs if line["event"] == "crawl.page"] == [len(sent)] * 2
 
 
 async def test_a_file_that_its_server_calls_a_page_is_checked_as_it_was_sent(

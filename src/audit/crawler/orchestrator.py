@@ -2454,9 +2454,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if redirected:
         ctx.summary.pages_redirected += 1
         landing = _mark_landing_visited(ctx, result.url, depth=depth)
-    auth_wall = bool(
-        result.is_html and looks_like_authentication_page(result.url or url, result.body)
-    )
+    auth_wall = _is_sign_in_page(url, result)
     if auth_wall:
         ctx.summary.pages_auth_wall += 1
     # One line per page, always. Reconstructing a failed scan from database
@@ -2469,7 +2467,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         landed=result.url if redirected else None,
         status=result.status_code,
         title=_extract_title(result.body) if result.is_html else None,
-        bytes=len(result.body or b""),
+        bytes=len(result.sent or result.body or b""),
         render=render_mode,
         auth_wall=auth_wall,
     )
@@ -3152,6 +3150,21 @@ def _loose_key(url: str) -> str:
     return urlunsplit(parts._replace(path=path)).casefold()
 
 
+def _is_sign_in_page(url: str, result: FetchResult) -> bool:
+    """Whether this fetch ended on a sign-in page.
+
+    Only the first part of a page is searched. So a page that was put into UTF-8
+    is searched as the server sent it too: in UTF-8 its letters can take more
+    room, which moves a password field further back. The copy in UTF-8 counts as
+    well, because in the bytes of UTF-16 no field can be found.
+    """
+    return result.is_html and any(
+        looks_like_authentication_page(result.url or url, copy)
+        # A set: one search where both are the same.
+        for copy in {result.body, result.sent or result.body}
+    )
+
+
 def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> str | None:
     """The recorded page this fetch duplicates, or None.
 
@@ -3168,7 +3181,7 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
     except ValueError:
         landed_normalized = landed
     if landed_normalized != url:
-        if result.is_html and looks_like_authentication_page(landed, result.body):
+        if _is_sign_in_page(url, result):
             return None
         existing = crawl_coverage.page_for_address(
             ctx.conn, scan_id=ctx.scan_id, url=landed_normalized, raw=landed
