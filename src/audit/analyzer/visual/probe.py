@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import PICTURE_OPTIONS
 from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.revealed import SCOPE_JS
@@ -405,7 +406,7 @@ class VisualProbe:
         blocks: Any = await page.evaluate(_DOM_ORDER_JS, self.max_blocks)
         if not blocks:
             return None
-        screenshot = await page.screenshot()
+        screenshot = await page.screenshot(**PICTURE_OPTIONS)
 
         numbered = "\n".join(f"{i}. {b}" for i, b in enumerate(blocks))
         prompt = _PROMPT.format(blocks=numbered)

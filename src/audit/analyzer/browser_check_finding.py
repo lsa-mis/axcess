@@ -10,11 +10,21 @@ earlier reports (Compare reports, first seen).
 from __future__ import annotations
 
 import hashlib
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 #: Where a criterion's own Understanding page is not listed, the index of
 #: the WCAG 2.2 ones. The zoom and layout check fell back to WCAG 2.1's.
 UNDERSTANDING_INDEX = "https://www.w3.org/WAI/WCAG22/Understanding/"
+
+#: How every picture hides the blinking text cursor. Playwright's own way writes
+#: to each field's ``style``: an empty one is left behind, and ``color:red`` comes
+#: back as ``color: red;``. The saved copy then differed from the code recorded for
+#: the field, and the inspector called the field "No longer here". This adds a
+#: stylesheet while the picture is taken, inside components (shadow DOM) too.
+PICTURE_OPTIONS: Final[dict[str, Any]] = {
+    "caret": "initial",
+    "style": "*{caret-color:transparent !important}",
+}
 
 
 class BrowserCheckFinding:

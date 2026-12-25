@@ -615,6 +615,19 @@ async def test_a_page_that_gives_no_screenshot_is_not_asked_for_each_one(  # typ
     assert [f.target_selector for f in after.responsive_findings if f.screenshot] == ["div#wide"]
 
 
+async def test_a_picture_leaves_the_code_of_a_field_as_it_was(page) -> None:  # type: ignore[no-untyped-def]
+    """Playwright hides the text cursor by writing to each field's ``style``. The
+    saved copy then differed from the code recorded for the field, and the
+    inspector called it "No longer here"."""
+    code = '<input placeholder="Name"><textarea style="color:red"></textarea>'
+    await page.set_content(f"<main>{code}</main>")
+    await page.locator("input").focus()
+
+    assert await JsFetcher(user_agent="test")._screenshot(page)
+
+    assert await page.locator("main").inner_html() == code
+
+
 async def test_the_limit_keeps_the_first_elements_that_give_a_picture(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     monkeypatch.setattr(js_fetcher, "MAX_SHOTS_PER_PAGE", 3)
     images = ["<img src='/none.png' width='1' height='1'>"] * 2

@@ -87,14 +87,9 @@ class _Finding(Protocol):
 
 
 def _key(finding: _Finding) -> tuple[str, str, str]:
-    """The same for one problem on one element, in whichever state it shows.
-
-    Not ``target_hash``: taking a picture leaves an empty ``style`` on a field, so
-    one placeholder in a dialog was reported again for the next button that opens it.
-    """
+    """The same for one problem on one element, in whichever state it shows."""
     row = finding.to_repo_kwargs()
-    code = str(row["html_snippet"]).replace(' style=""', "")
-    return str(row["rule_id"]), str(row["target_selector"]), code
+    return str(row["rule_id"]), str(row["target_selector"]), str(row["html_snippet"])
 
 
 @dataclass(frozen=True)

@@ -37,6 +37,7 @@ from audit.analyzer.alfa import AlfaError
 from audit.analyzer.alfa_states import FOCUS_SCREENSHOT_RULES, AlfaPageChecks, alfa_xpath
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
+from audit.analyzer.browser_check_finding import PICTURE_OPTIONS
 from audit.analyzer.focus import FocusProbe, FocusResult
 from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
 from audit.analyzer.interaction import (
@@ -1853,7 +1854,7 @@ class JsFetcher:
         if page in self._no_screenshots:
             raise BrowserTimeout("The page's last screenshot had no answer in time.")
         try:
-            return await page.screenshot(**options)
+            return await page.screenshot(**PICTURE_OPTIONS, **options)
         except BrowserTimeout:
             self._no_screenshots.add(page)
             log.info(
