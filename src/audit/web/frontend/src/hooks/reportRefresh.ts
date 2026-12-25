@@ -53,7 +53,8 @@ const TRY_AGAIN_MS = 15_000;
  * So, for these queries, `error` means that there is nothing to show:
  *
  * - A refresh that failed leaves the screen as it is. Axcess tries again every
- *   15 seconds, and says so once for all screens (RefreshFailedNotice).
+ *   15 seconds, or sooner where a screen has a timer of its own (Reports), and
+ *   says so once for all screens (RefreshFailedNotice).
  * - When the server says no (401, 403 or 404: the person may not see the
  *   report, or it was deleted), the error takes the screen's place at once,
  *   without a second try. What was there before never comes back (`forget`),
@@ -173,8 +174,8 @@ export function useRefreshFailed(): "report" | "live page" | null {
   );
 }
 
-/** When to load it again by itself. A query with a timer of its own asks for this too. */
-export const nextTry = (query: Pick<Query, "state">) => (refreshFailed(query) ? TRY_AGAIN_MS : false);
+/** When to load it again by itself, for a query without a timer of its own. */
+const nextTry = (query: Pick<Query, "state">) => (refreshFailed(query) ? TRY_AGAIN_MS : false);
 
 const isReportQuery = (query: Query) => REPORT_QUERIES.includes(String(query.queryKey[0]));
 

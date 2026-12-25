@@ -22,7 +22,6 @@ import { cn } from "../lib/cn";
 import { RULE_CHECK_HELP } from "../lib/labels";
 import { isReport, ruleChecksText } from "../lib/terms";
 import { liveSearchParams } from "../lib/liveSearchParams";
-import { nextTry } from "../hooks/reportRefresh";
 import { useRememberedParams } from "../hooks/useRememberedParams";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
@@ -370,8 +369,24 @@ const NO_SITES: SiteGroup[] = [];
 /** The view parameters Reports keeps for the tab (see ScansRoute). */
 const REMEMBERED_VIEW = ["open", "sort"] as const;
 
-/** How often Reports refreshes while a scan is running. */
-const RUNNING_REFRESH_MS = 5_000;
+/**
+ * How often Reports loads its list again, while it is open and in view.
+ *
+ * Always, not only while a scan runs. A scan is not only started in this
+ * window: the `axcess` command, an AI agent and another window can start one,
+ * stop it or delete its report, and the list learns of that only by asking.
+ * Until 2026-12-25 it asked only while it knew of a running scan, so a scan
+ * started in a terminal did not show until Reports was opened again. One look
+ * takes the server about 10 ms (measured with 63 reports), and nothing on the
+ * screen is drawn again unless something changed.
+ *
+ * Rejected: asking less often while nothing runs. That is the time someone
+ * waits here for the scan they just started in a terminal, and a longer wait
+ * looks as if it did not start (W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/, paraphrased: give people feedback on
+ * what is happening).
+ */
+const LIST_REFRESH_MS = 5_000;
 
 export default function ScansRoute() {
   // The view lives in the URL, not in component state: the order
@@ -430,13 +445,9 @@ export default function ScansRoute() {
   const { data: sites = NO_SITES, isLoading, isError } = useQuery({
     queryKey: ["scans", "sites"],
     queryFn: api.listSites,
-    // While a scan runs, refresh so the list and the Last scanned card move on
-    // by themselves when it finishes; the desktop app gets no focus event to
-    // refetch on. Nothing running, nothing polled, unless a refresh failed.
-    refetchInterval: (query) =>
-      query.state.data?.some((site) => site.scans.some((scan) => scan.status === "running"))
-        ? RUNNING_REFRESH_MS
-        : nextTry(query),
+    // The desktop app gets no focus event to refetch on, so the list moves on
+    // by asking: when a scan starts, elsewhere too, and when it finishes.
+    refetchInterval: LIST_REFRESH_MS,
   });
   const protectedIdentity = useProtectedIdentityContext();
   const protectedReports = useQuery({

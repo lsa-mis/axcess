@@ -184,7 +184,6 @@ async def test_the_list_of_reports_stays(live_server: tuple[str, int], new_page:
     await report.refresh_fails()
 
     await expect(report.table).to_have_js_property("mine", True)
-    # Nothing is running, so nothing else would load it again.
     report.says = None
     await report.page.clock.fast_forward(15_000)
     await expect(report.notice).to_be_hidden()

@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { checkedCountText, checkedShare } from "../lib/scanProgress";
 import type { ScanSummary, SiteGroup } from "../api/types";
 import { siteLabel } from "./ReportCrumb";
-import { Card } from "./ui";
+import { Card, StatusMessage } from "./ui";
 import { cn } from "../lib/cn";
 import { useScanQuery } from "../hooks/useScanQuery";
 
@@ -15,14 +15,29 @@ import { useScanQuery } from "../hooks/useScanQuery";
  * it. The developer removed the card: the table's first row is that site,
  * with the same link (routes/Scans.tsx). The running scan stays, since the
  * table shows a running scan only once its site is opened.
+ *
+ * It can come while the reader is on the page: the `axcess` command, an AI
+ * agent or another window can start a scan, and Reports loads its list again
+ * every few seconds (LIST_REFRESH_MS there). So a screen reader hears of it,
+ * politely and once for each scan (WCAG 2.2 SC 4.1.3 Status Messages, Level
+ * AA). That status is always here, empty while nothing runs, because one that
+ * comes together with its words may not be read. Rejected: the banner itself
+ * as the status. Its page count changes every few seconds, and each change
+ * would be read out.
  */
 export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
   const running = sites.flatMap((site) => site.scans).find((scan) => scan.status === "running");
-  if (!running) return null;
   return (
-    <div className="mb-6">
-      <RunningScanBanner scan={running} />
-    </div>
+    <>
+      <StatusMessage className="sr-only">
+        {running && `A scan of ${siteLabel(running.seed_url)} is running.`}
+      </StatusMessage>
+      {running && (
+        <div className="mb-6">
+          <RunningScanBanner scan={running} />
+        </div>
+      )}
+    </>
   );
 }
 

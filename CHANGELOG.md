@@ -868,6 +868,9 @@ merge.
   a screen reader now reads that link as "Open image #12". It had no name.
 - Reports: while a scan runs, its row says how many pages it has so far. It said
   0 until the scan ended.
+- Reports: a scan started with the `axcess` command, by an AI agent or in another
+  window now shows by itself, within about five seconds. Before, it showed only
+  after you opened Reports again. A screen reader now says that a scan is running.
 - Public site, Get started: the yellow note in the download card had grey
   text, below the 7:1 contrast the site keeps for text. It is dark now,
   like the same note everywhere else.
