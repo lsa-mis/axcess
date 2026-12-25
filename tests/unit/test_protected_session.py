@@ -6,10 +6,13 @@ import io
 import os
 import threading
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+from audit.analyzer.interaction.safety import mark_operated
+from audit.crawler.fetcher import FetchError
 from audit.protected import companion
 from audit.protected import session as session_module
 from audit.protected.egress import EgressViolation
@@ -171,6 +174,7 @@ class _FakeRequest:
     method: str
     url: str
     resource_type: str = "document"
+    frame: object = None
 
 
 @dataclass
@@ -203,7 +207,7 @@ class _FakeResponse:
         self.disposed = True
 
 
-@dataclass
+@dataclass(eq=False)  # As in Playwright, a page is equal to itself only.
 class _FakePage:
     url: str = "about:blank"
     goto_calls: list[tuple[str, int, str]] = field(default_factory=list)
@@ -531,7 +535,90 @@ async def test_manual_session_is_headed_ephemeral_and_scans_after_verification()
     assert playwright.stopped
 
 
-@dataclass
+@pytest.mark.parametrize("window_open", [True, False])
+@pytest.mark.parametrize(
+    ("landed", "start"),
+    [
+        ("home?ticket=ST-1&tab=2", "home?tab=2"),
+        ("home?tab=2#access_token=A1&expires_in=3600", "home?tab=2"),
+        ("home#/courses?state=MI", "home#/courses"),
+        ("home#/access_token=A1&expires_in=3600", "home"),
+        ("home#/courses#access_token=A1", "home#/courses"),
+        ("home?show=staff;faculty&ticket=ST-1", "home?show=staff;faculty"),
+        ("home?tab=2#my-courses", "home?tab=2#my-courses"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_scan_starts_without_the_ticket_that_the_sign_in_left(
+    landed: str, start: str, window_open: bool
+) -> None:
+    """The scan may not open an address with one. So the report had no page, and
+    its settings kept the ticket."""
+    session, _, _, _, page = _session_with_fake_browser()
+    try:
+        await session.start()
+        page.url = f"https://app.example.edu/{landed}"
+        if not window_open:
+            session._kept = session_module._KeptSignIn({}, {}, page.url)
+            session._page = None
+        assert session.enter_scan_mode() == f"https://app.example.edu/{start}"
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_page_may_ask_for_an_address_with_a_secret_and_axcess_may_not() -> None:
+    """Applications check their session with these names, and filters use them too.
+
+    Refused, a page looked signed out, or gave way to the browser's error page. A
+    link with a token, or a button that sends one, can change something.
+    """
+    session, _, _, _, page = _session_with_fake_browser()
+    site, used = "https://app.example.edu", _FakePage()
+    mark_operated(used)  # type: ignore[arg-type]
+    window = _FakePopup(opener_page=used)
+
+    async def answer(address: str, kind: str = "document", tab: _FakePage | None = None) -> str:
+        request = _FakeRequest("GET", address, kind, SimpleNamespace(page=tab or _FakePage()))
+        route = _FakeRoute(request)
+        await session._route_guard.handle_route(route)  # type: ignore[arg-type]
+        return route.actions[0][0]
+
+    try:
+        await session.start()
+        page.url = f"{site}/home"
+        session.enter_scan_mode()
+
+        assert await answer(f"{site}/courses?state=MI") == "continue"
+        assert await answer(f"{site}/me?key=1", "fetch") == "continue"
+        assert await answer("https://login.example.edu/authorize?state=a1") == "continue"
+        assert await answer("https://cdn.example.edu/chart.png?token=1", "image") == "continue"
+        for refused in (
+            "http://app.example.edu/",
+            "https://a@app.example.edu/",
+            "https://10.0.0.1/",
+        ):
+            assert await answer(f"{refused}?state=MI") == "abort"
+
+        # Once Axcess has used a page, that can be why it asks, or opens a window.
+        for tab in (used, window):
+            assert await answer(f"{site}/confirm?token=1", "fetch", tab) == "abort"
+            assert await answer(f"{site}/menu?page=1", "fetch", tab) == "continue"
+
+        # A link: the browser is not asked at all.
+        fetcher = session.create_shared_js_fetcher(may_check=lambda address: address == site)
+        assert fetcher._may_check(site)
+        assert not fetcher._may_check("https://elsewhere.example.org/")
+        for closed in ("confirm?token=1", "#/confirm?token=1", "#/confirm;token=1"):
+            with pytest.raises(FetchError, match="may not open"):
+                await fetcher.fetch(f"{site}/{closed}")
+        for opened in ("reports?page=2", "#/courses?page=2", "#my-courses", "#//courses"):
+            assert fetcher._may_open(f"{site}/{opened}")
+    finally:
+        await session.close()
+
+
+@dataclass(eq=False)
 class _FakePopup(_FakePage):
     """A tab another page opened — what an SSO/LTI handoff produces."""
 

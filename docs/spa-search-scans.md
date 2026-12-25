@@ -49,7 +49,8 @@ rendering, so it is unavailable with **Fast crawl without a browser** or with
 Siteimprove Alfa as the only rule engine.
 
 1. Leave the search page URL blank to use the scan's starting page, or enter
-   a page within the scan scope.
+   a page within the scan scope. When the scan signs in, that address cannot have
+   a part that can hold a secret, such as `?token=` or `?state=`.
 2. Add the input's accessible label (or a CSS selector) and a non-sensitive
    example value. Native selects support choosing an option by its label.
 3. Enable **Press a search button** for submitted forms. Leave it off for

@@ -13,6 +13,9 @@ such as email addresses, and first steps of its own:
 * :mod:`audit.protected.redaction`, for what the AI model is given, for notes
   and reasons when they are saved, and for sign-in scans.
 
+The guard for sign-in scans (:mod:`audit.protected.egress`) uses it too: to decide
+which links such a scan may open, and for what its log shows.
+
 The order of :class:`SecretsInLinks` matters. A user name and a password go
 first, because a pattern for email addresses would take only the end of a
 password, along with the host. Then come the redactor's own steps. What is left
@@ -298,7 +301,8 @@ class SecretsInLinks:
     is_secret: Callable[[str], bool]
     #: The redactor's patterns for private details in a text.
     hide_patterns: Callable[[str], str]
-    #: Whether the code that opens a private file is a secret, too.
+    #: Whether the code that opens a private file is a secret, too. Not in what a person
+    #: wrote, where the link has to open, and not for which links a sign-in scan may open.
     file_codes: bool = True
 
     def in_url(self, url: str, own_steps: Callable[[str], str]) -> str:

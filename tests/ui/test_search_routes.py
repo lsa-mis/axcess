@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from audit.analyzer.alfa import AlfaAvailability
 from audit.crawler.orchestrator import CrawlConfig
-from audit.crawler.search import SearchOutcome
+from audit.crawler.search import SearchConfig, SearchOutcome
 from audit.db import repo
 from audit.db.schema import connect
 from audit.web import server
@@ -174,6 +174,42 @@ def test_refusal_names_the_setting_without_echoing_the_request(
     # of it may be the request that was rejected.
     assert len(message) <= 400
     assert "do-not-echo" not in response.text
+
+
+@pytest.mark.parametrize("query", ["state=MI", "view=all;ticket=1"])
+def test_a_sign_in_scan_says_that_it_opens_no_search_page_with_a_secret(
+    seeded_db: tuple[Path, Path, int], query: str
+) -> None:
+    """Before the person signs in. It searched nothing, and the report counted the page
+    as one that could not be loaded."""
+    db_path, blob_dir, _ = seeded_db
+    search = {**SEARCH, "page_url": f"https://example.test/search?{query}"}
+    app = server.create_app(db_path=db_path, blob_dir=blob_dir)
+    with TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 45000)) as client:
+        response = client.post(
+            "/api/local-login-scans",
+            json={
+                "seed_url": "https://example.test/",
+                "authorization_acknowledged": True,
+                "search": search,
+            },
+            headers={"origin": "http://127.0.0.1:8765"},
+        )
+    assert response.status_code == 422
+    message = response.json()["error"]
+    assert "Search page URL" in message
+    assert message.endswith("blank to search the starting page.")  # Nothing is cut off.
+    public = server._search_setup_refusal(
+        SearchConfig.model_validate(search), seed_url="https://example.test/", whole_host=True
+    )
+    # A search of the starting page: where the sign-in ends, and without its secret.
+    starting = server._search_setup_refusal(
+        SearchConfig.model_validate(SEARCH),
+        seed_url="https://example.test/login?next=%2Fcourses%3Fstate%3DMI",
+        whole_host=True,
+        signed_in=True,
+    )
+    assert (public, starting) == ("", "")
 
 
 def test_search_with_alfa_alone_runs_and_fast_scan_is_refused(

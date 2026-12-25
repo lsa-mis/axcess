@@ -674,7 +674,10 @@ def test_start_url_does_not_narrow_the_configured_scope(tmp_db: sqlite3.Connecti
     assert summary.seed_url.rstrip("/") == base.rstrip("/")
 
 
-def test_out_of_scope_start_url_falls_back_to_the_seed(tmp_db: sqlite3.Connection) -> None:
+@pytest.mark.parametrize("query", ["", "?next=%2Fgo%3Ftoken%3D1"])
+def test_out_of_scope_start_url_falls_back_to_the_seed(
+    tmp_db: sqlite3.Connection, query: str
+) -> None:
     """An unusable entry point must not produce a zero-page scan.
 
     Every job is scope-checked again when it is leased, so seeding a URL
@@ -685,7 +688,7 @@ def test_out_of_scope_start_url_falls_back_to_the_seed(tmp_db: sqlite3.Connectio
     with _serve() as base:
         config = CrawlConfig(
             js_eager=False,
-            seed_url=f"{base}/subdir/",
+            seed_url=f"{base}/subdir/{query}",
             start_url="http://127.0.0.1:9/elsewhere.html",
             max_pages=20,
             rps=100.0,
@@ -699,6 +702,8 @@ def test_out_of_scope_start_url_falls_back_to_the_seed(tmp_db: sqlite3.Connectio
     assert urls, "an out-of-scope start URL emptied the crawl instead of falling back"
     assert f"{base}/subdir/deep.html" in urls
     assert not any("127.0.0.1:9" in u for u in urls)
+    # A sign-in scan opens no address with a token, so it starts without that part.
+    assert not any("token" in u for u in urls)
 
 
 def test_default_start_url_is_unchanged_behaviour(tmp_db: sqlite3.Connection) -> None:

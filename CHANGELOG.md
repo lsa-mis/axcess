@@ -576,10 +576,11 @@ merge.
 - AI features and files with **Remove private details** hide one more kind of
   secret in a link: a named code that opens a private file for anyone who has the
   link, such as `sig` (Azure), `X-Amz-Signature` (Amazon), `verifier` (Canvas) or
-  `rlkey` (Dropbox). In a redacted file, such a link may no longer open. What
-  Axcess takes out of the notes you save has not changed, so a Dropbox link there
-  still opens. A code in the path of a link, as SharePoint and Box have it, can
-  still show.
+  `rlkey` (Dropbox). In a redacted file, such a link may no longer open. The log
+  file of a sign-in scan hides these codes too. Which links such a scan opens has
+  not changed. What Axcess takes out of the notes you save has not changed either,
+  so a Dropbox link there still opens. A code in the path of a link, as SharePoint
+  and Box have it, can still show.
 - Scans: one image with an address that cannot be read, such as
   `http://example.edu:port/logo.png`, no longer costs its page everything else.
   The report showed the page as loaded, with no issues, and without its links
@@ -767,6 +768,10 @@ merge.
   field, and a page that checks a field when it loses focus marked it in
   error before the press, so the press changed nothing (Section 508's test
   pages). Click-Through left radio buttons ticked (W3C's BAD survey).
+- All scans: a "Back" button on a page led Click-Through off that page. So
+  Click-Through missed the rest of the page, and so did the checks after it, such as
+  the **Zoom and layout check**. Now the scan stays on the page. The checks after
+  Click-Through also missed a page with tabs that change its address. Now they do not.
 - Form error check: the scan's log now has one line per form with its
   result, its reason, and, for a form sent empty, the reply's status and
   title.
@@ -838,6 +843,35 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a page that adds an anchor to its own
   address, such as `#overview` on a page with tabs, no longer ends the whole scan as
   failed. Links with an anchor, such as `help#contact`, are now followed too.
+- Hosted Axcess behind a sign-in proxy: a page whose address has a parameter such as
+  `state`, `session` or `key`, as in `courses?state=MI`, no longer ends the whole scan
+  as failed. If the sign-in ends on such a page, for example one with `?ticket=`, the
+  scan now starts there. Before, it asked for a new sign-in every time.
+- Sign-in scans, in the app and hosted: a page can now load an address with such a
+  parameter by itself, as in any browser. Many sites check that way whether you are
+  signed in. Axcess blocked it, so their pages could look signed out. A page that moves
+  itself to such an address was reported with the issues of the browser's own error
+  page. On a page that does so, the form error check does not run, because it would
+  have to open that address again.
+- Sign-in scans in the app: a link to an address with such a parameter counts as
+  blocked under "How this scan ran". It counted as a page that could not be loaded.
+  Axcess does not open these links, because a token in a link can change something.
+  Now that includes links with the parameter after a `#`, as in `#/confirm?token=1`.
+- Sign-in scans, in the app and hosted: a link with such a parameter inside another
+  address, as in `go?next=/confirm?token=1`, now stays closed too.
+- Sign-in scans in the app: if the sign-in ended on an address with a ticket, such as
+  `home?ticket=...`, the report had no pages, and its settings kept the ticket. The
+  scan now starts on that page without the ticket. It also no longer keeps a token that
+  a sign-in leaves after a `#`. The log file shows `[redacted]` in place of a ticket or
+  a token in an address.
+- Sign-in scans in the app: **New scan** says at once that a search page cannot have
+  such a parameter in its address, as in `search?state=MI`. Before, you signed in, and
+  then that page could not be loaded.
+- Hosted Axcess behind a sign-in proxy: when Axcess looks for text in images, it no
+  longer opens a page again for each of its images.
+- Hosted Axcess behind a sign-in proxy: a page that sends the browser on to another
+  website still ends the scan as failed. But no check runs on that website first.
+  Before, the keyboard check pressed keys there.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

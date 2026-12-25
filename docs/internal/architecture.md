@@ -619,8 +619,8 @@ How it works:
    is closed, no new one takes its place, and the scan goes on with the tabs
    that are left. Without the last one the scan ends early, as if its browser
    had closed, and a note on the report says why.
-6. The crawl starts where sign-in landed, and the scope still comes from the
-   URL you typed.
+6. The crawl starts where sign-in landed, without a ticket or a token that the
+   sign-in left in the address. The scope still comes from the URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
    temporary profile.
 
@@ -630,6 +630,22 @@ Rules that are fixed for login scans:
 - The start URL must use HTTPS and a DNS name, not an IP address,
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
+- The scan itself opens no address with a parameter that can hold a secret, such
+  as `token`, `state` or `key`: before or after a `#`, or inside another address, as
+  in `?next=/confirm?token=1`. A token in an address can change something. The
+  report counts a link to one as blocked, and the form does not take one as the
+  search page. If a page puts one in its own address bar, its forms are not checked,
+  because that check opens the page again.
+- The start URL may have one inside another address, as in `/login?next=...`,
+  because you chose it. The sign-in window opens it as you typed it. The scan starts
+  without that part.
+- A page may load such an address by itself, as in any browser. That ends when
+  Axcess first uses the page: presses a key, moves the focus, scrolls or clicks
+  (`mark_operated` in `analyzer/interaction/safety.py`). It begins again when
+  Axcess opens the next page (`open_page`), and not sooner, because what a click
+  sets off can come much later, or on the page that the click led to. One gap is
+  left: Chromium does not always ask Axcess about a request that a page sends while
+  the browser leaves it.
 - The scan cannot be resumed.
 - The AI checks, when chosen, run only on a model service on this computer
   (`_local_login_model_endpoint` in `src/audit/web/server.py`).
@@ -642,7 +658,8 @@ A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By
 default it stores rendered HTML and element screenshots of signed-in pages in
 the normal, unencrypted database and blob folder; "Don't store rendered pages"
-turns both off. The server log records each page's URL and title.
+turns both off. The server log records each page's title and URL. In a URL it
+shows `[redacted]` in place of what can be a secret.
 
 ### Protected companion (off by default)
 
