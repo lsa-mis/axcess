@@ -84,6 +84,7 @@ if TYPE_CHECKING:
         BrowserContext,
         Page,
         Playwright,
+        Request,
         Route,
         ViewportSize,
     )
@@ -312,6 +313,21 @@ def _origin_only(url: str) -> str:
     return f"{parts.scheme}://{parts.hostname}"
 
 
+#: The kinds of request, as Playwright names them, for what a page shows or runs.
+_PARTS_OF_A_PAGE = frozenset(
+    {"font", "image", "manifest", "media", "script", "stylesheet", "texttrack"}
+)
+
+
+def _asks_for_a_part(request: Request) -> bool:
+    """Whether a page asks for a part of itself, such as a picture, a style or a frame."""
+    if request.resource_type in _PARTS_OF_A_PAGE:
+        return True
+    with contextlib.suppress(Exception):  # A new window's first request has no frame yet.
+        return request.is_navigation_request() and request.frame.parent_frame is not None
+    return False
+
+
 class _SessionRouteGuard:
     """One context route handler whose constraints tighten after sign-in."""
 
@@ -391,6 +407,8 @@ class _SessionRouteGuard:
             validate = self._validate_setup_request
         elif await asks_by_itself(request):
             validate = self._validate_scan_request
+        elif _asks_for_a_part(request):
+            validate = self._validate_part_of_operated_page
         else:
             validate = self._validate_operated_request
         try:
@@ -487,6 +505,14 @@ class _SessionRouteGuard:
         # token in an address often means that it changes something, as in
         # ``/confirm?token=...``, so it stays refused, like a link to one
         # (``create_shared_js_fetcher``).
+        if may_hold_secret(url):
+            raise EgressViolation("sensitive_query_parameter")
+        self._policies.scan.validate_url(url)
+
+    def _validate_part_of_operated_page(self, *, method: str, url: str, resource_type: str) -> None:
+        # The same, but a token inside a value may pass. An image service and a
+        # document viewer get the address of the file in that way, with its token, and
+        # some load only when Axcess scrolls.
         self._policies.scan.validate_url(url)
 
 
@@ -1016,6 +1042,9 @@ class ManualAuthenticationSession:
             # page's own script reads it there, and can send it on.
             may_open=lambda address: not may_hold_secret(address),
             may_check=may_check,
+            # Axcess fetches some of a page's stylesheets again, for its saved copy, and
+            # the route guard does not see those requests.
+            address_rule=self._policies.scan,
             max_rendered_html_chars=max_rendered_html_chars,
             idle_timeout_ms=idle_timeout_ms,
             search_explorer=search_explorer,

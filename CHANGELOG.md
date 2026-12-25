@@ -27,6 +27,10 @@ merge.
   network that the site names, so they stay out of the report. A site that
   changes where its name leads in the middle of a scan (DNS rebinding) can still
   get past this. A scan that starts on your own network works as before.
+- Sign-in scans, in the app and hosted: Axcess itself fetches some of a page's
+  styles again. It now does so only from public addresses that use encryption
+  (`https`). Before, a page could make it ask a computer on your own network. A scan
+  in the app also saved the answer in the report.
 - A user name and password in a start address, as in
   `https://name:password@example.edu`, are no longer saved. Axcess keeps them in
   memory while it scans, and takes them out of older reports. Such a report can
@@ -850,7 +854,9 @@ merge.
   Axcess does not open these links, because a token in a link can change something.
   Now that includes links with the parameter after a `#`, as in `#/confirm?token=1`.
 - Sign-in scans, in the app and hosted: a link with such a parameter inside another
-  address, as in `go?next=/confirm?token=1`, now stays closed too.
+  address, as in `go?next=/confirm?token=1`, now stays closed too. Once Axcess has used
+  a page, for example pressed a key there, that page can ask for such an address only
+  for what it shows, such as a picture.
 - Sign-in scans in the app: if the sign-in ended on an address with a ticket, such as
   `home?ticket=...`, the report had no pages, and its settings kept the ticket. The
   scan now starts on that page without the ticket. It also no longer keeps a token that

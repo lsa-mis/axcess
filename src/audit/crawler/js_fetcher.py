@@ -78,7 +78,7 @@ if TYPE_CHECKING:
         ViewportSize,
     )
 
-    from audit.protected.egress import ScanAddressRule
+    from audit.protected.egress import AddressRule
 
 log = get_logger(__name__)
 
@@ -498,12 +498,13 @@ class JsFetcher:
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
-        address_rule: ScanAddressRule | None = None,
+        address_rule: AddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
-        # Which addresses this scan's pages may go to
-        # (``audit.crawler.scan_browser``). A shared (signed-in) context has
-        # its own policy and is not given one.
+        # Which addresses this scan may load: where its pages go
+        # (``audit.crawler.scan_browser``), and the stylesheets below. A shared
+        # (signed-in) context checks its pages' requests itself, so there only
+        # the stylesheets ask.
         self._address_rule = address_rule
         # The start address's sign-in (``audit.crawler.start_sign_in``), as
         # Playwright ``http_credentials`` limited to that address's origin.
@@ -740,7 +741,7 @@ class JsFetcher:
                     page = await ctx.new_page()
                 else:  # Defensive narrowing for static type checking.
                     raise RuntimeError("JsFetcher has no browser context")
-                if self._address_rule is not None:
+                if self._address_rule is not None and self._shared_context is None:
                     guard = await guard_page(
                         page, self._address_rule, credentials=self._http_credentials
                     )

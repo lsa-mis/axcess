@@ -519,6 +519,51 @@ def test_a_sheet_is_not_fetched_from_an_address_the_scan_may_not_load() -> None:
     assert "http://10.0.0.1/secret.css" not in request.calls
 
 
+def test_a_sign_in_scan_fetches_a_sheet_only_from_where_its_pages_may_load_one() -> None:
+    """Public https, also after a redirect and for an import. An address with a token may
+    stay, as for the page itself, or the saved copy would lose that sheet."""
+    from audit.protected.session import build_manual_auth_policies
+
+    unknown = {"later.test"}
+
+    def look_up(host: str) -> tuple[str, ...]:
+        if host in unknown:
+            raise OSError("No answer.")
+        return ("8.8.8.8",)
+
+    kept, plain = "https://cdn.test/site.css?token=1", "http://cdn.test/site.css"
+    private, later = "https://10.0.0.1/site.css", "https://later.test/site.css"
+    css = "a{color:red}"
+    request = _Request(
+        {
+            **dict.fromkeys((kept, f"{kept}#v2", plain, private, later), (200, css)),
+            "https://cdn.test/moved.css": (302, "/site.css?token=1"),
+            "https://cdn.test/to-http.css": (302, plain),
+            "https://cdn.test/to-private.css": (302, private),
+            "https://cdn.test/imports.css": (200, f'@import "{private}";b{{}}'),
+        }
+    )
+    policies = build_manual_auth_policies(
+        approved_target_origins=["https://www.test"], resolver=look_up
+    )
+    cache = ss.SheetCache(address_rule=policies.scan)
+
+    async def saved(*addresses: str) -> list[str | None]:
+        return [await cache.get(request, address) for address in addresses]  # type: ignore[arg-type]
+
+    moved, *refused = (
+        f"https://cdn.test/{n}.css" for n in ("moved", "to-http", "to-private", "imports")
+    )
+    assert asyncio.run(saved(kept, f"{kept}#v2", moved)) == [css] * 3
+    assert asyncio.run(saved(plain, private, *refused)) == [None] * 5
+    assert not {plain, private} & set(request.calls)
+
+    # A lookup that fails says nothing about the address, so the next page asks again.
+    assert asyncio.run(saved(later)) == [None]
+    unknown.clear()
+    assert asyncio.run(saved(later)) == [css]
+
+
 def test_an_oversized_fetched_sheet_is_refused() -> None:
     request = _Request({"https://cdn.test/big.css": (200, "x" * (ss.MAX_SHEET_BYTES + 1))})
     cache = ss.SheetCache()

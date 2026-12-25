@@ -643,9 +643,14 @@ Rules that are fixed for login scans:
   Axcess first uses the page: presses a key, moves the focus, scrolls or clicks
   (`mark_operated` in `analyzer/interaction/safety.py`). It begins again when
   Axcess opens the next page (`open_page`), and not sooner, because what a click
-  sets off can come much later, or on the page that the click led to. One gap is
+  sets off can come much later, or on the page that the click led to. A picture, a
+  style or a frame of a used page may still have a secret inside another address: an
+  image service or a document viewer gets the address of a file that way. One gap is
   left: Chromium does not always ask Axcess about a request that a page sends while
   the browser leaves it.
+- Axcess fetches some of a page's stylesheets again, for its saved copy
+  (`SheetCache`). It does so only from where the page may load one by itself: a
+  public `https` address, also after a redirect.
 - The scan cannot be resumed.
 - The AI checks, when chosen, run only on a model service on this computer
   (`_local_login_model_endpoint` in `src/audit/web/server.py`).

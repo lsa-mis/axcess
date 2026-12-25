@@ -46,7 +46,7 @@ from audit.logging import get_logger
 if TYPE_CHECKING:
     from playwright.async_api import Browser, Page, Playwright
 
-    from audit.protected.egress import ScanAddressRule
+    from audit.protected.egress import AddressRule
 
 log = get_logger(__name__)
 
@@ -94,7 +94,7 @@ class PageGuard:
 
 
 async def guard_page(
-    page: Page, rule: ScanAddressRule, *, credentials: Mapping[str, Any] | None = None
+    page: Page, rule: AddressRule, *, credentials: Mapping[str, Any] | None = None
 ) -> PageGuard:
     """Apply ``rule`` to every document ``page`` requests. Call before ``goto``.
 

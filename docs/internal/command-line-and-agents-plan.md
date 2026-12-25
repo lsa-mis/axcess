@@ -474,10 +474,12 @@ loading from a second local server):
   reads neither answer. Page-level DevTools hooks and Chromium's navigation
   switches did not stop them.
 - **Not part of 3g, found on the way.** In a sign-in scan the same
-  stylesheet download does not go through the sign-in scan's address policy.
-  Low: left open by the developer, 2026-12-07. The fix is small: give the
-  sign-in scan's `SheetCache` a `ScanAddressRule`, and keep `guard_page` off
-  in its shared browser, which has its own guard.
+  stylesheet download did not go through the sign-in scan's address policy.
+  Low: left open by the developer, 2026-12-07. Closed 2026-12-24, after a
+  review of pull request 172 named it again: the policy itself answers now
+  (`ProtectedEgressPolicy.refusal`), because a `ScanAddressRule` would let
+  plain `http` through. `guard_page` stays off in the shared browser, which
+  has its own guard.
 
 ### Step 3b in detail: the per-launch key (built 2026-12-07)
 
