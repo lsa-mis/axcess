@@ -8,11 +8,16 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from support.gguf import gguf
+from support.rich_scan import second_result
+from typer.main import get_command
 
+from audit.actions import command
 from audit.actions.catalogue import ACTIONS, FILE_BY_WORD, ScanStart
 from audit.actions.client import ActionError, Picture, Problem, Server, run_action
 from audit.actions.files import chosen
@@ -65,7 +70,12 @@ def occurrence(seeded_db: tuple[Path, Path, int]) -> int:
 
 
 def _do(
-    client: TestClient, name: str, *, new_file: Any = None, **given: Any
+    client: TestClient,
+    name: str,
+    *,
+    new_file: Any = None,
+    transport: httpx.BaseTransport | None = None,
+    **given: Any,
 ) -> tuple[Any, list[str]]:
     action = next(action for action in ACTIONS if action.name == name)
     asked = action.input(**given)
@@ -75,7 +85,7 @@ def _do(
         Server(str(client.base_url).rstrip("/"), ""),
         client="command-line",
         new_file=new_file,
-        transport=through(client),
+        transport=transport or through(client),
     )
     return result, list(action.lines(asked, result))
 
@@ -276,6 +286,13 @@ def test_a_person_records_the_manual_checks_and_finishes_the_review(
     assert caught.value.problem == Problem.REFUSED
 
 
+def _on_its_element(scan_id: int, page: int, issue: str, occurrence: int) -> str:
+    """The inspector's address for one occurrence, where Manual review is offered. That of
+    the page alone, which each problem had, marks nothing (2026-12-24)."""
+    chosen = urlencode({"issue": issue, "occurrence": occurrence})
+    return f"/scans/{scan_id}/pages/{page}/inspect?{chosen}"
+
+
 def test_pages_are_listed_shown_and_reviewed(
     client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
 ) -> None:
@@ -288,7 +305,7 @@ def test_pages_are_listed_shown_and_reviewed(
     assert any(line.startswith(f"Occurrence #{occurrence}: Form elements") for line in lines)
     image = shown["images"][0]["image_on_page"]
 
-    _, lines = _do(
+    saved, lines = _do(
         client,
         "page review",
         report=scan_id,
@@ -298,7 +315,15 @@ def test_pages_are_listed_shown_and_reviewed(
         image_on_page=[image],
         notes="Seen",
     )
-    assert f"Occurrence #{occurrence}: Checked: confirmed" in lines
+    problem, another = (one["problem"] for one in saved["answers"])
+    assert problem != another
+    assert f"Occurrence #{occurrence}: Checked: confirmed, problem #{problem}" in lines
+    assert f"Image on page #{image}: Checked: confirmed, problem #{another}" in lines
+    key = shown["images"][0]["issue_key"]
+    issue, _ = _do(client, "issue show", report=scan_id, issue=key)
+    (listed,) = issue["confirmed"]
+    assert listed["problem"] == another
+    assert listed["app_address"] == _on_its_element(scan_id, number, key, image)
     shown, _ = _do(client, "page show", report=scan_id, page=number)
     (reviewed,) = [row for row in shown["occurrences"] if row["occurrence"] == occurrence]
     assert (reviewed["review"]["decision"], reviewed["review"]["notes"]) == ("report", "Seen")
@@ -329,6 +354,193 @@ def test_pages_are_listed_shown_and_reviewed(
             decision="repeat",
             occurrence=[occurrence],
         )
+    assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_an_alfa_issue_type_without_its_outcome_lists_its_problems(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """Its key from before it had one. "issue show" takes that key, and said that
+    nothing was confirmed (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        conn.execute(
+            "UPDATE page_a11y_findings SET pipeline = 'alfa', rule_id = 'sia-r8' WHERE id = ?",
+            (occurrence,),
+        )
+        [page] = conn.execute(
+            "SELECT page_id FROM page_a11y_findings WHERE id = ?", (occurrence,)
+        ).fetchone()
+    these = {"report": scan_id, "page": page, "occurrence": [occurrence]}
+    _do(client, "page review", decision="problem", **these)
+    for issue in ("alfa:sia-r8:failed", "alfa:sia-r8"):
+        shown, _ = _do(client, "issue show", report=scan_id, issue=issue)
+        assert shown["total_confirmed"] == 1, issue
+        # The inspector knows only the whole key.
+        there = _on_its_element(scan_id, page, "alfa:sia-r8:failed", occurrence)
+        assert shown["confirmed"][0]["app_address"] == there, issue
+
+
+def test_a_repeat_is_of_a_problem_that_the_issue_lists(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """The number to give for a repeat is where a person or an agent looks for it."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        page = int(
+            conn.execute(
+                "SELECT page_id FROM page_a11y_findings WHERE id = ?", (occurrence,)
+            ).fetchone()[0]
+        )
+        # The same kind of field again, further down the page.
+        conn.execute(
+            "INSERT INTO page_a11y_findings (page_id, scan_id, pipeline, rule_id, wcag_sc, "
+            "wcag_scs, wcag_level, impact, help, help_url, target_selector, failure_summary, "
+            "html_snippet, target_hash, status, engine_outcome) "
+            "SELECT page_id, scan_id, pipeline, rule_id, wcag_sc, wcag_scs, wcag_level, impact, "
+            "help, help_url, '#second', failure_summary, '<input id=\"second\">', 'second', "
+            "status, engine_outcome FROM page_a11y_findings WHERE id = ?",
+            (occurrence,),
+        )
+        second = int(conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0])
+    shown, _ = _do(client, "page show", report=scan_id, page=page)
+    kinds = {row["occurrence"]: (row["issue_key"], row["kind"]) for row in shown["occurrences"]}
+    assert kinds[occurrence] == kinds[second]
+    assert kinds[occurrence][0] == "axe:label"
+
+    def review(number: int, decision: str, **more: Any) -> tuple[Any, list[str]]:
+        return _do(
+            client,
+            "page review",
+            report=scan_id,
+            page=page,
+            decision=decision,
+            occurrence=[number],
+            **more,
+        )
+
+    saved, _ = review(occurrence, "problem", title="Fields in the form")
+    problem = saved["answers"][0]["problem"]
+    _, lines = review(second, "repeat", repeat_of=problem)
+    assert f"Occurrence #{second}: Checked: a repeat of problem #{problem}" in lines
+
+    issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
+    (listed,) = issue["confirmed"]
+    assert issue["total_confirmed"] == 1
+    assert (listed["problem"], listed["title"], listed["repeats"]) == (
+        problem,
+        "Fields in the form",
+        1,
+    )
+    assert listed["app_address"] == _on_its_element(scan_id, page, "axe:label", occurrence)
+    assert any(
+        line.startswith(f"Confirmed problem #{problem}: “Fields in the form”, 1 repeat, on ")
+        for line in lines
+    )
+    (hint,) = [line for line in lines if line.startswith("To mark a repeat of one: ")]
+    typed = hint.partition(": axcess page review ")[2]
+    assert typed == f"{scan_id} PAGE repeat --repeat-of {problem} --occurrence NUMBER"
+    # The command takes it as it is written, with the two numbers filled in.
+    typed = typed.replace("PAGE", str(page)).replace("NUMBER", str(second))
+    pages = get_command(command.app).commands["page"]
+    pages.commands["review"].make_context("review", typed.split())
+    _, lines = _do(client, "page show", report=scan_id, page=page)
+    assert any(f"Checked: a repeat of problem #{problem}." in line for line in lines)
+
+    # Not a problem after all, and the only one of its kind.
+    _, lines = review(occurrence, "not-a-problem")
+    assert "To check again: 1 repeat" in lines
+    with pytest.raises(ActionError, match="confirmed problem in this report") as caught:
+        review(second, "repeat", repeat_of=problem)
+    assert caught.value.problem == Problem.WRONG_INPUT
+
+    # Like the other lists, this one can start further on, so all of it is in reach.
+    # The oldest of a very long one was not (2026-12-24).
+    for number in (occurrence, second):
+        review(number, "problem")
+    these = {"report": scan_id, "issue": "axe:label", "limit": 1}
+    first, lines = _do(client, "issue show", **these)
+    more = "There are more confirmed problems: 2 in all. To see them, add --offset 1."
+    assert more in lines
+    rest, lines = _do(client, "issue show", **these, offset=1)
+    assert [len(part["confirmed"]) for part in (first, rest)] == [1, 1]
+    assert len({one["problem"] for part in (first, rest) for one in part["confirmed"]}) == 2
+    assert not any("more confirmed problems" in line for line in lines)
+
+
+def test_an_element_with_two_problems_is_listed_once_with_both_numbers(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """Either is what ``--repeat-of`` takes, and an answer can name either. Only the first
+    was listed (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        [page] = conn.execute(
+            "SELECT page_id FROM page_a11y_findings WHERE id = ?", (occurrence,)
+        ).fetchone()
+        beside = second_result(conn, occurrence, failure_summary="Something else is wrong")
+    these = {"report": scan_id, "page": page, "occurrence": [occurrence, beside]}
+    saved, _ = _do(client, "page review", decision="problem", **these)
+    first, second = (answer["problem"] for answer in saved["answers"])
+    issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
+    (listed,) = issue["confirmed"]
+    assert (listed["problem"], listed["other_numbers"]) == (first, [second])
+    assert any(line.startswith(f"Confirmed problem #{first}, #{second}: ") for line in lines)
+
+
+def test_the_command_works_with_a_server_that_is_older(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """``--server`` can name one from before a repeat named its problem. "page show"
+    and "issue show" gave nothing, and "page review" saved the answer and then ended
+    with an error (2026-12-24)."""
+    scan_id, now = seeded_db[2], through(client)
+
+    def review(stored: dict[str, Any] | None) -> dict[str, Any] | None:
+        return stored and {name: stored[name] for name in ("decision", "notes", "updated_at")}
+
+    def older(request: httpx.Request) -> httpx.Response:
+        """The same answer, without what such a server does not send."""
+        if request.url.path.endswith("/confirmed-problems"):
+            return httpx.Response(404, json={"detail": "Not Found"})
+        answer = now.handler(request)
+        body = answer.json()
+        if request.method == "PUT":
+            body = review(body)
+        found, images = body.get("a11y_findings", []), body.get("image_occurrences", [])
+        for one in (*found, *images):
+            one["review"] = review(one["review"])
+            for name in ("kind", "colors", "words", "cant_tell"):
+                del one[name]
+        for one in found:
+            del one["issue_key"]
+        return httpx.Response(answer.status_code, json=body)
+
+    def do(name: str, **given: Any) -> tuple[Any, list[str]]:
+        given = {"report": scan_id, **given}
+        return _do(client, name, transport=httpx.MockTransport(older), **given)
+
+    page = _do(client, "page list", report=scan_id, sort="occurrences")[0]["pages"][0]["page_id"]
+    image = do("page show", page=page)[0]["images"][0]["image_on_page"]
+    these = {"page": page, "occurrence": [occurrence], "image_on_page": [image]}
+    saved, lines = do("page review", decision="problem", notes="Seen", **these)
+    assert lines[:3] == [
+        f"Occurrence #{occurrence}: Checked: confirmed",
+        f"Image on page #{image}: Checked: confirmed",
+        "Notes: Seen",
+    ]
+    assert [(one["decision"], one["problem"]) for one in saved["answers"]] == [("report", None)] * 2
+    shown, lines = do("page show", page=page)
+    [reviewed] = [one for one in shown["occurrences"] if one["occurrence"] == occurrence]
+    assert (reviewed["review"]["decision"], reviewed["review"]["repeat_of"]) == ("report", None)
+    assert any(line.endswith("Checked: confirmed. Notes: Seen") for line in lines)
+    # It does not say that nothing is confirmed, because it cannot know.
+    issue, lines = do("issue show", issue="axe:label")
+    assert (issue["confirmed"], issue["total_confirmed"]) == ([], None)
+    assert issue["row"]["issue_key"] == "axe:label"
+    assert not any("onfirmed problem" in line for line in lines)
+    with pytest.raises(ActionError, match="no issue type") as caught:
+        do("issue show", issue="axe:not-there")
     assert caught.value.problem == Problem.NOT_FOUND
 
 

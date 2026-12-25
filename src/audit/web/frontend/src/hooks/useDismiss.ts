@@ -45,6 +45,14 @@ export function useDismiss(
       if (target?.contains(container.current)) return;
       if (outside(target)) close();
     };
+    // A press inside a frame, such as the inspector's saved copy, is not sent
+    // to this page. It takes the focus from the window, and the frame has it.
+    const onBlur = () => {
+      window.setTimeout(() => {
+        const now = document.activeElement;
+        if (now?.tagName === "IFRAME" && outside(now)) close();
+      });
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -54,10 +62,12 @@ export function useDismiss(
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("focusin", onFocus);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
     };
     // The listeners keep the `close` from when the panel opened, so `close`
     // must only set state, as `() => setOpen(false)` does; re-adding them on

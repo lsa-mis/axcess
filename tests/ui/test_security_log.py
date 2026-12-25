@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from support.app_routes import every_route
+from support.reviews import to_put_back
 
 from audit.db.schema import connect
 from audit.web import security_log, server
@@ -166,6 +167,61 @@ def test_an_answer_is_recorded_because_it_can_change_a_status(record: Record) ->
         "decision": "not_a_problem",
         "occurrences": [987654],
         "images_on_page": [],
+        "repeat_of": None,
+        "repeats": [],
+        "repeat_images_on_page": [],
+        "repeat_count": 0,
+    }
+    assert "typed-notes" not in record.text
+
+
+def test_an_answer_that_includes_repeats_says_which_and_how_many(record: Record) -> None:
+    """One yes can include 500 others. Of a list, the record keeps the first 50 numbers."""
+    review = f"/api/scans/{record.scan_id}/pages/1/review"
+    others = list(range(987001, 987061))
+    answer = {
+        "decision": "repeat",
+        "a11y_finding_ids": [987654],
+        "repeat_of": 321,
+        "repeat_elements": [
+            {"a11y_finding_ids": others[:2], "page_image_ids": [987100]},
+            *({"a11y_finding_ids": [one]} for one in others[2:]),
+        ],
+    }
+    record.ask("PUT", review, PROGRAM, json=answer)
+    title = {"a11y_finding_ids": [987654], "title": "typed-title"}
+    record.ask("PUT", review, PROGRAM, json=title)
+    repeat, _ = record.events
+    assert (repeat["decision"], repeat["repeat_of"], repeat["repeat_count"]) == ("repeat", 321, 61)
+    assert (repeat["repeats"], repeat["repeat_images_on_page"]) == (others[:50], [987100])
+    assert "typed-title" not in record.text
+
+
+def test_an_undo_is_recorded_with_what_it_put_back(
+    record: Record, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """It can change many answers, and a status with each."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        page, image = conn.execute(
+            "SELECT pi.page_id, pi.id FROM page_images pi JOIN pages p ON p.id = pi.page_id "
+            "WHERE p.scan_id = ? ORDER BY pi.id LIMIT 1",
+            (scan_id,),
+        ).fetchone()
+    report = f"/api/scans/{scan_id}"
+    answer = {"decision": "not_a_problem", "page_image_ids": [image], "notes": "typed-notes"}
+    saved = record.ask("PUT", f"{report}/pages/{page}/review", WINDOW, json=answer).json()
+    back = {"changed": to_put_back(saved["changed"])}
+    record.ask("POST", f"{report}/reviews/undo", WINDOW, json=back)
+    _, undo = record.events
+    assert _brief(undo) == {
+        "event": "occurrence.undo_review",
+        "client": "window",
+        "done": True,
+        "report": scan_id,
+        "review_count": 1,
+        "occurrences": [],
+        "images_on_page": [image],
     }
     assert "typed-notes" not in record.text
 

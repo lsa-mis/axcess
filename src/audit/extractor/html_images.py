@@ -16,7 +16,7 @@ from urllib.parse import urljoin
 
 from selectolax.parser import HTMLParser, Node
 
-from audit.extractor.places import Place, Places
+from audit.extractor.places import Place, Places, in_editor
 
 
 @dataclass(frozen=True)
@@ -42,13 +42,15 @@ class ImageElement:
     ``tag`` is ``img`` or ``source``. ``place`` counts that kind of element
     (``img``, or ``picture > source``) through the body, as :mod:`places`
     explains; None for an element no browser count includes. ``candidate`` is
-    the URL exactly as the attribute wrote it, before it was resolved.
+    the URL exactly as the attribute wrote it, and ``url`` the resolved one.
     """
 
     tag: str
     place: Place | None
     candidate: str
+    url: str
     alt: str | None
+    in_editor: bool
 
 
 def extract_image_refs(body: bytes, base_url: str) -> list[ImageRef]:
@@ -82,13 +84,15 @@ def locate_image_refs(body: bytes, base_url: str) -> dict[int, ImageElement]:
         return {}
     places = Places(tree, root=tree.body)
     out: dict[int, ImageElement] = {}
-    for position, node, candidate, _, _ in _walk_refs(tree, base_url):
+    for position, node, candidate, resolved, _ in _walk_refs(tree, base_url):
         is_img = node.tag == "img"
         out[position] = ImageElement(
             tag="img" if is_img else "source",
             place=places.of(node, "img" if is_img else "picture > source"),
             candidate=candidate,
+            url=resolved,
             alt=_alt_text(node),
+            in_editor=in_editor(node),
         )
     return out
 

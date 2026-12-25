@@ -470,7 +470,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": ["string"],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -551,7 +550,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -625,7 +623,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -706,7 +703,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -800,7 +796,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": ["string"],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -1177,7 +1172,9 @@
         {
           "before_screenshot_hash": "null|string",
           "can_suggest": "boolean",
+          "cant_tell": "boolean",
           "click_path": {"anyOf": ["null", ["string"]]},
+          "colors": {"anyOf": ["null", ["string"]]},
           "criterion_sc": "null|string",
           "element_place": "null",
           "engine_evidence_json": "null|string",
@@ -1188,11 +1185,20 @@
           "html_snippet": "string",
           "id": "integer",
           "impact": "null|string",
+          "issue_key": "string",
+          "kind": "string",
           "manual_review_hint": "absent|string",
           "pipeline": "string",
           "revealed_by": "null|string",
           "revealed_state_key": "null|string",
-          "review": {"decision": "string", "notes": "string", "updated_at": "string"},
+          "review": {
+            "decision": "string",
+            "id": "integer",
+            "notes": "string",
+            "repeat_of": "integer|null",
+            "title": "string",
+            "updated_at": "string"
+          },
           "rule_id": "string",
           "screenshot_focused": "boolean",
           "screenshot_hash": "null|string",
@@ -1200,7 +1206,8 @@
           "target_display": "absent|string",
           "target_selector": "string",
           "wcag_level": "null|string",
-          "wcag_sc": "null|string"
+          "wcag_sc": "null|string",
+          "words": "string"
         }
       ],
       "image_occurrences": [
@@ -1208,10 +1215,13 @@
           "above_fold": "integer",
           "alt_text": "null|string",
           "can_suggest": "boolean",
+          "cant_tell": "boolean",
+          "colors": "null",
           "content_hash": "string",
           "context_snippet": "null|string",
           "hidden_in_copy": "boolean",
           "issue_key": "null|string",
+          "kind": "string",
           "locator": {
             "candidate": "null|string",
             "index": "integer",
@@ -1223,10 +1233,18 @@
           "occurrence_id": "integer",
           "ocr_text": "null|string",
           "position": "integer",
-          "review": {"decision": "string", "notes": "string", "updated_at": "string"},
+          "review": {
+            "decision": "string",
+            "id": "integer",
+            "notes": "string",
+            "repeat_of": "integer|null",
+            "title": "string",
+            "updated_at": "string"
+          },
           "src_url_canonical": "string",
           "vlm_classification": "null|string",
-          "vlm_rationale": "null|string"
+          "vlm_rationale": "null|string",
+          "words": "string"
         }
       ],
       "page": {
@@ -1238,6 +1256,93 @@
         "title": "string",
         "url_normalized": "string"
       }
+    }
+  },
+  "GET /api/scans/{scan_id}/pages/{page_id}/reviews": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "reviews": [
+        {
+          "a11y_finding_id": "integer",
+          "decision": "string",
+          "id": "integer",
+          "notes": "string",
+          "page_image_id": "null",
+          "repeat_of": "integer|null",
+          "title": "string",
+          "updated_at": "string"
+        }
+      ]
+    }
+  },
+  "GET /api/scans/{scan_id}/confirmed-problems (axe issue)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "confirmed": [
+        {
+          "a11y_finding_ids": ["integer"],
+          "colors": "null",
+          "kind": "string",
+          "page_id": "integer",
+          "page_image_ids": [],
+          "page_title": "string",
+          "page_url": "string",
+          "repeats": {"[id]": "absent|integer"},
+          "review_id": "integer",
+          "review_ids": ["integer"],
+          "title": "string",
+          "words": "string"
+        }
+      ],
+      "total_confirmed": "integer"
+    }
+  },
+  "GET /api/scans/{scan_id}/confirmed-problems (image issue)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "confirmed": [
+        {
+          "a11y_finding_ids": [],
+          "colors": "null",
+          "kind": "string",
+          "page_id": "integer",
+          "page_image_ids": ["integer"],
+          "page_title": "string",
+          "page_url": "string",
+          "repeats": {"[id]": "integer"},
+          "review_id": "integer",
+          "review_ids": ["integer"],
+          "title": "string",
+          "words": "string"
+        }
+      ],
+      "total_confirmed": "integer"
+    }
+  },
+  "GET /api/scans/{scan_id}/confirmed-problems (contrast issue)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "confirmed": [
+        {
+          "a11y_finding_ids": ["integer"],
+          "colors": ["string"],
+          "kind": "string",
+          "page_id": "integer",
+          "page_image_ids": [],
+          "page_title": "string",
+          "page_url": "string",
+          "repeats": {},
+          "review_id": "integer",
+          "review_ids": ["integer"],
+          "title": "string",
+          "words": "string"
+        }
+      ],
+      "total_confirmed": "integer"
     }
   },
   "GET /api/scans/{scan_id}/evaluation": {

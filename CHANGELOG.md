@@ -154,11 +154,29 @@ merge.
   many occurrences that is, and how many are left out.
 - Page inspector: **Manual review** asks one question about each flagged
   element, **Is this a real problem?** There is no dialog to open and close.
-  **Yes, confirm it**, **Yes, but a repeat** and **No, not a problem** each
-  save in one press and show the next element, also from one page state to
-  the next. **Undo answer** takes back the last one. Two counts beside the
-  question say how many of the page's flagged elements are **checked** and
-  how many are **to check**.
+  **Yes, confirm it**, **Yes, but a repeat of…** and **No, not a problem** each
+  save in one press and show the next element to check, also from one page
+  state to the next. **Undo answer** takes back the last one. Two counts beside
+  the question say how many of the page's flagged elements are **checked** and
+  how many are **to check**. When it opens, the saved page scrolls to the
+  element it asks about.
+- Page inspector: a repeat says which confirmed problem it is the same as,
+  because one issue type can hold several. **Yes, but a repeat of…** opens a
+  list of the problems confirmed so far, on this page and on others. When the
+  page has more elements of the same kind, **If yes, include 9 more like this
+  one** answers them too, and says which ones they are. Where a check could not
+  decide, that box starts clear. **Change title** gives a problem a name of your
+  own. Repeats marked before stay, and say no problem until you choose one.
+- Page inspector: the outlines in the saved page say what is left. A dashed red
+  one is not checked yet; a solid green one with a check mark is. While Manual
+  review is open, yellow rings show what goes with the element you are on. Press
+  an outline, or Enter on it, to review that element. The **?** beside **Hide
+  highlights** shows a picture of each.
+- **LSA audit report**: each confirmed problem has its title and its own number
+  of repeats, such as “Partners”, 10 repeats. The **AI agent data** sheet has
+  both, as `reviewer_title` and `occurrence_repeats`.
+- `axcess page review` takes `--repeat-of` and `--title`, and `axcess issue
+  show` lists an issue type's confirmed problems with their numbers.
 - **No, not a problem** and the status **Not a problem** are one decision:
   each sets the other. The Excel files do not mention such an occurrence, not
   even in a count. Occurrences that already have this status get the answer
@@ -515,6 +533,14 @@ merge.
   keeps many reports.
 - Page inspector: a page state whose name is very long opens. Axcess said that
   the report had no saved copy of it.
+- Page inspector: closing **Manual review**, or opening another section, right
+  after an answer no longer leaves a large empty space above the page.
+- Tick boxes with a hint, such as **Remove private details (redact)** in
+  **Export report**: a screen reader says the hint once. It was a part of the
+  box's name as well.
+- **LSA audit report**: an element deep in a page, which the Alfa check can
+  record twice, is listed once. The counts in **Export report** have it once
+  too, as the ITS technical review did.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
 - Scans: a link that nothing can be loaded from, such as one that redirects to an

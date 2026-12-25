@@ -359,7 +359,19 @@ def upsert_page(
     ``rendered_html`` is the gzip-compressed rendered document captured during
     the crawl (NULL when unavailable or too large). The inspector loads it
     straight from storage instead of re-rendering the live page.
+
+    What an earlier reading found on the page is dated before this one, even in the same
+    second, until it is found again. ``audit.typed_text`` tells by these times which
+    reading an element's code is from, and they are whole seconds (2026-12-24).
     """
+    conn.execute(
+        """
+        UPDATE page_a11y_findings SET created_at = datetime('now', '-1 second')
+         WHERE created_at >= CURRENT_TIMESTAMP
+           AND page_id = (SELECT id FROM pages WHERE scan_id = ? AND url_normalized = ?)
+        """,
+        (scan_id, url_normalized),
+    )
     cur = conn.execute(
         """
         INSERT INTO pages (
@@ -713,6 +725,7 @@ def upsert_axe_violation(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             screenshot_hash = excluded.screenshot_hash,
             -- revealed_by is deliberately NOT updated. The load-state
             -- pass runs first, so a finding visible without any
@@ -813,6 +826,7 @@ def upsert_keyboard_finding(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             criterion_sc = excluded.criterion_sc,
             screenshot_hash = excluded.screenshot_hash,
             before_screenshot_hash = excluded.before_screenshot_hash,
@@ -1093,6 +1107,7 @@ def upsert_semantic_finding(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             criterion_sc = excluded.criterion_sc,
             updated_at = CURRENT_TIMESTAMP
         """,
@@ -1319,6 +1334,7 @@ def upsert_alfa_finding(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             criterion_sc = excluded.criterion_sc,
             engine_outcome = excluded.engine_outcome,
             engine_evidence_json = excluded.engine_evidence_json,

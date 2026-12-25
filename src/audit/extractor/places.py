@@ -18,7 +18,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from selectolax.lexbor import LexborNode
 from selectolax.parser import HTMLParser, Node
+
+from audit.element_words import is_typed_in
 
 _HIDDEN_FROM_INSPECTOR = frozenset({"template", "noscript"})
 
@@ -37,6 +40,17 @@ def hidden_from_inspector(node: Node) -> bool:
     parent = node.parent
     while parent is not None:
         if parent.tag in _HIDDEN_FROM_INSPECTOR:
+            return True
+        parent = parent.parent
+    return False
+
+
+def in_editor(node: Node | LexborNode) -> bool:
+    """True inside an editor: somebody put the element there, and typed its words."""
+    parent = node.parent
+    while parent is not None:
+        attributes = {name: value or "" for name, value in parent.attributes.items()}
+        if is_typed_in(parent.tag or "", attributes):
             return True
         parent = parent.parent
     return False

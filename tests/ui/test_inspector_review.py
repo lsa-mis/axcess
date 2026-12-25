@@ -2,11 +2,16 @@
 
 "Manual review" is one of the drawers above the page. In it is one question
 about the flagged element on screen, "Is this a real problem?", with three
-answers: "Yes, confirm it", "Yes, but a repeat" and "No, not a problem". One
-press saves the answer and the issue notes, shows for a moment that it did, and
-opens the next element (in the next page state too: test_inspector_across_states).
-"Undo answer" takes the last one back. The notes save by themselves; leaving
-the page asks first only when they could not be saved.
+answers: "Yes, confirm it", "No, not a problem" and "Yes, but a repeat of…",
+which lists the confirmed problems to choose from. One press saves the answer
+and the issue notes, shows for a moment that it did, and opens the next element
+to check (in the next page state too: test_inspector_across_states). "Undo
+answer" takes the last one back. The notes save by themselves; leaving the page
+asks first only when they could not be saved.
+
+No two elements here are of one kind (each has a class of its own), so a "yes"
+is about one element. What it can include, which problem a repeat is of, and
+titles are in test_inspector_repeats.
 """
 
 from __future__ import annotations
@@ -36,17 +41,22 @@ playwright_async = pytest.importorskip("playwright.async_api")
 expect = playwright_async.expect
 
 RULE = "review-case"
-CAPTURE = (
-    "<!doctype html><html><body><main>"
-    '<button id="one"></button><p>Some text between.</p><button id="two"></button>'
-    "</main></body></html>"
+ONE, TWO, THIRD = (
+    f'<button id="{name}" class="{name}"></button>' for name in ("one", "two", "three")
 )
-FINDINGS = [("#one", '<button id="one"></button>'), ("#two", '<button id="two"></button>')]
-THREE = CAPTURE.replace("</main>", '<p>B</p><button id="three"></button></main>')
-THREE_FINDINGS = [*FINDINGS, ("#three", '<button id="three"></button>')]
+CAPTURE = (
+    f"<!doctype html><html><body><main>{ONE}<p>Some text between.</p>{TWO}</main></body></html>"
+)
+FINDINGS = [("#one", ONE), ("#two", TWO)]
+THREE = CAPTURE.replace("</main>", f"<p>B</p>{THIRD}</main>")
+THREE_FINDINGS = [*FINDINGS, ("#three", THIRD)]
 # What Axcess suggests for each of them.
 SUGGESTED = "Edge case.\nWhere: a button with no text.\nedge."
-YES, REPEAT, NO = "Yes, confirm it", "Yes, but a repeat", "No, not a problem"
+YES, NO = "Yes, confirm it", "No, not a problem"
+# It opens the list of confirmed problems. Once one is chosen, its name says it.
+REPEAT = "Yes, but a repeat of…"
+# What a button with no text is called until a person gives the problem a title.
+NO_WORDS = "“Button”"
 NO_SERVER = "The Axcess server did not respond. Check that it is still running."
 # The Manual review button's name while notes on this page could not be saved.
 # Chromium puts a space around the hidden comma (the button lays out its parts
@@ -121,6 +131,22 @@ def _answer(page: Any, name: str) -> Any:
     return _question(page).get_by_role("button", name=name, exact=True)
 
 
+def _repeat(page: Any) -> Any:
+    """The third answer, whatever problem its name says.
+
+    It says if its list is open. Each problem in that is the whole answer too.
+    """
+    answers = _question(page).get_by_role("button", name=re.compile("^Yes, but a repeat"))
+    return answers.and_(page.locator("[aria-expanded]"))
+
+
+def _problem(page: Any, name: str) -> Any:
+    """One confirmed problem in that answer's open list, by the start of its name."""
+    listed = _question(page).get_by_role("listitem")
+    whole = re.compile(rf"^Yes, but a repeat of {re.escape(name)}")
+    return listed.get_by_role("button", name=whole)
+
+
 def _counts(page: Any) -> Any:
     """How many are checked and how many are left, beside the question."""
     return _question(page).locator("p + span")
@@ -136,8 +162,16 @@ LOOKS_PRESSABLE = """part => [part, ...part.querySelectorAll("*")].some(one => {
 
 
 def _said(page: Any) -> Any:
-    """What the last press did. The section's other status is the notes' own."""
+    """What the last press did, or what the element is answered as.
+
+    The section's other statuses are for a screen reader only: the element just
+    opened, its title, and the notes (``_notes_said``).
+    """
     return _panel(page).get_by_role("status").first
+
+
+def _notes_said(page: Any) -> Any:
+    return _panel(page).get_by_role("status").last
 
 
 def _notes(page: Any) -> Any:
@@ -169,6 +203,12 @@ async def _press(page: Any, button: Any) -> None:
     await button.click()
 
 
+async def _mark_as_repeat(page: Any, problem: str) -> None:
+    """Answer "Yes, but a repeat of" that problem, with the pointer."""
+    await _press(page, _repeat(page))
+    await _problem(page, problem).click()
+
+
 async def test_review_by_keyboard_alone(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -189,23 +229,25 @@ async def test_review_by_keyboard_alone(
     await expect(drawer).to_have_accessible_name("Manual review")
 
     question, notes, said = _question(page), _notes(page), _said(page)
-    confirm, repeat = _answer(page, YES), _answer(page, REPEAT)
+    confirm, repeat = _answer(page, YES), _repeat(page)
 
     # That a press moves on is said before anyone presses one (the
     # developer's request, 2026-12-23), on screen and to a screen reader.
-    moves_on = "Choose an answer to save it and move to the next element."
+    moves_on = "Choose an answer to save it and move to the next element to check."
     await expect(question.get_by_text(moves_on, exact=True)).to_be_visible()
     await expect(question).to_have_accessible_description(moves_on)
 
     # The question, its three answers, then the notes: read and reached in the
     # order a person needs them (SC 2.4.3 Focus Order, Level A), after the
-    # drawer button that is left in the row.
-    assert await question.get_by_role("button").all_inner_texts() == [YES, REPEAT, NO]
+    # drawer button that is left in the row. Nothing here is like another, so
+    # there is no tick box to include more.
+    assert await question.get_by_role("button").all_inner_texts() == [YES, NO, REPEAT]
+    await expect(question.get_by_role("checkbox")).to_have_count(0)
     for control in (
         _drawer_button(page, "Element information"),
         confirm,
-        repeat,
         _answer(page, NO),
+        repeat,
         notes,
     ):
         await page.keyboard.press("Tab")
@@ -231,7 +273,8 @@ async def test_review_by_keyboard_alone(
         }"""
     )
     await page.keyboard.press("Enter")
-    await expect(said).to_have_text("Saved element 1 as confirmed. 1 checked, 1 to check.")
+    # Named by its own words, until a person gives it a title.
+    await expect(said).to_have_text(f"Saved element 1 as {NO_WORDS}. 1 checked, 1 to check.")
     await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
     assert _reviews(db_path) == [("#one", "report", "The first button has no accessible name.")]
     # The pressed answer showed that it took, with a check mark and not by
@@ -239,18 +282,20 @@ async def test_review_by_keyboard_alone(
     # opened, which has no answer yet.
     assert await page.evaluate("window.__shown") == [["true", True], [None, False]]
 
-    # Focus stays on the answer. The words over it say that this is the last
-    # element: a press saves, and there is nowhere further to go.
+    # Focus stays on the answer. The words over it no longer promise another
+    # element: this is the last one to check.
     await expect(confirm).to_be_focused()
-    await expect(question).to_have_accessible_description(
-        "Choose an answer to save it. This is the last element."
-    )
+    await expect(question).to_have_accessible_description("Choose an answer to save it.")
     await expect(notes).to_have_value(SUGGESTED)
     await page.wait_for_timeout(300)
-    await page.keyboard.press("Tab")
-    await expect(repeat).to_be_focused()
+    # A repeat says of which problem: Down opens the list on the first one.
+    for control in (_answer(page, NO), repeat):
+        await page.keyboard.press("Tab")
+        await expect(control).to_be_focused()
+    await page.keyboard.press("ArrowDown")
+    await expect(_problem(page, NO_WORDS)).to_be_focused()
     await page.keyboard.press("Enter")
-    await expect(said).to_have_text("Saved element 2 as a repeat. All 2 checked.")
+    await expect(said).to_have_text(f"Saved element 2 as a repeat of {NO_WORDS}. All 2 checked.")
     await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
     await expect(repeat).to_be_focused()
     await expect(repeat).to_have_attribute("aria-current", "true")
@@ -259,19 +304,22 @@ async def test_review_by_keyboard_alone(
 
     # Stepping back shows the saved review; a suggestion never replaces it.
     await _step(page, "Previous element").click()
-    await expect(said).to_have_text("")
+    await expect(said).to_have_text(f"Element 1, checked: {NO_WORDS} and 1 repeat.")
     await expect(confirm).to_have_attribute("aria-current", "true")
     await expect(question.locator("[aria-current]")).to_have_count(1)
     await expect(notes).to_have_value("The first button has no accessible name.")
     await expect(notes).to_have_accessible_description("You can change this. It saves by itself.")
-    # Another answer takes its place, and the notes stay.
-    await _press(page, repeat)
-    await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
-    assert _reviews(db_path)[0] == (
-        "#one",
-        "repeat",
-        "The first button has no accessible name.",
+    # Another answer takes its place, and the notes stay. A repeat of what is no
+    # problem is none, so the other one is to check again, and comes up next.
+    await _press(page, _answer(page, NO))
+    await expect(said).to_have_text(
+        "Saved element 1 as not a problem. Its 1 repeat is back to check. 1 checked, 1 to check."
     )
+    await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
+    assert _reviews(db_path) == [
+        ("#one", "not_a_problem", "The first button has no accessible name."),
+        ("#two", None, ""),
+    ]
 
 
 async def test_no_and_the_status_not_a_problem_are_one_fact(
@@ -544,9 +592,8 @@ async def test_notes_save_by_themselves(
     page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
     await open_manual_review(page)
-    panel, notes = _panel(page), _notes(page)
-    said = panel.get_by_role("status").nth(1)
-    assert await panel.get_by_role("button").all_inner_texts() == [YES, REPEAT, NO]
+    notes, said = _notes(page), _notes_said(page)
+    assert await _panel(page).get_by_role("button").all_inner_texts() == [YES, NO, REPEAT]
 
     # A moment after the last key, while the reader is still in the box.
     await notes.fill("My own words.")
@@ -587,7 +634,7 @@ async def test_notes_save_by_themselves(
     # Nor does going to the answers, and then stepping on without one.
     await notes.fill("Written before looking at the answers.")
     await page.keyboard.press("Shift+Tab")
-    await expect(_answer(page, NO)).to_be_focused()
+    await expect(_repeat(page)).to_be_focused()
     await _step(page, "Next element").click()
     await _stored(db_path, [("#one", None, "Written before looking at the answers.")])
 
@@ -618,7 +665,7 @@ async def test_the_answers_stay_under_the_pointer(
     names = ("one", "two", "three")
     away = ' style="position:absolute;left:-9999px"'
     buttons = {
-        name: f'<button id="{name}"{away if name == more_above else ""}>{name}</button>'
+        name: f'<button id="{name}" class="{name}"{away * (name == more_above)}>{name}</button>'
         for name in names
     }
     capture = f"<!doctype html><html><body>{'<p>Text.</p>'.join(buttons.values())}</body></html>"
@@ -660,7 +707,7 @@ async def test_the_answers_stay_under_the_pointer(
         await page.wait_for_timeout(300)
         await page.mouse.down()
         await page.mouse.up()
-    await expect(_said(page)).to_have_text("Saved element 3 as confirmed. All 3 checked.")
+    await expect(_said(page)).to_have_text("Saved element 3 as “three”. All 3 checked.")
     assert await page.evaluate("window.__moved") == []
     assert len(_reviews(seeded_db[0])) == 3
 
@@ -703,6 +750,64 @@ async def test_the_answers_let_go_when_the_reader_scrolls(
     assert await page.evaluate("scrollY") == 150
 
 
+@pytest.mark.parametrize("pressed", ["Element information", "Manual review"])
+async def test_closing_the_section_right_after_an_answer_leaves_no_gap(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any, pressed: str
+) -> None:
+    """The answer that is held in place is gone with its section. The page made
+    room for it at the top, over 500 px of nothing (2026-12-23)."""
+    base, scan_id = live_server
+    page_id = seed(seeded_db[0], scan_id, THREE, RULE, THREE_FINDINGS)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
+    heading = page.get_by_role("heading", level=1)
+    before = await heading.bounding_box()
+    await _answer(page, YES).click()
+    await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
+    await _drawer_button(page, pressed).click()
+    await expect(_panel(page)).to_be_hidden()
+    await page.wait_for_timeout(300)
+    assert await heading.bounding_box() == before
+
+
+async def test_the_room_an_answer_made_goes_once_the_reader_is_past_it(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The first element has a note above the section, and the second has none, so
+    the page makes up for it at its top. That was still there after the section
+    was closed (2026-12-23). It cannot go at once: everything would move up, also
+    the button that closed it."""
+    base, scan_id = live_server
+    away = ONE.replace(">", ' style="position:absolute;left:-9999px">', 1)
+    findings = [("#one", away), *THREE_FINDINGS[1:]]
+    page_id = seed(seeded_db[0], scan_id, THREE.replace(ONE, away), RULE, findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    # The answers are in view, so that a press on one scrolls nothing.
+    await page.set_viewport_size({"width": 1280, "height": 720})
+    await open_manual_review(page)
+    await expect(box_note(page)).to_be_visible()
+    top = "document.querySelector('h1').getBoundingClientRect().top + scrollY"
+    before = await page.evaluate(top)
+    await _press(page, _answer(page, YES))
+    await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
+    await expect(box_note(page)).to_be_hidden()
+    assert await page.evaluate(top) > before + 10
+
+    close = _drawer_button(page, "Manual review")
+    at = await close.bounding_box()
+    await close.click()
+    await expect(_panel(page)).to_be_hidden()
+    await page.wait_for_timeout(300)
+    assert await close.bounding_box() == at
+    # Down past it, and back to the top: the page starts where it did.
+    await page.mouse.wheel(0, 400)
+    await page.wait_for_function(f"before => Math.abs({top} - before) < 1", arg=before)
+    assert await page.evaluate("scrollY") > 0
+    await page.mouse.wheel(0, -1000)
+    await page.wait_for_function("scrollY === 0")
+    assert await page.evaluate(top) == pytest.approx(before, abs=1)
+
+
 @pytest.mark.parametrize("width", [1280, 1024])
 async def test_the_section_keeps_its_height_from_one_answer_to_the_next(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any, width: int
@@ -724,9 +829,11 @@ async def test_the_section_keeps_its_height_from_one_answer_to_the_next(
             }).observe(panel);
         }"""
     )
-    for step, answer in enumerate((YES, REPEAT, NO), start=1):
-        await expect(_place(page)).to_contain_text(f"Flagged element {step} of 3")
-        await _press(page, _answer(page, answer))
+    await _press(page, _answer(page, YES))
+    await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
+    await _mark_as_repeat(page, NO_WORDS)
+    await expect(_place(page)).to_contain_text("Flagged element 3 of 3")
+    await _press(page, _answer(page, NO))
     await expect(_said(page)).to_have_text("Saved element 3 as not a problem. All 3 checked.")
     heights = await page.evaluate("window.__heights")
     assert max(heights) - min(heights) <= 2, heights
@@ -767,7 +874,7 @@ async def test_a_save_that_fails_keeps_the_element_and_the_notes(
     failed = f"Axcess could not save your notes. {NO_SERVER}"
     for typed in ("Keep these words.", "Keep these words. All of them."):
         await expect(notes).to_have_accessible_description(failed)
-        await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(failed)
+        await expect(_notes_said(page)).to_have_text(failed)
         await expect(notes).to_have_value(typed)
         await expect(drawer).to_have_accessible_name(NOT_SAVED)
         if typed == "Keep these words.":
@@ -875,18 +982,19 @@ async def test_review_passes_axe_and_fits_narrow_screens(
     # What each answer means for the Excel files is its hint, in words.
     for name, means in (
         (YES, "The Excel files list only these, with their issue notes."),
-        (REPEAT, "The Excel files leave it out."),
         (NO, "The Excel files leave it out."),
+        (REPEAT, "The LSA audit report counts it with the problem that it repeats."),
     ):
         await expect(_answer(page, name)).to_have_accessible_description(
             re.compile(re.escape(means) + "$")
         )
 
-    # With every control there is: an answer, its undo, the rest as repeats.
+    # With what can be done about an answer. The tick box, the open list and the
+    # title's field have the same checks in test_inspector_repeats.
     await _answer(page, YES).click()
     await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
     await expect(panel.get_by_role("button", name="Undo answer")).to_be_visible()
-    await expect(panel.get_by_role("button", name="Mark all 2 left as repeats")).to_be_visible()
+    await expect(panel.get_by_role("button", name="Change title")).to_be_visible()
     violations = await _axe(page, group)
     assert not violations, _render_violations(violations)
     # And on an element that has its answer, filled in.
@@ -966,7 +1074,7 @@ async def test_drawers_open_one_at_a_time_and_are_remembered(
     occurrences = evidence_panel.get_by_role("list").get_by_role("listitem")
     await expect(occurrences).to_have_count(2)
     await expect(occurrences.nth(0)).to_contain_text("Occurrence 1 of 2")
-    await expect(occurrences.nth(0)).to_contain_text('<button id="one"></button>')
+    await expect(occurrences.nth(0)).to_contain_text(ONE)
     await expect(occurrences.nth(1)).to_contain_text("Occurrence 2 of 2")
 
     # One at a time: opening another closes it, and it stays in the page.
@@ -1158,15 +1266,9 @@ async def test_both_views_are_on_one_element(
     of reach: no region, nothing to focus.
     """
     base, scan_id = live_server
-    capture = (
-        "<!doctype html><html><body><main>"
-        '<button id="one">First</button><p>Some text between.</p><button id="two">Second</button>'
-        "</main></body></html>"
-    )
-    findings = [
-        ("#one", '<button id="one">First</button>'),
-        ("#two", '<button id="two">Second</button>'),
-    ]
+    one, two = (ONE.replace("></", ">First</"), TWO.replace("></", ">Second</"))
+    capture = CAPTURE.replace(ONE, one).replace(TWO, two)
+    findings = [("#one", one), ("#two", two)]
     page_id = seed(seeded_db[0], scan_id, capture, RULE, findings)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
     info = page.locator("#inspect-element-panel")
@@ -1242,7 +1344,7 @@ async def test_the_question_counts_what_is_checked_and_what_is_left(
     await expect(counts).to_have_text("1 checked, 2 to check")
     assert not await counts.evaluate(LOOKS_PRESSABLE)
     await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
-    await _press(page, _answer(page, REPEAT))
+    await _mark_as_repeat(page, NO_WORDS)
     await expect(counts).to_have_text("2 checked, 1 to check")
     await expect(_place(page)).to_contain_text("Flagged element 3 of 3")
     await _press(page, _answer(page, NO))
@@ -1439,105 +1541,3 @@ async def test_suggested_notes_leave_out_axes_other_ways_to_fix(
     assert await _suggestion(new_page, base, scan_id, page_id, "link-name") == (
         "Links have no name for screen readers.\nWhere: a link with no text."
     )
-
-
-async def test_mark_all_left_as_repeats_in_one_press(
-    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
-) -> None:
-    """Confirm the first, step through the rest, mark them all as repeats; undo."""
-    base, scan_id = live_server
-    db_path = seeded_db[0]
-    page_id = seed(db_path, scan_id, THREE, RULE, THREE_FINDINGS)
-    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
-    await open_manual_review(page)
-    panel, notes, said, confirm = _panel(page), _notes(page), _said(page), _answer(page, YES)
-    bulk = panel.get_by_role("button", name=re.compile(r"^Mark .* left as"))
-    undo = panel.get_by_role("button", name="Undo 2 repeats", exact=True)
-
-    # Nothing confirmed in this issue yet: a repeat would be a repeat of
-    # nothing, so the bulk button is not offered.
-    await expect(confirm).to_be_visible()
-    await expect(bulk).to_have_count(0)
-
-    # Confirm the first element; then the other two can be marked.
-    await notes.fill("No name on the button.")
-    await confirm.click()
-    await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
-    await expect(bulk).to_have_text("Mark all 2 left as repeats")
-    await expect(bulk).to_have_accessible_description(
-        "Every flagged element in this page state with no answer yet becomes a repeat. "
-        "Elements already answered are not changed."
-    )
-
-    # Notes on the second, with no answer, are still being saved when the
-    # button is pressed: they must survive. By keyboard: one press, said in
-    # words, focus on its undo.
-    async def slow_notes(route: Any) -> None:
-        if len(json.loads(route.request.post_data)["a11y_finding_ids"]) == 1:
-            await asyncio.sleep(1)
-        await route.continue_()
-
-    await page.route("**/review", slow_notes)
-    await notes.fill("Looked at it.")
-    await page.keyboard.press("Shift+Tab")
-    await expect(bulk).to_be_focused()
-    await page.wait_for_timeout(300)
-    await page.keyboard.press("Enter")
-    await expect(undo).to_be_focused()
-    await expect(said).to_have_text("2 elements marked as repeats. All 3 checked.")
-    await expect(_answer(page, REPEAT)).to_have_attribute("aria-current", "true")
-    await expect(notes).to_have_value("Looked at it.")
-    assert _reviews(db_path) == [
-        ("#one", "report", "No name on the button."),
-        ("#two", "repeat", "Looked at it."),
-        ("#three", "repeat", ""),
-    ]
-
-    # Undo puts exactly those back, notes kept, and focus returns.
-    await page.wait_for_timeout(300)
-    await page.keyboard.press("Enter")
-    await expect(said).to_have_text(
-        "2 elements set back to not checked yet. 1 checked, 2 to check."
-    )
-    await expect(bulk).to_be_focused()
-    await expect(notes).to_have_value("Looked at it.")
-    assert _reviews(db_path) == [
-        ("#one", "report", "No name on the button."),
-        ("#two", None, "Looked at it."),
-        ("#three", None, ""),
-    ]
-
-    # Only the last thing done can be undone: an answer given after the bulk
-    # one ends its undo, so that undo can never take the answer back.
-    await page.wait_for_timeout(300)
-    await page.keyboard.press("Enter")
-    await expect(undo).to_be_focused()
-    await _press(page, confirm)
-    await expect(panel.get_by_role("button", name="Undo answer")).to_be_visible()
-    await expect(undo).to_have_count(0)
-    assert _reviews(db_path)[1:] == [("#two", "report", "Looked at it."), ("#three", "repeat", "")]
-
-
-async def test_the_last_one_left_is_marked_from_another_element(
-    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
-) -> None:
-    """On the last one itself, "Yes, but a repeat" is the same thing, so only
-    that is offered there."""
-    base, scan_id = live_server
-    db_path = seeded_db[0]
-    page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
-    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
-    await open_manual_review(page)
-    panel = _panel(page)
-    bulk = panel.get_by_role("button", name="Mark the last one left as a repeat", exact=True)
-
-    await _answer(page, YES).click()
-    await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
-    await expect(panel.get_by_role("button", name="Undo answer")).to_be_visible()
-    await expect(bulk).to_have_count(0)
-
-    await _step(page, "Previous element").click()
-    await _press(page, bulk)
-    await expect(_said(page)).to_have_text("1 element marked as a repeat. All 2 checked.")
-    await expect(panel.get_by_role("button", name="Undo 1 repeat", exact=True)).to_be_focused()
-    assert _reviews(db_path) == [("#one", "report", SUGGESTED), ("#two", "repeat", "")]

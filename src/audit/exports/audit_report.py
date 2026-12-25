@@ -38,6 +38,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -52,6 +53,8 @@ from audit.analyzer.alfa_evidence import (
     element_html,
     normalize_finding,
 )
+from audit.element_words import describe_element, element_title, image_title
+from audit.element_words import shorten as _short
 from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
@@ -69,6 +72,9 @@ from audit.labels import (
 )
 from audit.markdown_text import tags_as_text
 from audit.occurrence_reviews import ScanReviews
+from audit.repeat_groups import TEXT_IN_IMAGE
+from audit.synthesizer.alt_compare import text_shown
+from audit.typed_text import typed_findings, typed_images
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -286,6 +292,11 @@ class IssueLocation:
     # place, which has no element code. In a redacted export it is read from
     # the redacted copy of the evidence, like ``description``.
     html_snippet: str | None = None
+    # What the element says, or the image: a name for the place where no person
+    # gave it a title. The page's own text, and in a redacted export read from
+    # the redacted copy. See ``audit.element_words``, and ``audit.typed_text`` for
+    # what it leaves out.
+    words: str = ""
     # What the check reported about this place, whole and on one line.
     # ``detail`` is the same text cut to fit a sentence of the written report
     # (120 characters), which cuts a contrast result off before its colours.
@@ -306,6 +317,10 @@ class IssueLocation:
     # What the person who checked this place wrote about it: "Issue notes" in
     # the page inspector. Their words, which can quote the page.
     notes: str = ""
+    # The title they gave the problem, or "".
+    title: str = ""
+    # How many elements, on any page, they marked as repeats of this one.
+    repeats: int = 0
     # The alt text the local AI model suggested for this image, when a person
     # asked for one on the Images tab. A lead to check, and it can repeat
     # words from the image or the page.
@@ -1675,10 +1690,12 @@ def _locations_for_ids(
             """,  # noqa: S608, placeholders are int-only
             tuple(sample),
         ).fetchall()
+        typed = typed_findings(conn, sample)
         # "axe:image-alt", with or without an outcome after it.
         rule = row.issue_key.partition(":")[2].partition(":")[0]
         for raw in db_rows:
-            r = normalize_finding(redact_evidence(dict(raw)) if redact else dict(raw))
+            saved = redact_evidence(dict(raw)) if redact else dict(raw)
+            r = normalize_finding(saved)
             suggested, address, image = "", None, None
             if suggestions is not None and rule in _IMAGE_RULES:
                 # The saved code, not the redacted copy: an address with a
@@ -1701,7 +1718,7 @@ def _locations_for_ids(
                     description=(
                         target
                         if r["pipeline"] == "alfa"
-                        else _describe_dom_location(target, str(r["html_snippet"] or ""))
+                        else describe_element(target, str(r["html_snippet"] or ""))
                     ),
                     selector=(
                         str(r["target_selector"]) if target == STRUCTURED_TARGET_LABEL else target
@@ -1724,6 +1741,11 @@ def _locations_for_ids(
                         else str(r["html_snippet"] or "")
                     )
                     or None,
+                    words=element_title(
+                        str(saved["target_selector"] or ""),
+                        str(saved["html_snippet"] or ""),
+                        typed=r["finding_id"] in typed,
+                    ),
                     report=report or None,
                     messages=messages,
                     suggested_alt=suggested,
@@ -1746,7 +1768,9 @@ def _locations_for_ids(
                    i.id AS image_id, {address_sql(conn)} AS image_url,
                    i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
-                   pi.id AS page_image_id,
+                   pi.id AS page_image_id, pi.alt_text AS alt_text,
+                   pi.context_snippet AS snippet, i.has_svg_text AS drawing,
+                   {TEXT_IN_IMAGE} AS text_in_image,
                    f.id AS finding_id, f.status AS status
               FROM findings f
               JOIN images i ON i.id = f.image_id
@@ -1757,8 +1781,13 @@ def _locations_for_ids(
             """,  # noqa: S608, fixed column names, and placeholders are int-only
             tuple(sample),
         ).fetchall()
+        typed = typed_images(conn, [int(r["page_image_id"]) for r in db_rows])
         for r in db_rows:
             pos = r["position"]
+            shown = text_shown(r["text_in_image"], r["snippet"], drawing=bool(r["drawing"]))
+            says = [str(r["alt_text"] or ""), shown]
+            if redact:
+                says = [redact_field(text) for text in says]
             locations.append(
                 IssueLocation(
                     page_url=str(r["page_url"] or ""),
@@ -1772,6 +1801,7 @@ def _locations_for_ids(
                     detail=None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
+                    words=image_title(*says, typed=r["page_image_id"] in typed),
                     page_image_id=int(r["page_image_id"]) if placements else None,
                     suggested_alt=(suggestions.get(int(r["image_id"]), "") if suggestions else ""),
                     image_file=r["image_file"] or None,
@@ -1792,8 +1822,11 @@ class ReviewedLocations:
 
     #: Confirmed problems, each with its issue notes. Occurrences
     #: still open come first, each half in the order the scan recorded them.
+    #: Two results on one element are one place here, and one repeat below
+    #: (``ScanReviews.doubles``).
     to_report: list[IssueLocation]
-    #: How many are repeats: the same as one already confirmed.
+    #: How many are repeats: the same as one already confirmed. More than the
+    #: places' own ``repeats`` add up to when nobody said which one some are.
     repeats: int
     #: How many nobody has checked yet: each element once, as the Issues table
     #: counts them (``issues.elements_not_checked``), and an image at each
@@ -1846,6 +1879,17 @@ def reviewed_locations(
         occurrence: reviewed[occurrence].decision for occurrence in ids if occurrence in reviewed
     }
     order = [occurrence for occurrence in ids if decisions.get(occurrence) == "report"]
+    again = reviews.doubles
+    repeats = [
+        reviewed[occurrence].repeat_of
+        for occurrence, decision in decisions.items()
+        if decision == "repeat" and reviewed[occurrence].id not in again
+    ]
+    repeats_of = Counter(again.get(problem, problem) for problem in repeats if problem)
+    on_element: dict[int, list[int]] = defaultdict(list)
+    for one in order:
+        problem = reviewed[one].id
+        on_element[again.get(problem, problem)].append(one)
 
     located: dict[int, IssueLocation] = {}
     for start in range(0, len(order), _LOCATION_BATCH):
@@ -1859,13 +1903,28 @@ def reviewed_locations(
         ):
             occurrence = location.page_image_id if image else location.finding_id
             if occurrence is not None:
-                located[occurrence] = replace(location, notes=reviewed[occurrence].notes)
-    to_report = [located[occurrence] for occurrence in order if occurrence in located]
+                located[occurrence] = location
+
+    def closed(location: IssueLocation) -> bool:
+        return location.status not in _OPEN_STATUSES
+
+    to_report = []
+    for problem, occurrences in on_element.items():
+        said = [reviewed[one] for one in occurrences]
+        places = [located[one] for one in occurrences if one in located]
+        if places:
+            place = replace(
+                min(places, key=closed),
+                notes=next((review.notes for review in said if review.notes), ""),
+                title=next((review.title for review in said if review.title), ""),
+                repeats=repeats_of[problem],
+            )
+            to_report.append(place)
     # The sort is stable, so each half keeps the order above.
-    to_report.sort(key=lambda location: location.status not in _OPEN_STATUSES)
+    to_report.sort(key=closed)
     return ReviewedLocations(
         to_report=to_report,
-        repeats=sum(decision == "repeat" for decision in decisions.values()),
+        repeats=len(repeats),
         not_checked=(
             sum(decisions.get(placement) is None for placement in counted)
             if image
@@ -1950,131 +2009,6 @@ def _format_location(loc: IssueLocation) -> str:
     clicks = _md_literal(click_paths.in_a_sentence(loc.clicks))
     seen = f" **Seen after:** activating {clicks} on this page." if clicks else ""
     return f"- **Page:** {page}. **Location on page:** {loc.description}.{target}{seen}{detail}"
-
-
-def _describe_dom_location(selector: str, html_snippet: str) -> str:
-    """Describe an observed DOM target without guessing visual coordinates."""
-    import html
-    import json
-    import re
-
-    if selector.lstrip().startswith(("{", "[")):
-        try:
-            target = json.loads(selector)
-        except (TypeError, ValueError):
-            return "Document or element recorded in Alfa's structured target evidence"
-        if isinstance(target, list) and target:
-            target = target[0]
-        if isinstance(target, dict):
-            node_type = str(target.get("type") or "")
-            if node_type == "document":
-                return "Document root (the page as a whole)"
-            if node_type == "attribute":
-                name = str(target.get("name") or "attribute")
-                value = target.get("value")
-                suffix = f" with value “{_short(str(value), 60)}”" if value else ""
-                return f"The {name} attribute{suffix}"
-            if node_type == "text":
-                data = " ".join(str(target.get("data") or "").split())
-                return (
-                    f"Text node containing “{_short(data, 60)}”" if data else "An empty text node"
-                )
-            if node_type == "element":
-                tag = str(target.get("name") or "element").lower()
-                structured_attrs = {
-                    str(item.get("name") or "").lower(): str(item.get("value") or "")
-                    for item in target.get("attributes") or []
-                    if isinstance(item, dict) and item.get("name")
-                }
-                text_parts = [
-                    str(child.get("data") or "")
-                    for child in target.get("children") or []
-                    if isinstance(child, dict) and child.get("type") == "text"
-                ]
-                text_value = _short(" ".join(" ".join(text_parts).split()), 60)
-                kind = {
-                    "a": "link",
-                    "button": "button",
-                    "img": "image",
-                    "input": f"{structured_attrs.get('type', 'text')} input",
-                    "iframe": "embedded frame",
-                    "meta": "metadata element",
-                }.get(tag, f"{tag} element")
-                label = (
-                    structured_attrs.get("aria-label")
-                    or structured_attrs.get("alt")
-                    or structured_attrs.get("title")
-                )
-                if label:
-                    return f"{kind.capitalize()} labeled “{_short(label, 60)}”"
-                if text_value:
-                    return f"{kind.capitalize()} containing “{text_value}”"
-                for attr in ("href", "src", "name", "placeholder", "type", "id"):
-                    if structured_attrs.get(attr):
-                        return (
-                            f"{kind.capitalize()} with {attr} "
-                            f"“{_short(structured_attrs[attr], 60)}”"
-                        )
-                return f"Empty {kind}"
-        return "Element recorded in Alfa's structured target evidence"
-
-    snippet = " ".join(html_snippet.split())
-    tag_match = re.search(r"<\s*([a-zA-Z][\w:-]*)\b", snippet)
-    tag = tag_match.group(1).lower() if tag_match else ""
-    attrs: dict[str, str] = {}
-    if tag_match:
-        opening_end = snippet.find(">", tag_match.end())
-        opening = snippet[tag_match.end() : opening_end if opening_end >= 0 else len(snippet)]
-        for name, _quote, value in re.findall(
-            r"([\w:-]+)\s*=\s*(['\"])(.*?)\2",
-            opening,
-        ):
-            attrs[name.lower()] = html.unescape(value.strip())
-
-    kind = {
-        "a": "link",
-        "button": "button",
-        "img": "image",
-        "input": f"{attrs.get('type', 'text')} input",
-        "select": "selection control",
-        "textarea": "text area",
-        "label": "form label",
-        "h1": "level 1 heading",
-        "h2": "level 2 heading",
-        "h3": "level 3 heading",
-        "h4": "level 4 heading",
-        "nav": "navigation region",
-        "main": "main content region",
-        "aside": "complementary region",
-        "table": "table",
-        "li": "list item",
-        "p": "paragraph",
-        "span": "text element",
-        "div": "content container",
-    }.get(tag, f"{tag} element" if tag else "affected element")
-
-    accessible_label = attrs.get("aria-label") or attrs.get("alt") or attrs.get("title")
-    visible_text = html.unescape(re.sub(r"<[^>]+>", " ", snippet))
-    visible_text = _short(" ".join(visible_text.split()), 60)
-    if accessible_label:
-        description = f"{kind} labeled “{_short(accessible_label, 60)}”"
-    elif visible_text and tag not in {"input", "img"}:
-        description = f"{kind} containing “{visible_text}”"
-    elif attrs.get("name"):
-        description = f"{kind} named “{_short(attrs['name'], 60)}”"
-    elif attrs.get("placeholder"):
-        description = f"{kind} with placeholder “{_short(attrs['placeholder'], 60)}”"
-    else:
-        description = kind.capitalize()
-
-    if attrs.get("id"):
-        description += f" with ID “{_short(attrs['id'], 50)}”"
-    elif attrs.get("class"):
-        classes = " ".join(attrs["class"].split()[:3])
-        description += f" with class “{_short(classes, 60)}”"
-    elif selector:
-        description += " identified by the recorded page selector"
-    return description
 
 
 def _describe_image_location(*, above_fold: bool, position: int | None) -> str:
@@ -2236,12 +2170,6 @@ def _md_literal(text: str) -> str:
     Redact it first: a backslash inside an address hides a part of the address.
     """
     return _MD_MARKUP.sub(r"\\\g<0>", " ".join(text.split()))
-
-
-def _short(text: str, limit: int) -> str:
-    if not text:
-        return ""
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def fix_options_for(row: Any, rules: dict[str, Any]) -> tuple[FixOption, ...]:

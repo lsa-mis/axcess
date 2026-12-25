@@ -152,6 +152,13 @@ other Asana project on behalf of this repo.
   `axcess` and asks it for its data folder; `src/audit/terminal_command.py`
   adds the command to the person's terminal. See `docs/desktop-app.md`.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
+- `src/audit/occurrence_reviews.py` saves a person's answers in the page
+  inspector (migrations 0032, 0053, 0056) and is the only writer of
+  `occurrence_reviews`. `src/audit/repeat_groups.py` lists the confirmed
+  problems of an issue type and says which occurrences are of one kind;
+  `src/audit/element_words.py` names an element in its own words. The
+  inspector, the LSA report and the command all read these. Do not work them
+  out again in the UI.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
 - `src/audit/exports/` renders snapshots for download only.
