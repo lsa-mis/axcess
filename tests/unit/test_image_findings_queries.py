@@ -18,6 +18,7 @@ from audit.web.image_findings_queries import (
     coverage,
     group_label,
     grouped_by_remediation,
+    issue_keys_for_images,
 )
 
 
@@ -198,6 +199,20 @@ def test_grouped_findings_occurrences_are_attached(tmp_db: sqlite3.Connection, s
     # Above-fold flag round-trips per occurrence.
     home_occ = next(o for o in finding["occurrences"] if o["page_url"].endswith("/"))
     assert home_occ["above_fold"] is True
+
+
+def test_issue_keys_of_more_images_than_sqlite_binds_values(
+    tmp_db: sqlite3.Connection, scan: int
+) -> None:
+    """The inspector asks for those of every image with a confirmed problem. Each number
+    was bound on its own, twice, and SQLite takes 32,766 in all (2026-12-24)."""
+    banner, logo = (int(row[0]) for row in tmp_db.execute("SELECT id FROM images ORDER BY id"))
+    # Before the first time: Python keeps a query that SQLite has taken.
+    tmp_db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 5)
+    assert issue_keys_for_images(tmp_db, scan, [banner, logo]) == {
+        banner: "image:essential_missing",
+        logo: "image:logo_adequate",
+    }
 
 
 def test_coverage_counts(tmp_db: sqlite3.Connection, scan: int) -> None:

@@ -42,6 +42,7 @@ NOT_A_REPORT = {
 # When one of these fails, its part of the screen says so or is left out.
 A_PART_OF_A_SCREEN = {
     "alt-check-all",
+    "confirmed-problems",
     "document-hidden-links",
     "document-link-states",
     "document-on-page",

@@ -36,6 +36,22 @@
 
 import type { ElementPlace, ImageLocator } from "../api/types";
 import { hiddenAtLoad, withoutMotion, type HiddenAtLoad } from "../../../../rules/hidden_at_load.js";
+import {
+  BOX_OUT,
+  CHECKED,
+  CHECKED_LINE,
+  checkMark,
+  CHECK_SIZE,
+  CURRENT,
+  CURRENT_LINE,
+  DIM,
+  FLAGGED_LINE,
+  LAYER,
+  POINTED,
+  RING,
+  RING_WIDTH,
+  setStyles,
+} from "./markLook";
 
 export type Target = {
   selector: string | null;
@@ -142,26 +158,10 @@ const CUT_SNIPPET_MIN = 200;
 /** The class every outlined element carries, so the frame can be walked in order. */
 export const HIGHLIGHT_CLASS = "axcess-inspect-highlight";
 
-/**
- * Every flagged element: a dashed red outline and no fill, so a page with
- * many, or with one nested in another, stays readable and no tint stacks on
- * another. The one the reader is on is set apart by `markCurrent`.
- */
-const FLAGGED_OUTLINE = "#be001e";
-
-/**
- * The one the reader is on: a solid UMich-blue outline, and over it a box
- * (`spotlight`) with a maize ring, a numbered label, and the rest of the
- * page dimmed. Blue against yellow stays distinct for red- and green-weak
- * eyes, and solid against dashed, the label and the dimming differ in shape
- * too, so colour is never the only cue.
- */
-const CURRENT_OUTLINE = "#00274c";
-const CURRENT_RING = "#ffcb05";
-const CURRENT_DIM = "rgba(0, 39, 76, 0.3)";
 /** A box at least this big, so a tiny or zero-size element still shows. */
 const SPOTLIGHT_MIN = 18;
 const SPOTLIGHT_ID = "axcess-spotlight";
+const DIM_ID = "axcess-dim";
 
 /** Locate each target in ``doc`` by the rules above; one result per target, in order. */
 export function locateTargets(doc: Document, targets: Target[]): Located[] {
@@ -241,9 +241,14 @@ export function countFound(html: string | null, targets: Target[]): { found: num
  * outline is part of the markup, so it shows even when the sandbox makes the
  * frame's document opaque. ``steps`` lists the outlined elements in document
  * order with the occurrences each stands for, so the toolbar can say which
- * one the reader is on.
+ * one the reader is on. ``checked`` says which of them a person has reviewed,
+ * so the copy never opens with those marked as not checked.
  */
-export function buildHighlightedHtml(html: string | null, targets: Target[]): HighlightResult {
+export function buildHighlightedHtml(
+  html: string | null,
+  targets: Target[],
+  checked: (step: HighlightStep) => boolean = () => false,
+): HighlightResult {
   const none = {
     found: 0,
     located: 0,
@@ -262,8 +267,10 @@ export function buildHighlightedHtml(html: string | null, targets: Target[]): Hi
     const ambiguous = located.filter((result) => result.status === "ambiguous").length;
     const ordered = locatedElements(located);
     if (ordered.length === 0) return { srcDoc: html, ...none, ambiguous, unreachable };
-    for (const [element] of ordered) {
-      if (element instanceof HTMLElement || element instanceof SVGElement) markElement(element);
+    for (const [element, onIt] of ordered) {
+      if (!(element instanceof HTMLElement || element instanceof SVGElement)) continue;
+      element.toggleAttribute(CHECKED, checked({ targets: onIt }));
+      markElement(element);
     }
     return {
       srcDoc: "<!doctype html>" + doc.documentElement.outerHTML,
@@ -286,11 +293,7 @@ export function markElement(el: HTMLElement | SVGElement): void {
   // The whole page is not outlined: a ring round the edge of the saved copy
   // marks nothing in it (see ``spotlight``).
   if (isWholePage(el)) return;
-  // Inset, not outset: a flagged element filling an `overflow: hidden`
-  // ancestor (the image-tile pattern) has an outset ring drawn entirely
-  // outside the clip box, so it is never painted.
-  el.style.setProperty("outline", `2px dashed ${FLAGGED_OUTLINE}`, "important");
-  el.style.setProperty("outline-offset", "-2px", "important");
+  drawLine(el);
   el.style.setProperty("scroll-margin-top", "96px", "important");
   forceVisible(el);
   // An ancestor can hide the element whatever is set on it (opacity
@@ -302,6 +305,25 @@ export function markElement(el: HTMLElement | SVGElement): void {
     openSection(parent, el);
     parent = parent.parentElement;
   }
+}
+
+/**
+ * Draw the line of a flagged element as what it is now (``markLook``): not
+ * checked, checked, or the one the reader is on. A line and no fill, so a
+ * page with many, or with one nested in another, stays readable. Under the
+ * pointer it is thicker, because pressing it goes to that element.
+ */
+export function drawLine(el: HTMLElement | SVGElement): void {
+  if (isWholePage(el)) return;
+  const current = el.hasAttribute(CURRENT);
+  const checked = el.hasAttribute(CHECKED);
+  const width = current ? 3 : el.hasAttribute(POINTED) ? 4 : 2;
+  const color = checked ? CHECKED_LINE : current ? CURRENT_LINE : FLAGGED_LINE;
+  el.style.setProperty("outline", `${width}px ${current || checked ? "solid" : "dashed"} ${color}`, "important");
+  // Inset, not outset: a flagged element filling an `overflow: hidden`
+  // ancestor (the image-tile pattern) has an outset ring drawn entirely
+  // outside the clip box, so it is never painted.
+  el.style.setProperty("outline-offset", `-${width}px`, "important");
 }
 
 /**
@@ -382,15 +404,8 @@ function openSection(section: Element, el: Element): void {
 
 /** Set the element the reader is on apart from the other flagged ones, or put it back. */
 export function markCurrent(el: HTMLElement | SVGElement, current: boolean): void {
-  if (current) el.setAttribute("data-axcess-current", "");
-  else el.removeAttribute("data-axcess-current");
-  if (isWholePage(el)) return;
-  el.style.setProperty(
-    "outline",
-    current ? `3px solid ${CURRENT_OUTLINE}` : `2px dashed ${FLAGGED_OUTLINE}`,
-    "important",
-  );
-  el.style.setProperty("outline-offset", current ? "-3px" : "-2px", "important");
+  el.toggleAttribute(CURRENT, current);
+  drawLine(el);
 }
 
 /** The hidden note a screen reader hears on the flagged element the reader is on. */
@@ -468,7 +483,7 @@ export function focusInCopy(el: Element): boolean {
   return el.ownerDocument.activeElement === el;
 }
 
-function isWholePage(el: Element): boolean {
+export function isWholePage(el: Element): boolean {
   return el === el.ownerDocument.documentElement || el === el.ownerDocument.body;
 }
 
@@ -520,6 +535,10 @@ function isWholePage(el: Element): boolean {
  * the top of the view, so it looked like a stray frame. Rejected: a box
  * around the frame's view, which would say the element is what happens to be
  * on screen. The table under the toolbar says it is the whole page instead.
+ *
+ * The dimming is an element of its own, under the box: between the two are the
+ * marks on the other elements (``markLayer``), which it would dim, and which
+ * would cover the number.
  */
 export function spotlight(
   el: HTMLElement | null,
@@ -531,6 +550,7 @@ export function spotlight(
   if (!owner) return;
   const view = owner.defaultView;
   owner.getElementById(SPOTLIGHT_ID)?.remove();
+  owner.getElementById(DIM_ID)?.remove();
   stopFollowing.get(owner)?.();
   stopFollowing.delete(owner);
   if (!el || !view) return;
@@ -541,10 +561,12 @@ export function spotlight(
   const tag = owner.createElement("div");
   tag.textContent = label;
   box.appendChild(tag);
-  owner.documentElement.appendChild(box);
-  let panelsOf: Element | null = null;
-  let panels: HTMLElement[] = [];
+  const dim = owner.createElement("div");
+  dim.id = DIM_ID;
+  dim.setAttribute("aria-hidden", "true");
+  owner.documentElement.append(dim, box);
 
+  let shown: Shown | undefined;
   let lastSize: string | null = null;
   let lastPlace: string | null = null;
   let triedFocus = false;
@@ -556,73 +578,61 @@ export function spotlight(
       showAsFocused(el);
     }
     const own = el.getBoundingClientRect();
-    const { on, lines, note } = boxPlace(el);
+    shown = shownParts(el, shown);
+    const { note, parts } = shown;
     const size = `${own.width},${own.height},${note}`;
     if (size !== lastSize) {
       lastSize = size;
       onPlace?.(el);
     }
-    if (on !== panelsOf) {
-      panelsOf = on;
-      panels = scrollPanels(on);
-    }
-    const parts = drawsNoBox(note)
-      ? []
-      : lines.map((line) => shownPart(line, panels)).filter((part): part is ShownPart => part !== null);
+    const checked = el.hasAttribute(CHECKED);
     const where = parts.length
-      ? [...parts.flatMap((part) => [part.left, part.top, part.width, part.height]), view.scrollX, view.scrollY].join()
+      ? [
+          ...parts.flatMap((part) => [part.left, part.top, part.width, part.height]),
+          view.scrollX,
+          view.scrollY,
+          checked,
+        ].join()
       : "hidden";
     if (where === lastPlace) return;
     lastPlace = where;
     if (parts.length === 0) {
       box.style.setProperty("display", "none", "important");
+      dim.style.setProperty("display", "none", "important");
       return;
     }
-    // Page coordinates, each at least SPOTLIGHT_MIN on each side.
-    const pieces = parts.map((part) => {
-      let { width, height } = part;
-      let left = part.left + view.scrollX;
-      let top = part.top + view.scrollY;
-      if (width < SPOTLIGHT_MIN) {
-        left -= (SPOTLIGHT_MIN - width) / 2;
-        width = SPOTLIGHT_MIN;
-      }
-      if (height < SPOTLIGHT_MIN) {
-        top -= (SPOTLIGHT_MIN - height) / 2;
-        height = SPOTLIGHT_MIN;
-      }
-      return { left, top, width, height };
-    });
+    const pieces = parts.map((part) => onPage(part, view));
     const left = Math.min(...pieces.map((piece) => piece.left));
     const top = Math.min(...pieces.map((piece) => piece.top));
     const width = Math.max(...pieces.map((piece) => piece.left + piece.width)) - left;
     const height = Math.max(...pieces.map((piece) => piece.top + piece.height)) - top;
-    const pad = 4;
+    const pad = BOX_OUT;
     const ring = {
-      "box-sizing": "border-box",
-      border: `3px solid ${CURRENT_OUTLINE}`,
-      "border-radius": "4px",
+      border: `3px solid ${checked ? CHECKED_LINE : CURRENT_LINE}`,
+      "box-shadow": `0 0 0 ${RING_WIDTH}px ${RING}`,
     };
     const single = pieces.length === 1;
-    // One piece: the box is the ring. Several (a wrapped link): the box only
-    // dims around them all, and each line gets a ring of its own.
-    setStyles(box, {
+    // One piece: the box is the ring. Several (a wrapped link): the box is
+    // round them all, unseen, and each line gets a ring of its own.
+    const around = {
       display: "block",
       position: "absolute",
+      "box-sizing": "border-box",
       left: `${left - pad}px`,
       top: `${top - pad}px`,
       width: `${width + pad * 2}px`,
       height: `${height + pad * 2}px`,
-      ...(single ? ring : { "box-sizing": "border-box", border: "0", "border-radius": "4px" }),
-      "box-shadow": single
-        ? `0 0 0 3px ${CURRENT_RING}, 0 0 0 100vmax ${CURRENT_DIM}`
-        : `0 0 0 100vmax ${CURRENT_DIM}`,
+      border: "0",
+      "border-radius": "4px",
+      // The page can have a background for every ``div``.
+      background: "none",
       "pointer-events": "none",
-      "z-index": "2147483647",
       margin: "0",
       padding: "0",
-    });
-    for (const old of Array.from(box.querySelectorAll("[data-axcess-line]"))) old.remove();
+    };
+    setStyles(dim, { ...around, "box-shadow": `0 0 0 100vmax ${DIM}`, "z-index": LAYER.dim });
+    setStyles(box, { ...around, "box-shadow": "none", ...(single && ring), "z-index": LAYER.box });
+    for (const old of Array.from(box.querySelectorAll("[data-axcess-line], [data-axcess-check]"))) old.remove();
     if (!single) {
       // As far out as the one-piece ring, so no ring covers the text.
       const linePad = pad;
@@ -632,12 +642,14 @@ export function spotlight(
         line.setAttribute("data-axcess-line", "");
         setStyles(line, {
           position: "absolute",
+          "box-sizing": "border-box",
           left: `${piece.left - linePad - (left - pad)}px`,
           top: `${piece.top - linePad - (top - pad)}px`,
           width: `${piece.width + linePad * 2}px`,
           height: `${piece.height + linePad * 2}px`,
+          "border-radius": "4px",
+          background: "none",
           ...ring,
-          "box-shadow": `0 0 0 3px ${CURRENT_RING}`,
           margin: "0",
           padding: "0",
         });
@@ -660,7 +672,7 @@ export function spotlight(
       left: `${labelLeft}px`,
       top: `${above ? labelTop - 29 : labelTop}px`,
       "z-index": "1",
-      background: CURRENT_OUTLINE,
+      background: CURRENT_LINE,
       color: "#ffffff",
       font: "600 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif",
       "letter-spacing": "normal",
@@ -668,15 +680,27 @@ export function spotlight(
       padding: "2px 8px",
       "border-radius": "3px",
       "white-space": "nowrap",
-      "box-shadow": `0 0 0 2px ${CURRENT_RING}`,
+      "box-shadow": `0 0 0 2px ${RING}`,
     });
     // Left and right edges, measured once the label has its width. The
     // ring (2px) is kept inside the view too.
-    const shown = tag.getBoundingClientRect();
+    const label = tag.getBoundingClientRect();
     const viewWidth = owner.documentElement.clientWidth;
     const shift =
-      shown.left < 2 ? 2 - shown.left : shown.right > viewWidth - 2 ? Math.max(2 - shown.left, viewWidth - 2 - shown.right) : 0;
+      label.left < 2 ? 2 - label.left : label.right > viewWidth - 2 ? Math.max(2 - label.left, viewWidth - 2 - label.right) : 0;
     if (shift) tag.style.setProperty("left", `${labelLeft + shift}px`, "important");
+    if (!checked) return;
+    // The check mark is at the top right corner, as on the other elements, or
+    // beside the label where that reaches as far.
+    const mark = checkMark(owner);
+    const border = single ? 3 : 0;
+    const right = Math.max(first.left + first.width - 2, label.right + shift + view.scrollX + 3);
+    setStyles(mark, {
+      left: `${Math.min(right, view.scrollX + viewWidth - CHECK_SIZE - 2) - (left - pad) - border}px`,
+      top: `${Math.max(first.top - 14, 2) - (top - pad) - border}px`,
+      "z-index": "1",
+    });
+    box.appendChild(mark);
   };
   // Every frame, not on events: a panel's scroll, a reflow when the live
   // site's stylesheets and fonts arrive, and an animation all move the
@@ -997,8 +1021,8 @@ function hidesUntilFocused(el: Element): boolean {
   return isOffScreen(el) || (style.clip !== "auto" && style.clip !== "") || style.clipPath !== "none";
 }
 
-/** Elements a keyboard can reach, for "focus-unread". */
-const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+/** Elements a keyboard can reach: links and controls. */
+export const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
 
 /** Set on an element while it is shown with its focus styles. */
 const FOCUS_STYLED = "data-axcess-focus-style";
@@ -1226,7 +1250,38 @@ function areaRect(area: Element, image: Element): BoxRect {
   });
 }
 
-type ShownPart = { left: number; top: number; width: number; height: number };
+export type ShownPart = { left: number; top: number; width: number; height: number };
+
+/** What shows of a flagged element (``shownParts``). */
+export type Shown = { on: Element; panels: HTMLElement[]; note: BoxNote | null; parts: ShownPart[] };
+
+/**
+ * What shows of ``el``: a rectangle for each of its lines, in the frame's view,
+ * cut to what the panels around it show. None when nothing of it shows, or when
+ * it gets no box at all (``drawsNoBox``). The numbered box, the marks on the
+ * other elements and a press on one all go by this, so they agree.
+ *
+ * ``before`` is the last answer for the same element: its panels are used
+ * again, because this runs often and finding them takes the longest.
+ */
+export function shownParts(el: Element, before?: Shown): Shown {
+  const { on, lines, note } = boxPlace(el);
+  const panels = before?.on === on ? before.panels : scrollPanels(on);
+  const parts = drawsNoBox(note) ? [] : lines.flatMap((line) => shownPart(line, panels) ?? []);
+  return { on, panels, note, parts };
+}
+
+/** ``part`` in the page's coordinates, and at least ``SPOTLIGHT_MIN`` on each side. */
+export function onPage(part: ShownPart, view: Window): ShownPart {
+  const width = Math.max(part.width, SPOTLIGHT_MIN);
+  const height = Math.max(part.height, SPOTLIGHT_MIN);
+  return {
+    left: part.left + view.scrollX - (width - part.width) / 2,
+    top: part.top + view.scrollY - (height - part.height) / 2,
+    width,
+    height,
+  };
+}
 
 /** The part of ``rect`` that its scrolling ``panels`` show, or null when none of it is shown. */
 function shownPart(rect: BoxRect, panels: HTMLElement[]): ShownPart | null {
@@ -1244,10 +1299,6 @@ function shownPart(rect: BoxRect, panels: HTMLElement[]): ShownPart | null {
   // Equal edges still count: an empty element is shown where it sits.
   if (right < left || bottom < top) return null;
   return { left, top, width: right - left, height: bottom - top };
-}
-
-function setStyles(el: HTMLElement, styles: Record<string, string>): void {
-  for (const [name, value] of Object.entries(styles)) el.style.setProperty(name, value, "important");
 }
 
 /** What a highlighted element is, in words, for the line under the toolbar. */

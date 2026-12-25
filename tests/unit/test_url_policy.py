@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from audit.crawler.url_policy import (
     HostScope,
     build_scope,
@@ -9,6 +11,7 @@ from audit.crawler.url_policy import (
     is_in_scope,
     normalize,
     normalize_seed_url,
+    without_anchor,
 )
 
 
@@ -26,6 +29,21 @@ def test_normalize_keeps_hash_routes_distinct_from_in_page_anchors() -> None:
     assert normalize("https://example.com/#/projects/42?tab=summary") == (
         "https://example.com/#/projects/42?tab=summary"
     )
+
+
+@pytest.mark.parametrize(
+    ("address", "without"),
+    [
+        ("https://example.com/help?b=2&a=1#contact", "https://example.com/help?b=2&a=1"),
+        ("https://example.com/help#", "https://example.com/help"),
+        ("https://example.com/#access_token=secret", "https://example.com/"),
+        ("https://example.com/#/projects", "https://example.com/#/projects"),
+        ("https://example.com/#!/projects?tab=1#latest", "https://example.com/#!/projects?tab=1"),
+    ],
+)
+def test_without_anchor_keeps_a_route_and_everything_else(address: str, without: str) -> None:
+    assert without_anchor(address) == without
+    assert without_anchor(without) == without
 
 
 def test_normalize_sorts_query() -> None:

@@ -8,8 +8,40 @@ merge.
 
 ## Unreleased
 
+### Security
+
+- **Update Axcess soon.** Version 0.2.14 and older open websites in an old scan
+  browser, Chromium 145. Attackers already use nine security flaws that only
+  later versions fix. One of them, in Brotli, was also in the program that
+  downloads pages, images and documents. The scan browser is now Chromium 161.
+  If you run Axcess from source, run `make setup` once to get it.
+- Many packages in Axcess are newer, among them Electron, Pillow (which opens
+  images) and React Router. The old ones had known problems, some rated
+  critical.
+- Websites open in your browser can no longer give commands to Axcess, such as
+  starting a scan or deleting a report.
+- A file that a scanned site sent as an image can no longer run as a page in
+  Axcess. Opened by its own address, a drawing (SVG) or a file that is not an
+  image is downloaded instead.
+- When you scan a public website, Axcess no longer loads addresses on your own
+  network that the site names, so they stay out of the report. A site that
+  changes where its name leads in the middle of a scan (DNS rebinding) can still
+  get past this. A scan that starts on your own network works as before.
+- A user name and password in a start address, as in
+  `https://name:password@example.edu`, are no longer saved. Axcess keeps them in
+  memory while it scans, and takes them out of older reports. Such a report can
+  have fewer pages after that. It could hold a page twice, with and without the
+  password, and Axcess keeps one of them.
+
 ### Added
 
+- The `axcess` command does in a terminal what the app window does, such as scan
+  a site, change a status and save an export. In the desktop app, turn it on in
+  Settings, under **Command and AI agents**. `axcess --help` lists all it can do.
+- AI agents can use Axcess too, with `axcess mcp`. Type it in a terminal to see
+  the line to give your agent. An agent may send what it reads to the company
+  that runs it. Reports made with a sign-in stay closed to the command and to
+  agents until you allow it, in the same place in Settings.
 - Settings, **Workspace**: **Open first in the page inspector** chooses what
   is open above every page you inspect, such as **Manual review**. It starts
   as **Last one used**, which works as before.
@@ -122,11 +154,29 @@ merge.
   many occurrences that is, and how many are left out.
 - Page inspector: **Manual review** asks one question about each flagged
   element, **Is this a real problem?** There is no dialog to open and close.
-  **Yes, confirm it**, **Yes, but a repeat** and **No, not a problem** each
-  save in one press and show the next element, also from one page state to
-  the next. **Undo answer** takes back the last one. Two counts beside the
-  question say how many of the page's flagged elements are **checked** and
-  how many are **to check**.
+  **Yes, confirm it**, **Yes, but a repeat of…** and **No, not a problem** each
+  save in one press and show the next element to check, also from one page
+  state to the next. **Undo answer** takes back the last one. Two counts beside
+  the question say how many of the page's flagged elements are **checked** and
+  how many are **to check**. When it opens, the saved page scrolls to the
+  element it asks about.
+- Page inspector: a repeat says which confirmed problem it is the same as,
+  because one issue type can hold several. **Yes, but a repeat of…** opens a
+  list of the problems confirmed so far, on this page and on others. When the
+  page has more elements of the same kind, **If yes, include 9 more like this
+  one** answers them too, and says which ones they are. Where a check could not
+  decide, that box starts clear. **Change title** gives a problem a name of your
+  own. Repeats marked before stay, and say no problem until you choose one.
+- Page inspector: the outlines in the saved page say what is left. A dashed red
+  one is not checked yet; a solid green one with a check mark is. While Manual
+  review is open, yellow rings show what goes with the element you are on. Press
+  an outline, or Enter on it, to review that element. The **?** beside **Hide
+  highlights** shows a picture of each.
+- **LSA audit report**: each confirmed problem has its title and its own number
+  of repeats, such as “Partners”, 10 repeats. The **AI agent data** sheet has
+  both, as `reviewer_title` and `occurrence_repeats`.
+- `axcess page review` takes `--repeat-of` and `--title`, and `axcess issue
+  show` lists an issue type's confirmed problems with their numbers.
 - **No, not a problem** and the status **Not a problem** are one decision:
   each sets the other. The Excel files do not mention such an occurrence, not
   even in a count. Occurrences that already have this status get the answer
@@ -483,6 +533,14 @@ merge.
   keeps many reports.
 - Page inspector: a page state whose name is very long opens. Axcess said that
   the report had no saved copy of it.
+- Page inspector: closing **Manual review**, or opening another section, right
+  after an answer no longer leaves a large empty space above the page.
+- Tick boxes with a hint, such as **Remove private details (redact)** in
+  **Export report**: a screen reader says the hint once. It was a part of the
+  box's name as well.
+- **LSA audit report**: an element deep in a page, which the Alfa check can
+  record twice, is listed once. The counts in **Export report** have it once
+  too, as the ITS technical review did.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
 - Scans: a link that nothing can be loaded from, such as one that redirects to an
@@ -503,6 +561,18 @@ merge.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
+- AI features: Axcess hides secrets in more parts of a link before the AI model
+  reads it, by the same rule as **Remove private details**. It missed a password
+  or a token in a link that is part of another link, a session in the path, and
+  a secret in a link that starts with "/" or "#" or in a list of image files
+  (`srcset`). The same goes for the notes and reasons you save.
+- Scans: **AI review** gave the AI model the address of every link and every
+  audio file with any secret in it. Now it hides those secrets as well.
+- AI features: a link with nothing to hide now reaches the AI model letter for
+  letter, up to a "#". An "&" in page code could come out as `&amp%3B`, which is
+  another link, and the years in `Plan%202024-2028.pdf` as a phone number.
+- Files with **Remove private details** hide a few more secrets in links, such
+  as a password with a bracket or an "&" in it.
 - Scans: one image with an address that cannot be read, such as
   `http://example.edu:port/logo.png`, no longer costs its page everything else.
   The report showed the page as loaded, with no issues, and without its links
@@ -759,6 +829,31 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a signed request that changes something
   works once, also when two copies of it arrive at the same moment. Both could
   be accepted.
+- Hosted Axcess behind a sign-in proxy: scans with the helper app start. They
+  stopped before the sign-in window opened, because the helper app refused what
+  the server sent it. Use the same version of Axcess for the server and the helper
+  app: an older helper app still does not start a scan.
+- Hosted Axcess behind a sign-in proxy: a scan no longer opens links that sign out,
+  delete or remove something. It did so as the person who had signed in. It also
+  leaves out links to documents, such as PDF and Word files. A sign-out link or a
+  Word file ended the whole scan. All other scans left these links out already. If
+  the sign-in ends on such a page, the scan starts from the website address instead.
+- Hosted Axcess behind a sign-in proxy: a page that adds an anchor to its own
+  address, such as `#overview` on a page with tabs, no longer ends the whole scan as
+  failed. Links with an anchor, such as `help#contact`, are now followed too.
+- Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
+  local AI service, no longer ends the whole scan as failed. The scan goes on
+  without it. Axcess keeps a note of the reason, now also for a page that crashed
+  or stopped answering.
+- Hosted Axcess behind a sign-in proxy: a report says what its scan could not
+  check, and so do its redacted summary and the helper app's last message. They
+  give the number of pages for each reason, such as a page that is too large,
+  Alfa that could not run, or no AI help. Before, nothing said that a page was
+  missing.
+- Hosted Axcess behind a sign-in proxy: a problem with WCAG 1.4.10, 1.4.12 or
+  2.4.11 no longer ends the whole scan as failed. For this, update the helper app
+  too. The redacted summary now names 1.4.10 to 1.4.13 and 2.4.11 in its list of
+  manual checks. It called them "Unavailable".
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.

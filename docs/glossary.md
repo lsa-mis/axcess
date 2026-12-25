@@ -233,9 +233,10 @@ A person's answer to **Is this a real problem?** about one element, under
 
 - **Yes, confirm it**: a person looked at it, and it is a real problem. The
   files in the **Export report** menu list only these.
-- **Yes, but a repeat**: a real problem, but the same as one already
-  confirmed, such as the same menu on another page. Which elements are repeats
-  is the person's call; Axcess does not decide it.
+- **Yes, but a repeat of…**: a real problem, but the same as one already
+  confirmed, such as the same menu on another page. The person chooses which
+  problem it repeats. Axcess suggests elements of the same kind; it does not
+  decide.
 - **No, not a problem**: a person looked at it, and it is fine. The files do
   not mention it. This is the same decision as the [status](#status) Not a
   problem, so each sets the other.
@@ -244,6 +245,11 @@ With no answer, an element is **not checked yet**. Every answer counts as
 checked, as in "3 checked" and "16 to check". The **Pages with this issue
 type** table counts them for each page: Not checked yet, 2 of 6 checked, or
 All checked.
+
+A confirmed problem has a **title**, such as “Grey links in the menu”, so that
+several in one issue type can be told apart. It is the element's own words until
+a person changes it with **Change title**. Its repeats are named after it: a
+repeat of “Grey links in the menu”.
 
 The other statuses are a different decision. For example, In progress means a
 fix is planned.

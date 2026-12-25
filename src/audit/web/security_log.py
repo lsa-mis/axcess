@@ -89,6 +89,7 @@ _EVENTS: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
             "manual_check.add_note",
         ),
         ("PUT", _SCAN + r"/pages/(?P<page>\d+)/review", "occurrence.review"),
+        ("POST", _SCAN + r"/reviews/undo", "occurrence.undo_review"),
         ("PUT", _SCAN + r"/evaluation", "expert_review.change"),
         ("POST", r"/api/ai/install", "ai.download"),
         ("PUT", r"/api/ai/my-models", "ai.add_own_model"),

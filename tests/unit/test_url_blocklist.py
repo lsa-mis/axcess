@@ -7,13 +7,21 @@ substring test against the whole URL, ``is_excluded`` is an exact / path-prefix
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any, cast
+from urllib.parse import urljoin
+
 import pytest
 
 from audit.crawler.url_policy import (
     DEFAULT_BLOCKED_URL_PATTERNS,
+    build_scope,
     is_blocked,
     is_excluded,
+    link_refusal,
 )
+from audit.protected.companion import _ProtectedBrowserCrawler
+from audit.protected.egress import ProtectedEgressPolicy
 
 
 @pytest.mark.parametrize(
@@ -89,6 +97,80 @@ def test_excluded_ignores_a_trailing_slash_on_the_entry() -> None:
     """Both spellings of an entry must behave identically."""
     for entry in ("https://a.example/admin", "https://a.example/admin/"):
         assert is_excluded("https://a.example/admin/users", [entry])
+
+
+# ------------------------------------------------- which links a scan opens
+
+SITE = "https://app.example.edu"
+COURSE = f"{SITE}/course/"
+
+#: Links on a page of the course, each with the reason not to open it.
+LINKS = {
+    "reports": None,
+    "logout": "blocklist",
+    "login?next=/logout": "blocklist",
+    "users/7/delete": "blocklist",
+    "#/items/7/remove": "blocklist",
+    "syllabus.docx": "document",
+    "syllabus.PDF?v=2": "document",
+    "/another-course/": "out_of_scope",
+    "https://elsewhere.example.edu/course/": "out_of_scope",
+}
+
+
+@pytest.mark.parametrize(("link", "why"), LINKS.items())
+def test_why_a_scan_does_not_open_a_link(link: str, why: str | None) -> None:
+    assert link_refusal(urljoin(COURSE, link), build_scope(COURSE)) == why
+
+
+def _hosted_scan(landed_on: str | None = None, **config: list[str]) -> _ProtectedBrowserCrawler:
+    """The scan that a companion makes, without its browser and its service."""
+    work = SimpleNamespace(
+        seed_url=COURSE, approved_target_origins=(SITE,), config=config, index_hmac_key="0" * 64
+    )
+    nothing = cast(Any, None)
+    scan = _ProtectedBrowserCrawler(
+        session=nothing, work=cast(Any, work), client=nothing, entry_url=landed_on
+    )
+    scan._target_policy = ProtectedEgressPolicy((SITE,), resolver=lambda _host: ("8.8.8.8",))
+    return scan
+
+
+def _links(*names: str) -> bytes:
+    return "".join(f'<a href="{name}">Go</a>' for name in names).encode()
+
+
+def test_a_hosted_sign_in_scan_opens_only_what_that_rule_lets_through() -> None:
+    """Until 2026-12-24 its companion looked at the area of the site only. So it
+    signed itself out, and opened delete links as the person who had signed in."""
+    assert _hosted_scan()._child_urls(_links(*LINKS), COURSE) == (f"{COURSE}reports",)
+
+
+@pytest.mark.parametrize(("link", "why"), LINKS.items())
+def test_a_hosted_sign_in_scan_starts_only_where_that_rule_lets_it(
+    link: str, why: str | None
+) -> None:
+    """The auditor can be on any page when they press Enter. The scan started
+    there, so it opened a delete page once more."""
+    landed_on = urljoin(COURSE, link)
+    assert _hosted_scan(landed_on)._entry_url == (landed_on if why is None else COURSE)
+
+
+@pytest.mark.parametrize("anchor", ["latest", "how-to/delete"])
+@pytest.mark.parametrize("page", ["reports", "#/reports"])
+def test_a_hosted_sign_in_scan_starts_on_a_page_without_its_anchor(page: str, anchor: str) -> None:
+    """Its policy refuses an address with one, so the scan would end at once."""
+    assert _hosted_scan(f"{COURSE}{page}#{anchor}")._entry_url == f"{COURSE}{page}"
+
+
+def test_the_service_can_add_to_what_a_hosted_scan_leaves_out_but_not_take_away() -> None:
+    page = _links("archive/7", "admin/users", "logout", "reports")
+
+    more = _hosted_scan(blocked_url_patterns=["/archive"], excluded_scopes=[f"{COURSE}admin"])
+    assert more._child_urls(page, COURSE) == (f"{COURSE}reports",)
+
+    fewer = _hosted_scan(blocked_url_patterns=[], excluded_scopes=[])
+    assert f"{COURSE}logout" not in fewer._child_urls(page, COURSE)
 
 
 # --------------------------------------------------------------- auth walls

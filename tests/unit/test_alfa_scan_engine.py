@@ -13,6 +13,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -185,6 +186,28 @@ def test_alfa_runner_environment_adds_no_windows_names_elsewhere() -> None:
 
     assert "SYSTEMROOT" not in env
     assert env["PATH"] == "/usr/bin"
+
+
+def test_each_alfa_package_is_installed_only_once() -> None:
+    """With two copies of a package, Alfa goes wrong and does not say so.
+
+    Alfa walks through a page's elements with ``instanceof`` checks. A list that
+    another copy of the same package made fails the check, and the walk ends there.
+    On 2026-12-24 an update left 12 packages in several folders each, all of one
+    version. Alfa then reported every page as having no title, and missed images
+    without alt text and buttons without a name.
+    """
+    lock_file = alfa._RUNNER_DIR / "package-lock.json"
+    packages = json.loads(lock_file.read_text(encoding="utf-8"))["packages"]
+    copies = Counter(place.rpartition("node_modules/")[2] for place in packages if place)
+
+    repeated = sorted(name for name, count in copies.items() if count > 1)
+
+    assert copies["@siteimprove/alfa-rules"] == 1
+    assert not repeated, (
+        "Run `npm dedupe --package-lock-only` in src/audit/alfa_runner. "
+        f"Installed more than once: {', '.join(repeated)}"
+    )
 
 
 def test_alfa_findings_are_source_separated_and_keep_outcome(tmp_db: sqlite3.Connection) -> None:

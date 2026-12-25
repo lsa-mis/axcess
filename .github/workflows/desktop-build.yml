@@ -54,8 +54,8 @@ jobs:
       version: ${{ steps.pick.outputs.version }}
       package_version: ${{ steps.pick.outputs.package_version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # The next version on the release line the team chose
@@ -74,12 +74,12 @@ jobs:
     needs: version
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -129,7 +129,7 @@ jobs:
             sleep $((attempt * 10))
           done
       # Only the file people download; Forge's own zip stays behind.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axcess-macos-apple-silicon
           path: desktop/out/make/*.dmg
@@ -141,12 +141,12 @@ jobs:
     needs: version
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -218,7 +218,7 @@ jobs:
       # better (SC 1.4.3). The screenshots are uploaded with the scans.
       - name: Check the installer's text contrast
         run: uv run --no-sync python desktop/scripts/installer_contrast.py desktop/out/installer-a11y
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: axcess-windows-installer-accessibility
@@ -227,7 +227,7 @@ jobs:
           retention-days: 14
       # The installer with the two files its updates read, and the zip;
       # not electron-builder's working files (builder-debug.yml).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axcess-windows-x64
           path: |
@@ -247,12 +247,12 @@ jobs:
     # host's glibc.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -294,7 +294,7 @@ jobs:
       - name: Package desktop AppImage
         working-directory: desktop
         run: npm run make:linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: axcess-linux-x64
           path: desktop/out/make/appimage/*.AppImage

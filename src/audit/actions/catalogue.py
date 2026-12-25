@@ -15,17 +15,19 @@ turned into the stored values (``false_positive``) by each input's ``wire``.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Generic, Literal, Self, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
 from audit.db.schema import MAX_STATUS_CHANGES
+from audit.element_words import MAX_TITLE_LENGTH
 from audit.labels import (
     AI_ISOLATION_REASON_LABEL,
     AI_RUNTIME_START_LABEL,
@@ -118,6 +120,9 @@ class Action(Generic[Given]):
     #: A route to read first, and how its answer completes the input. Not read
     #: when its address needs an input that was left out.
     fill: tuple[str, Callable[[Given, Any], Given]] | None = None
+    #: It can do without that route. An Axcess older than this command
+    #: (``--server``) may not have it, and the result then leaves out what it gives.
+    fill_may_be_missing: bool = False
 
     def as_data(self, result: Any) -> dict[str, Any]:
         """The result for a program: ``--json`` and the MCP tool's answer.
@@ -132,7 +137,11 @@ class Action(Generic[Given]):
     def fill_path(self, given: Given) -> str | None:
         if self.fill is None:
             return None
-        inputs = given.model_dump(by_alias=True)
+        # Also those that ``wire`` leaves out, such as the limit.
+        inputs = {
+            field.serialization_alias or name: getattr(given, name)
+            for name, field in type(given).model_fields.items()
+        }
         if any(inputs[name] is None for name in _PATH_FIELD.findall(self.fill[0])):
             return None
         return _PATH_FIELD.sub(lambda m: quote(str(inputs[m.group(1)]), safe=""), self.fill[0])
@@ -174,6 +183,13 @@ def inspector_address(scan_id: int, page_id: int, state: str | None = None) -> s
     """The page inspector: the page, or one of its page states."""
     chosen = f"?state={quote(state, safe='')}" if state else ""
     return f"{page_address(scan_id, page_id)}/inspect{chosen}"
+
+
+def problem_address(scan_id: int, issue_key: str, problem: dict[str, Any]) -> str:
+    """The page inspector, open on the element of a confirmed problem, with its review."""
+    (occurrence, *_) = problem["a11y_finding_ids"] or problem["page_image_ids"]
+    chosen = urlencode({"issue": issue_key, "occurrence": occurrence})
+    return f"{inspector_address(scan_id, problem['page_id'])}?{chosen}"
 
 
 def occurrence_address(scan_id: int, page_id: int, occurrence: int) -> str:
@@ -396,6 +412,8 @@ class IssueShow(ActionInput):
     )
     limit: int = Limit
     offset: int = Offset
+    #: Its confirmed problems, which its details do not have (``_with_confirmed``).
+    _confirmed: dict[str, Any] = PrivateAttr(default_factory=dict)
 
 
 class OccurrenceList(ActionInput):
@@ -798,7 +816,8 @@ class PageReview(ActionInput):
         description="What a person answered after they looked. problem: a real problem, so the "
         "Excel files list it. repeat: a real problem, but the same as one already confirmed, such "
         "as a menu on another page. not-a-problem: it is fine; its status becomes Not a problem. "
-        "not-checked: take an answer back.",
+        "not-checked: take an answer back. When a confirmed problem is taken back, or is not one, "
+        "each of its repeats goes to another problem of its own kind, or back to not-checked.",
     )
     occurrence: list[int] | None = Field(
         default=None,
@@ -819,11 +838,29 @@ class PageReview(ActionInput):
         description="Issue notes, for the people who fix it. The Excel files show them with a "
         "confirmed problem. Left out: the notes stay as they are.",
     )
+    repeat_of: int | None = Field(
+        default=None,
+        ge=1,
+        description="With repeat: the number of the confirmed problem it is the same as, from "
+        "this action's answer or from issue show. When that one has two numbers, either will do. "
+        "The LSA audit report counts the repeats of each problem. Left out: a repeat of no "
+        "problem in particular.",
+    )
+    title: str | None = Field(
+        default=None,
+        max_length=MAX_TITLE_LENGTH,
+        description="With problem: what to call it in the LSA audit report. Empty: the element's "
+        "own words. Left out: the title stays as it is.",
+    )
 
     @model_validator(mode="after")
     def _something_to_review(self) -> PageReview:
         if not self.occurrence and not self.image_on_page:
             raise ValueError("Give at least one occurrence or image-on-page.")
+        if self.repeat_of is not None and self.decision != "repeat":
+            raise ValueError("Give repeat-of only with the decision repeat.")
+        if self.title is not None and self.decision != "problem":
+            raise ValueError("Give a title only with the decision problem.")
         return self
 
     def wire(self) -> dict[str, Any]:
@@ -1641,16 +1678,16 @@ _PAGE_OCCURRENCE_FIELDS = (
     "revealed_by",
     "revealed_state_key",
     "can_suggest",
-    "review",
 )
-_PAGE_IMAGE_FIELDS = (
-    "issue_key",
-    "src_url_canonical",
-    "alt_text",
-    "ocr_text",
-    "can_suggest",
-    "review",
-)
+#: The same, but an Axcess older than this command (``--server``) does not send
+#: them. Occurrences of one ``kind`` are often repeats of one problem.
+_NEWER_PAGE_OCCURRENCE_FIELDS = ("issue_key", "kind", "click_path")
+_PAGE_IMAGE_FIELDS = ("issue_key", "src_url_canonical", "alt_text", "ocr_text", "can_suggest")
+
+
+def _review(stored: dict[str, Any]) -> dict[str, Any]:
+    """A review as the server sends it. An older one sends only the answer and the notes."""
+    return {"id": None, "title": "", "repeat_of": None, **stored}
 
 
 def _page(given: PageShow, answer: Any) -> Any:
@@ -1670,8 +1707,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
-                # An Axcess older than this command (``--server``) does not send it.
-                "click_path": row.get("click_path"),
+                **{name: row.get(name) for name in _NEWER_PAGE_OCCURRENCE_FIELDS},
+                "review": row["review"] and _review(row["review"]),
                 "has_screenshot": row["screenshot_hash"] is not None,
                 "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),
@@ -1683,6 +1720,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "image_on_page": image["occurrence_id"],
                 **{name: image[name] for name in _PAGE_IMAGE_FIELDS},
+                "kind": image.get("kind"),
+                "review": image["review"] and _review(image["review"]),
             }
             for image in places[: given.limit]
         ],
@@ -1746,13 +1785,44 @@ def _page_code(given: PageCode, answer: Any) -> Any:
     }
 
 
+def _named(given: PageReview, answer: Any) -> list[dict[str, Any]]:
+    """The review of each occurrence given. An older server sends one, for them all."""
+    if "named" in answer:
+        return list(answer["named"])
+    occurrences = [(one, None) for one in given.occurrence or []]
+    images = [(None, one) for one in given.image_on_page or []]
+    return [
+        {**_review(answer), "a11y_finding_id": occurrence, "page_image_id": image}
+        for occurrence, image in (*occurrences, *images)
+    ]
+
+
 def _page_review(given: PageReview, answer: Any) -> Any:
+    went: Counter[tuple[str | None, bool]] = Counter()
+    for repeats in answer.get("moved", ()):
+        went[repeats["decision"], repeats["repeat_of"] is not None] += repeats["elements"]
     return {
         "report": given.report,
         "page_id": given.page,
         "occurrences": given.occurrence or [],
         "images_on_page": given.image_on_page or [],
-        **answer,
+        **{name: answer[name] for name in ("decision", "notes", "updated_at")},
+        # One for each of them, because each confirmed problem has a number of
+        # its own, named for the input that takes it.
+        "answers": [
+            {
+                "occurrence": review["a11y_finding_id"],
+                "image_on_page": review["page_image_id"],
+                "problem": review["id"] if review["decision"] == "report" else None,
+                **{name: review[name] for name in ("decision", "notes", "title", "repeat_of")},
+            }
+            for review in _named(given, answer)
+        ],
+        # What became of the repeats of a problem that is no longer one. Those of
+        # one that became a repeat without a problem (no --repeat-of) have none.
+        "repeats_moved": went["repeat", True],
+        "repeats_without_problem": went["repeat", False],
+        "repeats_to_check_again": went[None, False],
         "app_address": inspector_address(given.report, given.page),
     }
 
@@ -2001,6 +2071,25 @@ def _issue_list(given: IssueList, answer: Any) -> Any:
     }
 
 
+#: A confirmed problem, for choosing which one a repeat is the same as.
+_CONFIRMED_FIELDS = (
+    "title",
+    "words",
+    "kind",
+    "colors",
+    "page_id",
+    "page_url",
+    "page_title",
+    "a11y_finding_ids",
+    "page_image_ids",
+)
+
+
+def _with_confirmed(given: IssueShow, confirmed: Any) -> IssueShow:
+    given._confirmed = confirmed
+    return given
+
+
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
     row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
@@ -2018,6 +2107,21 @@ def _issue(given: IssueShow, answer: Any) -> Any:
             _with_address(page, page_address(given.report, page["page_id"]))
             for page in pages[shown]
         ],
+        "confirmed": [
+            {
+                # Named for the input of "page review" that takes it.
+                "problem": problem["review_id"],
+                # When its element has two of this issue type. An answer can name either.
+                "other_numbers": problem["review_ids"][1:],
+                **{name: problem[name] for name in _CONFIRMED_FIELDS},
+                "repeats": sum(problem["repeats"].values()),
+                # Not ``given.issue``: an Alfa one can be short, without its outcome.
+                "app_address": problem_address(given.report, answer["row"]["issue_key"], problem),
+            }
+            for problem in given._confirmed.get("confirmed", ())
+        ],
+        # None where it is not known (``fill_may_be_missing``).
+        "total_confirmed": given._confirmed.get("total_confirmed"),
         "app_address": issue_address(given.report, given.issue),
     }
 
@@ -2601,6 +2705,8 @@ _NO_AI_HERE = (
 _FILL_SIGN_IN = ("/api/local-sign-ins/current", _the_waiting_one)
 _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
+#: What a person saves in a review. Both boxes start with the element's own words.
+_QUOTES_THE_PAGE = ("notes", "title")
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "site_url", "failure_reason", "blocked", "progress")
@@ -2732,6 +2838,12 @@ ACTIONS: tuple[Action[Any], ...] = (
         input=IssueShow,
         method="GET",
         path="/api/scans/{scan_id:int}/issues/{issue_key:path}",
+        fill=(
+            "/api/scans/{scan_id:int}/confirmed-problems"
+            "?issue_key={issue_key}&limit={limit}&offset={offset}",
+            _with_confirmed,
+        ),
+        fill_may_be_missing=True,
         result=_issue,
         lines=plain.issue,
         page_text=(
@@ -2740,6 +2852,10 @@ ACTIONS: tuple[Action[Any], ...] = (
             "row.locations",
             "pages[].page_url",
             "pages[].page_title",
+            "confirmed[].title",
+            "confirmed[].words",
+            "confirmed[].page_url",
+            "confirmed[].page_title",
         ),
         missing="Report #{report} has no issue type “{issue}”, or there is no such report.",
     ),
@@ -2898,9 +3014,11 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].revealed_by",
             "occurrences[].click_path",
             "occurrences[].revealed_state_key",
+            *(f"occurrences[].review.{name}" for name in _QUOTES_THE_PAGE),
             "images[].src_url_canonical",
             "images[].alt_text",
             "images[].ocr_text",
+            *(f"images[].review.{name}" for name in _QUOTES_THE_PAGE),
         ),
     ),
     Action(
@@ -2939,6 +3057,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         "Nothing was changed.",
         result=_page_review,
         lines=plain.page_review,
+        page_text=("notes", *(f"answers[].{name}" for name in _QUOTES_THE_PAGE)),
     ),
     Action(
         name="page export",

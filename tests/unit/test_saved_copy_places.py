@@ -14,7 +14,7 @@ import sqlite3
 
 from audit.analyzer.semantic.extractor import extract_headings, extract_links, locate_ordinals
 from audit.db import repo
-from audit.evaluation import get_page_evidence
+from audit.evaluation import get_page_evidence, saved_copy
 from audit.extractor.html_images import extract_image_refs, locate_image_refs
 from audit.extractor.places import Place
 from audit.extractor.svg_text import find_inline_svg_text, locate_inline_svg_text
@@ -218,6 +218,16 @@ def test_page_evidence_without_a_saved_copy_names_nothing(tmp_db: sqlite3.Connec
     assert {i["locator"] for i in evidence["image_occurrences"]} == {None}
     assert {i["hidden_in_copy"] for i in evidence["image_occurrences"]} == {False}
     assert [f["element_place"] for f in evidence["a11y_findings"]] == [None]
+
+
+def test_a_database_from_before_the_page_states_has_the_copy_of_the_page(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """New code can run before the migrations are applied. 0028 adds both of these."""
+    _scan_id, page_id = _seed_page(tmp_db)
+    tmp_db.execute("ALTER TABLE page_a11y_findings DROP COLUMN revealed_state_key")
+    tmp_db.execute("DROP TABLE page_dom_states")
+    assert saved_copy(tmp_db, page_id) == (CAPTURE, BASE)
 
 
 def test_image_issue_key_matches_the_issue_rows() -> None:

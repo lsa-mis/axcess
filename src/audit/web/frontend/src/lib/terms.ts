@@ -19,6 +19,8 @@ import type {
   LinkedFileRefKind,
   LinkedFileStatus,
   LinkedFileType,
+  ProtectedAiOffReason,
+  ProtectedPageLeftOutReason,
   ReviewCounts,
   ReviewDecision,
   ReviewLane,
@@ -448,6 +450,27 @@ export const CHECK_LABEL: Record<DetectionPipeline, string> = {
   protected_image: "Image text check",
 };
 
+/** The heading over what a hosted sign-in scan could not check (`leftOutLines` in labels.ts). */
+export const LEFT_OUT_TITLE = "What this scan could not check";
+
+/**
+ * Why a hosted sign-in scan could not check a page. Each reads the same after
+ * a count and on its own, for one page and for many: "1 too large", "3 pages
+ * could not be checked: too large."
+ */
+export const PAGE_LEFT_OUT_REASON: Record<ProtectedPageLeftOutReason, string> = {
+  rendered_content_too_large: "too large",
+  page_stopped_answering: "crashed or stopped answering",
+  error_status: "answered with an error",
+  not_html: "opened a file instead of a web page",
+};
+
+/** Why the image text check of a hosted sign-in scan had no AI help. */
+export const AI_OFF_REASON: Record<ProtectedAiOffReason, string> = {
+  socket_unavailable: "the helper app found no private AI service on its computer",
+  loopback_required: "the helper app uses only an AI service on its own computer",
+};
+
 /**
  * What the page inspector can open above the page, by its key there
  * (routes/Inspector.tsx): the words on its buttons, and in Settings on the
@@ -483,6 +506,11 @@ export const REVIEW_ANSWER_LABEL: Record<ReviewDecision, string> = {
   not_a_problem: "No, not a problem",
 };
 
+/** The "repeat" answer with the confirmed problem it is the same as: "Yes, but
+ *  a repeat of “Partners”" (ProblemMenu). Until 2026-12-23 a repeat did not
+ *  say of what, and such an old one still reads as the label above. */
+export const REVIEW_REPEAT_OF = `${REVIEW_ANSWER_LABEL.repeat} of`;
+
 /** What an element was answered as, in "Saved element 3 as confirmed." The
  *  `axcess` command says it with the same words (REVIEW_DECISION_LABEL in
  *  src/audit/labels.py). */
@@ -496,7 +524,7 @@ export const REVIEW_SAVED_AS: Record<ReviewDecision, string> = {
 export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
   report: "You looked at it, and it is a real problem. The Excel files list only these, with their issue notes.",
   repeat:
-    "A real problem, but the same as one you already confirmed, such as the same menu on another page. The Excel files leave it out.",
+    "A real problem, but the same as one already confirmed, such as the same menu on another page. The Excel files do not list it. The LSA audit report counts it with the problem that it repeats.",
   not_a_problem: "You looked at it, and it is fine. The Excel files leave it out.",
 };
 
@@ -506,11 +534,12 @@ export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
  * "Manual review" drawer, and ends the message after a save. "Checked" is the
  * word an issue's pages table uses for the same count ("Checked by a person").
  * A count of nothing is left out, so it never says "0 to check": "All 19
- * checked" says the same and that the page is done.
+ * checked" says the same and that the page is done. Not with ``more``: page
+ * states that are still being read, or that are not counted.
  */
-export function reviewCountText(checked: number, total: number): string {
+export function reviewCountText(checked: number, total: number, more = false): string {
   const left = total - checked;
-  const all = left === 0 && total > 1 ? "All " : "";
+  const all = left === 0 && total > 1 && !more ? "All " : "";
   return [
     checked > 0 && `${all}${checked.toLocaleString()} checked`,
     left > 0 && `${left.toLocaleString()} to check`,

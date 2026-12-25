@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urljoin
 
 import pytest
 
@@ -261,6 +262,29 @@ async def test_a_page_queued_before_depths_were_kept_stays_as_deep_as_it_was(
     assert _queued(ctx) == {"b.html": 2}
     known = crawl_coverage.get_known(tmp_db, scan_id=ctx.scan_id, url=SEED + "c.html")
     assert known is not None and known.min_depth == 3
+
+
+async def test_only_a_blocked_page_counts_as_found_when_a_link_is_not_opened(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """A document has a list of its own, and another site is no part of the scan.
+    Why a link is not opened: ``test_url_blocklist.py``."""
+    ctx = _context(tmp_db, _scan(tmp_db))
+    outcomes = {}
+    for link in ("b.html", "logout", "form.docx", "https://elsewhere.test/"):
+        url = urljoin(SEED, link)
+        await orchestrator._consider_url(ctx, url, depth=1, via="link", source=SEED)
+        known = crawl_coverage.get_known(tmp_db, scan_id=ctx.scan_id, url=url)
+        outcomes[link] = known.outcome if known else "not found"
+
+    assert list(_queued(ctx)) == ["b.html"]
+    assert outcomes == {
+        "b.html": None,
+        "logout": "blocked",
+        "form.docx": "not found",
+        "https://elsewhere.test/": "not found",
+    }
+    assert ctx.summary.pages_skipped_blocked == 1
 
 
 def test_a_retried_redirect_is_not_a_duplicate_of_its_own_row(

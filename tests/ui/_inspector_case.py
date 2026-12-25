@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -30,15 +31,92 @@ BOX_RECT = f"""() => {{
 }}"""
 
 
-def seed(
-    db_path: Path, scan_id: int, capture: str, rule: str, findings: list[tuple[str, str]]
+# The elements with a yellow ring in the saved copy, by id and in its order. A
+# ring is drawn over the page, larger than what it is round, on the same middle.
+RINGED = f"""() => {{
+  const doc = {DOC};
+  const middle = (el) => {{
+    const at = el.getBoundingClientRect();
+    return [at.left + at.width / 2, at.top + at.height / 2];
+  }};
+  // The layer is in a shadow root, and the rings are the first thing in it.
+  const layer = doc.getElementById('axcess-marks')?.shadowRoot;
+  const rings = [...(layer?.firstElementChild.children ?? [])].map(middle);
+  const ringed = [...doc.querySelectorAll('.axcess-inspect-highlight')].filter((el) => {{
+    const [x, y] = middle(el);
+    return rings.some(([left, top]) => Math.abs(left - x) < 1.5 && Math.abs(top - y) < 1.5);
+  }});
+  return rings.length === ringed.length ? ringed.map((el) => el.id) : `${{rings.length}} rings`;
+}}"""
+
+# One issue type with two different problems, mixed as on a real page: links
+# that are hard to read, some grey and some yellow.
+CONTRAST = "color-contrast"
+GREY, YELLOW = "#999999", "#ffe066"
+LINKS = (
+    ("partners", "Partners", GREY),
+    ("news", "News", GREY),
+    ("map", "Map", YELLOW),
+    ("contact", "Contact", GREY),
+    ("hours", "Hours", YELLOW),
+)
+
+
+def seed_links(
+    db_path: Path,
+    scan_id: int,
+    links: Sequence[tuple[str, str, str]] = LINKS,
+    *,
+    nth_page: int = 0,
+    style: str = "",
+    around: str = "",
 ) -> int:
-    """Give the scan's first page ``capture`` and one axe occurrence per (selector, snippet)."""
+    """A page of links with too little contrast: each one's id, words and color.
+
+    ``style``: of each link's paragraph. ``around``: of what they are all in."""
+    parts = [
+        f'<a id="{name}" href="/{name}" style="color:{color}">{words}</a>'
+        for name, words, color in links
+    ]
+    lines = "".join(f'<p style="{style}">{part}</p>' for part in parts)
+    return seed(
+        db_path,
+        scan_id,
+        f'<!doctype html><html><body><main style="{around}">{lines}</main></body></html>',
+        CONTRAST,
+        [(f"#{name}", part) for (name, _, _), part in zip(links, parts, strict=True)],
+        nth_page=nth_page,
+        # As axe says it. The two colors in it are what makes links one kind.
+        summaries=[
+            "Fix any of the following:\n  Element has insufficient color contrast of 1.9 "
+            f"(foreground color: {color}, background color: #ffffff, font size: 12.0pt (16px), "
+            "font weight: normal). Expected contrast ratio of 4.5:1"
+            for _, _, color in links
+        ],
+    )
+
+
+def seed(
+    db_path: Path,
+    scan_id: int,
+    capture: str,
+    rule: str,
+    findings: list[tuple[str, str]],
+    *,
+    nth_page: int = 0,
+    summaries: Sequence[str] = (),
+) -> int:
+    """Give one of the scan's pages ``capture`` and one axe occurrence per (selector, snippet).
+
+    It is the first page, or ``nth_page``, from 0. ``summaries``: what axe said
+    about each of them, where that matters to the test.
+    """
     conn = connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
         page = conn.execute(
-            "SELECT id FROM pages WHERE scan_id = ? ORDER BY id LIMIT 1", (scan_id,)
+            "SELECT id FROM pages WHERE scan_id = ? ORDER BY id LIMIT 1 OFFSET ?",
+            (scan_id, nth_page),
         ).fetchone()
         conn.execute(
             "UPDATE pages SET rendered_html = ? WHERE id = ?",
@@ -49,8 +127,16 @@ def seed(
                 "INSERT INTO page_a11y_findings (page_id, scan_id, pipeline, rule_id, wcag_sc, "
                 "wcag_level, impact, help, target_selector, failure_summary, html_snippet, "
                 "target_hash) VALUES (?, ?, 'axe', ?, '4.1.2', 'A', 'serious', 'Edge case', "
-                "?, 'edge', ?, ?)",
-                (page["id"], scan_id, rule, selector, snippet, f"edge-{rule}-{n}"),
+                "?, ?, ?, ?)",
+                (
+                    page["id"],
+                    scan_id,
+                    rule,
+                    selector,
+                    summaries[n] if summaries else "edge",
+                    snippet,
+                    f"edge-{rule}-{n}",
+                ),
             )
         conn.commit()
         return int(page["id"])
@@ -104,6 +190,17 @@ async def highlight_key(page: Any) -> Any:
 def element_status(page: Any) -> Any:
     """The toolbar status that names the flagged element you are on."""
     return page.get_by_role("group", name="Flagged elements", exact=True).get_by_role("status")
+
+
+async def rings_round(page: Any, *ids: str) -> None:
+    """Wait until the yellow rings are round these elements, and round no others."""
+    found = None
+    for _ in range(60):
+        found = await page.evaluate(RINGED)
+        if found == list(ids):
+            return
+        await asyncio.sleep(0.05)
+    assert found == list(ids)
 
 
 def rect_of(selector: str) -> str:

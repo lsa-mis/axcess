@@ -308,6 +308,21 @@ async def test_a_clip_that_starts_again_while_it_is_measured_counts(page) -> Non
     assert found.rule_id == RULE_MOTION_NO_PAUSE
 
 
+@pytest.mark.asyncio(loop_scope="module")
+async def test_the_page_is_put_back_when_the_check_fails(page) -> None:  # type: ignore[no-untyped-def]
+    """An error in the check must not move the page for the checks that come next."""
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body style="height:3000px">
+        <video autoplay muted loop src="{_clip("video", "tide-gauge.webm")}"
+          style="width:400px;height:200px"></video><button>Search</button></body></html>"""
+    )
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
+    # A page's own script can take away what the check needs.
+    await page.evaluate("document.querySelector('button').checkVisibility = null; scrollTo(0, 900)")
+    assert not (await VisualProbe(provider=None).run(page)).motion_checked
+    assert await page.evaluate("scrollY") == 900
+
+
 @pytest.mark.parametrize("scrolls", ["the page", "a box"])
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_video_is_found_after_the_keyboard_check_left_it_behind(  # type: ignore[no-untyped-def]

@@ -10,6 +10,7 @@ import type {
   A11yDrillPage,
   A11yRollup,
   AlfaCapability,
+  ConfirmedProblems,
   ComparisonCategory,
   ComparisonReport,
   SiteHistory,
@@ -18,14 +19,17 @@ import type {
   ManualChecksResponse,
   ManualOutcome,
   PageEvidence,
+  PageReviews,
   ScanPagesResponse,
   ScanPagesSort,
   ScanDocumentsResponse,
   PageInspection,
   DiffReport,
   ExportFormat,
-  OccurrenceReview,
   OccurrenceReviewRequest,
+  ReviewToPutBack,
+  ReviewsSaved,
+  SavedOccurrenceReview,
   ExportOptions,
   FindingDetail,
   AltCheckAllStatus,
@@ -346,11 +350,26 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  /** Quick, unlike the page's evidence, which has them too. */
+  getPageReviews: (scanId: number, pageId: number) =>
+    request<PageReviews>(`/api/scans/${scanId}/pages/${pageId}/reviews`),
+  /** What a person confirmed so far for one issue type, on every page: the likeliest to be
+   *  repeated on this one. */
+  getConfirmedProblems: (scanId: number, issueKey: string, pageId: number) =>
+    request<ConfirmedProblems>(
+      `/api/scans/${scanId}/confirmed-problems?${new URLSearchParams({ issue_key: issueKey, page_id: String(pageId) })}`,
+    ),
   /** Save a person's review of the occurrences on one element of a page. */
   saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>
-    request<OccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
+    request<SavedOccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  /** Put back what one save changed, as it said it, but for what is newer. */
+  undoOccurrenceReview: (scanId: number, changed: ReviewToPutBack[]) =>
+    request<ReviewsSaved>(`/api/scans/${scanId}/reviews/undo`, {
+      method: "POST",
+      body: JSON.stringify({ changed }),
     }),
   getManualChecks: (scanId: number) =>
     request<ManualChecksResponse>(`/api/scans/${scanId}/manual-checks`),
@@ -579,8 +598,12 @@ export const api = {
       `/api/protected-scans/${scanId}/companion-start`,
       { method: "POST" },
     ),
+  /** Answers with the record alone. `getProtectedScan` has the counts too. */
   stopProtectedScan: (scanId: number) =>
-    request<ProtectedScanRecord>(`/api/protected-scans/${scanId}/stop`, { method: "POST" }),
+    request<Omit<ProtectedScanRecord, "progress" | "left_out">>(
+      `/api/protected-scans/${scanId}/stop`,
+      { method: "POST" },
+    ),
   /** Explicit, identity-protected download of the minimal redacted summary. */
   downloadProtectedRedactedExport,
   /** Name, size and draft state of each file the Export panel offers. */

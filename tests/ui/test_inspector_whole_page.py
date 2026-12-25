@@ -36,13 +36,15 @@ CAPTURE = (
     + "</body></html>"
 )
 
-# Nothing in the saved copy draws the box or the dimming.
+# Nothing in the saved copy draws the box or the dimming. The dimming is an
+# element of its own, beside the body.
 _NO_BOX = f"""() => {{
   const doc = {DOC};
   if (({BOX_RECT})() !== null) return false;
-  const all = [doc.documentElement, doc.body, ...doc.body.querySelectorAll('*')];
-  return !all.some((el) => getComputedStyle(el).boxShadow.includes('100vmax')
-    || getComputedStyle(el).boxShadow.includes('rgba(0, 39, 76, 0.3)'));
+  const shown = [...doc.querySelectorAll('*')].map((el) => getComputedStyle(el))
+    .filter((look) => look.display !== 'none');
+  return !shown.some((look) => look.boxShadow.includes('100vmax')
+    || look.boxShadow.includes('rgba(0, 39, 76, 0.3)'));
 }}"""
 
 
@@ -70,6 +72,9 @@ async def test_the_whole_page_gets_no_box(
         await playwright_async.expect(element_status(page)).to_contain_text(kind)
         await settled(page)
         assert await page.evaluate(_NO_BOX)
+        # Nor a line, or the white beside one.
+        flagged = page.frame_locator('iframe[title^="Saved copy"]').locator(selector)
+        await playwright_async.expect(flagged).to_have_css("box-shadow", "none")
         # The frame was not scrolled to the middle of the page.
         assert await page.evaluate(f"{DOC}.defaultView.scrollY") == 0
         await playwright_async.expect(box_note(page)).to_contain_text(

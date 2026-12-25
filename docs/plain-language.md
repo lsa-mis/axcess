@@ -84,7 +84,8 @@ Use the word in the first column, and never the words in the last.
 | At page load / After clicking / In an image | The values of the Issues table's "Where it shows" column: where an issue type shows up. "At page load" and "After clicking" match the page state names. | Found by, Found (as the header), WCAG (as a value), Click-Through (as a value; it stays the feature's name), Alt Text (as a value), finding type |
 | Critical / Serious / Moderate / Minor | An issue type's impact rating: how badly the problem affects people (glossary "Impact"). | critical, serious (lower case, as raw values), severity (for this rating) |
 | status | Where an occurrence stands in review. Values: New, Reviewing, In progress, Fixed, Accepted risk, Not a problem (false positive). | triage status, review status, remediated, raw values like `in_progress` |
-| Checked by a person | A person's answer to "Is this a real problem?" about an element in the page inspector: "Yes, confirm it", "Yes, but a repeat" or "No, not a problem". With none, "Not checked yet". In a sentence: a confirmed problem, a repeat, not a problem. As counts: "3 checked", "16 to check", "All 19 checked". [Why these words](#why-the-three-answers-say-what-they-say). | Checked: a problem to report, Checked: a repeat of one already reported (the names until 2026-12-22), verified, validated, approved, human-checked, triaged, redundant, duplicate |
+| Checked by a person | A person's answer to "Is this a real problem?" about an element in the page inspector: "Yes, confirm it", "Yes, but a repeat of…" or "No, not a problem". With none, "Not checked yet". In a sentence: a confirmed problem, a repeat of “Partners”, not a problem. As counts: "3 checked", "16 to check", "All 19 checked". [Why these words](#why-the-three-answers-say-what-they-say). | Checked: a problem to report, Checked: a repeat of one already reported (the names until 2026-12-22), verified, validated, approved, human-checked, triaged, redundant, duplicate |
+| title (of a confirmed problem) | What a person calls one confirmed problem, to tell several in one issue type apart: “Grey links in the menu”. Always in quotation marks. Until they give one, the element's own words stand in. The button is "Change title". | name, label, heading, group, repeat group (for this) |
 | Issue notes | What a person writes about one element for the report. Matches the ITS technical review's column. The box in the page inspector is "Issue notes for the report". | comment, annotation, remarks, rationale (for these notes) |
 | check | One way Axcess tests pages. See the check names below. | engine, pipeline, probe, method, detector, source |
 | page state | How a page looked at one moment: "At page load" or "After clicking Menu". | DOM state, interaction state, captured state |
@@ -237,11 +238,16 @@ Name the tool only when it matters to the reader, and in parentheses.
 ### Why the three answers say what they say
 
 In the page inspector, a person looks at one element and answers one question,
-"Is this a real problem?": "Yes, confirm it", "Yes, but a repeat" or "No, not a
-problem". The developer asked for words that are clear to any user
+"Is this a real problem?": "Yes, confirm it", "Yes, but a repeat of…" or "No,
+not a problem". The developer asked for words that are clear to any user
 (2026-12-23).
 
-- **Each starts with yes or no.** The first word is enough to choose by.
+- **Each starts with yes or no.** The first word is enough to choose by. So the
+  list of what an element can repeat is "Yes, but a repeat of…", not "Repeat
+  of".
+- **"Of…" because one issue type can hold several problems.** Once chosen, the
+  button names it: "Yes, but a repeat of “Partners”". Until 2026-12-23 a repeat
+  did not say of what, and an older one still reads "Yes, but a repeat".
 - **"Confirm" is already Axcess's word for this.** A Not sure result says that
   "a person must confirm it first". This table ruled the word out before, so
   that every label said "checked". "Checked" is still the word for the counts.
