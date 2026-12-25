@@ -567,6 +567,10 @@ merge.
 
 - **Check narrow screens and zoom** now looks at each page as it opens. Before,
   it could blame the page for a menu or panel that Click-Through had left open.
+- The page inspector no longer says **No longer here** about a form field that is
+  in the saved page. Taking the scan's pictures changed the field's code a little,
+  so the two did not match. Older reports keep this until the site is scanned
+  again.
 - A scan with its browser window shown no longer opens print dialogs. A page
   that prints itself as it opens stopped the scan until someone closed the
   dialog.
