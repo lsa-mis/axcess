@@ -26,8 +26,14 @@ function errorText(error: unknown): string {
  * "Open browser to sign in" no longer creates a scan. Until the person
  * presses "I'm signed in, start scan" this is a sign-in with its own ID, so
  * Reports shows nothing for it and an abandoned attempt leaves no stopped,
- * empty report behind. The card's label is "Sign-in"; "Sign-in scan #N"
- * appears only once the scan exists and has a number.
+ * empty report behind. "Sign-in scan #N" appears only once the scan exists
+ * and has a number.
+ *
+ * The card says only what to do next (the developer's request, 2026-12-25).
+ * Removed: a "Sign-in" label over a heading that says "Sign in" already, and
+ * the line "You have a sign-in in progress for (site)" (W3C COGA, "Making
+ * Content Usable", https://www.w3.org/TR/coga-usable/, paraphrased: keep to
+ * what the person needs for the step they are on).
  *
  * The card has three faces, chosen by what the server reports:
  *
@@ -41,8 +47,8 @@ function errorText(error: unknown): string {
  *
  * With "Sign in to Google for Google files" on (2026-11-26, the developer's
  * decision: "one flow, two separate browsers, one after another"), the
- * same card has two steps, and says which in words in place of the
- * "Sign-in" label: "Step 1 of 2: sign in to the site", then "Step 2 of 2:
+ * same card has two steps, and says which in words over the heading:
+ * "Step 1 of 2: sign in to the site", then "Step 2 of 2:
  * sign in to Google", so the two windows are never confused (W3C COGA,
  * "Making Content Usable": help users know where they are in a process,
  * paraphrased). Step 1 is the three faces above, with the primary button
@@ -225,26 +231,29 @@ export function LocalSignInCard({
 
   const content = (
     <>
-      <p className="text-xs font-semibold text-umich-blue">
-        {withGoogle ? words.steps[step] : words.eyebrow}
-      </p>
+      {withGoogle && (
+        <p className="text-xs font-semibold text-umich-blue">{words.steps[step]}</p>
+      )}
       <Heading
         ref={heading}
         tabIndex={-1}
-        className={`mt-1 ${inDialog ? "text-lg" : "text-xl"} font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue`}
+        className={`${withGoogle ? "mt-1 " : ""}${inDialog ? "text-lg" : "text-xl"} font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue`}
       >
         {copy.title}
       </Heading>
-      {data?.site && (
-        <p className="mt-2 text-sm font-semibold text-fg">{words.site(data.site)}</p>
+      {/* When the form was submitted while this one waited, say why no
+          second window opened: Axcess keeps one sign-in at a time (W3C
+          COGA, "Making Content Usable": tell people what happened and why).
+          Only then is the site named: the form may have asked for another
+          site, and start scans this one. */}
+      {alreadyWaiting && (
+        <>
+          {data?.site && (
+            <p className="mt-2 text-sm font-semibold text-fg">{words.site(data.site)}</p>
+          )}
+          <p className="mt-2 text-sm text-fg-muted">{words.alreadyWaiting}</p>
+        </>
       )}
-      {/* The site line says which sign-in this is, so a person who comes
-          back through the New scan link, or who submitted the form again
-          for another site, knows what they are looking at. When the form
-          was submitted while this one waited, say why no second window
-          opened: Axcess keeps one sign-in at a time (W3C COGA, "Making
-          Content Usable": tell people what happened and why). */}
-      {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{words.alreadyWaiting}</p>}
       <StatusMessage className="mt-2 text-sm text-fg-muted">
         {copy.detail}
       </StatusMessage>

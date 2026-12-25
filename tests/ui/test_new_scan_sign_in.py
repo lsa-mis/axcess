@@ -77,8 +77,11 @@ async def test_new_scan_without_a_tab_returns_to_the_waiting_sign_in(
     # Replaced, not pushed: one entry for New scan, as for any visit.
     assert await page.evaluate("history.length") == entries_before + 1
     await expect(page.get_by_role("heading", name=OPEN_TITLE)).to_be_visible()
-    await expect(page.get_by_text("Sign-in", exact=True)).to_be_visible()
-    await expect(page.get_by_text(f"You have a sign-in in progress for {SITE}.")).to_be_visible()
+    # Only what to do next: no label over the heading, no line naming the
+    # site (2026-12-25).
+    await expect(page.get_by_role("heading", name="Finished signing in?")).to_be_visible()
+    await expect(page.get_by_text("Sign-in", exact=True)).to_have_count(0)
+    await expect(page.get_by_text("You have a sign-in in progress for")).to_have_count(0)
     await expect(page.get_by_text(re.compile(r"^Sign-in scan #"))).to_have_count(0)
 
     violations = await _run_axe(page)

@@ -594,14 +594,13 @@ const PROGRESS_HERE = "Keep Axcess running. Progress appears on this page.";
 
 /**
  * The sign-in card: what New scan says while someone signs in, before any
- * scan exists. "Sign-in", not "Sign-in scan #N": there is no scan, and so no
+ * scan exists. It never says "Sign-in scan #N": there is no scan, and so no
  * number, until "I'm signed in, start scan" creates one. The limit of a kept
  * sign-in and the 30 minutes are stated, never dropped for length (rule 12
  * in docs/plain-language.md).
  */
 export const SIGN_IN = {
   progress: PROGRESS_HERE,
-  eyebrow: "Sign-in",
   scanEyebrow: (scanId: number) => `Sign-in scan #${scanId}`,
   site: (host: string) => `You have a sign-in in progress for ${host}.`,
   alreadyWaiting:
