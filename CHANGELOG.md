@@ -21,9 +21,10 @@ merge.
 - Websites open in your browser can no longer give commands to Axcess, such as
   starting a scan or deleting a report.
 - Someone signed in to the same computer with another account can no longer open
-  your Axcess. Each start makes a key that only your account can read. If you run
-  Axcess from source, use the link that `make run` prints, or `uv run axcess open`.
-  The address alone now says "Axcess did not open".
+  your Axcess. Each start makes a key that only your account can read. On Windows,
+  the zip and a copy from source are as private as the folder they are in. If you
+  run Axcess from source, use the link that `make run` prints, or
+  `uv run axcess open`. The address alone now says "Axcess did not open".
 - A file that a scanned site sent as an image can no longer run as a page in
   Axcess. Opened by its own address, a drawing (SVG) or a file that is not an
   image is downloaded instead.
@@ -63,8 +64,9 @@ merge.
 - Axcess keeps a record of each change, export and refused request, in
   `security-events.jsonl` in its log folder. Each line says when it was and what
   asked for it: the app window, the `axcess` command, an AI agent or another
-  program. It holds no codes, typed reasons or page text, and only your account
-  can read it.
+  program. It holds no codes, typed reasons or page text. Only your account can
+  read it. On Windows, the zip and a copy from source are as private as the folder
+  they are in.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
