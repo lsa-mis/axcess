@@ -1606,7 +1606,7 @@ async def build_page_checks(
         vision_provider = None
         if config.vlm_enabled:
             vision_provider = await build_vision_provider(config, model_client)
-        visual_probe = VisualProbe(provider=vision_provider)
+        visual_probe = VisualProbe(provider=vision_provider, suppress_diagnostics=private)
     # Click-Through: runs with axe, with Alfa in the crawler's tab, or both;
     # each state a click opens is checked by whichever rule check tools the
     # scan runs. Shares the crawl's one AxeAnalyzer.

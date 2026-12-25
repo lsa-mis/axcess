@@ -38,6 +38,9 @@ merge.
   have fewer pages after that. It could hold a page twice, with and without the
   password, and Axcess keeps one of them.
 
+- A sign-in scan no longer writes a page's address to its log when the motion check
+  fails there. The other checks never did.
+
 ### Added
 
 - The `axcess` command does in a terminal what the app window does, such as scan

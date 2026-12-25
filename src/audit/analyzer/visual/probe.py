@@ -272,6 +272,8 @@ class VisualProbe:
 
     provider: OllamaVisionProvider | None = None
     max_blocks: int = _MAX_BLOCKS
+    #: A sign-in scan, whose log lines say nothing about the page.
+    suppress_diagnostics: bool = False
 
     async def what_plays(self, page: Page) -> Playing:
         """The videos and sounds that play now, for ``run`` later. Never raises.
@@ -296,27 +298,26 @@ class VisualProbe:
         try:
             motion = await self._check_motion(page, playing)
         except Exception as exc:
-            check_log.not_run(
-                "visual",
-                scope="page",
-                part="motion",
-                url=check_log.url_of(page),
-                reason=check_log.failure("The motion check", exc),
-            )
+            self._not_run(page, "motion", "The motion check", exc)
         try:
             reading_order = await self._check_meaningful_sequence(page)
         except Exception as exc:
-            check_log.not_run(
-                "visual",
-                scope="page",
-                part="reading_order",
-                url=check_log.url_of(page),
-                reason=check_log.failure("The visual reading order check", exc),
-            )
+            self._not_run(page, "reading_order", "The visual reading order check", exc)
         return VisualResult(
             findings=[*(motion or ()), *(reading_order or ())],
             motion_checked=motion is not None,
             reading_order_checked=reading_order is not None,
+        )
+
+    def _not_run(self, page: Page, part: str, what: str, exc: Exception) -> None:
+        protected = self.suppress_diagnostics
+        check_log.not_run(
+            "visual",
+            scope="page",
+            part=part,
+            url=None if protected else check_log.url_of(page),
+            protected=protected,
+            reason=check_log.failure(what, exc, protected=protected),
         )
 
     async def run_after_click(self, page: Page) -> list[VisualFinding]:
