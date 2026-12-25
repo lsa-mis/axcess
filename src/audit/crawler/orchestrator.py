@@ -1626,8 +1626,9 @@ def _covered_site(config: CrawlConfig) -> Callable[[str], bool]:
     A site's own services rarely sit under the start address's folder.
     """
     whole_site = replace(_config_scope(config), path_prefix="/")
-    return lambda address: url_policy.is_in_scope(
-        address, whole_site, allow_subdomains=config.allow_subdomains
+    return lambda address: (
+        url_policy.is_in_scope(address, whole_site, allow_subdomains=config.allow_subdomains)
+        and not url_policy.is_excluded(address, config.excluded_scopes)
     )
 
 
