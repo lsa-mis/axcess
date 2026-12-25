@@ -178,9 +178,9 @@ merge.
 
 - Desktop app: the loading screen is dark when Axcess opens in dark mode.
 - Sign-in scan: the card you see while you sign in is shorter. It no longer
-  shows the "Sign-in" label or the line that names the site. It still names the
-  site when Axcess shows a sign-in that was already in progress instead of
-  opening a new one.
+  shows the "Sign-in" label, the line that names the site, or the box "What
+  happens when you start". It still names the site when Axcess shows a sign-in
+  that was already in progress instead of opening a new one.
 - A report whose address had wildcards, such as `*.mheducation.com`, is
   listed and named by that address everywhere: in Reports, where it is a site
   of its own, in its title and breadcrumb, and in `axcess report list`. Before,

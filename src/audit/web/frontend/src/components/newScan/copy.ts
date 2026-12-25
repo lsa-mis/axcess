@@ -600,7 +600,6 @@ const PROGRESS_HERE = "Keep Axcess running. Progress appears on this page.";
  * in docs/plain-language.md).
  */
 export const SIGN_IN = {
-  progress: PROGRESS_HERE,
   scanEyebrow: (scanId: number) => `Sign-in scan #${scanId}`,
   site: (host: string) => `You have a sign-in in progress for ${host}.`,
   alreadyWaiting:
@@ -683,13 +682,12 @@ export const SIGN_IN = {
   },
 } as const;
 
+// Continue scan's dialog closes when the scan goes on, and the report's page opens.
 const PROGRESS_ON_REPORT = "Keep Axcess running. The report’s page opens and shows the progress.";
 
 /** The same card in Continue scan's dialog: "continue" for "start". */
 export const SIGN_IN_CONTINUE = {
   ...SIGN_IN,
-  // Its dialog closes when the scan goes on, and the report's page opens.
-  progress: PROGRESS_ON_REPORT,
   closed: {
     title: SIGN_IN.closed.title,
     detail: "Axcess has kept your sign-in, so you can continue the scan or reopen the window.",

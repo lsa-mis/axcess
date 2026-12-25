@@ -30,10 +30,16 @@ function errorText(error: unknown): string {
  * and has a number.
  *
  * The card says only what to do next (the developer's request, 2026-12-25).
- * Removed: a "Sign-in" label over a heading that says "Sign in" already, and
- * the line "You have a sign-in in progress for (site)" (W3C COGA, "Making
- * Content Usable", https://www.w3.org/TR/coga-usable/, paraphrased: keep to
- * what the person needs for the step they are on).
+ * Removed: a "Sign-in" label over a heading that says "Sign in" already, the
+ * line "You have a sign-in in progress for (site)", and the box "What
+ * happens when you start" (W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/, paraphrased: keep to what the person
+ * needs for the step they are on). The limits that box held are said where
+ * they apply: how long a sign-in is kept, on the closed face below; that the
+ * signed-in window must stay open, on the scan's page (SignInScanNote); and
+ * where the scan runs, at "Scanning browser window" on the form. The cost:
+ * nobody reads, before closing the window, that the sign-in is kept for 30
+ * minutes.
  *
  * The card has three faces, chosen by what the server reports:
  *
@@ -288,35 +294,21 @@ export function LocalSignInCard({
             Check that the browser window shows the site you signed in to, not
             the U-M or Duo sign-in screen.
           </p>
-          <div className="ax-panel mt-4 p-3">
-            <InnerHeading className="text-sm font-semibold text-fg">
-              {withGoogle ? words.whatHappensNext : whatHappens}
-            </InnerHeading>
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
-              {withGoogle ? (
-                <>
-                  {words.nextSteps.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                  <li>{words.keepOpen(keepMinutes)}</li>
-                </>
-              ) : (
-                <>
-                  <li>
-                    If &ldquo;Show the scanning browser window&rdquo; is off,
-                    Axcess moves your sign-in to a hidden browser and closes the
-                    sign-in window.
-                  </li>
-                  <li>
-                    If it is on, the scan runs in this signed-in window. Leave it
-                    open. Closing it ends the scan.
-                  </li>
-                  <li>{words.progress}</li>
-                  <li>{words.keepOpen(keepMinutes)}</li>
-                </>
-              )}
-            </ul>
-          </div>
+          {/* Only with the Google sign-in, where a second window opens next
+              and the first must be left alone. */}
+          {withGoogle && (
+            <div className="ax-panel mt-4 p-3">
+              <InnerHeading className="text-sm font-semibold text-fg">
+                {words.whatHappensNext}
+              </InnerHeading>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
+                {words.nextSteps.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                <li>{words.keepOpen(keepMinutes)}</li>
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
