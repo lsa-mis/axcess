@@ -14,7 +14,7 @@ from audit.crawler.fetcher import (
     FetchError,
     FetchResult,
     StaticFetcher,
-    _parse_retry_after,
+    parse_retry_after,
 )
 
 
@@ -189,16 +189,16 @@ async def test_the_size_limit_counts_what_the_server_sent(limit: int) -> None:
     assert result.in_utf_8().body == page[:limit].encode()
 
 
-def test_parse_retry_after_none() -> None:
-    assert _parse_retry_after(None) is None
-    assert _parse_retry_after("") is None
-    assert _parse_retry_after("not-a-date") is None
+def testparse_retry_after_none() -> None:
+    assert parse_retry_after(None) is None
+    assert parse_retry_after("") is None
+    assert parse_retry_after("not-a-date") is None
 
 
-def test_parse_retry_after_seconds() -> None:
-    assert _parse_retry_after("15") == 15.0
+def testparse_retry_after_seconds() -> None:
+    assert parse_retry_after("15") == 15.0
 
 
-def test_parse_retry_after_http_date_in_past_is_zero() -> None:
+def testparse_retry_after_http_date_in_past_is_zero() -> None:
     past = "Wed, 21 Oct 2015 07:28:00 GMT"
-    assert _parse_retry_after(past) == 0.0
+    assert parse_retry_after(past) == 0.0

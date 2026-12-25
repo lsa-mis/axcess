@@ -8,8 +8,10 @@ made to, raise :class:`FetchError`.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Protocol
@@ -17,6 +19,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from audit.crawler.render_detect import BotCheckService, bot_check_from_headers
 from audit.html_tree import as_utf_8
 
 if TYPE_CHECKING:
@@ -66,6 +69,26 @@ class AddressRefusedError(httpx.RequestError):
 #: anything: an error in Axcess itself must not read as a broken link.
 REQUEST_FAILED = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 
+#: The longest one whole answer may take to arrive.
+ANSWER_LIMIT_S = 120.0
+
+
+@contextlib.asynccontextmanager
+async def whole_answer_in_time() -> AsyncIterator[None]:
+    """Raise ``httpx.ReadTimeout`` when the block's request takes too long.
+
+    httpx's own limit is for the wait between two pieces of an answer. A site
+    that sent a few letters now and then, and never ended, held the scan for as
+    long as it liked (2026-12-25).
+    """
+    try:
+        async with asyncio.timeout(ANSWER_LIMIT_S):
+            yield
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(
+            f"The answer was not complete after {ANSWER_LIMIT_S:.0f} seconds."
+        ) from exc
+
 
 @dataclass(frozen=True)
 class FetchResult:
@@ -86,6 +109,10 @@ class FetchResult:
     # Set by ``in_utf_8``: the page's bytes as the server sent them.
     sent: bytes | None = None
     axe_violations: tuple[AxeViolation, ...] = field(default=())
+    # The service whose bot check this answer is, by the header it sets on
+    # its check (``render_detect.bot_check_from_headers``); None when no
+    # header said so. Words in the body are read later, from ``body``.
+    bot_check_header: BotCheckService | None = None
     # Whether axe checked this page: True, False when it was asked and failed
     # (the log says why), None when the fetcher does not say (older fakes and
     # fetchers without axe), which the orchestrator reads as before.
@@ -238,17 +265,26 @@ class StaticFetcher:
     async def fetch(self, url: str) -> FetchResult:
         """Fetch ``url``. Raises :class:`FetchError` on network failure."""
         try:
-            resp = await self._client.get(url, follow_redirects=True)
+            async with (
+                whole_answer_in_time(),
+                self._client.stream("GET", url, follow_redirects=True) as resp,
+            ):
+                read = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    read.extend(chunk)
+                    if len(read) >= self._max_body_bytes:
+                        break
         except REQUEST_FAILED as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
-        body = resp.content[: self._max_body_bytes]
+        body = bytes(read[: self._max_body_bytes])
         return FetchResult(
             url=str(resp.url),
             status_code=resp.status_code,
             content_type=resp.headers.get("content-type", ""),
             body=body,
-            retry_after=_parse_retry_after(resp.headers.get("retry-after")),
+            retry_after=parse_retry_after(resp.headers.get("retry-after")),
+            bot_check_header=bot_check_from_headers(resp.headers),
         )
 
 
@@ -315,7 +351,8 @@ class AuthenticatedStaticFetcher:
                     status_code=status,
                     content_type=headers.get("content-type", ""),
                     body=body,
-                    retry_after=_parse_retry_after(headers.get("retry-after")),
+                    retry_after=parse_retry_after(headers.get("retry-after")),
+                    bot_check_header=bot_check_from_headers(headers),
                 )
             except FetchError:
                 raise
@@ -329,7 +366,7 @@ class AuthenticatedStaticFetcher:
         raise FetchError("too many redirects")
 
 
-def _parse_retry_after(raw: str | None) -> float | None:
+def parse_retry_after(raw: str | None) -> float | None:
     """Parse ``Retry-After`` (RFC 7231 §7.1.3) as either seconds or HTTP-date.
 
     Returns the delay in seconds from now, or ``None`` if missing/unparseable.

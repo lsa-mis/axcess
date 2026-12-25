@@ -101,6 +101,9 @@ async def test_the_scan_lists_that_link_and_keeps_the_rest(
     odd = urljoin(SITE, link)
     assert _pages(tmp_db) == {SITE: 200, odd: None, SITE + "after": 200}
     assert summary.errors == 1
+    # Not tried again after a wait, which held the whole scan (2026-12-25).
+    tries = tmp_db.execute("SELECT max(attempts) FROM jobs").fetchone()[0]
+    assert tries == 1
     assert asked.count("/") == 1  # the page that has the link is loaded once
     files = tmp_db.execute("SELECT url, status, reason FROM linked_files").fetchall()
     assert [tuple(row) for row in files] == [(odd + ".pdf", "could_not_check", "broken_link")]

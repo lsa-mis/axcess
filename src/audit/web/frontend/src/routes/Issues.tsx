@@ -46,6 +46,7 @@ import {
   ReportNote,
   ReportNotes,
   ReportScanNote,
+  BlockedScanNotice,
   ReportSummary,
 } from "../components/ReportSummary";
 import { cn } from "../lib/cn";
@@ -234,7 +235,7 @@ export default function IssuesRoute() {
   const exportMenu = (
     <ExportMenu
       scanId={scan.id}
-      site={siteLabel(scan.seed_url)}
+      site={siteLabel(scan.address)}
       pageCount={scan.page_count}
       issueGroups={data.total_unfiltered}
       review={data.review_counts}
@@ -269,6 +270,8 @@ export default function IssuesRoute() {
         // edge its panel hangs from (see ExportMenu).
         actions={exportMenu}
       />
+
+      {scan.blocked && <BlockedScanNotice scanId={scan.id} blocked={scan.blocked} />}
 
       <ReportSummary
         scan={scan}

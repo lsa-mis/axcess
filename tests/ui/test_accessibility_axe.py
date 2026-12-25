@@ -1189,6 +1189,106 @@ async def test_a_scan_waiting_for_its_connection_says_why_and_what_next(
         await page.context.close()
 
 
+async def test_a_scan_waiting_at_a_bot_check_asks_the_person_and_can_skip_it(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """A scan with a browser window pauses at a bot check and says what to do.
+
+    It names where to go, does not promise that every check can be passed, and
+    "Skip bot checks" works from the keyboard and leaves focus on the heading.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}")
+    assert response.ok
+    payload = await response.json()
+    progress: dict[str, Any] = {
+        "stage": "waiting_for_bot_check",
+        "discovered": 40,
+        "completed": 10,
+        "pending": 27,
+        "leased": 3,
+        "failed": 0,
+        "images_seen": 0,
+        "rendered_pages": 10,
+        "static_pages": 0,
+        "eta": {
+            "state": "waiting",
+            "min_seconds": None,
+            "max_seconds": None,
+            "based_on_pages": 10,
+        },
+        "connection": None,
+        "bot_check": {
+            "url": "https://www.example.edu/departments/history/faculty-and-staff/",
+            "service": "cloudflare",
+            "since": "2026-12-22T21:00:58+00:00",
+        },
+        "in_flight_pages": [],
+        "recent_pages": [],
+        "page_checks": [],
+    }
+    payload.update(
+        {
+            "seed_url": "https://www.example.edu/",
+            "status": "running",
+            "waiting_for_bot_check": True,
+            "coverage": {**payload["coverage"], "page_limit": None},
+            "progress": progress,
+        }
+    )
+    skips: list[str] = []
+
+    async def serve_waiting_scan(route: Any) -> None:
+        await route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+
+    async def skip_bot_checks(route: Any) -> None:
+        skips.append(route.request.method)
+        progress.update({"stage": "scanning", "bot_check": None})
+        payload["waiting_for_bot_check"] = False
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"ok": True, "skipped": True}),
+        )
+
+    await page.route(f"**/api/scans/{scan_id}", serve_waiting_scan)
+    await page.route(f"**/api/scans/{scan_id}/bot-check/skip", skip_bot_checks)
+    try:
+        await page.goto(f"{base}/app/scans/{scan_id}", wait_until="networkidle")
+        await playwright_async.expect(
+            page.get_by_role("heading", name="Waiting for you at a bot check", level=2)
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.get_by_text(re.compile(r"^Go to the scan.s browser window and pass the bot check"))
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.get_by_text(re.compile(r"^Some checks do not accept a browser"))
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.locator('[role="status"][aria-atomic="true"]')
+        ).to_contain_text("Scan paused: a bot check needs you.")
+        violations = await _run_axe(page)
+        assert not violations, _render_violations(violations)
+        # No sideways scrolling on a phone (SC 1.4.10 Reflow, Level AA).
+        await page.set_viewport_size({"width": 320, "height": 900})
+        overflow = await page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        )
+        assert overflow <= 0, overflow
+
+        await page.get_by_role("button", name="Skip bot checks", exact=True).press("Enter")
+        await playwright_async.expect(
+            page.get_by_role("heading", name="Waiting for you at a bot check")
+        ).to_have_count(0)
+        assert skips == ["POST"]
+        # The pressed button is gone, so focus is on the card's heading (SC 2.4.3).
+        assert await page.evaluate("document.activeElement.tagName") == "H2"
+    finally:
+        await page.context.close()
+
+
 async def test_a_scan_without_per_check_records_shows_page_status_only(
     live_server: tuple[str, int],
     new_page: Any,

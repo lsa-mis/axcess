@@ -25,6 +25,8 @@ import {
 } from "../components/newScan/scanPolicy";
 import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
+import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
+import { hasAddressPassword, startWaitNote } from "../lib/scanQueue";
 import { withScheme } from "../lib/webAddress";
 
 const FIELD_IDS = {
@@ -350,6 +352,9 @@ export default function NewScanRoute() {
     setCheckSignIn(false);
     const found = waitingSignIn.data?.sign_in;
     if (!found || (found.status !== "opening_browser" && found.status !== "awaiting_authentication")) return;
+    // A sign-in that continues a report waits in that report's Continue scan
+    // dialog, as for Google below.
+    if (found.continues_report != null) return;
     setSearchParams(
       (previous) => {
         const params = new URLSearchParams(previous);
@@ -406,6 +411,11 @@ export default function NewScanRoute() {
     setCheckGoogleSignIn(false);
     const found = waitingGoogleSignIn.data?.sign_in;
     if (!found || (found.status !== "opening_browser" && found.status !== "awaiting_authentication")) return;
+    // One that continues a report (2026-12-19) waits in that report's
+    // Continue scan dialog, not here: its start adds to that report, and
+    // this form's entries are not its settings. Starting a scan here while
+    // it waits is refused with words that say where it is.
+    if (found.continues_report != null) return;
     setGoogleAlreadyWaiting(false);
     setSearchParams(
       (previous) => {
@@ -452,6 +462,9 @@ export default function NewScanRoute() {
   // cached list for its five fresh seconds, and a list with no running scan
   // does not refresh itself: before a site's first scan, "No reports yet".
   const queryClient = useQueryClient();
+  const showWaitingScan = useShowWaitingScan();
+  // Whether Start would wait in line, said beside it (SubmitBar).
+  const scanQueue = useScanQueue();
   const createPublic = useMutation({
     mutationFn: (payload: ScanSettings) => api.createScan(payload),
     onSuccess: (result) => {
@@ -469,6 +482,12 @@ export default function NewScanRoute() {
           },
           { replace: true },
         );
+        return;
+      }
+      if (result.waiting) {
+        // Another scan runs: this one waits in line, with no report yet.
+        // Reports lists it, and says it was added (useShowWaitingScan).
+        showWaitingScan(result.waiting);
         return;
       }
       void queryClient.invalidateQueries({ queryKey: ["scans"] });
@@ -737,6 +756,13 @@ export default function NewScanRoute() {
               pendingLabel={policy.submitPendingLabel}
               pending={pending}
               hasNote={Boolean(policy.submitNote)}
+              waitNote={startWaitNote(scanQueue.data, {
+                // As publicPayload sends it: no documents, no Google sign-in.
+                signIn: mode === "login" || (!settings.skip_documents && settings.google_sign_in),
+                // A user name and password in the address: never saved, so
+                // forgotten if Axcess quits before the scan starts.
+                addressPassword: hasAddressPassword(settings.url),
+              })}
             />
           }
           beforeGroups={

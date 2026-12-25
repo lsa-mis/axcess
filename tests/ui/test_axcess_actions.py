@@ -100,6 +100,10 @@ def test_a_report_is_read_changed_and_deleted(
 
     _, lines = _do(client, "report show", report=scan_id)
     assert f"In the app: /scans/{scan_id}" in lines
+    # Its lines need the address too: they failed without it (2026-12-25).
+    for which in ({}, {"report": scan_id}):
+        shown, lines = _do(client, "scan status", **which)
+        assert lines[0] == f"Report #{scan_id}: {shown['address']}"
 
     issues, lines = _do(client, "issue list", report=scan_id)
     assert any(line.startswith("axe:label: ") for line in lines)
@@ -321,9 +325,9 @@ def test_pages_are_listed_shown_and_reviewed(
     assert f"Image on page #{image}: Checked: confirmed, problem #{another}" in lines
     key = shown["images"][0]["issue_key"]
     issue, _ = _do(client, "issue show", report=scan_id, issue=key)
-    (listed,) = issue["confirmed"]
-    assert listed["problem"] == another
-    assert listed["app_address"] == _on_its_element(scan_id, number, key, image)
+    (confirmed,) = issue["confirmed"]
+    assert confirmed["problem"] == another
+    assert confirmed["app_address"] == _on_its_element(scan_id, number, key, image)
     shown, _ = _do(client, "page show", report=scan_id, page=number)
     (reviewed,) = [row for row in shown["occurrences"] if row["occurrence"] == occurrence]
     assert (reviewed["review"]["decision"], reviewed["review"]["notes"]) == ("report", "Seen")

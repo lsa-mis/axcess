@@ -597,11 +597,14 @@ How it works:
    that window minimized for the whole scan, with no default viewport, a
    cover tab in front and new tabs refused in the page
    (`src/audit/crawler/minimized_browser.py`, from Regan Maharjan's
-   commit 21bc0e59). A public scan can be minimized the same way. It opens
-   one window per worker as it starts, minimizes each at once, and reuses
-   them: each page gets a new tab, and the window's cookies, permissions
-   and stored site data are cleared after it (`ReusedWindows`). The windows
-   show for about a second at the start, and not after.
+   commit 21bc0e59). A public scan with a window works the same way since
+   2026-12-22: one window, one tab per worker, one session shared by its
+   pages (`JsFetcher._open_window`, `audit.crawler.tab_pool`). A public scan
+   with no window still gives each page a session of its own. Either kind of
+   scan, with a window, waits there for a person to pass a bot check
+   (`src/audit/crawler/bot_check_pause.py`). In every kind of scan, a tab
+   that crashed or stopped answering is closed, so that no check waits on it
+   for ever (`src/audit/crawler/stuck_page.py`).
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by

@@ -38,6 +38,7 @@ class _Response:
     headers: dict[str, str] = field(default_factory=lambda: {"content-type": "text/html"})
 
 
+#: Compared by identity, as Playwright's own objects: tabs are kept in sets.
 @dataclass(eq=False)
 class _Page:
     goto_calls: list[str] = field(default_factory=list)
@@ -79,10 +80,18 @@ class _Page:
     async def close(self) -> None:
         self.closed = True
 
+    def is_closed(self) -> bool:
+        return self.closed
 
-@dataclass
+
+@dataclass(eq=False)
 class _Context:
     new_page_calls: int = 0
+    #: None to watch: a tab's own watch has its own tests (test_stuck_page).
+    pages: tuple[_Page, ...] = ()
+
+    def on(self, event: str, listener: Any) -> None:
+        assert event in {"page", "close"}
 
     async def new_page(self) -> _Page:
         self.new_page_calls += 1

@@ -32,6 +32,7 @@ import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from audit import check_log
 from audit.analyzer.alfa import AlfaError
@@ -44,7 +45,8 @@ from audit.analyzer.interaction.base import (
     RevealedViolation,
     StateCapture,
 )
-from audit.analyzer.interaction.safety import exploration_guard, safe_url
+from audit.analyzer.interaction.safety import RefusedRequest, exploration_guard, safe_url
+from audit.crawler.url_policy import registrable_domain
 from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
 
@@ -168,6 +170,33 @@ nodes => nodes.slice(0, 1000).filter(n => n.href.length <= 2048).map(n => {
 })
 """
 
+# Two helpers shared by the control list (_DESCRIBE_JS) and the diagnosis of a
+# control that could not be found again (_DIAGNOSE_JS), so the diagnosis
+# reports exactly the rule the list applied. ``unusable`` is why a control
+# cannot be used right now, or '' when it can: no size, not visible, inside
+# content the page hid (inert, or aria-hidden as a modal dialog library sets
+# on everything behind the dialog), or disabled. ``labelOf`` is its name.
+_CONTROL_HELPERS_JS = r"""
+  const unusable = (el) => {
+    if (!el.getClientRects().length) return 'no_size';
+    if (getComputedStyle(el).visibility !== 'visible') return 'not_visible';
+    if (el.closest('[inert]')) return 'inert';
+    if (el.closest('[aria-hidden="true"]')) return 'aria_hidden';
+    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') {
+      return 'disabled';
+    }
+    return '';
+  };
+  const labelOf = (el) => {
+    const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
+    return (labelled || el.getAttribute('aria-label') ||
+        Array.from(el.labels || []).map(l => l.textContent).join(' ') ||
+        el.textContent || el.getAttribute('value') || el.getAttribute('title') || '')
+      .replace(/\s+/g, ' ').trim();
+  };
+"""
+
 # Keep identity separate from the repeat-sampling shape. A broad selector such
 # as button.card must never be passed to .first(): that re-clicks card one
 # while claiming to have tested every card. Paths also distinguish equal names.
@@ -176,11 +205,10 @@ _DESCRIBE_JS = (
 (el) => {
 """
     + ELEMENT_PATH_JS
+    + _CONTROL_HELPERS_JS
     + r"""
   const style = getComputedStyle(el);
-  if (!el.getClientRects().length || style.visibility !== 'visible' ||
-      el.closest('[inert], [aria-hidden="true"]') || el.matches(':disabled') ||
-      el.getAttribute('aria-disabled') === 'true') return null;
+  if (unusable(el)) return null;
   const anchor = el.closest('a');
   if (anchor && (anchor.hasAttribute('download') ||
       !['', '#'].includes(anchor.getAttribute('href') || ''))) return null;
@@ -204,12 +232,7 @@ _DESCRIBE_JS = (
     // A plain button outside a form has type=submit but cannot submit anything.
     if (!(tag === 'button' && !el.form && el.type === 'submit')) return null;
   }
-  const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
-    .map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
-  const label = (labelled || el.getAttribute('aria-label') ||
-      Array.from(el.labels || []).map(l => l.textContent).join(' ') ||
-      el.textContent || el.getAttribute('value') || el.getAttribute('title') || '')
-    .replace(/\s+/g, ' ').trim();
+  const label = labelOf(el);
   const classes = typeof el.className === 'string' ?
     el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : [];
   return {
@@ -236,6 +259,43 @@ _MARK_JS = (
 )
 _RESET_MARKS_JS = (
     "(sel) => { for (const el of document.querySelectorAll(sel)) delete el.__axcessSeen; }"
+)
+
+# Why a control seen earlier cannot be found again, for the log only. It
+# looks at every element, the ones the control list skips included, both at
+# the control's locator and anywhere with its name: "gone" when there is no
+# such element, else the first one's state, which is ``unusable``'s reason,
+# "other_name" when the locator now holds an element with another name, or
+# "usable". ``hidden_by`` is the element that hides it (inert or
+# aria-hidden), as tag#id or tag.class. ``usable_controls`` counts the
+# elements of the control kinds that are usable right now: near zero means
+# the page is still drawing or was replaced, not that one control went.
+_DIAGNOSE_JS = (
+    r"""
+([selector, label, candidates]) => {
+"""
+    + _CONTROL_HELPERS_JS
+    + r"""
+  const named = (el) => labelOf(el).slice(0, 300) === label;
+  const stateOf = (el) => unusable(el) || (named(el) ? 'usable' : 'other_name');
+  const shapeOf = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id :
+    '.' + Array.from(el.classList).slice(0, 2).join('.'));
+  let atLocator = [];
+  try { atLocator = Array.from(document.querySelectorAll(selector)); } catch (e) {}
+  const all = Array.from(document.querySelectorAll(candidates));
+  const sameName = all.filter(named);
+  const first = atLocator[0] || sameName[0];
+  const hider = first && first.closest('[inert], [aria-hidden="true"]');
+  return {
+    at_locator: atLocator.length,
+    at_locator_state: atLocator.length ? stateOf(atLocator[0]) : 'gone',
+    same_name: sameName.length,
+    same_name_state: sameName.length ? stateOf(sameName[0]) : 'gone',
+    hidden_by: hider ? shapeOf(hider) : '',
+    usable_controls: all.filter(el => !unusable(el)).length,
+  };
+}
+"""
 )
 
 # A modal covers the page. Until it is closed, a click aimed at anything
@@ -281,6 +341,9 @@ _OPEN_DIALOGS_JS = (
 }
 """
 )
+
+# How long a dialog may take to go after Escape or its close control.
+_DIALOG_CLOSE_MS = 3000
 
 # Only unambiguously dismissive names. "OK", "Done" and "Continue" are left
 # out on purpose: on a confirmation dialog those are the button that performs
@@ -417,6 +480,19 @@ def _control_label(control: dict[str, Any]) -> str:
     return f"{noun} with no name ({shape})"
 
 
+def _diagnosed_state(found: dict[str, Any]) -> str:
+    """One word for a ``_DIAGNOSE_JS`` result: the element at the locator if
+    there is exactly one, else the only one with the name, else "gone" or
+    "several"."""
+    if found["at_locator"] == 1:
+        return str(found["at_locator_state"])
+    if found["same_name"] == 1:
+        return str(found["same_name_state"])
+    if not found["at_locator"] and not found["same_name"]:
+        return "gone"
+    return "several"
+
+
 def _shape_of(control: dict[str, Any], pinned: str) -> str:
     """Group key for repeat sampling: one calendar is one shape."""
     signature = _signature(control.get("shape", control["selector"]))
@@ -467,6 +543,9 @@ class _Budget:
     detail: str = ""
     limits: set[str] = field(default_factory=set)
     urls: set[str] = field(default_factory=set)
+    #: What the safety guard stopped, in order, for the log only: each
+    #: click's ``interaction.clicked`` line names what it tried to do.
+    refused: list[RefusedRequest] = field(default_factory=list)
     #: url -> the first link seen there after a click, with that click's
     #: control. Bounded like ``urls``.
     revealed_links: dict[str, RevealedLink] = field(default_factory=dict)
@@ -600,6 +679,11 @@ class InteractionProbe:
     max_state_shots: int = DEFAULT_MAX_STATE_SHOTS
     # The scan-long Alfa worker, when the scan runs Alfa in the crawler's tab.
     alfa: AlfaWorker | None = None
+    #: Whether log lines may name where a refused request was going. False in
+    #: a sign-in scan, whose log lines carry no page addresses
+    #: (``orchestrator._page_fields``): they say "this_host", "same_site" or
+    #: "other_site" instead. A query string is never logged either way.
+    log_addresses: bool = True
 
     async def run(
         self,
@@ -638,7 +722,9 @@ class InteractionProbe:
         stopped_by = ""
         started = time.perf_counter()
         try:
-            async with exploration_guard(page, budget.urls, self.blocked_labels):
+            async with exploration_guard(
+                page, budget.urls, self.blocked_labels, refused=budget.refused
+            ):
                 async with asyncio.timeout(self.timeout_s):
                     await page.evaluate(_RESET_MARKS_JS, _CANDIDATE_SELECTOR)
                     evaluated = True
@@ -937,6 +1023,91 @@ class InteractionProbe:
         with _timed(budget, "find_controls"):
             return await self._resolve_control(page, control)
 
+    async def _log_unreachable(
+        self,
+        page: Frame,
+        budget: _Budget,
+        control: dict[str, Any],
+        *,
+        label: str,
+        depth: int,
+        path: tuple[dict[str, Any], ...],
+        pinned: str,
+    ) -> None:
+        """Log a control that was seen but could not be found again, and why.
+
+        Diagnostic only: it changes nothing the probe does. The fields come
+        from ``_DIAGNOSE_JS`` for the control, plus the same check's verdict on
+        each control that led to it (``path``, "name: state"), the modal
+        dialogs open now, whether the frame is still on the page it started
+        on, and the clicks left. A sign-in scan on 2026-12-21 logged two
+        buttons as unreachable with no word of why; these fields say whether
+        something hid them, the page changed, or they went.
+        """
+        fields: dict[str, Any] = {}
+        with _timed(budget, "diagnose"):
+            try:
+                fields.update(
+                    await page.evaluate(
+                        _DIAGNOSE_JS, [control["selector"], control["label"], _CANDIDATE_SELECTOR]
+                    )
+                )
+                steps = []
+                for ancestor in path:
+                    found = await page.evaluate(
+                        _DIAGNOSE_JS,
+                        [ancestor["selector"], ancestor["label"], _CANDIDATE_SELECTOR],
+                    )
+                    steps.append(f"{_control_label(ancestor)[:40]}: {_diagnosed_state(found)}")
+                fields["path"] = steps
+                fields["open_dialogs"] = len(await self._open_dialogs(page))
+            except Exception as exc:
+                fields["diagnosis_failed"] = type(exc).__name__
+        log.info(
+            "interaction.unreachable",
+            control=label[:60],
+            depth=depth,
+            on_start_page=page.url == pinned,
+            clicks_left=budget.remaining,
+            **fields,
+        )
+
+    def _refused_fields(self, refused: Sequence[RefusedRequest], pinned: str) -> dict[str, Any]:
+        """``refused=[...]`` for a click's log line, or nothing when nothing was.
+
+        Each entry is "kind method where", once each, at most eight: for
+        example "send POST this_host" or "new_tab GET same_site". ``where`` is
+        the address without its query, or in a sign-in scan only how it
+        relates to the page (``log_addresses``).
+        """
+        entries: list[str] = []
+        for item in refused:
+            entry = f"{item.kind} {item.method} {self._where(item.url, pinned)}".strip()
+            if entry not in entries:
+                entries.append(entry)
+            if len(entries) >= 8:
+                break
+        return {"refused": entries} if entries else {}
+
+    def _where(self, url: str, pinned: str) -> str:
+        """Where a refused request was going, as much as the log may say."""
+        if not url:
+            return ""
+        try:
+            to, page_at = urlsplit(url), urlsplit(pinned)
+            port = f":{to.port}" if to.port else ""
+        except ValueError:
+            return "unreadable_address"
+        to_host, page_host = to.hostname or "", page_at.hostname or ""
+        if self.log_addresses:
+            # The host, not netloc: a user name or password never reaches the log.
+            return f"{to.scheme}://{to_host}{port}{to.path[:80]}"
+        if to_host == page_host:
+            return "this_host"
+        if to_host and registrable_domain(to_host) == registrable_domain(page_host):
+            return "same_site"
+        return "other_site"
+
     def _is_blocked(self, label: str, *, in_frame: bool = False) -> bool:
         lowered = re.sub(r"[-_]+", " ", label).casefold()
         if in_frame and _FRAME_BLOCKED_WORDS.search(lowered):
@@ -981,7 +1152,9 @@ class InteractionProbe:
             if locator is None and path:
                 locator = await self._reopen_path(page, budget, control, path, pinned=pinned)
             if locator is None or budget.remaining <= 0:
-                log.info("interaction.unreachable", control=label[:60], depth=depth)
+                await self._log_unreachable(
+                    page, budget, control, label=label, depth=depth, path=path, pinned=pinned
+                )
                 return False
 
             # Everything operable right now is "old". Whatever the click
@@ -994,6 +1167,7 @@ class InteractionProbe:
                 before_hash = await page.evaluate(_DOM_HASH_JS)
             with _timed(budget, "dialogs"):
                 before_dialogs = {item["id"] for item in await self._open_dialogs(page)}
+            refused_before = len(budget.refused)
             budget.remaining -= 1
             with _timed(budget, "click"):
                 await locator.click(timeout=3000)
@@ -1007,6 +1181,10 @@ class InteractionProbe:
                         timeout=max(1000, self.settle_ms),
                     )
                 await page.wait_for_timeout(self.settle_ms)
+            # What the guard stopped this click doing, for its log line. A
+            # request the page sends after the wait is named on the next
+            # click's line instead.
+            tried = self._refused_fields(budget.refused[refused_before:], pinned)
 
             # A click that navigated is out of this probe's remit: the page
             # it landed on belongs to the crawl frontier, which owns scope,
@@ -1020,6 +1198,7 @@ class InteractionProbe:
                     selector=selector[:80],
                     depth=depth,
                     outcome="navigated",
+                    **tried,
                 )
                 with _timed(budget, "go_back"):
                     await self._restore(page, pinned)
@@ -1034,6 +1213,7 @@ class InteractionProbe:
                     selector=selector[:80],
                     depth=depth,
                     outcome="no_dom_change",
+                    **tried,
                 )
                 if shape:
                     budget.inert_counts[shape] = budget.inert_counts.get(shape, 0) + 1
@@ -1111,6 +1291,7 @@ class InteractionProbe:
                 depth=depth,
                 outcome="dom_changed",
                 new_violations=len(found) - before_found,
+                **tried,
             )
 
             # Whatever this click opened may itself contain controls. Only
@@ -1132,9 +1313,19 @@ class InteractionProbe:
             # unverified Escape is how a sweep ends up reporting clicks that
             # only ever hit an overlay. Dialogs the nested sweep already
             # closed need nothing further.
+            #
+            # Every modal dialog that was not open before this click, not only
+            # the ones the click itself opened (``opened``). To reach a
+            # dialog's next button after its "Close", the nested sweep opens
+            # it again (``_reopen_path``), and a library that builds a new
+            # element each time gives that copy an identity ``opened`` never
+            # held. Left open, it hid the rest of the page (aria-hidden) and
+            # every later control was lost: a sign-in scan on 2026-12-22
+            # never pressed a class page's two "Launch" buttons for this.
             with _timed(budget, "dialogs"):
-                still_open = {item["id"] for item in await self._open_dialogs(page)}
-                for dialog in [item for item in opened if item["id"] in still_open]:
+                for dialog in await self._open_dialogs(page):
+                    if dialog["id"] in before_dialogs:
+                        continue
                     if not await self._dismiss_dialog(
                         page, budget, dialog, opener=label, depth=depth
                     ):
@@ -1151,7 +1342,17 @@ class InteractionProbe:
             return True
 
         except Exception as exc:
-            log.debug("interaction.click_failed", label=label[:40], error_type=type(exc).__name__)
+            # Info, not debug, so a scan's log shows every control that was
+            # found but not clicked. Playwright's message is not copied: it
+            # quotes the page's code. Only whether something lay over the
+            # control (an open dialog's backdrop, say) is kept.
+            log.info(
+                "interaction.click_failed",
+                control=label[:60],
+                depth=depth,
+                error_type=type(exc).__name__,
+                covered="intercepts pointer events" in str(exc),
+            )
             # If the failure left the browser somewhere else, get back.
             if page.url != pinned:
                 with _timed(budget, "go_back"):
@@ -1185,8 +1386,24 @@ class InteractionProbe:
         attempts: list[str] = []
 
         async def still_open() -> bool:
-            await page.wait_for_timeout(self.settle_ms)
-            return any(item["id"] == dialog["id"] for item in await self._open_dialogs(page))
+            # Up to _DIALOG_CLOSE_MS, looking each settle: a dialog fades out
+            # before it goes, and a scan tab that draws one frame a second
+            # (measured 2026-12-22) took longer than one settle to finish. It
+            # was called stuck, and the page's sweep stopped, for a dialog
+            # that Escape had closed. A dialog that is really stuck costs
+            # this wait once per way of closing it, then the page stops.
+            waited = 0
+            while True:
+                await page.wait_for_timeout(self.settle_ms)
+                waited += max(self.settle_ms, 50)
+                if not any(item["id"] == dialog["id"] for item in await self._open_dialogs(page)):
+                    break
+                if waited >= _DIALOG_CLOSE_MS:
+                    return True
+            log.info(
+                "interaction.dialog_closed", opener=opener[:60], depth=depth, attempted=attempts
+            )
+            return False
 
         with contextlib.suppress(Exception):
             await page.page.keyboard.press("Escape")

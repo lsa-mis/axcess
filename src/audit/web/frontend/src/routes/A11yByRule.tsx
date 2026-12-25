@@ -118,7 +118,7 @@ export default function A11yByRuleRoute() {
     <>
       <PageHeader
         title="Rule check issues by rule"
-        subtitle={withoutUserinfo(scan.seed_url)}
+        subtitle={withoutUserinfo(scan.address)}
         actions={
           <LinkButton to={`/scans/${scan.id}/a11y`} variant="secondary">
             Group by WCAG criterion

@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from audit.crawler.fetcher import REQUEST_FAILED
+from audit.crawler.fetcher import REQUEST_FAILED, whole_answer_in_time
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -139,7 +139,8 @@ class RobotsChecker:
         parser = urllib.robotparser.RobotFileParser()
         parser.set_url(robots_url)
         try:
-            resp = await self._client.get(robots_url, follow_redirects=True)
+            async with whole_answer_in_time():
+                resp = await self._client.get(robots_url, follow_redirects=True)
         except REQUEST_FAILED as exc:
             log.warning("robots.fetch_failed", origin=origin, error=str(exc))
             parser.allow_all = True  # type: ignore[attr-defined]

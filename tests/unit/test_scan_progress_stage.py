@@ -78,6 +78,32 @@ def test_a_scan_waiting_for_its_connection_says_so(tmp_db: sqlite3.Connection) -
     assert after["connection"] is None
 
 
+def test_a_scan_waiting_at_a_bot_check_says_so(tmp_db: sqlite3.Connection) -> None:
+    """The page that met it, whose check it is, and the badge (2026-12-22)."""
+    scan_id = _scan_with_jobs(tmp_db, completed=3, pending=40)
+    row = {"id": scan_id, "seed_url": "https://site.test/", "status": "running"}
+    live_progress.bot_check_waiting(scan_id, url="https://site.test/4", service="cloudflare")
+    try:
+        progress = _scan_progress(tmp_db, scan_id)
+        badge = _scan_row_to_summary(row)
+        stopped = _scan_row_to_summary({**row, "status": "interrupted"})
+        live_progress.bot_check_over(scan_id)
+        after = _scan_progress(tmp_db, scan_id)
+    finally:
+        live_progress.forget(scan_id)
+
+    assert progress["stage"] == "waiting_for_bot_check"
+    assert progress["eta"]["state"] == "waiting"
+    assert progress["bot_check"]["url"] == "https://site.test/4"
+    assert progress["bot_check"]["service"] == "cloudflare"
+    assert progress["bot_check"]["since"]
+    assert badge["waiting_for_bot_check"] is True
+    assert badge["waiting_for_connection"] is False
+    assert stopped["waiting_for_bot_check"] is False
+    assert after["stage"] == "scanning"
+    assert after["bot_check"] is None
+
+
 def test_only_a_running_scan_can_be_waiting_for_its_connection(
     tmp_db: sqlite3.Connection,
 ) -> None:
@@ -91,3 +117,33 @@ def test_only_a_running_scan_can_be_waiting_for_its_connection(
         live_progress.forget(scan_id)
 
     assert summary["waiting_for_connection"] is False
+
+
+def test_a_scan_reading_sitemaps_after_its_page_limit_says_so(tmp_db: sqlite3.Connection) -> None:
+    """Past the page limit the crawl may still read sitemaps (2026-12-19).
+
+    "Preparing your report" was not true then. The crawl records the
+    reading in ``live_progress``; when it is done, the stage is the report's.
+    """
+    scan_id = _scan_with_jobs(tmp_db, completed=5, pending=71)
+    live_progress.reading_sitemaps(scan_id, reading=True)
+    try:
+        reading = _scan_progress(tmp_db, scan_id, page_limit=5, pages_saved=5)
+        live_progress.reading_sitemaps(scan_id, reading=False)
+        done = _scan_progress(tmp_db, scan_id, page_limit=5, pages_saved=5)
+    finally:
+        live_progress.forget(scan_id)
+
+    assert reading["stage"] == "reading_sitemaps"
+    assert reading["eta"]["state"] == "sitemaps"
+    assert done["stage"] == "preparing_report"
+
+
+def test_a_scan_reading_sitemaps_while_pages_load_is_scanning(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan_with_jobs(tmp_db, completed=3, pending=71)
+    live_progress.reading_sitemaps(scan_id, reading=True)
+    try:
+        progress = _scan_progress(tmp_db, scan_id, page_limit=50, pages_saved=3)
+    finally:
+        live_progress.forget(scan_id)
+    assert progress["stage"] == "scanning"

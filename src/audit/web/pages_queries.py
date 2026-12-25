@@ -24,6 +24,10 @@ How a page loaded comes from ``pages.status_code``. The crawler writes NULL
 only when the fetch itself failed (``orchestrator._record_page`` with no
 result); any answer from the server is stored with its status code.
 
+Why a page was not scanned (``reason``) comes from the same code, or from
+what the crawler stored when the code cannot say: a bot check, a sign-in,
+a time-out (``pages.load_problem``, ``audit.crawler.load_problems``).
+
 Scope: every query is bound to one ``scan_id``. A page id from another scan
 is never returned, whatever the caller passes. The caller checks that the
 scan exists; this module returns an empty list for a scan with no pages.
@@ -36,6 +40,9 @@ import sqlite3
 from typing import Literal
 
 from pydantic import BaseModel
+
+from audit.crawler.load_problems import PageReason, page_reason
+from audit.crawler.render_detect import BotCheckService
 
 #: Largest page of rows one request may ask for.
 MAX_LIMIT = 200
@@ -89,6 +96,12 @@ class ScanPageRow(BaseModel):
     #: ``not_loaded`` when the fetch failed, ``error_status`` when the server
     #: answered 400 or above, else ``loaded``.
     load_result: LoadResult
+    #: Why the page was not scanned; None when it was
+    #: (``load_problems.page_reason``). A page sent to a sign-in page loaded,
+    #: and still says so.
+    reason: PageReason | None = None
+    #: Whose bot check stopped it, when its page named the service.
+    bot_check: BotCheckService | None = None
     occurrence_count: int
     image_count: int
     page_state_count: int
@@ -240,6 +253,8 @@ def _page_rows(
                p.url_normalized AS url,
                p.title AS title,
                p.status_code AS status_code,
+               p.load_problem AS load_problem,
+               p.bot_check AS bot_check,
                (SELECT COUNT(*) FROM page_a11y_findings a
                  WHERE a.page_id = p.id AND +a.scan_id = p.scan_id) AS occurrence_count,
                (SELECT COUNT(*) FROM page_images pi
@@ -260,6 +275,8 @@ def _page_rows(
             title=row["title"],
             status_code=row["status_code"],
             load_result=load_result(row["status_code"]),
+            reason=page_reason(row["status_code"], row["load_problem"]),
+            bot_check=row["bot_check"] if row["load_problem"] == "bot_check" else None,
             occurrence_count=int(row["occurrence_count"]),
             image_count=int(row["image_count"]),
             page_state_count=int(row["page_state_count"]),

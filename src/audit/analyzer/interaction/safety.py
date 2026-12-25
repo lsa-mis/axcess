@@ -66,6 +66,48 @@ class Submission:
         )
 
 
+@dataclass(frozen=True)
+class RefusedRequest:
+    """One thing the guard stopped, kept so a log line can say what a click tried.
+
+    Held in memory only. Whoever logs it decides how much of ``url`` may
+    appear: never its query, which can carry a one-time code, and no address
+    at all in a sign-in scan (``InteractionProbe.log_addresses``).
+    """
+
+    #: ``new_tab``, ``page_load``, ``send`` (a request that is not a read),
+    #: ``blocked_word`` (an address with a blocked word), ``other_site`` (a
+    #: read from another address), ``read`` (any read, ``strict`` only) or
+    #: ``browser_dialog`` (an alert, confirm or prompt box, dismissed).
+    kind: str
+    #: The request's method, or the browser dialog's type ("confirm").
+    method: str
+    #: The request's address; "" for a browser dialog.
+    url: str
+
+
+# At most this many refusals kept per guard: enough to see what each click
+# tried, bounded so a page that polls another site cannot grow it for good.
+_MAX_REFUSED = 500
+
+
+def _refusal_kind(
+    request: Request, *, popup: bool, is_navigation: bool, permitted: bool, same_origin: bool
+) -> str:
+    """Which rule refused ``request``, in the order the guard tests them."""
+    if popup:
+        return "new_tab"
+    if is_navigation:
+        return "page_load"
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        return "send"
+    if not permitted:
+        return "blocked_word"
+    if not same_origin:
+        return "other_site"
+    return "read"
+
+
 # Pages being explored right now, and where each one's discovered URLs go.
 _REFUSED_POPUP_SINKS: dict[Page, Callable[[str], None]] = {}
 
@@ -165,6 +207,7 @@ async def exploration_guard(
     *,
     strict: bool = False,
     submission: Submission | None = None,
+    refused: list[RefusedRequest] | None = None,
 ) -> AsyncIterator[None]:
     """Block writes, new windows and document navigation before dispatch.
 
@@ -174,11 +217,16 @@ async def exploration_guard(
 
     ``strict`` blocks every request of the page and its popups, reads too
     (see the module docstring). ``submission`` lets one form submission
-    through, then the reads of the page the site sends back.
+    through, then the reads of the page the site sends back. ``refused``,
+    when given, receives what was stopped, in order (:class:`RefusedRequest`).
     """
     blocked = 0
     popups: set[Page] = set()
     pinned = urlsplit(page.url)
+
+    def note(kind: str, method: str, url: str) -> None:
+        if refused is not None and len(refused) < _MAX_REFUSED:
+            refused.append(RefusedRequest(kind=kind, method=method, url=url))
 
     def remember(request: Request) -> None:
         """Keep a destination the guard is about to refuse, for the frontier.
@@ -212,6 +260,7 @@ async def exploration_guard(
             # DOM for link extraction to find, so dropping the request dropped
             # the page from the crawl entirely, even inside the scan's scope.
             remember(request)
+            note("new_tab", request.method, request.url)
             blocked += 1
             await route.abort("blockedbyclient")
             return
@@ -247,6 +296,17 @@ async def exploration_guard(
             or not same_origin
         ):
             remember(request)
+            note(
+                _refusal_kind(
+                    request,
+                    popup=popup,
+                    is_navigation=is_navigation,
+                    permitted=permitted,
+                    same_origin=same_origin,
+                ),
+                request.method,
+                request.url,
+            )
             blocked += 1
             if is_navigation:
                 # Aborting top-level navigation can replace the current DOM
@@ -261,6 +321,7 @@ async def exploration_guard(
     async def dismiss(dialog: Dialog) -> None:
         nonlocal blocked
         blocked += 1
+        note("browser_dialog", dialog.type, "")
         with suppress(Exception):
             await dialog.dismiss()
 

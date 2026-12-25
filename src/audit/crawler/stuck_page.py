@@ -33,7 +33,21 @@ all the waits above one after the other, with the most pages at once the
 ``axcess`` command allows (32, so 3.2 hours for the vision model).
 
 **Minutes are counted, not measured**, so a night the computer sleeps through
-is no silence.
+is no silence. Nor do the four hours run while the scan waits for a person at a
+bot check (``audit.crawler.bot_check_pause``): that wait has no limit, and the
+person may be away until the next morning.
+
+**A closed tab.** In a scan with a window the person can close a tab. The
+checks still to come then get an error for an answer and may take it as
+"nothing found", so a page whose tab closed is never kept
+(:class:`TabClosedError`). That is not the page's doing, so it is worth another
+tab. So is a page that crashed, unless the tab it costs cannot be replaced
+(``PageGivenUpError.try_again``). One that stopped answering is not: its own
+script would only do it again.
+
+**A popup that crashed** is closed at once. Click-Through's safety guard is set
+for the whole browser session, so a crashed tab left open kept it from starting
+in every other tab (found by stress testing the app, 2026-12-24).
 
 **Each load of a page is watched by itself.** A sign-in scan can load a page
 in several tabs, one after the other (``tab_pool.TabPool.settles``). A page
@@ -51,8 +65,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any, TypeVar
+from weakref import WeakSet
 
 from audit.crawler.fetcher import FetchError, FetchResult
 
@@ -71,6 +86,9 @@ CLOSE_LIMIT_S = 10.0
 #: How long a page may take to say whether it crashed. A crashed one does so at
 #: once. One that is only busy says nothing.
 CRASH_LIMIT_S = 10.0
+
+#: How long after a failed load the browser may still say that the page crashed.
+CRASH_NOTICE_S = 0.5
 #: How long to wait for a key press: as long as Playwright waits for one on a
 #: given element (``Locator.press``). It has no limit for one on the page.
 KEY_LIMIT_S = 30.0
@@ -84,18 +102,46 @@ _CRASHED = "The page crashed."
 _Result = TypeVar("_Result")
 
 
+#: Tabs closed here, not by a person (``was_given_up``).
+_given_up: WeakSet[Page] = WeakSet()
+
+
 class PageGivenUpError(FetchError):
     """The page stopped answering. No address in the words, which are logged."""
 
+    #: Whether to load the page once more, in another tab. After a crash, which
+    #: can be the browser's doing; the fetcher takes it back where no new tab
+    #: can be opened.
+    try_again = False
+
+
+class TabClosedError(FetchError):
+    """The page's tab was closed, by a person, before its checks were done."""
+
+
+def was_given_up(page: Page) -> bool:
+    """Whether Axcess closed this tab because of its page, and not a person."""
+    return page in _given_up
+
+
+def _crash_error() -> PageGivenUpError:
+    error = PageGivenUpError(_CRASHED)
+    error.try_again = True
+    return error
+
 
 async def visit_while_it_answers(
-    page: Page, visit: Coroutine[Any, Any, FetchResult]
+    page: Page,
+    visit: Coroutine[Any, Any, FetchResult],
+    *,
+    for_a_person: Callable[[], bool] = lambda: False,
 ) -> tuple[FetchResult, bool]:
     """The result of ``visit``, and whether a frame crashed, so its tab is lost.
 
-    Raises :class:`PageGivenUpError` instead. A visit that is given up, or
-    stopped with the scan, is ended first by closing its tab, whatever its
-    script is doing.
+    Raises :class:`PageGivenUpError` instead, or :class:`TabClosedError`. A
+    visit that is given up, or stopped with the scan, is ended first by closing
+    its tab, whatever its script is doing. ``for_a_person`` tells whether the
+    scan waits for a person now, which is not the page's time.
     """
     crash = asyncio.Event()
     crashed = False
@@ -105,21 +151,39 @@ async def visit_while_it_answers(
         crashed = True
         crash.set()
 
+    def watch_popup(popup: Page) -> None:
+        popup.on("crash", lambda crashed_popup: _start(_close(crashed_popup)))
+
     page.on("crash", note_crash)
+    page.on("popup", watch_popup)
     visiting = _start(visit)
-    watching = {_start(_until_silent(page)), _start(_until_crashed(page, crash))}
+    watching = {_start(_until_silent(page, for_a_person)), _start(_until_crashed(page, crash))}
     kept = False
     try:
         done, _ = await asyncio.wait({visiting, *watching}, return_when=asyncio.FIRST_COMPLETED)
         if visiting not in done:
-            raise PageGivenUpError(done.pop().result())
+            why = done.pop().result()
+            raise _crash_error() if why == _CRASHED else PageGivenUpError(why)
+        if not crashed and not visiting.cancelled() and visiting.exception() is not None:
+            # A page that crashes while it loads says that its load was stopped,
+            # and only then that it crashed. Taken for a page that did not
+            # load, it was saved with no checks in it (2026-12-25).
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(crash.wait(), CRASH_NOTICE_S)
         if crashed and await _has_crashed(page):
             # The visit ended first: every check after the crash failed at once.
-            raise PageGivenUpError(_CRASHED)
+            await _give_up(page)
+            raise _crash_error()
+        if page.is_closed():
+            # Closing the window closes its tabs one after another. Wait for the
+            # rest, or this would look like one tab closed, and be opened again.
+            await asyncio.sleep(0.5)
+            raise TabClosedError("The page's browser tab closed before its checks were done.")
         kept = True
         return visiting.result(), crashed
     finally:
         page.remove_listener("crash", note_crash)
+        page.remove_listener("popup", watch_popup)
         for watcher in watching:
             watcher.cancel()
         if not visiting.done():
@@ -144,13 +208,15 @@ def _start(work: Coroutine[Any, Any, _Result]) -> asyncio.Task[_Result]:
     return task
 
 
-async def _until_silent(page: Page) -> str:
+async def _until_silent(page: Page, for_a_person: Callable[[], bool]) -> str:
     """Wait until ``page`` has stopped answering; why, in words for the log."""
     asked: asyncio.Task[Any] | None = None
-    silent = 0
+    silent = minutes = 0
     try:
-        for _ in range(MOST_MINUTES):
+        while minutes < MOST_MINUTES:
             await asyncio.sleep(ASK_EVERY_S)
+            if not for_a_person():
+                minutes += 1
             if asked is None or asked.done():
                 # An error is an answer too: the page was on its way to another
                 # address, or a check closed it. The visit deals with that.
@@ -201,13 +267,23 @@ async def _end(visiting: asyncio.Task[FetchResult], page: Page) -> None:
     visit is cancelled until it has ended.
     """
     visiting.cancel()
-    with contextlib.suppress(Exception):
-        await asyncio.wait_for(page.close(), CLOSE_LIMIT_S)
+    await _give_up(page)
     for _ in range(round(CLOSE_LIMIT_S / 0.1)):
         if visiting.done():
             return
         visiting.cancel()
         await asyncio.wait({visiting}, timeout=0.1)
+
+
+async def _give_up(page: Page) -> None:
+    # Known before the tab closes: another worker may look in between.
+    _given_up.add(page)
+    await _close(page)
+
+
+async def _close(page: Page) -> None:
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(page.close(), CLOSE_LIMIT_S)
 
 
 def _stop_alfa(visiting: asyncio.Task[FetchResult]) -> None:

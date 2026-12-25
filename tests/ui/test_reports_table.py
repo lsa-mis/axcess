@@ -1,5 +1,6 @@
 """Reports navigation and table semantics, with an entirely intercepted browser origin."""
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,8 @@ def _scan(scan_id: int, status: str, *, site: str, findings: int = 0) -> dict[st
     return {
         "id": scan_id,
         "seed_url": site,
+        "address": site,
+        "site_url": site,
         "status": status,
         "page_count": 2 if status == "completed" else 0,
         "dom_state_count": 4 if status == "completed" else 0,
@@ -62,16 +65,34 @@ def _site(index: int, findings: int) -> dict[str, Any]:
 
 
 async def _open_reports(
-    new_page: Any, sites: list[dict[str, Any]], api_paths: list[str] | None = None
+    new_page: Any,
+    sites: list[dict[str, Any]],
+    api_paths: list[str] | None = None,
+    queue: dict[str, Any] | None = None,
 ) -> Any:
+    """Reports at 320px wide. ``queue``: what ``/api/scan-queue`` answers;
+    left out, it is not served, as on an older server."""
     page = await new_page(viewport={"width": 320, "height": 900})
 
     async def respond(route: Any) -> None:
         path = route.request.url.split("reports.test", 1)[-1].split("?", 1)[0]
         if api_paths is not None and path.startswith("/api/"):
             api_paths.append(path)
+        cancel = re.fullmatch(r"/api/scan-queue/(\d+)/cancel", path)
         if path == "/api/sites":
             await route.fulfill(json=sites)
+        elif queue is not None and path == "/api/scan-queue":
+            await route.fulfill(json=queue)
+        elif queue is not None and cancel:
+            # As the server does: out of the line, and the rest move up.
+            queue["waiting"] = [
+                {**scan, "place": place}
+                for place, scan in enumerate(
+                    (scan for scan in queue["waiting"] if scan["id"] != int(cancel.group(1))),
+                    start=1,
+                )
+            ]
+            await route.fulfill(json={"ok": True, "cancelled": int(cancel.group(1))})
         elif counts := re.fullmatch(r"/api/scans/(\d+)/issue-counts", path):
             # Only completed reports are counted, as the server does.
             completed = {
@@ -713,6 +734,377 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
     assert not violations, _render_violations(violations)
 
 
+def _waiting(
+    waiting_id: int, address: str, place: int, report: int | None = None, *, kept: bool = True
+) -> dict[str, Any]:
+    return {
+        "id": waiting_id,
+        "address": address,
+        "continues_report": report,
+        "place": place,
+        "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": kept,
+    }
+
+
+async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) -> None:
+    """A second scan waits in line instead of being refused (2026-12-19).
+
+    Each waiting scan is a bar under the running one, in order, saying in
+    words that it waits and where it stands, with Cancel scan; a line under
+    them says they start one at a time, that quitting keeps them (since
+    2026-12-22), and that the running scan carries on first. A scan with a
+    password in its start address says on its own bar that a quit forgets it.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    running = _scan(20, "running", site="https://site3.example/")
+    sites = [
+        {
+            "site_url": "https://site3.example/",
+            "scan_count": 1,
+            "report_count": 0,
+            "most_recent": running,
+            "most_recent_report": None,
+            "most_recent_report_issue_count": None,
+            "most_recent_report_occurrence_count": None,
+            "scans": [running],
+        },
+    ]
+    queue = {
+        "running_scan_id": 20,
+        "running_address": "https://site3.example/",
+        "waiting": [
+            _waiting(1, "https://lsa.example/", 1),
+            _waiting(2, "https://site1.example/", 2, report=7, kept=False),
+        ],
+        "max_waiting": 10,
+    }
+    page = await _open_reports(new_page, sites, queue=queue)
+
+    waiting = page.get_by_role("list").filter(has_text="Waiting to")
+    await playwright_async.expect(waiting.get_by_role("listitem")).to_have_text(
+        [
+            re.compile(r"^Waiting to scan lsa\.example · starts next"),
+            re.compile(r"^Waiting to continue site1\.example \(report #7\) · number 2 in line"),
+        ]
+    )
+    await playwright_async.expect(
+        page.get_by_role("heading", name="Scans waiting to start", exact=True)
+    ).to_have_count(1)
+    footer = page.get_by_text("Waiting scans start one at a time, in this order.", exact=False)
+    await playwright_async.expect(footer).to_contain_text(
+        "If you quit Axcess, it keeps the scans that are waiting and starts them when you open "
+        "it again."
+    )
+    await playwright_async.expect(footer).to_contain_text(
+        "A scan that is running when you quit carries on first. If it uses a sign-in, it waits "
+        "for you: select Continue scan to sign in again."
+    )
+    forgotten = (
+        "If you quit Axcess before this scan starts, Axcess forgets it, because it never saves "
+        "the password in a start address."
+    )
+    await playwright_async.expect(waiting.get_by_role("listitem").nth(1)).to_contain_text(forgotten)
+    await playwright_async.expect(waiting.get_by_role("listitem").nth(0)).not_to_contain_text(
+        forgotten
+    )
+    # The running scan's banner is still first.
+    await playwright_async.expect(
+        page.get_by_text(re.compile(r"^Scanning site3\.example"))
+    ).to_be_visible()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    asked: list[str] = []
+
+    async def accept(dialog: Any) -> None:
+        asked.append(dialog.message)
+        await dialog.accept()
+
+    page.once("dialog", accept)
+    await page.get_by_role("button", name="Cancel scan of lsa.example", exact=True).click()
+
+    notice = page.get_by_role("status").filter(has_text="Cancelled the waiting scan")
+    await playwright_async.expect(notice).to_have_text(
+        "Cancelled the waiting scan of lsa.example. It will not start."
+    )
+    assert asked and asked[0].startswith("Cancel the waiting scan of lsa.example?"), asked
+    await playwright_async.expect(notice).to_be_focused()
+    await playwright_async.expect(waiting.get_by_role("listitem")).to_have_text(
+        [re.compile(r"^Waiting to continue site1\.example \(report #7\) · starts next")]
+    )
+
+
+def _site_with(scan: dict[str, Any]) -> dict[str, Any]:
+    """A site whose one report is ``scan``."""
+    return {
+        "site_url": scan["seed_url"],
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": scan,
+        "most_recent_report": scan,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [scan],
+    }
+
+
+async def test_a_scan_that_carried_on_by_itself_says_so(new_page: Any) -> None:
+    """It started without anyone pressing anything, so its bar says why
+    (2026-12-22)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://site3.example/"
+    queue = {
+        "running_scan_id": 20,
+        "running_address": url,
+        "running_carried_on": True,
+        "waiting": [],
+        "max_waiting": 10,
+    }
+    page = await _open_reports(new_page, [_site_with(_scan(20, "running", site=url))], queue=queue)
+    await playwright_async.expect(
+        page.get_by_text(
+            "Axcess closed during this scan, so it carried on when Axcess opened again."
+        )
+    ).to_be_visible()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
+async def test_a_continued_scans_page_limit_counts_on_top_of_earlier_pages(
+    new_page: Any,
+) -> None:
+    """A run's page limit is for the pages it adds, and the bar counts the
+    whole report's: 3 pages from before and a limit of 7 stop at 10. The bar
+    used to say "3 of 7 pages (the page limit)" (2026-12-22)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://site3.example/"
+    page = await _open_reports(new_page, [_site_with(_scan(20, "running", site=url))])
+    detail = {
+        "id": 20,
+        "seed_url": url,
+        "address": url,
+        "site_url": url,
+        "page_count": 3,
+        "status": "running",
+        "coverage": {
+            "page_limit": 7,
+            "runs": [
+                {"run": 1, "page_limit": 10, "pages_at_start": 0},
+                {"run": 2, "page_limit": 7, "pages_at_start": 3},
+            ],
+        },
+        "progress": {"stage": "scanning", "discovered": 14, "completed": 3},
+    }
+    await page.route("**/api/scans/20", lambda route: route.fulfill(json=detail))
+    await page.reload(wait_until="networkidle")
+    await playwright_async.expect(
+        page.get_by_text("(3 of 10 pages (the page limit), 14 found so far)")
+    ).to_be_visible()
+
+
+async def test_scans_cut_off_that_need_a_sign_in_get_a_bar_with_continue_scan(
+    new_page: Any,
+) -> None:
+    """They cannot carry on by themselves (the developer's request,
+    2026-12-22): the bar says why, and Continue scan opens the sign-in window
+    again, for a sign-in scan and for one signed in to Google."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    site, google = "https://members.example/", "https://files.example/"
+    cut_off = {"can_continue": True}
+    sites = [
+        _site_with({**_scan(91, "interrupted", site=site), **cut_off, "continue_sign_in": "site"}),
+        _site_with(
+            {**_scan(92, "interrupted", site=google), **cut_off, "continue_sign_in": "google"}
+        ),
+        # Cut off, with no sign-in: it carries on by itself, so it has no bar.
+        _site_with(
+            {
+                **_scan(93, "interrupted", site="https://open.example/"),
+                **cut_off,
+                "continue_sign_in": None,
+            }
+        ),
+    ]
+    page = await _open_reports(new_page, sites)
+    await _route_scan_detail(page, 91, site, _continue_options(site_sign_in=True))
+    await _route_scan_detail(
+        page,
+        92,
+        google,
+        _continue_options(
+            google_sign_in_used=True,
+            documents={
+                "limit": 0,
+                "not_checked": 0,
+                "timed_out": 0,
+                "waiting": 0,
+                "google_sign_in": 2,
+            },
+        ),
+    )
+    sent: list[Any] = []
+
+    sign_in = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "forget_in_seconds": None,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 91,
+        "google": None,
+    }
+
+    async def continue_scan(route: Any) -> None:
+        sent.append(route.request.post_data_json)
+        await route.fulfill(status=202, json={"local_sign_in": sign_in})
+
+    await page.route("**/api/scans/91/continue", continue_scan)
+    await page.route("**/api/local-sign-ins/abc123", lambda route: route.fulfill(json=sign_in))
+    region = page.get_by_role("region", name="Scans that need you to sign in again")
+    await playwright_async.expect(region.get_by_role("listitem")).to_have_text(
+        [
+            re.compile(
+                r"^Not finished: members\.example \(report #91\)Axcess closed before this scan "
+                r"finished\. Sign in to the site again to continue it\."
+            ),
+            re.compile(
+                r"^Not finished: files\.example \(report #92\)Axcess closed before this scan "
+                r"finished\. Sign in to Google again to continue it\."
+            ),
+        ]
+    )
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    # A scan that was signed in to Google starts with that sign-in on.
+    button = region.get_by_role("button", name=re.compile(r"report #92, files\.example$"))
+    await button.focus()
+    await page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog", name="Continue report #92 (files.example)?")
+    await playwright_async.expect(
+        dialog.get_by_role("switch", name="Sign in to Google for Google files")
+    ).to_be_checked()
+    await page.keyboard.press("Escape")
+    await playwright_async.expect(button).to_be_focused()
+
+    # A sign-in scan: the window opens, and the dialog waits for the person.
+    button = region.get_by_role("button", name=re.compile(r"report #91, members\.example$"))
+    await button.focus()
+    await page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog", name="Continue report #91 (members.example)?")
+    await dialog.get_by_role("button", name="Continue scan").click()
+    await playwright_async.expect(
+        dialog.get_by_role("button", name="I\u2019m signed in, continue scan")
+    ).to_be_visible()
+    assert len(sent) == 1
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
+async def test_a_report_opens_on_its_progress_while_its_scan_runs(new_page: Any) -> None:
+    """A report with pages opens on Issues once its scan has ended, and on its
+    progress while the scan runs: also when the browser still holds a copy
+    from before the scan went on, as right after Continue scan (the
+    developer's report, 2026-12-24)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    status = "interrupted"
+    progress_now = {
+        "stage": "scanning",
+        "discovered": 20,
+        "completed": 14,
+        "pending": 5,
+        "leased": 1,
+        "failed": 0,
+        "images_seen": 0,
+        "rendered_pages": 14,
+        "static_pages": 0,
+        "eta": {
+            "state": "estimating",
+            "min_seconds": None,
+            "max_seconds": None,
+            "based_on_pages": 0,
+        },
+        "recent_pages": [],
+        "in_flight_pages": [],
+    }
+
+    def site() -> dict[str, Any]:
+        cut_off = status == "interrupted"
+        return _site_with(
+            {**_scan(91, status, site=url), "page_count": 14, "can_continue": cut_off}
+        )
+
+    async def sites(route: Any) -> None:
+        await route.fulfill(json=[site()])
+
+    async def detail(route: Any) -> None:
+        running = status == "running"
+        # As slow as a real answer can be: the old copy shows meanwhile.
+        await asyncio.sleep(0.3)
+        await route.fulfill(
+            json={
+                "id": 91,
+                "seed_url": url,
+                "address": url,
+                "site_url": url,
+                "status": status,
+                "started_at": "2026-12-12 14:02:00",
+                "finished_at": None,
+                "page_count": 14,
+                "methods_used": [],
+                "coverage": {"unvisited": None, "page_limit": 100},
+                "continuing": None if running else _continue_options(),
+                "progress": progress_now if running else None,
+            }
+        )
+
+    async def continue_scan(route: Any) -> None:
+        nonlocal status
+        status = "running"
+        await route.fulfill(status=202, json={"scan_id": 91})
+
+    page = await _open_reports(new_page, [site()])
+    await page.route("**/api/sites", sites)
+    await page.route("**/api/scans/91", detail)
+    await page.route("**/api/scans/91/continue", continue_scan)
+    opened: list[str] = []
+    page.on("framenavigated", lambda frame: opened.append(frame.url))
+    progress = re.compile(r"/scans/91$")
+
+    await page.get_by_role("button", name=re.compile(r"^Continue scan")).first.click()
+    await page.get_by_role("dialog").get_by_role("button", name="Continue scan").click()
+    await page.wait_for_url(progress)
+    await playwright_async.expect(
+        page.get_by_role("heading", name="Scan in progress", exact=True)
+    ).to_be_visible()
+    # The report so far is one button away, once a page is saved.
+    await playwright_async.expect(
+        page.get_by_role("link", name="See the issues found so far", exact=True)
+    ).to_have_attribute("href", re.compile(r"/scans/91/issues$"))
+    await page.go_back()
+
+    # The report's own row, with pages saved already.
+    await page.get_by_role("button", name=re.compile("unfinished.example")).first.click()
+    link = page.get_by_role("link", name="Open Report #91")
+    await playwright_async.expect(link).to_have_attribute("href", progress)
+    assert not any("/issues" in address for address in opened), opened
+
+    # Ended: the same address opens the report.
+    status = "completed"
+    await page.goto(page.url.split("/scans", 1)[0] + "/scans/91")
+    await page.wait_for_url(re.compile(r"/scans/91/issues"))
+
+
 async def test_a_running_scan_row_says_how_many_pages_it_has_so_far(new_page: Any) -> None:
     """The list's own count is written when the scan ends, so the row said 0."""
     if not (DIST / "index.html").exists():
@@ -905,13 +1297,52 @@ async def test_sites_stay_open_when_coming_back_by_the_navigation(new_page: Any)
     await page.context.close()
 
 
+def _continue_options(**changes: Any) -> dict[str, Any]:
+    """What a report missed, as the scan detail's ``continuing`` says it."""
+    return {
+        "site_sign_in": False,
+        "google_sign_in_used": False,
+        "pages_waiting": 5,
+        "pages_failed": 0,
+        "pages_beyond_depth": [],
+        "documents": {"limit": 0, "not_checked": 0, "timed_out": 0, "waiting": 0},
+        "documents_checked": True,
+        "max_pages": 50,
+        "max_depth": 4,
+        "max_documents": 200,
+        "sign_in_needed": False,
+        **changes,
+    }
+
+
+async def _route_scan_detail(page: Any, scan_id: int, site: str, options: dict[str, Any]) -> None:
+    """The report's own data, which the Continue scan dialog reads when it opens."""
+
+    async def detail(route: Any) -> None:
+        await route.fulfill(
+            json={
+                "id": scan_id,
+                "seed_url": site,
+                "address": site,
+                "site_url": site,
+                "status": "interrupted",
+                "started_at": "2026-12-12 14:02:00",
+                "finished_at": None,
+                "coverage": {"unvisited": None},
+                "continuing": options,
+            }
+        )
+
+    await page.route(f"**/api/scans/{scan_id}", detail)
+
+
 async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     new_page: Any,
 ) -> None:
     """A report cut off when Axcess closed, with pages still waiting, is
     "Not finished" and offers Continue scan, not Scan again (the developer's
-    decision, 2026-11-20). Continue asks first, then carries on the same
-    report and opens its progress page."""
+    decision, 2026-11-20). Continue opens a dialog first (2026-12-18), then
+    carries on the same report and opens its progress page."""
     if not (DIST / "index.html").exists():
         pytest.skip("Build the frontend first")
     url = "https://unfinished.example/"
@@ -928,10 +1359,11 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
         "scans": [unfinished, older],
     }
     page = await _open_reports(new_page, [site])
-    continued: list[str] = []
+    await _route_scan_detail(page, 71, url, _continue_options())
+    sent: list[Any] = []
 
     async def continue_scan(route: Any) -> None:
-        continued.append(route.request.method)
+        sent.append(route.request.post_data_json)
         await route.fulfill(status=202, json={"scan_id": 71})
 
     await page.route("**/api/scans/71/continue", continue_scan)
@@ -953,32 +1385,153 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
-    # It asks first: dismissing starts nothing.
-    async def dismiss(dialog: Any) -> None:
-        await dialog.dismiss()
-
-    async def accept(dialog: Any) -> None:
-        assert "Continue report #71 (unfinished.example)?" in dialog.message
-        await dialog.accept()
-
-    # By keyboard, as the Scan again test does.
-    page.once("dialog", dismiss)
+    # By keyboard: it opens a dialog first, and Escape starts nothing and
+    # puts focus back on the button.
     await button.focus()
     await page.keyboard.press("Enter")
-    await page.wait_for_timeout(300)
-    assert continued == []
-    page.once("dialog", accept)
-    await button.focus()
+    dialog = page.get_by_role("dialog", name="Continue report #71 (unfinished.example)?")
+    await playwright_async.expect(dialog).to_be_visible()
+    await playwright_async.expect(
+        dialog.get_by_role("switch", name="Visit the pages found but not visited")
+    ).to_be_checked()
+    await playwright_async.expect(
+        dialog.get_by_role("spinbutton", name="Maximum pages to add")
+    ).to_have_value("50")
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+    await page.keyboard.press("Escape")
+    await playwright_async.expect(dialog).to_be_hidden()
+    await playwright_async.expect(button).to_be_focused()
+    assert sent == []
+
+    await page.keyboard.press("Enter")
+    await dialog.get_by_role("spinbutton", name="Maximum pages to add").fill("20")
+    await dialog.get_by_role("button", name="Continue scan").focus()
     await page.keyboard.press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/71$"))
-    assert continued == ["POST"]
+    # No document was missed, so the run leaves documents out.
+    assert sent == [
+        {"visit_pages": True, "check_documents": False, "max_depth": 4, "max_pages": 20}
+    ]
+
+
+async def test_continue_scan_says_when_nothing_is_chosen(new_page: Any) -> None:
+    """With pages and documents both left out, Continue scan sends nothing
+    and says why, and focus goes to the message (SC 3.3.1)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    unfinished = {**_scan(72, "interrupted", site=url), "can_continue": True}
+    site = {
+        "site_url": url,
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [unfinished],
+    }
+    page = await _open_reports(new_page, [site])
+    await _route_scan_detail(page, 72, url, _continue_options())
+    sent: list[Any] = []
+    await page.route("**/api/scans/72/continue", lambda route: sent.append(route))
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile(r"^Continue scan")).click()
+    dialog = page.get_by_role("dialog", name=re.compile(r"^Continue report #72"))
+    await dialog.get_by_role("switch", name="Visit the pages found but not visited").uncheck()
+    await dialog.get_by_role("button", name="Continue scan").click()
+    alert = dialog.get_by_role("alert")
+    await playwright_async.expect(alert).to_have_text(
+        "Choose pages, documents or both to continue the scan."
+    )
+    await playwright_async.expect(alert).to_be_focused()
+    assert sent == []
+
+
+async def test_continue_scan_can_sign_in_to_google_for_google_files(new_page: Any) -> None:
+    """New scan's "Sign in to Google for Google files" in the dialog
+    (2026-12-19): it says how many Google files wait for it, is needed when
+    they are all that is left, and once sent the dialog shows the Google
+    sign-in card, to continue from there."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    unfinished = {**_scan(73, "interrupted", site=url), "can_continue": True}
+    site = {
+        "site_url": url,
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [unfinished],
+    }
+    page = await _open_reports(new_page, [site])
+    documents = {"limit": 0, "not_checked": 0, "timed_out": 0, "waiting": 0, "google_sign_in": 2}
+    await _route_scan_detail(page, 73, url, _continue_options(pages_waiting=0, documents=documents))
+    sign_in = {
+        "sign_in_id": "AbCdEfGhIjKlMnOp",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 73,
+    }
+    sent: list[Any] = []
+
+    async def continue_scan(route: Any) -> None:
+        sent.append(route.request.post_data_json)
+        await route.fulfill(status=202, json={"google_sign_in": sign_in})
+
+    await page.route("**/api/scans/73/continue", continue_scan)
+    await page.route(
+        f"**/api/google-sign-ins/{sign_in['sign_in_id']}",
+        lambda route: route.fulfill(json=sign_in),
+    )
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile(r"^Continue scan")).click()
+    dialog = page.get_by_role("dialog", name=re.compile(r"^Continue report #73"))
+    google = dialog.get_by_role("switch", name="Sign in to Google for Google files")
+    await playwright_async.expect(google).not_to_be_checked()
+    await playwright_async.expect(google).to_have_accessible_description(
+        re.compile(r"^2 Google files in this report need a Google sign-in\. Off by default\.")
+    )
+    # Only those files are left: without the sign-in the run would do nothing.
+    await dialog.get_by_role("button", name="Continue scan").click()
+    await playwright_async.expect(dialog.get_by_role("alert")).to_have_text(
+        "Only Google files that need a Google sign-in are left. Turn on "
+        "“Sign in to Google for Google files” to check them."
+    )
+    assert sent == []
+
+    await google.check()
+    await dialog.get_by_role("button", name="Continue scan").click()
+    heading = dialog.get_by_role("heading", name="Sign in to Google", level=3)
+    await playwright_async.expect(heading).to_be_focused()
+    await playwright_async.expect(
+        dialog.get_by_role("button", name="I\u2019m signed in to Google, continue scan")
+    ).to_be_visible()
+    assert sent == [
+        {
+            "visit_pages": False,
+            "check_documents": True,
+            "max_documents": 200,
+            "google_sign_in": True,
+        }
+    ]
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
 
 
 async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: Any) -> None:
     """A report whose start address had a user name and password: Axcess
-    keeps neither after a scan (review M5, 2026-12-04), so Continue scan
-    opens a dialog that asks for both, by keyboard alone, and sends them
-    with the request (the developer chose the dialog, 2026-12-04)."""
+    keeps neither after a scan (review M5, 2026-12-04), so the Continue scan
+    dialog asks for both, by keyboard alone, and sends them with the request
+    (the developer chose the dialog, 2026-12-04)."""
     if not (DIST / "index.html").exists():
         pytest.skip("Build the frontend first")
     url = "https://staging.example/"
@@ -998,6 +1551,7 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
         "scans": [unfinished],
     }
     page = await _open_reports(new_page, [site])
+    await _route_scan_detail(page, 81, url, _continue_options(sign_in_needed=True))
     sent: list[Any] = []
 
     async def continue_scan(route: Any) -> None:
@@ -1020,7 +1574,7 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
     await page.keyboard.press("Enter")
     dialog = page.get_by_role("dialog", name="Continue report #81 (staging.example)?")
     await playwright_async.expect(dialog).to_be_visible()
-    await playwright_async.expect(dialog.get_by_label("User name")).to_be_focused()
+    await playwright_async.expect(dialog.get_by_label("User name")).to_be_visible()
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
@@ -1032,14 +1586,21 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
 
     # Without a password the server's refusal shows inside the dialog.
     await page.keyboard.press("Enter")
-    await page.keyboard.type("auditor")
-    await page.keyboard.press("Enter")
+    await dialog.get_by_label("User name").fill("auditor")
+    await dialog.get_by_label("User name").press("Enter")
     await playwright_async.expect(dialog.get_by_role("alert")).to_contain_text("Enter them again")
 
     await dialog.get_by_label("Password").fill("s3cret")
     await dialog.get_by_label("Password").press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/81$"))
-    assert sent[-1] == {"user_name": "auditor", "password": "s3cret"}
+    assert sent[-1] == {
+        "visit_pages": True,
+        "check_documents": False,
+        "max_depth": 4,
+        "max_pages": 50,
+        "user_name": "auditor",
+        "password": "s3cret",
+    }
 
 
 async def test_the_columns_keep_their_widths_from_page_to_page(new_page: Any) -> None:

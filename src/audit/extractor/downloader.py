@@ -39,6 +39,7 @@ from urllib.parse import urljoin
 import httpx
 
 from audit.blob_store import BlobStore
+from audit.crawler.fetcher import whole_answer_in_time
 from audit.extractor.once import OncePerScan
 from audit.image_decode import IMAGE_DECODE_ERRORS, WEB_IMAGE_FORMATS, open_web_image
 from audit.logging import get_logger
@@ -139,7 +140,10 @@ class ImageDownloader:
         """Fetch ``url`` and persist the bytes. Raises :class:`ImageDownloadError`."""
         too_large = f"{url}: larger than the {self._max_bytes} bytes Axcess downloads"
         try:
-            async with self._client.stream("GET", url, follow_redirects=True) as resp:
+            async with (
+                whole_answer_in_time(),
+                self._client.stream("GET", url, follow_redirects=True) as resp,
+            ):
                 if resp.status_code != 200:
                     raise ImageDownloadError(f"{url}: HTTP {resp.status_code}")
                 declared = resp.headers.get("content-length", "")

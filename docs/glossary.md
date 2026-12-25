@@ -360,10 +360,20 @@ each scan. Neither part shows that a site meets WCAG. Not to be confused with
 How a scan moves through a site: Axcess starts at the address you give,
 follows links and buttons to find more pages, and tests each page in the
 [scope](#scope). It also reads the site's sitemap (the list of pages a site
-publishes for search engines). The pages links lead to come first; the pages
-only the sitemap lists are tested after them, if the page limit leaves room.
-A scan that signs in does not read the sitemap. A page found only through the
-sitemap is marked that way in the scan's data.
+publishes for search engines). It looks where the site's robots.txt file says,
+and for the usual file names (such as `sitemap.xml` and `sitemaps.xml`) in the
+folder you scan, each folder above it, and the site's top folder. A section of
+a site can have a sitemap of its own, so while the scan runs it also looks
+where the pages point: a sitemap a page links to, and the folder a page names
+as its site's home (every WordPress page names one), up to 50 folders. Last,
+it tries the usual names in up to 10 of the top folders its pages are in. It
+goes on reading sitemaps for up to 3 minutes after the page limit is reached,
+without testing more pages, so the count of pages found does not depend on
+when the limit was reached. The pages links lead to come first; the pages only a sitemap lists
+are tested after them, if the page limit leaves room. Continue scan can visit
+the ones the page limit left out. A scan that signs in does not read the
+sitemap. A page found only through the sitemap is marked that way in the
+scan's data.
 
 ### Pages found but not visited
 
@@ -377,6 +387,8 @@ A scan that signs in also never follows a link whose address can hold a
 secret, such as `?token=` or `?state=`, because such a link can change
 something. "How this scan ran" gives counts only, not a list. Reports from
 before these pages were counted say "Not recorded".
+[Continue scan](#continue-scan) can visit the pages a scan did not reach and
+add them to the same report.
 
 ### When a scan does not complete
 
@@ -384,15 +396,100 @@ How a scan that did not complete ended, as the Reports list shows it:
 
 | Status | What happened | What you can do |
 | --- | --- | --- |
-| Stopped | A person pressed Stop. The pages it had not reached yet are dropped. | **Scan again** makes a new report. |
-| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report, with the settings it started with. |
+| Stopped | A person pressed Stop. The scan stops visiting pages, and the report keeps what it found. | **Continue scan**, under "Pages visited", visits the pages it found but did not visit. **Scan again** makes a new report. |
+| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | Usually nothing: the scan carries on by itself when you open Axcess (since 2026-12-22). If it does not, **Continue scan** carries on the same report. |
+
+A scan that used a sign-in does not carry on by itself, because Axcess
+never keeps your sign-in. The Reports page shows it above the table, with
+**Continue scan**: sign in again, and the scan goes on. A scan also stays
+"Not finished" when Axcess crashed before that run had finished a page.
 
 Both are still reports when they saved a page. **Scan again** always makes
-a new report: it never continues an older one (since 2026-11-20). A
-sign-in scan cut off this way cannot be continued, because its signed-in
-browser closed with Axcess. When a report is continued, Axcess also checks
-the files it had not finished checking, and files the version that started
-the report could not open yet (such as Google Docs before 2026-11-18).
+a new report: it never continues an older one (since 2026-11-20). When a report is continued, Axcess also checks the
+files it had not finished checking, and files the version that started the
+report could not open yet (such as Google Docs before 2026-11-18).
+
+### Continue scan
+
+Adds to a report the pages it found but did not visit and the documents it
+did not check, without starting a new report (since 2026-12-18). It is
+offered under "Pages visited" in the report summary, under "Could not
+check" on the Documents tab, and in the Reports list for a report that is
+[not finished](#when-a-scan-does-not-complete). Each shows only when the
+report has something left to visit or check: pages over its page limit,
+beyond its link depth, or not reached before it ended, and documents over
+its document limit, not checked before it ended, or whose download got no
+answer in time, and Google files that need a Google sign-in. Pages that
+could not be loaded are tried again when trying again may help: no answer,
+a busy server, or a [bot check](#bot-check) (since 2026-12-19). Sitemaps
+the report's pages point to that no run read yet (the scan was stopped, or
+reached its sitemap limits) are read first, and the pages they list are
+visited (since 2026-12-19). It is one sentence that ends with the
+action, such as "72 pages not visited yet, continue scan." (since
+2026-12-19), and it looks like a link but opens a dialog.
+
+Continue scan opens a dialog. You choose whether to visit the pages, check
+the documents, or both, and the limits for this [run](#run): "Maximum
+pages to add", "Maximum link depth" and "Maximum documents to download".
+"Maximum pages to add" starts at the number of pages waiting, or at the
+report's page limit when that is higher (since 2026-12-19). You can also
+turn on "Sign in to Google for Google files" (since
+2026-12-19): a Google window opens first, you sign in, and the run checks
+the Google files that need a sign-in. The report then counts as made with
+a sign-in, for the `axcess` command and AI agents (Settings, "Reports made
+with a sign-in"). The dialog lists the pages the report saved but could not
+scan, by [reason](#pages-not-reached), and whether this run tries them again
+(since 2026-12-19). You can also choose the "Scanning browser window" for
+this run: with a window, the scan waits for you to pass a
+[bot check](#bot-check). Every
+other setting stays the report's own (its checks,
+WCAG version, scope and browser name), because the report's evidence so
+far was gathered with them. For a report made with a sign-in to the site,
+Continue scan opens the sign-in window again first (since 2026-12-22).
+Before that, such a report could not be continued. The command is `axcess scan continue`, with
+`--google-sign-in` for the Google sign-in and `--browser-window` for the
+window.
+
+### Run
+
+One time a scan ran for a report. A report has one run, and one more each
+time [Continue scan](#continue-scan) carries it on. Each run has its own
+limits: "Maximum pages to add" counts only the pages that run adds. When a
+report has more than one run, "How this scan ran" lists them in place of
+the page limit and link depth: when each started, its limits, how many
+pages it added, and how it ended. The Reports list's "Scanned" column shows
+when the latest run ended.
+
+### Waiting to start
+
+A scan started while another scan runs (since 2026-12-19). Axcess runs one
+scan at a time, so the new scan waits in line and starts by itself when the
+scans before it end, whether they finish, are stopped or fail. Before this,
+Axcess refused the second scan.
+
+- New scan, Continue scan and "Scan again with faster settings" all wait
+  this way. A scan that uses a sign-in (a sign-in scan, or "Sign in to
+  Google for Google files") does not wait: its sign-in waits in a window
+  for you, so you start it when no scan is running or waiting.
+- A waiting scan has no report yet. It gets its report number when it
+  starts. A Continue scan's report stays as it is until then.
+- The Reports page lists waiting scans under the scan that is running, in
+  the order they will start, each with **Cancel scan**. A running scan's
+  page names the scan that starts next.
+- Up to 10 scans can wait at once.
+- If you quit Axcess, it keeps the waiting scans, and the first one starts
+  when you open Axcess again (since 2026-12-22). The one exception is a
+  scan with a user name and password in its start address: Axcess never
+  saves the password, so it forgets that scan if you quit before it starts.
+  Its bar says so.
+- A scan that is running when you quit carries on first when you open
+  Axcess again, in the same report. If it uses a sign-in, it waits for you
+  instead (see [When a scan does not
+  complete](#when-a-scan-does-not-complete)).
+- Stopping the running scan starts the next waiting scan. The stopped scan
+  does not carry on by itself.
+
+The commands are `axcess scan waiting` and `axcess scan cancel-waiting`.
 
 ### Waiting for connection
 
@@ -427,10 +524,46 @@ address does not wait forever.
 Pages the scan tried but could not load, which the report summary counts
 under the number of pages visited ("3 pages could not be loaded"); a page
 that answered with an error, such as "Sign-in required", is listed with that
-status instead. Pages the scan skipped because the site asked scanners to stay
+status instead.
+
+A page that gets no answer, or an answer that means "not now" (a busy
+server, "too many requests"), is tried up to 3 times in a scan (since
+2026-12-19). It waits 20 seconds before its second try and 60 before its
+third, or as long as the site asks (its Retry-After answer, up to 2
+minutes). Other pages go on meanwhile. After the third try it is saved as
+not loaded, and [Continue scan](#continue-scan) tries it again.
+
+"Pages visited" says why each of these pages was not scanned: blocked by a
+[bot check](#bot-check), sent to a sign-in page, the site did not answer in
+time, Axcess could not connect to the page, the site asked Axcess to slow
+down (too many requests), a server error, or page not found. The Continue
+scan dialog counts them by the same reasons. Pages the scan skipped because the site asked scanners to stay
 out (its robots.txt file) are counted under
 [pages found but not visited](#pages-found-but-not-visited); pages outside the
 [scope](#scope) are not counted at all.
+
+### Bot check
+
+A page some sites show in place of the page asked for, to tell people from
+programs, such as Cloudflare's "Just a moment...". It usually answers with
+an error code (HTTP 403 or 503), and sometimes with an empty page and a code
+that looks like success (HTTP 202, Amazon's firewall). Axcess names the
+service when the page or its answer does (Cloudflare, Amazon's firewall (AWS
+WAF), DataDome). It waits up to 15
+seconds for the check to clear by itself.
+
+If it does not, and the scan has a browser window ("Scanning browser
+window" set to Shown or Open but minimized), the scan waits for you (since
+2026-12-22). Its status is "Waiting for you". The window comes up with the
+page in front: pass the check there, and the scan goes on by itself. No other
+page is started meanwhile. Axcess does not answer the check. Some checks do
+not accept a browser that a program controls, even when a person answers. If
+you cannot pass one, press "Skip bot checks" on the scan's page (or run
+`axcess scan skip-bot-checks`): the scan goes on and does not wait at another.
+
+A page a bot check stopped, because you skipped it or because the scan was
+Hidden, is listed as "Blocked by a bot check", and Continue scan tries it
+again.
 
 ### Scope
 
@@ -455,6 +588,10 @@ and `[12]` for one character from a set.
 Write out the organization's name: `bus*` or `*.edu` alone would match
 websites run by anyone, so Axcess does not accept them. Wildcards go in the
 site name only, not in the rest of the address.
+
+The report is listed and named by the address with wildcards, such as
+`*.bus.umich.edu`, as a site of its own. Compare reports compares it only
+with other reports of that same address.
 
 ### Site to start at
 

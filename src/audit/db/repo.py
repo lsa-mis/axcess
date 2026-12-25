@@ -349,8 +349,14 @@ def upsert_page(
     html_hash: str | None,
     final_url: str | None = None,
     rendered_html: bytes | None = None,
+    load_problem: str | None = None,
+    bot_check: str | None = None,
 ) -> int:
     """Insert (or update) a page row. Returns its id.
+
+    ``load_problem`` and ``bot_check`` say why the page was not scanned,
+    when its status code cannot (``audit.crawler.load_problems``). A later
+    try that loads the page clears them.
 
     ``final_url`` is where the request actually landed, and is set only when
     a redirect moved it: ``url_normalized`` alone cannot distinguish a page
@@ -376,9 +382,9 @@ def upsert_page(
         """
         INSERT INTO pages (
             scan_id, url_normalized, status_code, title, render_mode,
-            html_hash, final_url, rendered_html
+            html_hash, final_url, rendered_html, load_problem, bot_check
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(scan_id, url_normalized) DO UPDATE SET
             status_code = excluded.status_code,
             title = excluded.title,
@@ -386,6 +392,8 @@ def upsert_page(
             html_hash = excluded.html_hash,
             final_url = excluded.final_url,
             rendered_html = excluded.rendered_html,
+            load_problem = excluded.load_problem,
+            bot_check = excluded.bot_check,
             fetched_at = CURRENT_TIMESTAMP
         RETURNING id
         """,
@@ -398,6 +406,8 @@ def upsert_page(
             html_hash,
             final_url,
             rendered_html,
+            load_problem,
+            bot_check,
         ),
     )
     row = cur.fetchone()
