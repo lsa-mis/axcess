@@ -29,6 +29,7 @@ import contextlib
 import gzip
 import re
 import time
+import unicodedata
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -255,6 +256,9 @@ _DESCRIBE_JS = (
     safetyLabel: [label, el.getAttribute('title'), el.getAttribute('name'),
       el.id, el.getAttribute('formaction'), el.getAttribute('aria-label'),
       (el.innerText || '').trim().length <= 80 ? el.innerText : '',
+      // Words a stylesheet adds; an icon's address is not one.
+      ...['::before', '::after'].map(part => getComputedStyle(el, part).content)
+        .filter(added => added.startsWith('"')),
       ...Array.from(el.querySelectorAll('img[alt], [aria-label]'))
         .map(part => part.getAttribute('alt') || part.getAttribute('aria-label')),
     ].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 4000),
@@ -1234,7 +1238,9 @@ class InteractionProbe:
         return "other_site"
 
     def _is_blocked(self, label: str, *, in_frame: bool = False) -> bool:
-        lowered = re.sub(r"[-_]+", " ", _UNSEEN.sub("", label)).casefold()
+        # NFKC: full-width letters read the same, and are other characters.
+        seen = _UNSEEN.sub("", unicodedata.normalize("NFKC", label))
+        lowered = re.sub(r"[-_]+", " ", seen).casefold()
         if in_frame and _FRAME_BLOCKED_WORDS.search(lowered):
             return True
         if self.may_send is not None and _SEND_BLOCKED_WORDS.search(lowered):
@@ -1335,8 +1341,12 @@ class InteractionProbe:
                 budget.seen_keys.discard(self._interaction_key(control, pinned))
             if moved and budget.sends is not None and page.parent_frame is None:
                 view = budget.sends.opened_at(page.url)
+                # Not a site the scan does not cover: an answer can send the
+                # tab on to another company's, whose buttons were then pressed
+                # and whose issues were reported as this page's (2026-12-25).
                 opened_view = view not in budget.views and (
-                    loaded or page.url.split("#")[0] == pinned.split("#")[0]
+                    (loaded and budget.sends.to(page.url))
+                    or page.url.split("#")[0] == pinned.split("#")[0]
                 )
                 if opened_view:
                     # Only a page gone through here: any other stays with the

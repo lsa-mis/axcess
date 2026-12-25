@@ -646,6 +646,7 @@ async def _new_tabs(browser, class_page, *, session=False):  # type: ignore[no-u
                 "/": class_page.replace("OTHER", other),
                 "/book": "<script>history.replaceState({}, '', '/book/2')</script>",
                 "/hop": f"<script>location.href = '{other}'</script>",
+                "/shelf": "<button onclick=\"fetch('/act', {method: 'POST'})\">Like</button>",
             }
             if self.path == "/never":
                 time.sleep(3)
@@ -746,6 +747,18 @@ async def test_a_new_tab_never_reaches_a_site_the_scan_does_not_cover(browser) -
     assert result.urls == () and result.controls_operated == 4 and tabs == 1
 
 
+async def test_another_companys_page_that_a_press_leads_to_is_left_alone(browser) -> None:  # type: ignore[no-untyped-def]
+    """The answer to a form sends this tab to another company's site. Its
+    buttons were pressed, and its issues reported as this page's."""
+    form = _NEW_TAB_FORM.format(action="/sso", name="Tutor").replace(" target=_blank", "")
+    result, asked, _, _ = await _new_tabs(
+        browser, f"""<title>Class</title>{form}<button onclick="this.after('.')">Second</button>"""
+    )
+    # Where a real answer sends the tab on cannot be stopped; pressing can.
+    assert [path for host, path, _ in asked if host == "localhost"] == ["/shelf"]
+    assert result.captures == () and result.controls_operated == 2
+
+
 async def test_every_book_in_a_list_is_found_not_only_the_first_three(browser) -> None:  # type: ignore[no-untyped-def]
     """Such a button changes nothing on its own page, which is how controls
     not worth pressing are told apart."""
@@ -775,11 +788,14 @@ async def test_a_name_a_person_sees_or_hears_keeps_a_button_from_being_pressed(b
         ">Turn in",
         ">Finish attempt",
         ">Entregar",
+        ">" + "".join(f"&#{ord(letter) + 0xFEE0};" for letter in "Submit"),  # full-width
+        " class=styled>",
     )
     buttons = "".join(
         f"<button onclick=\"fetch('/act', {{method: 'POST'}})\"{n}</button>" for n in names
     )
-    sent, result, _, _ = await _sending_page(browser, f"<title>Class</title>{buttons}")
+    style = "<style>.styled::before { content: 'Submit' }</style>"
+    sent, result, _, _ = await _sending_page(browser, f"<title>Class</title>{style}{buttons}")
     assert sent == [] and result.blocked_controls == len(names)
 
 

@@ -73,7 +73,7 @@ merge.
   and "Continue", and the question behind its next "Continue". Off by default:
   Axcess then blocks nothing a button sends, so a press can start, change, or
   delete things. It goes through what opened in the same tab, embedded parts
-  such as a graph tool included. A page that opens in a new tab by a sent form,
+  such as a graph tool included, if the scan covers its site. A page that opens in a new tab by a sent form,
   such as a course's eBook, is added to the scan if the scan covers its site,
   and is not opened otherwise. Buttons named Submit, Save, Delete, or Pay are
   still never pressed, nor are "Check my work", "Turn in", "Finish", "Hint",
