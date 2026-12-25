@@ -33,11 +33,11 @@ _PAGE = """<!doctype html><html lang=en><meta charset=utf-8><title>A page</title
 
 # A dialog as it should be: it keeps Tab inside, and closes with its button. With
 # Escape too, unless ``escape`` is false.
-_DIALOG = """<button id=opener>{name}</button>
+_DIALOG = """<button id=openit>{name}</button>
 <div id=box class=dialog role=dialog aria-modal=true aria-label="A dialog" hidden>{inside}
 <button id=shut>Close</button></div><script>
 const stops = () => [...box.querySelectorAll('button, input, textarea, a[href]')];
-opener.onclick = () => {{ box.hidden = false; stops()[0].focus(); }};
+openit.onclick = () => {{ box.hidden = false; stops()[0].focus(); }};
 shut.onclick = () => {{ box.hidden = true; }};
 box.addEventListener('keydown', (e) => {{
   if (e.key === 'Escape' && {escape}) box.hidden = true;
@@ -47,9 +47,9 @@ box.addEventListener('keydown', (e) => {{
   stops().at(e.shiftKey ? -1 : 0).focus();
 }});</script>"""
 
-_PANEL = """<button id=opener aria-expanded=false>{name}</button><div id=box hidden>{inside}</div>
-<script>opener.onclick = () => {{ box.hidden = !box.hidden;
-opener.setAttribute('aria-expanded', String(!box.hidden)); }};</script>"""
+_PANEL = """<button id=openit aria-expanded=false>{name}</button><div id=box hidden>{inside}</div>
+<script>openit.onclick = () => {{ box.hidden = !box.hidden;
+openit.setAttribute('aria-expanded', String(!box.hidden)); }};</script>"""
 
 _KEEPS_TAB = """<script>note.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); } });</script>"""
@@ -132,8 +132,8 @@ def _rows(result: FetchResult) -> list[tuple[str, str]]:
         ),
         (
             _panel(
-                "<p style='height:22px;width:330px;overflow:hidden;margin:0'>"
-                "These words fit in their box, but only just now.</p>"
+                "<p style='height:22px;width:300px;overflow:hidden;margin:0'>"
+                "These words fit in the box, only just now.</p>"
             ),
             "responsive-text-spacing-clipped",
         ),
@@ -228,7 +228,7 @@ async def test_a_page_that_does_not_load_again(browser: Any) -> None:
 
 async def test_a_state_that_does_not_open_again(browser: Any) -> None:
     """Its button is gone on the second load: skipped, and the scan goes on."""
-    once = "<script>if (sessionStorage.seen) opener.remove(); sessionStorage.seen = 1</script>"
+    once = "<script>if (sessionStorage.seen) openit.remove(); sessionStorage.seen = 1</script>"
     async with _Site(browser, {"/": _panel("<a href='#a'>Once</a>") + once}) as site:
         result = await site.scan()
     assert result.interaction_states == 1
