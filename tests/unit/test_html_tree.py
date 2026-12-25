@@ -231,10 +231,15 @@ def test_a_sent_page_that_names_no_encoding_is_read_by_its_letters(text: str, co
         ("<!-- {} -->", "windows-1255", "cp1255", "\u05e9\u05dc\u05d5\u05dd"),
         ("<script>document.write('{}')</script>", "euc-kr", "cp949", "Web\uc18c\uc2dd"),
         ("<textarea>{}</textarea>", "iso-8859-2", "iso8859-2", "\u0141\u00f3d\u017a"),
+        ("<!-- {} -->", "shift_jis", "cp932", "Online\u8868\u793aWeb"),
         # The letters come first: these are in UTF-8, or do not fit the tag.
         ("<!-- {} -->", "windows-1251", "utf-8", "caf\u00e9"),
         ("<!-- {} -->", "windows-1251", "cp1252", "caf\u00e9"),
         ("<!-- {} -->", "euc-kr", "cp1252", "na\u00efve"),
+        ("<!-- {} -->", "euc-kr", "cp1252", "\u00a9"),
+        ("<!-- {} -->", "koi8-r", "cp1252", "\u00a9"),
+        ("<!-- {} -->", "gbk", "cp1252", "\u00c9cole"),
+        ("<!-- {} -->", "iso-8859-2", "cp1252", "\u201cMenu\u201d"),
     ],
 )
 def test_a_tag_that_browsers_skip_helps_only_with_the_guess(
@@ -255,6 +260,7 @@ def test_a_tag_that_browsers_skip_helps_only_with_the_guess(
         ("charset = iso-8859-1", "cp1251", "\u0420\u0430\u0437\u0434\u0435\u043b"),
         ("charset = windows-1251", "cp1252", "caf\u00e9"),
         ("charset = utf-16", "cp1252", "caf\u00e9"),
+        ("charset = euc-kr", "cp1252", "\u00a9"),
     ],
 )
 def test_a_header_that_browsers_do_not_read_helps_only_with_the_guess(
@@ -308,6 +314,9 @@ def test_a_long_run_of_one_character_does_not_hold_up_a_scan() -> None:
     # Nor one that reads the whole page again for each name in a header.
     page = "caf\u00e9 " * 200_000
     assert as_utf_8(page.encode("cp1252"), "text/html;" + "koi8-r " * 100_000).decode() == page
+    # Nor one that reads a long text without spaces again from each of its letters.
+    page = "\u65e5" * 400_000
+    assert as_utf_8(page.encode("cp932"), "text/html; charset = shift_jis").decode() == page
 
 
 def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:

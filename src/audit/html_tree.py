@@ -205,8 +205,13 @@ _PARAMETER = re.compile(rf";\s*+([^;=]*+)=\s*({_IN_QUOTES}|[^;]*)")
 # A ``<meta>`` tag wherever it stands, as in a comment or a script.
 _ANY_TAG = re.compile(rb"<meta\s[^<>]*>", re.IGNORECASE)
 
-# A letter of another script right after a plain one, as in "caf\u0439".
-_MIXED = re.compile("[A-Za-z][\u0370-\u1fff\u2c00-\ufffd]")
+# What a page shows when it is read in a wrong encoding: a lost letter, a control sign, a
+# drawn line, or a word of another script that touches a plain letter, as in "caf\u0439".
+# Such a word counts once, however long: Japanese has many, as in "Web\u30b5\u30a4\u30c8".
+_OTHER = "[\u0370-\u1fff\u2c00-\ufffc]"
+_ODD = re.compile(
+    f"[\ufffd\x80-\x9f\u2500-\u259f]|[A-Za-z]{_OTHER}++|(?<!{_OTHER}){_OTHER}++(?=[A-Za-z])"
+)
 
 # In the older ``<meta>`` tag, which browsers read less strictly than a header.
 _CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
@@ -426,8 +431,8 @@ def _guess(page: bytes, content_type: str) -> str:
 
 
 def _fits(page: bytes, codec: str) -> bool:
-    """Whether most letters of a page that is not in UTF-8 can be in this encoding."""
+    """Whether most letters of a page that is not in UTF-8 look right in this encoding."""
     if codec.startswith("utf"):
         return False
     text = _read(page, codec)
-    return 2 * len(_MIXED.findall(text)) <= len(text) - len(text.encode("ascii", "ignore"))
+    return 2 * len(_ODD.findall(text)) <= len(text) - len(text.encode("ascii", "ignore"))
