@@ -1,0 +1,8 @@
+{
+  "label": "Form error check",
+  "setting": "form_error_checks_enabled",
+  "form_field": "skip_forms",
+  "off_unless_chosen": true,
+  "counts_tries": true,
+  "counted_since": "form_check_coverage_version"
+}

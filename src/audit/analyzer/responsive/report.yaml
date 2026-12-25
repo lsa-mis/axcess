@@ -1,0 +1,7 @@
+# The words of the zoom and layout check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: "Checks narrow screens, 200% text, and wider text spacing for cut-off content."
+  limit: "A person confirms whether cut-off content is a barrier."

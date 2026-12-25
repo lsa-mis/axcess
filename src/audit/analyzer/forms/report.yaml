@@ -1,0 +1,16 @@
+# The words of the form error check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each, but for what a setting adds.
+checked:
+  does: >-
+    Presses each form's submit button once, with nothing typed, and checks that the
+    form says in words what is wrong.
+  does_with_setting:
+    form_send_empty_forms: >-
+      This scan let it send a form to the site when every field was empty, and check
+      the page the site sent back.
+  # Which forms it never presses is the safety rule (forms/base.skip_reason).
+  limit: >-
+    It never presses sign-in, payment, search or delete forms, checks only the first
+    step of a form, and a person confirms each result.

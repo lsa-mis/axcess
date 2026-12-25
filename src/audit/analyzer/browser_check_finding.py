@@ -59,7 +59,7 @@ class BrowserCheckFinding:
         return h.hexdigest()
 
     def to_repo_kwargs(self) -> dict[str, Any]:
-        """The row ``repo.upsert_keyboard_finding`` saves, the format every
+        """The row ``repo.upsert_check_finding`` saves, the format every
         browser check and axe share (``page_a11y_findings``)."""
         return {
             "rule_id": self.rule_id,

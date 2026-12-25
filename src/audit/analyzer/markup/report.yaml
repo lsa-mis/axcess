@@ -1,0 +1,13 @@
+# The words of the page code check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: >-
+    Reads each page's code for problems the rule check (axe) misses, such as a field
+    named only by its placeholder text.
+  limit: "A person checks its guesses about text that looks like a heading."
+  # In a report whose scan did not run it in the page states that Click-Through opens.
+  limit_without_states: >-
+    It reads each page only as it loads, not after clicking, and a person checks its
+    guesses about text that looks like a heading.

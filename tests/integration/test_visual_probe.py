@@ -16,9 +16,11 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from audit.analyzer.focus.probe import FocusProbe
+from audit.analyzer.focus.check import FocusCheck
 from audit.analyzer.keyboard import KeyboardProbe
+from audit.analyzer.keyboard.check import KeyboardCheck
 from audit.analyzer.ollama_base import OllamaError
+from audit.analyzer.page_checks import by_key
 from audit.analyzer.visual import VisualProbe
 from audit.analyzer.visual.base import (
     RULE_AUTOPLAY_AUDIO_NO_CONTROL,
@@ -28,6 +30,7 @@ from audit.analyzer.visual.base import (
     RULE_MOTION_UNCLEAR,
     VisualFinding,
 )
+from audit.analyzer.visual.check import VisualCheck
 from audit.crawler.js_fetcher import JsFetcher
 
 
@@ -403,11 +406,12 @@ async def test_a_scan_judges_media_that_a_script_starts(  # type: ignore[no-unty
         fetcher = JsFetcher(
             user_agent="test",
             shared_context=context,
-            keyboard_probe=KeyboardProbe(max_focusable=10),
-            focus_probe=FocusProbe(),
-            visual_probe=VisualProbe(),
+            checks=by_key(
+                KeyboardCheck(KeyboardProbe(max_focusable=10)), FocusCheck(), VisualCheck()
+            ),
         )
-        found = (await fetcher.fetch("http://page.test/")).visual_findings
+        result = await fetcher.fetch("http://page.test/")
+        found = [item.occurrence for item in result.checks["visual"].found]
     finally:
         await context.close()
     assert [f.rule_id for f in found] == ([expected] if expected else [])

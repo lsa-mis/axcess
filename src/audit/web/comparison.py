@@ -12,11 +12,12 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache, lru_cache
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
 
+from audit import browser_checks
 from audit.analyzer.alfa_evidence import parse_evidence
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.visual.base import (
@@ -27,6 +28,7 @@ from audit.analyzer.visual.base import (
     RULE_MOTION_UNCLEAR,
 )
 from audit.crawler import url_policy
+from audit.db import repo
 from audit.labels import CHECK_TYPES, CLICK_THROUGH_STATES
 from audit.wcag_version import stored_wcag_version
 from audit.web import image_findings_queries, issues
@@ -36,29 +38,16 @@ Category = Literal["new", "still_detected", "changed", "no_longer_detected", "ca
 # only in the later report, only in the earlier one, or in both. ``Category``
 # keeps the stricter reading of the same row (whether coverage supports it).
 Change = Literal["new", "resolved", "remaining"]
-Pipeline = Literal[
-    "axe",
-    "alfa",
-    "keyboard",
-    "responsive",
-    "focus",
-    "visual",
-    "forms",
-    "markup",
-    "semantic",
-    "image",
-]
+# Every check type but the hosted sign-in service's, which Compare reports
+# does not cover, from the one list (``audit.labels.CHECK_TYPES``).
+PIPELINES: tuple[str, ...] = tuple(t for t in CHECK_TYPES if t != "protected_image")
+Pipeline = Annotated[str, Field(json_schema_extra={"enum": list(PIPELINES)})]
 CATEGORIES: tuple[Category, ...] = (
     "new",
     "still_detected",
     "changed",
     "no_longer_detected",
     "cannot_compare",
-)
-# Every check type but the hosted sign-in service's, which Compare reports
-# does not cover, from the one list (``audit.labels.CHECK_TYPES``).
-PIPELINES: tuple[Pipeline, ...] = cast(
-    "tuple[Pipeline, ...]", tuple(t for t in CHECK_TYPES if t != "protected_image")
 )
 CHANGES: tuple[Change, ...] = ("new", "resolved", "remaining")
 # Every issue group of two reports fits: a group is one rule or image
@@ -234,7 +223,7 @@ def _load_scan(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
         raise ComparisonError("Report not found.", 404)
     if _protected(conn, scan_id):
         raise ComparisonError("Protected scans cannot be compared with another report.", 403)
-    return dict(row)
+    return {**dict(row), "check_counts": repo.check_counts(conn, scan_id)}
 
 
 def previous_scan_id(conn: sqlite3.Connection, scan: dict[str, Any]) -> int | None:
@@ -397,7 +386,7 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
             key,
             _Group(
                 # ``_compared_rows`` keeps only these pipelines.
-                pipeline=cast(Pipeline, row.pipeline),
+                pipeline=row.pipeline,
                 title=row.title,
                 wcag_sc=row.wcag_sc,
                 wcag_name=row.wcag_name,
@@ -479,43 +468,47 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
     return grouped
 
 
-_COUNTERS = {
+# The browser checks' facts: their settings, and how far their counts can be
+# trusted (``browser_checks.CheckInfo``).
+_CHECKS = browser_checks.every()
+# The other checks' page counts, on the ``scans`` row.
+_COLUMNS = {
     "axe": "axe_pages_scanned",
     "alfa": "alfa_pages_scanned",
     "semantic": "semantic_pages_analyzed",
-    "keyboard": "keyboard_pages_probed",
-    "responsive": "responsive_pages_probed",
-    "focus": "focus_pages_checked",
-    # The check's motion part. Its reading-order part has a count of its own.
-    "visual": "motion_pages_checked",
-    "forms": "forms_pages_checked",
-    "markup": "markup_pages_checked",
 }
-# The setting that says a report kept a check's page count. In a report
-# without it the count is zero, or leaves pages out, and says nothing.
-_COUNT_MARKS = {
-    "focus": "focus_visual_coverage_version",
-    "visual": "focus_visual_coverage_version",
-    "forms": "form_check_coverage_version",
-}
-# These count a page they were tried on, also when a time limit or an error
-# ended them early there, so a full count does not show that a problem is gone.
-_COUNTS_ATTEMPTS = {"keyboard", "responsive", "forms"}
-# These checks' settings are stored since the checks exist: a report without
-# the setting was made before the check, and never ran it.
-_ABSENT_IS_OFF = {"focus", "visual", "forms", "markup"}
+# The checks that are older than their setting and their counts: a report without
+# ``method_coverage_version`` can have run them, and kept no count.
+_OLDEST = {"semantic", *(key for key, check in _CHECKS.items() if check.older_than_its_setting)}
 _READING_ORDER = f"visual:{RULE_MEANINGFUL_SEQUENCE}"
 _FLAGS = {
     "axe": "axe_enabled",
     "alfa": "alfa_enabled",
     "semantic": "semantic_enabled",
-    "keyboard": "keyboard_probe_enabled",
-    "responsive": "responsive_checks_enabled",
-    "focus": "focus_checks_enabled",
-    "forms": "form_error_checks_enabled",
-    "markup": "markup_checks_enabled",
-    "visual": "visual_checks_enabled",
+    **{key: check.setting for key, check in _CHECKS.items()},
 }
+
+
+def _never_ran_without_setting(pipeline: str) -> bool:
+    """The check is as old as its setting: a report without the setting never ran it."""
+    return pipeline in _CHECKS and not _CHECKS[pipeline].older_than_its_setting
+
+
+def _counts_tries(pipeline: str) -> bool:
+    return pipeline in _CHECKS and _CHECKS[pipeline].counts_tries
+
+
+def _kept_no_count(pipeline: str, cfg: dict[str, Any]) -> bool:
+    """The report was made before the check's pages were counted, so its zero says nothing."""
+    mark = _CHECKS[pipeline].counted_since if pipeline in _CHECKS else None
+    return mark is not None and pipeline not in _OLDEST and not cfg.get(mark)
+
+
+def _checked(scan: dict[str, Any], pipeline: str) -> int:
+    """On how many pages the check gave an answer."""
+    if pipeline in _CHECKS:
+        return int(scan["check_counts"][pipeline]["pages"])
+    return int(scan.get(_COLUMNS[pipeline]) or 0)
 
 
 @dataclass(frozen=True)
@@ -536,7 +529,7 @@ def _was_off(pipeline: str, cfg: dict[str, Any]) -> bool:
     """Whether the report's scan left this check out."""
     flag = _FLAGS.get(pipeline)
     setting = cfg.get(flag) if flag else True
-    return setting is False or (setting is None and pipeline in _ABSENT_IS_OFF)
+    return setting is False or (setting is None and _never_ran_without_setting(pipeline))
 
 
 def _coverage(
@@ -587,9 +580,9 @@ def _coverage(
         flag = _FLAGS.get(pipeline)
         if flag and cfg.get(flag) is False:
             limitations.append(note(f"{pipeline} was disabled.", in_table=True))
-        elif flag and pipeline in _ABSENT_IS_OFF and cfg.get(flag) is None:
+        elif flag and _never_ran_without_setting(pipeline) and cfg.get(flag) is None:
             limitations.append(note(f"{pipeline} was not run in this report.", in_table=True))
-        elif pipeline in _COUNT_MARKS and not cfg.get(_COUNT_MARKS[pipeline]):
+        elif _kept_no_count(pipeline, cfg):
             limitations.append(
                 note(f"completed {pipeline} coverage was not recorded.", in_table=True)
             )
@@ -600,10 +593,8 @@ def _coverage(
                 note("per-report image-analysis coverage was not recorded.", in_table=True)
             )
         else:
-            checked = int(scan.get(_COUNTERS[pipeline]) or 0)
-            if pipeline in {"semantic", "keyboard", "responsive"} and not cfg.get(
-                "method_coverage_version"
-            ):
+            checked = _checked(scan, pipeline)
+            if pipeline in _OLDEST and not cfg.get("method_coverage_version"):
                 limitations.append(
                     note(f"historical {pipeline} coverage is unknown.", in_table=True)
                 )
@@ -611,14 +602,14 @@ def _coverage(
                 limitations.append(
                     note(f"{pipeline} checked {checked} of {len(rows)} pages.", in_table=True)
                 )
-            compared = int(scan.get("reading_order_pages_checked") or 0)
+            compared = scan["check_counts"]["visual"]["reading_order_pages"]
             if pipeline == "visual" and compared < len(rows):
                 # Its reading-order part needs a model, which can be off or
                 # fail, so that issue type alone has this limit.
                 by_pipeline[_READING_ORDER] = [
                     note(f"The reading order was compared on {compared} of {_pages(len(rows))}.")
                 ]
-        if pipeline in _COUNTS_ATTEMPTS and not _was_off(pipeline, cfg):
+        if _counts_tries(pipeline) and not _was_off(pipeline, cfg):
             # The table marks these counts "tried" and explains the word.
             limitations.append(
                 note(
@@ -697,14 +688,12 @@ def _method_coverage(
     scan: dict[str, Any], pipeline: Pipeline, total: int, limitations: list[str]
 ) -> MethodCoverage:
     cfg = _config(scan)
-    counted = pipeline in _COUNTERS and (
-        pipeline not in _COUNT_MARKS or bool(cfg.get(_COUNT_MARKS[pipeline]))
-    )
+    counted = pipeline != "image" and not _kept_no_count(pipeline, cfg)
     if _was_off(pipeline, cfg):
         state: Literal["complete", "incomplete", "unknown", "disabled"] = "disabled"
     elif (
         not counted
-        or pipeline in _COUNTS_ATTEMPTS
+        or _counts_tries(pipeline)
         or (pipeline == "semantic" and not cfg.get("method_coverage_version"))
     ):
         state = "unknown"
@@ -712,7 +701,7 @@ def _method_coverage(
         state = "incomplete" if limitations else "complete"
     return MethodCoverage(
         state=state,
-        checked=int(scan.get(_COUNTERS[pipeline]) or 0) if counted else None,
+        checked=_checked(scan, pipeline) if counted else None,
         total=total,
     )
 

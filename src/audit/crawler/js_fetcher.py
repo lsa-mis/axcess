@@ -38,21 +38,24 @@ from audit.analyzer.alfa_states import FOCUS_SCREENSHOT_RULES, AlfaPageChecks, a
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
 from audit.analyzer.browser_check_finding import PICTURE_OPTIONS
-from audit.analyzer.focus import FocusProbe, FocusResult
-from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
 from audit.analyzer.interaction import (
     InteractionProbe,
     InteractionResult,
     StateCapture,
 )
 from audit.analyzer.interaction.safety import mark_operated, open_page
-from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
-from audit.analyzer.markup import MarkupFinding, MarkupProbe
-from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
-from audit.analyzer.revealed import page_has_focusable
+from audit.analyzer.page_checks import (
+    AFTER_CLICKS,
+    AS_LOADED,
+    BEFORE_CLICKS,
+    LAST,
+    PICTURES,
+    Checks,
+    ChecksOnPage,
+    in_order,
+)
 from audit.analyzer.state_checks import LIMIT as STATE_CHECKS_LIMIT
 from audit.analyzer.state_checks import CleanStates, StateChecks
-from audit.analyzer.visual import VisualProbe, VisualResult
 from audit.crawler import live_progress
 from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
@@ -574,13 +577,8 @@ class JsFetcher:
         axe_analyzer: AxeAnalyzer | None = None,
         axe_level: Level = "AA",
         wcag_version: WcagVersion = LEGACY_WCAG_VERSION,
-        keyboard_probe: KeyboardProbe | None = None,
-        responsive_probe: ResponsiveProbe | None = None,
-        focus_probe: FocusProbe | None = None,
-        markup_probe: MarkupProbe | None = None,
-        visual_probe: VisualProbe | None = None,
+        checks: Checks | None = None,
         interaction_probe: InteractionProbe | None = None,
-        form_error_probe: ErrorIdentificationProbe | None = None,
         capture_screenshots: bool = False,
         shared_context: BrowserContext | None = None,
         shared_pages: tuple[Page, ...] = (),
@@ -623,40 +621,16 @@ class JsFetcher:
         self._alfa_worker = alfa_worker
         self._axe_level: Level = axe_level
         self._wcag_version: WcagVersion = wcag_version
-        # SC 2.1.2 keyboard probe. When set, runs *after* the axe scan
-        # (which is read-only) but before the page closes. Order
-        # matters: the probe presses Tab/Esc and alters focus state,
-        # so axe must come first.
-        self._keyboard_probe = keyboard_probe
-        # Responsive/zoom probe. Runs after Click-Through, because it
-        # resizes the viewport and injects CSS, and restores the viewport
-        # when done. Until 2026-12-25 it measured whatever Click-Through had
-        # left open; now the page is loaded again first (``_load_for_checks``).
-        self._responsive_probe = responsive_probe
-        # SC 2.4.11 focus probe. Runs before the responsive probe (it reads
-        # geometry at the normal viewport) but after axe/keyboard. It only
-        # focuses elements + reads layout, no lasting DOM mutation.
-        self._focus_probe = focus_probe
-        # Page code check. Runs right after axe and before anything that
-        # presses keys or clicks, so it reads the page code as it loaded.
-        # Read-only: it changes nothing on the page.
-        self._markup_probe = markup_probe
-        # SC 1.3.2 visual probe. Screenshots the page, must run before the
-        # responsive probe resizes the viewport. No-op without a vision model.
-        self._visual_probe = visual_probe
+        # The browser checks this scan runs, by key: ``page_checks`` lists them,
+        # with the order and its reasons. Shared by every page.
+        self._checks: Checks = checks or {}
         # Interaction probe. Runs after every read-only pass and after the
-        # probes that only move focus, but BEFORE the responsive probe:
+        # checks that only move focus, but BEFORE the zoom and layout check:
         # it clicks things, so the DOM it leaves behind is not the DOM the
         # page loaded with, and a viewport-resize check must not inherit
         # an opened menu. Off unless explicitly attached, it is the most
         # expensive pass here (one axe run per revealed state).
         self._interaction_probe = interaction_probe
-        # SC 3.3.1 form error check. Runs LAST of all, after the screenshots
-        # and site search: it presses each form's submit control and loads
-        # the page again between forms, so nothing may read the page after
-        # it. Off unless attached, and never in a sign-in scan's private
-        # context.
-        self._form_error_probe = form_error_probe
         # Page states already found clean by the checks that use the page, on
         # any page of this scan (``audit.analyzer.state_checks``).
         self._clean_states: CleanStates = set()
@@ -1166,7 +1140,9 @@ class JsFetcher:
             # on any failure), like the screenshot pass below.
             styles: StyleSnapshot | None = None
             frames: tuple[SavedFrame, ...] = ()
-            if 200 <= status < 300 and "text/html" in headers.get("content-type", "text/html"):
+            # Every check runs only on a page that loaded, and only on HTML.
+            to_check = _not_checked_reason(status, headers) is None
+            if to_check:
                 styles = await self._snapshot_styles(page)
                 # The frames' documents, at the same moment as the page's, so
                 # the inspector can show them as the scan saw them. In a
@@ -1205,11 +1181,7 @@ class JsFetcher:
             # failed (logged with the reason), so the page is not counted as
             # checked and nothing compares page states with an empty result.
             axe_checked: bool | None = None
-            if (
-                self._axe_analyzer is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
+            if self._axe_analyzer is not None and to_check:
                 with live_progress.check("axe"):
                     # "Needs review" results too (axe's incomplete), stored
                     # as cant_tell and shown as Not sure: dropping them hid
@@ -1235,7 +1207,7 @@ class JsFetcher:
             # same quiet page, so both engines judge one page state. Only the
             # snapshot holds the tab; the rules run in the background.
             if alfa_checks is not None and self._alfa_worker is not None:
-                if 200 <= status < 300 and "text/html" in headers.get("content-type", "text/html"):
+                if to_check:
                     try:
                         with live_progress.check("alfa"):
                             alfa_checks.load = await self._alfa_worker.submit(
@@ -1247,85 +1219,26 @@ class JsFetcher:
                     # Not a page the checks run on; the orchestrator logs why
                     # (``_not_checked_reason``) for every check at once.
                     alfa_checks = None
-            # Page code check, right after axe and on the same quiet page.
-            # It only reads, and never raises (each rule is isolated).
-            markup_findings: list[MarkupFinding] = []
-            markup_check_ran = False
-            if (
-                self._markup_probe is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
-                with live_progress.check("markup"):
-                    markup_findings = await self._markup_probe.run(page)
-                markup_check_ran = True
-            # The next two checks move through the page as a person with a
-            # keyboard does, and a page can start a video because of that. So
-            # the motion check, which comes after them, has to know which ones
-            # were already playing: those started by themselves.
-            playing = None
-            if (
-                self._visual_probe is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
-                playing = await self._visual_probe.what_plays(page)
-            # Keyboard probe (SC 2.1.2) runs *after* axe because it
-            # presses keys and alters focus, axe needs a quiet DOM.
-            # Same gating as axe (success page, HTML content). Probe
-            # itself never raises (it catches internally).
-            keyboard_traps: list[KeyboardTrap] = []
-            # The next checks use the page: they press keys, move the focus, scroll and
-            # click. So each of them can be why the page asks for something, also later.
-            # With none of them on, the page is left alone, and may go on by itself.
-            uses_the_page = any(
-                probe is not None
-                for probe in (
-                    self._keyboard_probe,
-                    self._focus_probe,
-                    self._visual_probe,
-                    self._interaction_probe,
-                    self._responsive_probe,
-                )
+            # The browser checks (``page_checks``: the list, the order and why).
+            on_page = ChecksOnPage(
+                self._checks,
+                photograph=self._capture_element if self._capture_screenshots else None,
+                private=self._private_context,
             )
-            if uses_the_page and _not_checked_reason(status, headers) is None:
-                mark_operated(page)
-            # Neither the keyboard nor the focus check can find anything on a page
-            # where Tab has nowhere to stop.
-            focusable = (
-                self._keyboard_probe is not None or self._focus_probe is not None
-            ) and await page_has_focusable(page)
-            if (
-                self._keyboard_probe is not None
-                and focusable
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
-                with live_progress.check("keyboard"):
-                    keyboard_traps = await self._keyboard_probe.run(page)
-            # Focus probe runs before the viewport-mutating responsive probe.
-            focus = FocusResult(
-                findings=[], checked=self._focus_probe is not None and not focusable
-            )
-            if (
-                self._focus_probe is not None
-                and focusable
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
-                with live_progress.check("focus"):
-                    focus = await self._focus_probe.run(page)
-
-            # Visual (VLM) probe, screenshots, so also before the responsive
-            # probe mutates the viewport.
-            visual = VisualResult(findings=[], motion_checked=False, reading_order_checked=False)
-            if (
-                self._visual_probe is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
-                with live_progress.check("visual"):
-                    visual = await self._visual_probe.run(page, playing)
+            if to_check:
+                for check in in_order(self._checks, AS_LOADED):
+                    await on_page.run(page, check)
+                await on_page.before_any(page)
+                # The next checks use the page: they press keys, move the focus, scroll
+                # and click. So each of them can be why the page asks for something, also
+                # later. With none of them on, the page is left alone, and may go on by
+                # itself.
+                if self._interaction_probe is not None or in_order(
+                    self._checks, (*BEFORE_CLICKS, *AFTER_CLICKS)
+                ):
+                    mark_operated(page)
+                for check in in_order(self._checks, BEFORE_CLICKS):
+                    await on_page.run(page, check)
 
             if self._capture_screenshots:
                 # A sign-in scan's tab may have had such a page before this one.
@@ -1341,24 +1254,14 @@ class JsFetcher:
             interaction_evaluated = False
             # The page's other checks, for the states that Click-Through opens.
             state_checks = StateChecks(
-                markup=self._markup_probe,
-                visual=self._visual_probe,
-                keyboard=self._keyboard_probe,
-                focus=self._focus_probe,
-                responsive=self._responsive_probe,
-                forms=self._form_error_probe,
+                checks=self._checks,
                 photograph=self._capture_element if self._capture_screenshots else None,
                 private=self._private_context,
                 clean=self._clean_states,
             )
-            for found in (keyboard_traps, focus.findings, markup_findings, visual.findings):
-                state_checks.already_reported(found)
+            state_checks.already_reported(on_page.found())
             search_result = None
-            if (
-                self._interaction_probe is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-            ):
+            if self._interaction_probe is not None and to_check:
                 with live_progress.check("interaction"):
                     interaction = await self._interaction_probe.run(
                         page,
@@ -1378,55 +1281,34 @@ class JsFetcher:
                     )
                 interaction_evaluated = interaction.evaluated
 
-            responsive_findings: list[ResponsiveFinding] = []
-            responsive_check_ran = False
-
             async def load_again(check: str = "interaction") -> bool:
                 return await self._load_for_checks(page, url, final_url, pace, check)
 
-            if (
-                self._responsive_probe is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-                # Click-Through leaves menus and panels open, and this check
-                # judges the page as it opens.
-                and (not interaction.states or await load_again("responsive"))
-            ):
-                responsive_check_ran = True
-                with live_progress.check("responsive"):
-                    # Photographed inside the probe, while each failure holds:
-                    # the pass below runs after the page is restored, when
-                    # the element shows whole.
-                    responsive_findings = await self._responsive_probe.run(
-                        page,
-                        shot=(
-                            (lambda p, sel: self._capture_element(p, sel, center=True))
-                            if self._capture_screenshots
-                            else None
-                        ),
-                    )
+            if to_check:
+                for check in in_order(self._checks, AFTER_CLICKS):
+                    # Click-Through leaves menus and panels open, and these judge the
+                    # page as it opens.
+                    if not interaction.states or await load_again(check.key):
+                        await on_page.run(page, check)
 
             # Per-finding element screenshots, captured LAST, after every
             # probe has produced its findings but before the context closes
             # (the page is still live). One bad selector or a screenshot
             # failure must never break the crawl, so the whole loop is
             # wrapped: on any error we log and ship whatever we captured.
-            # Seeded with the probe's, which were taken in the states that
-            # revealed them. The loop below cannot retake these and must not
+            # Seeded with Click-Through's, which were taken in the states that
+            # revealed them, and with those a check took itself, while the
+            # problem showed. The loop below cannot retake these and must not
             # overwrite them.
             screenshots: dict[str, bytes] = dict(interaction.screenshots)
-            for finding in responsive_findings:
-                if finding.screenshot:
-                    screenshots[finding.target_hash] = finding.screenshot
+            for item in on_page.found():
+                if item.picture:
+                    screenshots[item.occurrence.target_hash] = item.picture
             if self._capture_screenshots:
                 try:
                     all_findings: list[Any] = [
                         *axe_violations,
-                        *keyboard_traps,
-                        *focus.findings,
-                        *markup_findings,
-                        *visual.findings,
-                        *responsive_findings,
+                        *(item.occurrence for item in on_page.found(PICTURES)),
                         # Revealed findings whose element outlived the sweep --
                         # content appended to the page rather than shown in a
                         # dialog. Skipped by the `th in screenshots` guard when
@@ -1510,60 +1392,27 @@ class JsFetcher:
                     use_axe=axe_checked is not False,
                 )
 
-            form_findings: tuple[FormFinding, ...] = ()
-            form_screenshots: dict[str, tuple[bytes | None, bytes | None]] = {}
-            form_check_ran = False
-            form_outcomes: dict[str, int] = {}
-            # Runs in a sign-in scan too since 2026-11-16, when the scan asked
+            # The form error check, after which nothing may read the page. It
+            # runs in a sign-in scan too since 2026-11-16, when the scan asked
             # for it (the developer's decision: the sign-in form offers every
             # setting the public form does). Until then this refused any
             # signed-in browser, because a press there acts as the person
             # signed in; the form now says so beside the choice, and it is
             # off by default in a sign-in scan.
-            if (
-                self._form_error_probe is not None
-                and 200 <= status < 300
-                and "text/html" in headers.get("content-type", "text/html")
-                and self._may_open_again(page)
-            ):
-                # The form, outlined, before and after its submit press, when
-                # the scan keeps screenshots; centred, so the picture has the
-                # form's surroundings.
-                with live_progress.check("forms"):
-                    form_results = await self._form_error_probe.run(
-                        page,
-                        capture=(
-                            (
-                                lambda p, selector: self._capture_element(
-                                    p, selector, center=True, stay=True
-                                )
-                            )
-                            if self._capture_screenshots
-                            else None
-                        ),
-                    )
-                form_check_ran = True
-                for r in form_results:
-                    form_outcomes[r.outcome] = form_outcomes.get(r.outcome, 0) + 1
-                failed = [r for r in form_results if r.outcome == "fail"]
-                form_findings = tuple(FormFinding.from_result(r) for r in failed)
-                form_screenshots = {
-                    finding.target_hash: (r.before_png, r.after_png)
-                    for finding, r in zip(form_findings, failed, strict=True)
-                    if r.before_png or r.after_png
-                }
+            if to_check:
+                for check in in_order(self._checks, LAST):
+                    if self._may_open_again(page):
+                        await on_page.run(page, check)
 
             # LAST of all: it loads the page again for each state it opens.
             if state_checks.wants_revisits and self._interaction_probe is not None:
-                state_checks.already_reported(responsive_findings)
-                state_checks.already_reported(form_findings)
+                state_checks.already_reported(on_page.found())
                 if not await state_checks.revisit(page, self._interaction_probe, load_again):
                     interaction = dataclasses.replace(
                         interaction,
                         limits=tuple(sorted({*interaction.limits, STATE_CHECKS_LIMIT})),
                     )
-                for outcome, count in state_checks.form_outcomes.items():
-                    form_outcomes[outcome] = form_outcomes.get(outcome, 0) + count
+            on_page.add_counts(state_checks.counts)
 
             fetched = FetchResult(
                 url=final_url,
@@ -1574,17 +1423,8 @@ class JsFetcher:
                 bot_check_header=bot_check_from_headers(headers),
                 axe_violations=tuple(axe_violations),
                 axe_checked=axe_checked,
-                keyboard_traps=tuple(keyboard_traps),
-                responsive_findings=tuple(responsive_findings),
-                responsive_check_ran=responsive_check_ran,
-                state_findings=tuple(state_checks.findings),
-                focus_findings=tuple(focus.findings),
-                focus_check_ran=focus.checked,
-                markup_findings=tuple(markup_findings),
-                markup_check_ran=markup_check_ran,
-                visual_findings=tuple(visual.findings),
-                motion_check_ran=visual.motion_checked,
-                reading_order_check_ran=visual.reading_order_checked,
+                checks=on_page.results,
+                state_findings=tuple(state_checks.found),
                 interaction_findings=interaction.findings,
                 interaction_states=interaction.states,
                 interaction_captures=interaction.captures,
@@ -1608,10 +1448,6 @@ class JsFetcher:
                 screenshots=screenshots,
                 styles=styles,
                 frames=frames,
-                form_findings=form_findings,
-                form_screenshots=form_screenshots,
-                form_check_ran=form_check_ran,
-                form_outcomes=form_outcomes,
                 alfa_checks=alfa_checks,
             )
             alfa_handed_over = True

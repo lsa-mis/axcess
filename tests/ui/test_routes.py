@@ -248,12 +248,16 @@ def test_api_scan_detail_reports_actual_method_coverage(
         cur = conn.execute(
             "INSERT INTO scans (seed_url, status, page_count, config_json, "
             "axe_pages_scanned, alfa_pages_scanned, semantic_pages_analyzed, "
-            "keyboard_pages_probed, responsive_pages_probed, "
             "interaction_pages_probed, interaction_states_total) "
-            "VALUES ('https://coverage.example/', 'completed', 2, ?, 2, 1, 2, 2, 1, 2, 5)",
+            "VALUES ('https://coverage.example/', 'completed', 2, ?, 2, 1, 2, 2, 5)",
             (config,),
         )
         scan_id = int(cur.lastrowid or 0)
+        conn.execute(
+            "INSERT INTO scan_check_counts (scan_id, check_key, name, value) "
+            "VALUES (?1, 'keyboard', 'pages', 2), (?1, 'responsive', 'pages', 1)",
+            (scan_id,),
+        )
         conn.execute(
             "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode) "
             "VALUES (?, 'https://coverage.example/', 200, 'js')",

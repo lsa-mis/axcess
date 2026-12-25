@@ -1,0 +1,7 @@
+# The words of the keyboard check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: "Presses Tab, Shift+Tab and Escape to find places focus gets stuck."
+  limit: "It does not replace a full keyboard test by a person."

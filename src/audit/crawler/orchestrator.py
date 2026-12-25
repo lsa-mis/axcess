@@ -16,6 +16,7 @@ import functools
 import gzip
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import wraps
@@ -25,7 +26,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 import httpx
 import structlog
 
-from audit import check_log
+from audit import browser_checks, check_log
 from audit.ai.model_client import Backend, ModelEndpoint, open_model_http_client
 from audit.analyzer.alfa import (
     AlfaFinding,
@@ -37,20 +38,15 @@ from audit.analyzer.alfa_states import settle as settle_alfa
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeViolation, bundled_axe_version
 from audit.analyzer.axe import Level as AxeLevel
-from audit.analyzer.focus import FocusFinding, FocusProbe
-from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
+from audit.analyzer.browser_check import CheckResult, Found, Setup
 from audit.analyzer.interaction import (
     DEFAULT_BLOCKED_LABELS,
     InteractionProbe,
     RevealedViolation,
     StateCapture,
 )
-from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
-from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.ocr.pool import OcrPool
-from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
-from audit.analyzer.state_checks import StateFinding
-from audit.analyzer.visual import VisualFinding, VisualProbe
+from audit.analyzer.page_checks import Checks, build_checks
 from audit.analyzer.vlm.base import VlmProvider
 from audit.analyzer.vlm.ollama import OllamaProvider
 from audit.analyzer.vlm.vision import OllamaVisionProvider
@@ -549,18 +545,10 @@ class CrawlSummary:
     alfa_cant_tell_total: int = 0
     # Page states a click opened that Alfa checked in the crawler's tab.
     alfa_states_checked: int = 0
-    keyboard_pages_probed: int = 0
-    keyboard_traps_total: int = 0
-    responsive_pages_probed: int = 0
-    responsive_findings_total: int = 0
-    focus_pages_checked: int = 0
-    focus_findings_total: int = 0
-    markup_pages_checked: int = 0
-    markup_findings_total: int = 0
-    form_error_findings_total: int = 0
-    motion_pages_checked: int = 0
-    reading_order_pages_checked: int = 0
-    visual_findings_total: int = 0
+    # Per browser check, by its key: its counts (``CheckResult``: the pages it gave
+    # an answer on, the forms it pressed) and how many occurrences it found.
+    check_counts: dict[str, Counter[str]] = field(default_factory=dict)
+    check_findings: Counter[str] = field(default_factory=Counter)
     interaction_pages_probed: int = 0
     # DOM states reached across the scan: clicks that changed the page.
     interaction_states_total: int = 0
@@ -762,7 +750,6 @@ async def run_crawl(
     axe_analyzer = checks.axe_analyzer
     alfa_worker = checks.alfa_worker
     interaction_probe = checks.interaction_probe
-    visual_probe = checks.visual_probe
     js_holder: _LazyJs | None = None
     if js_fetcher is not None or config.js_enabled:
         js_holder = _LazyJs(
@@ -840,7 +827,7 @@ async def run_crawl(
         interaction=interaction_probe is not None,
         ocr=ocr_config is not None,
         vlm=vlm_config is not None,
-        reading_order=visual_probe is not None and visual_probe.provider is not None,
+        reading_order=checks.reading_order,
         semantic=bool(semantic_analyzers),
         documents=ctx.linked_files is not None,
     )
@@ -1131,15 +1118,13 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
     if isinstance(stored, dict):
         for used in ("google_sign_in", "start_address_sign_in"):
             new[used] = new[used] or stored.get(used) is True
-        # A report begun before migration 0058 has pages its focus and motion
-        # counts leave out, so it goes on without this mark: "Not recorded",
-        # never the count of its later pages alone.
-        mark = "focus_visual_coverage_version"
-        if (
-            mark not in stored
-            and conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone()
-        ):
-            del new[mark]
+        # A report begun before a check's pages were counted has pages that its count
+        # leaves out, so it goes on without the check's mark: "Not recorded", never
+        # the count of its later pages alone.
+        if conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone():
+            for check in browser_checks.every().values():
+                if check.counted_since is not None and check.counted_since not in stored:
+                    new.pop(check.counted_since, None)
     return json.dumps(new, sort_keys=True)
 
 
@@ -1247,13 +1232,11 @@ def config_json_for_scan(config: CrawlConfig) -> str:
                 config.alfa_enabled and config.js_enabled and config.capture_screenshots
             ),
             "semantic_enabled": config.semantic_enabled,
-            "keyboard_probe_enabled": config.keyboard_probe_enabled,
-            "responsive_checks_enabled": config.responsive_checks_enabled,
-            "focus_checks_enabled": config.focus_checks_enabled,
-            "markup_checks_enabled": config.markup_checks_enabled,
-            "form_error_checks_enabled": config.form_error_checks_enabled,
+            **{
+                facts.setting: getattr(config, facts.setting)
+                for facts in browser_checks.every().values()
+            },
             "form_send_empty_forms": config.form_send_empty_forms,
-            "visual_checks_enabled": config.visual_checks_enabled,
             "interaction_checks_enabled": config.interaction_checks_enabled,
             # 1: scan-level probed/states counters are persisted.
             # 2: adds the per-page scan_interaction_runs ledger, so a
@@ -1484,12 +1467,9 @@ class PageChecks:
     axe_analyzer: AxeAnalyzer | None
     axe_level: AxeLevel
     wcag_version: WcagVersion
-    keyboard_probe: KeyboardProbe | None
-    responsive_probe: ResponsiveProbe | None
-    focus_probe: FocusProbe | None
-    markup_probe: MarkupProbe | None
-    form_error_probe: ErrorIdentificationProbe | None
-    visual_probe: VisualProbe | None
+    checks: Checks
+    #: The motion check has a model for its reading-order part.
+    reading_order: bool
     interaction_probe: InteractionProbe | None
     search_explorer: SearchExplorer | None
     alfa_worker: AlfaWorker | None
@@ -1506,12 +1486,7 @@ class PageChecks:
             "axe_analyzer": self.axe_analyzer,
             "axe_level": self.axe_level,
             "wcag_version": self.wcag_version,
-            "keyboard_probe": self.keyboard_probe,
-            "responsive_probe": self.responsive_probe,
-            "focus_probe": self.focus_probe,
-            "markup_probe": self.markup_probe,
-            "form_error_probe": self.form_error_probe,
-            "visual_probe": self.visual_probe,
+            "checks": self.checks,
             "interaction_probe": self.interaction_probe,
             "search_explorer": self.search_explorer,
             "alfa_worker": self.alfa_worker,
@@ -1571,42 +1546,13 @@ async def build_page_checks(
                 processes=config.workers,
                 private=private,
             )
-    # Browser checks, default on unless noted. Each is built once per crawl
-    # and reused across all pages; they hold no state between pages.
-    keyboard_probe = (
-        KeyboardProbe(
-            max_focusable=config.keyboard_probe_max_focusable,
-            suppress_diagnostics=private,
-        )
-        if config.keyboard_probe_enabled
-        else None
-    )
-    # SC 1.4.4/1.4.10/1.4.12 zoom, reflow and text spacing.
-    responsive_probe = (
-        ResponsiveProbe(suppress_diagnostics=private) if config.responsive_checks_enabled else None
-    )
-    # SC 2.4.11 focus not obscured.
-    focus_probe = FocusProbe(suppress_diagnostics=private) if config.focus_checks_enabled else None
-    # Page code check: read-only.
-    markup_probe = (
-        MarkupProbe(suppress_diagnostics=private) if config.markup_checks_enabled else None
-    )
-    # SC 3.3.1 form error check, off by default. One per crawl, so a form
-    # repeated on every page (a footer sign-up) is checked once.
-    form_error_probe = (
-        ErrorIdentificationProbe(send_empty=config.form_send_empty_forms, private=private)
-        if config.form_error_checks_enabled
-        else None
-    )
-    # Visual pipeline probe. SC 2.2.2 (motion) is deterministic and always
-    # runs; SC 1.3.2 (meaningful sequence) needs a vision model, so we attach
-    # the provider only when one is reachable (else that check no-ops).
-    visual_probe: VisualProbe | None = None
-    if config.visual_checks_enabled:
-        vision_provider = None
-        if config.vlm_enabled:
-            vision_provider = await build_vision_provider(config, model_client)
-        visual_probe = VisualProbe(provider=vision_provider, suppress_diagnostics=private)
+    # The browser checks the scan's settings turn on (``page_checks.CHECKS``). The
+    # motion check's reading-order part needs a vision model; without one that is
+    # reachable, that part does nothing.
+    vision = None
+    if config.visual_checks_enabled and config.vlm_enabled:
+        vision = await build_vision_provider(config, model_client)
+    checks = build_checks(Setup(config, private=private, vision=vision))
     # Click-Through: runs with axe, with Alfa in the crawler's tab, or both;
     # each state a click opens is checked by whichever rule check tools the
     # scan runs. Shares the crawl's one AxeAnalyzer.
@@ -1653,12 +1599,8 @@ async def build_page_checks(
         axe_analyzer=axe_analyzer,
         axe_level=axe_level,
         wcag_version=config.wcag_version,
-        keyboard_probe=keyboard_probe,
-        responsive_probe=responsive_probe,
-        focus_probe=focus_probe,
-        markup_probe=markup_probe,
-        form_error_probe=form_error_probe,
-        visual_probe=visual_probe,
+        checks=checks,
+        reading_order=vision is not None,
         interaction_probe=interaction_probe,
         search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker, signed_in=private),
         alfa_worker=alfa_worker,
@@ -2159,25 +2101,11 @@ def _tracked_checks(ctx: _WorkerContext) -> list[str]:
     if ctx.js is not None:
         if config.axe_enabled:
             checks.append("axe")
-        if config.markup_checks_enabled:
-            checks.append("markup")
-        if config.keyboard_probe_enabled:
-            checks.append("keyboard")
-        # The focus, motion and reading-order, and form error checks run in
-        # the page's browser like the others, and each marks its cell
-        # (js_fetcher). Untracked until 2026-11-30, they ran with no cell
-        # reading "Checking", so a page in one of them looked finished but
-        # for the document check (report 96).
-        if config.focus_checks_enabled:
-            checks.append("focus")
-        if config.visual_checks_enabled:
-            checks.append("visual")
-        if config.responsive_checks_enabled:
-            checks.append("responsive")
+        # Every one of them, also the slow ones: with no cell that reads "Checking",
+        # a page in one of them looked finished (report 96, 2026-11-30).
+        checks += _checks_on(config)
         if config.interaction_checks_enabled and (config.axe_enabled or config.alfa_enabled):
             checks.append("interaction")
-        if config.form_error_checks_enabled:
-            checks.append("forms")
         if config.alfa_enabled:
             checks.append("alfa")
     # Reading text in images runs with OCR alone; it needed the vision model
@@ -2249,13 +2177,8 @@ def _log_check_plan(
                 "Click-Through or site search opens."
             ),
         )
-    for check, enabled in (
-        ("markup", config.markup_checks_enabled),
-        ("keyboard", config.keyboard_probe_enabled),
-        ("focus", config.focus_checks_enabled),
-        ("responsive", config.responsive_checks_enabled),
-        ("forms", config.form_error_checks_enabled),
-    ):
+    for check, facts in browser_checks.every().items():
+        enabled = getattr(config, facts.setting)
         if not enabled:
             off(check)
         elif not browser:
@@ -2273,19 +2196,13 @@ def _log_check_plan(
         )
     else:
         runs.append("interaction")
-    if not config.visual_checks_enabled:
-        off("visual")
-    elif not browser:
-        broken("visual", no_browser)
-    else:
-        runs.append("visual")
-        if not reading_order:
-            broken(
-                "visual",
-                "The visual reading order part needs the vision model, which is turned off "
-                "or not reachable; the motion part still runs.",
-                part="reading_order",
-            )
+    if "visual" in runs and not reading_order:
+        broken(
+            "visual",
+            "The visual reading order part needs the vision model, which is turned off "
+            "or not reachable; the motion part still runs.",
+            part="reading_order",
+        )
     if not config.image_extraction_enabled:
         off("image")
     else:
@@ -2320,36 +2237,19 @@ def _log_check_plan(
     log.info("check.plan", runs=runs, protected_context=protected or None)
 
 
-# Checks that need the page open in the crawler's browser, by report key.
-_BROWSER_CHECKS = (
-    "axe",
-    "alfa",
-    "markup",
-    "keyboard",
-    "focus",
-    "responsive",
-    "visual",
-    "forms",
-    "interaction",
-)
+def _checks_on(config: CrawlConfig) -> list[str]:
+    """The browser checks of ``audit.browser_checks`` that this scan runs."""
+    return [key for key in browser_checks.KEYS if browser_checks.is_on(key, config)]
 
 
 def _browser_checks_on(ctx: _WorkerContext) -> list[str]:
-    """The browser checks this scan runs, by report key."""
+    """Every check this scan runs that needs the page open in the crawler's browser."""
     config = ctx.config
-    on = {
-        "axe": config.axe_enabled,
-        "alfa": config.alfa_enabled,
-        "markup": config.markup_checks_enabled,
-        "keyboard": config.keyboard_probe_enabled,
-        "focus": config.focus_checks_enabled,
-        "responsive": config.responsive_checks_enabled,
-        "visual": config.visual_checks_enabled,
-        "forms": config.form_error_checks_enabled,
-        "interaction": config.interaction_checks_enabled
-        and (config.axe_enabled or config.alfa_enabled),
-    }
-    return [check for check in _BROWSER_CHECKS if on[check]]
+    rule_checks = [
+        key for key, on in (("axe", config.axe_enabled), ("alfa", config.alfa_enabled)) if on
+    ]
+    clicks = config.interaction_checks_enabled and rule_checks
+    return [*rule_checks, *_checks_on(config), *(["interaction"] if clicks else [])]
 
 
 def _log_page_checks_not_run(
@@ -2764,78 +2664,18 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 screenshots=result.screenshots,
             )
 
-        # SC 2.1.2 keyboard-trap probe. Only runs when the page was
-        # JS-rendered (the probe needs a live page; static fetches
-        # have no FetchResult.keyboard_traps populated). On by default;
-        # ``--skip-keyboard`` disables. Persist via the dedicated
-        # keyboard helper so the row is tagged ``pipeline='keyboard'``.
-        if render_mode == "js" and ctx.config.keyboard_probe_enabled:
-            _persist_keyboard(
+        # The browser checks (``analyzer.page_checks``), each under its own
+        # ``pipeline``. None on a page read without the browser.
+        for key, check_result in result.checks.items():
+            _persist_check(
                 ctx,
                 page_id=page_id,
-                traps=result.keyboard_traps,
+                key=key,
+                result=check_result,
                 screenshots=result.screenshots,
             )
 
-        # Responsive/zoom/text-spacing probe (SC 1.4.4/1.4.10/1.4.12).
-        # Same gating shape as the keyboard probe; rows are tagged
-        # ``pipeline='responsive'``.
-        if (
-            render_mode == "js"
-            and ctx.config.responsive_checks_enabled
-            and result.responsive_check_ran
-        ):
-            _persist_responsive(
-                ctx,
-                page_id=page_id,
-                findings=result.responsive_findings,
-                screenshots=result.screenshots,
-            )
-
-        # SC 2.4.11 focus-obscured probe. Same gating; rows tagged
-        # ``pipeline='focus'``.
-        if render_mode == "js" and ctx.config.focus_checks_enabled:
-            _persist_focus(
-                ctx,
-                page_id=page_id,
-                findings=result.focus_findings,
-                screenshots=result.screenshots,
-                ran=result.focus_check_ran,
-            )
-
-        # Page code check. Rows tagged ``pipeline='markup'``; the page is
-        # counted only when the check ran on it.
-        if render_mode == "js" and ctx.config.markup_checks_enabled and result.markup_check_ran:
-            _persist_markup(
-                ctx,
-                page_id=page_id,
-                findings=result.markup_findings,
-                screenshots=result.screenshots,
-            )
-
-        # SC 3.3.1 form error check. Rows tagged ``pipeline='forms'``.
-        if render_mode == "js" and ctx.config.form_error_checks_enabled:
-            _persist_form_errors(
-                ctx,
-                page_id=page_id,
-                findings=result.form_findings,
-                screenshots=result.form_screenshots,
-                ran=result.form_check_ran,
-                outcomes=result.form_outcomes,
-            )
-
-        # SC 1.3.2 visual probe. Rows tagged ``pipeline='visual'``.
-        if render_mode == "js" and ctx.config.visual_checks_enabled:
-            _persist_visual(
-                ctx,
-                page_id=page_id,
-                findings=result.visual_findings,
-                screenshots=result.screenshots,
-                motion_ran=result.motion_check_ran,
-                reading_order_ran=result.reading_order_check_ran,
-            )
-
-        # Interaction probe. Unlike the probes above these are NOT tagged
+        # Interaction probe. Unlike the checks above these are NOT tagged
         # with their own pipeline: what the probe found is an axe
         # violation, so it goes down the ordinary axe path and inherits
         # its (page_id, rule_id, target_hash) dedupe. All that is added is
@@ -4201,20 +4041,34 @@ def _persist_interaction(
     )
 
 
-#: The summary's total for each check that also runs in page states.
-_STATE_TOTALS = {
-    "keyboard": "keyboard_traps_total",
-    "responsive": "responsive_findings_total",
-    "focus": "focus_findings_total",
-    "markup": "markup_findings_total",
-    "visual": "visual_findings_total",
-    "forms": "form_error_findings_total",
-}
+@_batched_writes
+def _persist_check(
+    ctx: _WorkerContext,
+    *,
+    page_id: int,
+    key: str,
+    result: CheckResult,
+    screenshots: Mapping[str, bytes],
+) -> None:
+    """Save what one browser check found on a page, and what it counted there.
+
+    A page it found nothing on counts too: "47 of 50 pages checked, 2 occurrences" says
+    more than "2 occurrences". What a check found before it failed is still saved,
+    without counting the page.
+    """
+    for item in result.found:
+        _save_found(ctx, page_id=page_id, item=item, screenshots=screenshots)
+    counts = Counter(result.answered) + Counter(result.counts)
+    ctx.summary.check_counts.setdefault(key, Counter()).update(counts)
+    try:
+        repo.add_check_counts(ctx.conn, scan_id=ctx.scan_id, check=key, counts=counts)
+    except sqlite3.Error as exc:
+        log.warning("checks.count_failed", check=key, page_id=page_id, error=str(exc))
 
 
 @_batched_writes
 def _persist_state_findings(
-    ctx: _WorkerContext, *, page_id: int, url: str, findings: tuple[StateFinding, ...]
+    ctx: _WorkerContext, *, page_id: int, url: str, findings: tuple[Found, ...]
 ) -> None:
     """Save what the checks other than axe and Alfa found in opened page states.
 
@@ -4222,23 +4076,36 @@ def _persist_state_findings(
     page counts as checked by its load alone, so no page is counted here.
     """
     for item in findings:
-        row = item.to_repo_kwargs()
-        try:
-            repo.upsert_keyboard_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_png(ctx, item.screenshot, row["target_hash"]),
-                before_screenshot_hash=_store_png(ctx, item.before_screenshot, row["target_hash"]),
-                **row,
-            )
-        except sqlite3.Error as exc:
-            log.warning("state_checks.persist_failed", rule_id=row["rule_id"], error=str(exc))
-            continue
-        total = _STATE_TOTALS[row["pipeline"]]
-        setattr(ctx.summary, total, getattr(ctx.summary, total) + 1)
+        _save_found(ctx, page_id=page_id, item=item, screenshots={})
     if findings:
         log.info("state_checks.saved", **_page_fields(ctx, url), findings=len(findings))
+
+
+def _save_found(
+    ctx: _WorkerContext, *, page_id: int, item: Found, screenshots: Mapping[str, bytes]
+) -> None:
+    """Save one occurrence with its pictures: the check's own, or the page's of its element."""
+    row = item.to_repo_kwargs()
+    target = row["target_hash"]
+    try:
+        repo.upsert_check_finding(
+            ctx.conn,
+            page_id=page_id,
+            scan_id=ctx.scan_id,
+            screenshot_hash=_store_png(ctx, item.picture or screenshots.get(target), target),
+            before_screenshot_hash=_store_png(ctx, item.before_picture, target),
+            **row,
+        )
+    except sqlite3.Error as exc:
+        log.warning(
+            "checks.persist_failed",
+            check=row["pipeline"],
+            rule_id=row["rule_id"],
+            page_id=page_id,
+            error=str(exc),
+        )
+        return
+    ctx.summary.check_findings[row["pipeline"]] += 1
 
 
 @_batched_writes
@@ -4456,234 +4323,6 @@ def _add_note_once(summary: CrawlSummary, note: str) -> None:
         summary.notes.append(note)
 
 
-@_batched_writes
-def _persist_keyboard(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    traps: tuple[KeyboardTrap, ...],
-    screenshots: Mapping[str, bytes],
-) -> None:
-    """Write keyboard-trap findings + bump the keyboard counters.
-
-    Mirrors :func:`_persist_axe`'s row-by-row insert pattern. Counts
-    every probed page (even ones that returned zero findings), because
-    the operator cares about coverage, "we probed 47 of 50 pages and
-    found 2 traps" is more useful than "we found 2 traps somewhere."
-    """
-    for t in traps:
-        try:
-            repo.upsert_keyboard_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, t.target_hash, screenshots),
-                **t.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "keyboard.persist_failed",
-                rule_id=t.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    repo.increment_scan_method_coverage(
-        ctx.conn,
-        scan_id=ctx.scan_id,
-        method="keyboard",
-    )
-    ctx.summary.keyboard_pages_probed += 1
-    ctx.summary.keyboard_traps_total += len(traps)
-
-
-@_batched_writes
-def _persist_responsive(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[ResponsiveFinding, ...],
-    screenshots: Mapping[str, bytes],
-) -> None:
-    """Write responsive-probe findings + bump the responsive counters.
-
-    Mirrors :func:`_persist_keyboard`, pages are counted even when the
-    probe found nothing, because the coverage signal ("we probed 47 of
-    50 pages") matters as much as the findings.
-    """
-    for f in findings:
-        try:
-            repo.upsert_responsive_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "responsive.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    repo.increment_scan_method_coverage(
-        ctx.conn,
-        scan_id=ctx.scan_id,
-        method="responsive",
-    )
-    ctx.summary.responsive_pages_probed += 1
-    ctx.summary.responsive_findings_total += len(findings)
-
-
-@_batched_writes
-def _persist_focus(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[FocusFinding, ...],
-    screenshots: Mapping[str, bytes],
-    ran: bool,
-) -> None:
-    """Write focus-probe findings (SC 2.4.11) and count the page (migration 0058).
-
-    The page counts only when the check gave an answer on it (``ran``), found
-    something or not. What a half-failed check found is still saved.
-    """
-    for f in findings:
-        try:
-            repo.upsert_focus_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "focus.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    if ran:
-        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="focus")
-        ctx.summary.focus_pages_checked += 1
-    ctx.summary.focus_findings_total += len(findings)
-
-
-@_batched_writes
-def _persist_markup(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[MarkupFinding, ...],
-    screenshots: Mapping[str, bytes],
-) -> None:
-    """Write page code check findings and count the page (migration 0038).
-
-    Counted even when nothing was found, so the report can say how many
-    pages the check ran on.
-    """
-    for f in findings:
-        try:
-            repo.upsert_markup_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "markup.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="markup")
-    ctx.summary.markup_pages_checked += 1
-    ctx.summary.markup_findings_total += len(findings)
-
-
-@_batched_writes
-def _persist_form_errors(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[FormFinding, ...],
-    screenshots: Mapping[str, tuple[bytes | None, bytes | None]] | None = None,
-    ran: bool = False,
-    outcomes: Mapping[str, int] | None = None,
-) -> None:
-    """Write the form error check's findings (SC 3.3.1), each with its form's
-    screenshots before and after the press when the scan took them: the
-    after picture as the finding's screenshot, the before one beside it."""
-    for f in findings:
-        before, after = (screenshots or {}).get(f.target_hash, (None, None))
-        try:
-            repo.upsert_keyboard_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_png(ctx, after, f.target_hash),
-                before_screenshot_hash=_store_png(ctx, before, f.target_hash),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning("forms.persist_failed", page_id=page_id, error=str(exc))
-    ctx.summary.form_error_findings_total += len(findings)
-    if ran:
-        counts = dict(outcomes or {})
-        skipped = counts.pop("skipped", 0)
-        try:
-            repo.record_form_check(
-                ctx.conn,
-                scan_id=ctx.scan_id,
-                pressed=sum(counts.values()),
-                skipped=skipped,
-                not_checked=counts.get("not_checked", 0),
-            )
-        except sqlite3.Error as exc:
-            log.warning("forms.count_failed", page_id=page_id, error=str(exc))
-
-
-@_batched_writes
-def _persist_visual(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[VisualFinding, ...],
-    screenshots: Mapping[str, bytes],
-    motion_ran: bool,
-    reading_order_ran: bool,
-) -> None:
-    """Write visual (VLM) probe findings (SC 1.3.2) and count the page for each
-    part of the check that gave an answer on it, as :func:`_persist_focus` does."""
-    for f in findings:
-        try:
-            repo.upsert_visual_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "visual.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    if motion_ran:
-        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="motion")
-        ctx.summary.motion_pages_checked += 1
-    if reading_order_ran:
-        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="reading_order")
-        ctx.summary.reading_order_pages_checked += 1
-    ctx.summary.visual_findings_total += len(findings)
-
-
 async def _run_semantic(
     ctx: _WorkerContext,
     *,
@@ -4748,11 +4387,7 @@ def _persist_semantic(
                 error=str(exc),
             )
     if written > 0 or ctx.semantic_analyzers:
-        repo.increment_scan_method_coverage(
-            ctx.conn,
-            scan_id=ctx.scan_id,
-            method="semantic",
-        )
+        repo.count_semantic_page(ctx.conn, scan_id=ctx.scan_id)
         ctx.summary.semantic_pages_analyzed += 1
         ctx.summary.semantic_findings_total += written
 

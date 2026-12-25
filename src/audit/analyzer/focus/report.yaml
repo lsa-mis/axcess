@@ -1,0 +1,12 @@
+# The words of the focus check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: >-
+    Moves keyboard focus through each page to find controls that a sticky header
+    or footer hides, and controls that change the Tab order.
+  # The number is the probe's MAX_FOCUSABLE; a test keeps the two the same.
+  limit: >-
+    It tries up to 150 controls on a page, and does not check for a focus outline,
+    the box that shows where the keyboard is.

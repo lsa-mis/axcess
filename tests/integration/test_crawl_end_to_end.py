@@ -24,10 +24,11 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from audit.analyzer.browser_check import PAGES, CheckResult
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
 from audit.crawler.rate_limit import HostLimiter
-from audit.db import queue
+from audit.db import queue, repo
 
 pytestmark = pytest.mark.integration
 
@@ -438,6 +439,7 @@ def test_browser_only_crawl_never_uses_anonymous_http(tmp_db: sqlite3.Connection
                 content_type="text/html",
                 body=b"<!doctype html><html lang='en'><title>Private</title><main>OK</main>",
                 retry_after=None,
+                checks=dict.fromkeys(("keyboard", "responsive"), CheckResult(answered=(PAGES,))),
             )
 
     browser = _AuthenticatedBrowser()
@@ -481,19 +483,17 @@ def test_browser_only_crawl_never_uses_anonymous_http(tmp_db: sqlite3.Connection
     # Protected/login scans disable image extraction by default. Browser
     # analyzer coverage must not disappear with that unrelated option.
     assert summary.axe_pages_scanned == 1
-    assert summary.keyboard_pages_probed == 1
-    assert summary.responsive_pages_probed == 1
+    counts = repo.check_counts(tmp_db, summary.scan_id)
+    assert (counts["keyboard"]["pages"], counts["responsive"]["pages"]) == (1, 1)
     # This injected browser has no interaction probe. Configuration alone
     # must not claim that it clicked through any DOM states.
     assert summary.interaction_pages_probed == 0
     row = tmp_db.execute(
-        "SELECT axe_pages_scanned, keyboard_pages_probed, responsive_pages_probed, "
-        "interaction_pages_probed "
-        "FROM scans WHERE id = ?",
+        "SELECT axe_pages_scanned, interaction_pages_probed FROM scans WHERE id = ?",
         (summary.scan_id,),
     ).fetchone()
     assert row is not None
-    assert tuple(row) == (1, 1, 1, 0)
+    assert tuple(row) == (1, 0)
 
 
 @pytest.mark.parametrize("scripts", [True, False])
@@ -568,19 +568,16 @@ def test_rendered_analyzers_persist_when_image_extraction_is_disabled(
     assert summary.status == "completed"
     assert summary.pages_fetched == 1
     assert summary.axe_pages_scanned == 1
-    assert summary.keyboard_pages_probed == 1
-    assert summary.responsive_pages_probed == 1
+    counts = repo.check_counts(tmp_db, summary.scan_id)
+    assert (counts["keyboard"]["pages"], counts["responsive"]["pages"]) == (1, 1)
+    assert summary.check_counts["keyboard"]["pages"] == 1
     row = tmp_db.execute(
-        "SELECT axe_pages_scanned, axe_violations_total, "
-        "keyboard_pages_probed, responsive_pages_probed "
-        "FROM scans WHERE id = ?",
+        "SELECT axe_pages_scanned, axe_violations_total FROM scans WHERE id = ?",
         (summary.scan_id,),
     ).fetchone()
     assert row is not None
     assert row["axe_pages_scanned"] == 1
     assert row["axe_violations_total"] == summary.axe_violations_total
-    assert row["keyboard_pages_probed"] == 1
-    assert row["responsive_pages_probed"] == 1
 
 
 def test_start_url_is_where_the_crawl_actually_begins(tmp_db: sqlite3.Connection) -> None:

@@ -3,7 +3,7 @@
 The known issues page (tests/fixtures/site/known_issues/) has one pattern for
 each page code rule. A crawl with the check on, the default, stores one
 occurrence per rule with ``pipeline='markup'``, counts the page in
-``scans.markup_pages_checked`` (migration 0038), and records the setting in
+``scan_check_counts`` (migration 0059), and records the setting in
 the scan's config; the issue list shows each rule as its own issue type.
 With ``--skip-markup`` it stores nothing and counts nothing.
 """
@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from audit.crawler.orchestrator import CrawlConfig, run_crawl
+from audit.db import repo
 from audit.web import issues
 
 from .test_saved_copy_styles_crawl import _serve
@@ -64,9 +65,9 @@ def test_each_rule_is_stored_counted_and_listed(
         "markup-title-repeats-text",
     ]
     scan = tmp_db.execute(
-        "SELECT markup_pages_checked, config_json FROM scans WHERE id = ?", (summary.scan_id,)
+        "SELECT config_json FROM scans WHERE id = ?", (summary.scan_id,)
     ).fetchone()
-    assert scan["markup_pages_checked"] == 1
+    assert repo.check_counts(tmp_db, summary.scan_id)["markup"] == {"pages": 1}
     assert json.loads(scan["config_json"])["markup_checks_enabled"] is True
     keys = {r.issue_key for r in issues.list_issues(tmp_db, summary.scan_id)}
     assert {
@@ -85,7 +86,4 @@ def test_skipping_the_check_stores_and_counts_nothing(
         summary = asyncio.run(run_crawl(tmp_db, _config(base, markup_checks_enabled=False)))
 
     assert _markup_rules(tmp_db, summary.scan_id) == []
-    scan = tmp_db.execute(
-        "SELECT markup_pages_checked FROM scans WHERE id = ?", (summary.scan_id,)
-    ).fetchone()
-    assert scan["markup_pages_checked"] == 0
+    assert not repo.check_counts(tmp_db, summary.scan_id)["markup"]

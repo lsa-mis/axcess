@@ -3,15 +3,15 @@
 axe and Alfa run in every state themselves (``interaction.probe``). This runs
 the rest, in two rounds:
 
-1. **While the state is open**, right after axe: the checks that only read, the
-   page code check and the motion check (``in_open_state``).
+1. **While the state is open**, right after axe: the checks that only read
+   (``page_checks.WHILE_OPEN``, run by ``in_open_state``).
 2. **Once Click-Through is done with the page**: the checks that use it
-   (``revisit``). The focus and keyboard checks move focus, which closes many
-   menus. The zoom and layout check resizes the window. The form error check
-   presses the submit control. In the middle of Click-Through each of them would
-   leave another page behind than the one the next click expects. So each state
-   they are needed in is opened again: the page is loaded, and the clicks that
-   led to the state are made again.
+   (``page_checks.OPENED_AGAIN``, run by ``revisit``). The focus and keyboard
+   checks move focus, which closes many menus. The zoom and layout check resizes
+   the window. The form error check presses the submit control. In the middle of
+   Click-Through each of them would leave another page behind than the one the
+   next click expects. So each state they are needed in is opened again: the page
+   is loaded, and the clicks that led to the state are made again.
 
 ``audit.analyzer.revealed`` says what a click opened, and which checks could find
 something there. A check with nothing to look at is not run, and no state is
@@ -33,12 +33,20 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 
 from audit import check_log
-from audit.analyzer.forms.base import FormFinding
+from audit.analyzer.browser_check import (
+    BrowserCheck,
+    CheckResult,
+    Found,
+    Occurrence,
+    Photograph,
+    Visit,
+)
 from audit.analyzer.interaction.safety import exploration_guard
+from audit.analyzer.page_checks import OPENED_AGAIN, WHILE_OPEN, Checks, in_order
 from audit.analyzer.revealed import (
     Needs,
     look_at_revealed,
@@ -52,13 +60,7 @@ from audit.logging import get_logger
 if TYPE_CHECKING:
     from playwright.async_api import Page
 
-    from audit.analyzer.focus import FocusProbe
-    from audit.analyzer.forms import ErrorIdentificationProbe
     from audit.analyzer.interaction.probe import InteractionProbe
-    from audit.analyzer.keyboard import KeyboardProbe
-    from audit.analyzer.markup import MarkupProbe
-    from audit.analyzer.responsive import ResponsiveProbe
-    from audit.analyzer.visual import VisualProbe
 
 log = get_logger(__name__)
 
@@ -75,43 +77,11 @@ LIMIT = "state_checks"
 #: ran and found nothing, for one scan.
 CleanStates = set[str]
 
-#: Photographs the element at a CSS selector; None when it cannot.
-Photograph = Callable[["Page", str], Awaitable[bytes | None]]
 
-
-class _Finding(Protocol):
-    @property
-    def target_hash(self) -> str: ...
-
-    def to_repo_kwargs(self) -> dict[str, Any]: ...
-
-
-def _key(finding: _Finding) -> tuple[str, str, str]:
+def _key(finding: Occurrence) -> tuple[str, str, str]:
     """The same for one problem on one element, in whichever state it shows."""
     row = finding.to_repo_kwargs()
     return str(row["rule_id"]), str(row["target_selector"]), str(row["html_snippet"])
-
-
-@dataclass(frozen=True)
-class StateFinding:
-    """What one of these checks found in a page state, and the click that opened it."""
-
-    finding: _Finding
-    #: As ``RevealedViolation``'s.
-    revealed_by: str
-    state_key: str
-    screenshot: bytes | None = field(default=None, repr=False)
-    #: The form error check's picture from before its press.
-    before_screenshot: bytes | None = field(default=None, repr=False)
-
-    def to_repo_kwargs(self) -> dict[str, Any]:
-        """The row, with the click that opened the state in place of the form
-        check's own ``revealed_by``, its submit control: that is in the summary."""
-        return {
-            **self.finding.to_repo_kwargs(),
-            "revealed_by": self.revealed_by,
-            "revealed_state_key": self.state_key or None,
-        }
 
 
 @dataclass(frozen=True)
@@ -128,19 +98,14 @@ class _Waiting:
 class StateChecks:
     """These checks for one page. Built per page: it holds what they found there."""
 
-    markup: MarkupProbe | None = None
-    visual: VisualProbe | None = None
-    keyboard: KeyboardProbe | None = None
-    focus: FocusProbe | None = None
-    responsive: ResponsiveProbe | None = None
-    forms: ErrorIdentificationProbe | None = None
+    checks: Checks = field(default_factory=dict)
     photograph: Photograph | None = None
     #: A sign-in scan, whose log lines say nothing the page wrote.
     private: bool = False
     clean: CleanStates = field(default_factory=set)
-    findings: list[StateFinding] = field(default_factory=list)
-    #: What became of the forms in the states, for the report's count of them.
-    form_outcomes: Counter[str] = field(default_factory=Counter)
+    found: list[Found] = field(default_factory=list)
+    #: What each check counted in the states (``CheckResult.counts``), by its key.
+    counts: dict[str, Counter[str]] = field(default_factory=dict)
     #: What is in the report for this page already (``_key``).
     _reported: set[tuple[str, str, str]] = field(default_factory=set)
     _waiting: list[_Waiting] = field(default_factory=list)
@@ -150,9 +115,9 @@ class StateChecks:
         """Whether a state is waiting to be opened again."""
         return bool(self._waiting)
 
-    def already_reported(self, findings: Iterable[_Finding]) -> None:
+    def already_reported(self, found: Iterable[Found]) -> None:
         """Leave these out: the same checks found them on the page as it loaded."""
-        self._reported.update(_key(finding) for finding in findings)
+        self._reported.update(_key(item.occurrence) for item in found)
 
     async def before_click(self, page: Page) -> None:
         """Call right before each click."""
@@ -169,21 +134,23 @@ class StateChecks:
         needs = await look_at_revealed(page)
         if needs is None:
             return None
-        before = len(self.findings)
+        before = len(self.found)
+        name = "browser_checks"
         try:
             async with only_revealed(page):
-                found: list[Any] = []
-                if self.markup is not None:
-                    found += await self.markup.run(page)
-                if self.visual is not None and needs.media:
-                    found += await self.visual.run_after_click(page)
-            for finding in found:
-                await self._keep(page, finding, label, state_key)
+                results: list[tuple[BrowserCheck, CheckResult]] = []
+                for check in in_order(self.checks, WHILE_OPEN):
+                    if check.needed(needs):
+                        name = check.key
+                        results.append((check, await check.run(page, Visit(opened_by=label))))
+            for check, result in results:
+                name = check.key
+                await self._keep(page, check, result, label, state_key)
         except Exception as exc:
-            self._not_run("markup", "The checks of an opened page state", exc)
+            self._not_run(name, "The checks of an opened page state", exc)
         if self._checks_for(needs) and needs.fingerprint not in self.clean:
             self._waiting.append(_Waiting(state_key, label, tuple(path), needs))
-        if len(self.findings) > before:
+        if len(self.found) > before:
             return "found"
         return "later" if self._waiting and self._waiting[-1].state_key == state_key else None
 
@@ -218,21 +185,14 @@ class StateChecks:
             log.info(
                 "state_checks.done",
                 states=opened,
-                found=len(self.findings),
+                found=len(self.found),
                 time_ms=round((time.monotonic() - started) * 1000),
             )
         return all_opened
 
-    def _checks_for(self, needs: Needs) -> list[str]:
-        """The checks that use the page and could find something in this state,
-        in the order they run: the one that changes the page least comes first."""
-        wanted = (
-            ("focus", self.focus is not None and needs.focusable),
-            ("keyboard", self.keyboard is not None and needs.focusable),
-            ("responsive", self.responsive is not None and needs.text),
-            ("forms", self.forms is not None and needs.fields),
-        )
-        return [name for name, needed in wanted if needed]
+    def _checks_for(self, needs: Needs) -> list[BrowserCheck]:
+        """The checks that use the page and could find something in this state."""
+        return [check for check in in_order(self.checks, OPENED_AGAIN) if check.needed(needs)]
 
     async def _revisit(
         self,
@@ -241,7 +201,7 @@ class StateChecks:
         load_again: Callable[[], Awaitable[bool]],
         state: _Waiting,
     ) -> None:
-        before = len(self.findings)
+        before = len(self.found)
         complete = True
         is_open = False
 
@@ -253,93 +213,67 @@ class StateChecks:
                 )
             return there and await look_at_revealed(page) is not None
 
-        for name in self._checks_for(state.needs):
+        for check in self._checks_for(state.needs):
             try:
                 if not (is_open and await still_open(page)):
                     is_open = await load_again() and await click_open()
                 if not is_open:
                     check_log.not_run(
-                        name,
+                        check.key,
                         scope="page_state",
                         protected=self.private,
                         part=None if self.private else state.label[:80],
                         reason="The page state did not open again after the page was loaded.",
                     )
                     return
-                with live_progress.check(name):
-                    complete &= await self._run(name, page, probe, click_open, state)
+                with live_progress.check(check.key):
+                    complete &= await self._run(check, page, probe, click_open, state)
             except Exception as exc:
                 complete = is_open = False
-                self._not_run(name, "A check of an opened page state", exc)
-        if complete and len(self.findings) == before:
+                self._not_run(check.key, "A check of an opened page state", exc)
+        if complete and len(self.found) == before:
             self.clean.add(state.needs.fingerprint)
 
     async def _run(
         self,
-        name: str,
+        check: BrowserCheck,
         page: Page,
         probe: InteractionProbe,
         click_open: Callable[[], Awaitable[bool]],
         state: _Waiting,
     ) -> bool:
         """Run one check in the open state. False when it did not get to its end."""
-        complete = True
-        if name == "forms":
-            # Its own guard, stricter than this one, and its own page loads.
-            if self.forms is None:
-                return True
-            for result in await self.forms.run(page, capture=self.photograph, opened=click_open):
-                self.form_outcomes[result.outcome] += 1
-                if result.outcome == "fail":
-                    result.reason = (
-                        f'after Axcess opened this form with "{state.label[:80]}" and pressed '
-                        f'"{result.submit[:80]}", {result.reason}'
-                    )
-                    finding = FormFinding.from_result(result)
-                    self._add(
-                        StateFinding(
-                            finding,
-                            state.label,
-                            state.state_key,
-                            screenshot=result.after_png,
-                            before_screenshot=result.before_png,
-                        )
-                    )
-            return True
-        found: list[Any] = []
-        async with exploration_guard(page, set(), probe.blocked_labels), only_revealed(page):
-            if name == "focus" and self.focus is not None:
-                focus = await self.focus.run(page)
-                found += focus.findings
-                complete = focus.checked
-            elif name == "keyboard" and self.keyboard is not None:
-                found += await self.keyboard.run_after_click(page)
-            elif name == "responsive" and self.responsive is not None:
-                found += await self.responsive.run(page, shot=self.photograph)
-            for finding in found:
-                await self._keep(page, finding, state.label, state.state_key)
-        return complete
+        visit = Visit(photograph=self.photograph, opened_by=state.label, open_again=click_open)
+        if check.guards_itself:
+            result = await check.run(page, visit)
+            await self._keep(page, check, result, state.label, state.state_key)
+        else:
+            async with exploration_guard(page, set(), probe.blocked_labels), only_revealed(page):
+                result = await check.run(page, visit)
+                await self._keep(page, check, result, state.label, state.state_key)
+        return bool(result.answered)
 
-    async def _keep(self, page: Page, finding: Any, label: str, state_key: str) -> None:
-        if _key(finding) in self._reported:
-            return
-        # The zoom and layout check takes its own, while the failure shows.
-        picture = getattr(finding, "screenshot", None)
-        if (
-            picture is None
-            and self.photograph is not None
-            and finding.to_repo_kwargs()["pipeline"] != "responsive"
-            # A locator such as "button.primary" can name one on the page around the
-            # state too, and a picture of the wrong element is worse than none.
-            and await page.locator(finding.target_selector).count() == 1
-        ):
-            picture = await self.photograph(page, finding.target_selector)
-        self._add(StateFinding(finding, label, state_key, screenshot=picture))
-
-    def _add(self, found: StateFinding) -> None:
-        if _key(found.finding) not in self._reported:
-            self._reported.add(_key(found.finding))
-            self.findings.append(found)
+    async def _keep(
+        self, page: Page, check: BrowserCheck, result: CheckResult, label: str, state_key: str
+    ) -> None:
+        """Keep what is new on this page, each with a picture taken while the state is open."""
+        self.counts.setdefault(check.key, Counter()).update(result.counts)
+        for item in result.found:
+            if _key(item.occurrence) in self._reported:
+                continue
+            picture = item.picture
+            if (
+                self.photograph is not None
+                and not check.takes_own_pictures
+                # A locator such as "button.primary" can name one on the page around the
+                # state too, and a picture of the wrong element is worse than none.
+                and await page.locator(item.occurrence.target_selector).count() == 1
+            ):
+                picture = await self.photograph(page, item.occurrence.target_selector)
+            self._reported.add(_key(item.occurrence))
+            self.found.append(
+                replace(item, picture=picture, revealed_by=label, state_key=state_key)
+            )
 
     def _not_run(self, check: str, what: str, exc: Exception) -> None:
         check_log.not_run(

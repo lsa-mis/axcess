@@ -35,7 +35,7 @@ def _form_error_issue(conn: sqlite3.Connection) -> issues.IssueRow:
         render_mode="js",
         html_hash="0" * 64,
     )
-    repo.upsert_keyboard_finding(
+    repo.upsert_check_finding(
         conn,
         page_id=page_id,
         scan_id=scan_id,

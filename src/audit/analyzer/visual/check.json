@@ -1,0 +1,7 @@
+{
+  "label": "Motion and reading-order check",
+  "setting": "visual_checks_enabled",
+  "form_field": "skip_visual",
+  "off_unless_chosen": true,
+  "counted_since": "focus_visual_coverage_version"
+}

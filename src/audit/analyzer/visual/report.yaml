@@ -1,0 +1,11 @@
+# The words of the motion and reading-order check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: >-
+    Finds video that plays by itself and scrolling text (marquee), and, with the
+    vision model, compares the reading order on screen with the page code.
+  limit: >-
+    It does not look for flashing, which can cause seizures, and misses other
+    movement, such as a carousel.

@@ -1,0 +1,5 @@
+{
+  "label": "Page code check",
+  "setting": "markup_checks_enabled",
+  "form_field": "skip_markup"
+}

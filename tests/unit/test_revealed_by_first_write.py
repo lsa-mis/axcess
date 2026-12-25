@@ -60,7 +60,7 @@ def test_a_later_state_does_not_relabel_a_page_load_occurrence(
     tmp_db: sqlite3.Connection,
 ) -> None:
     scan_id, page_id = _page(tmp_db)
-    repo.upsert_keyboard_finding(tmp_db, **_probe_finding(scan_id, page_id, None))
-    repo.upsert_keyboard_finding(tmp_db, **_probe_finding(scan_id, page_id, "Open menu"))
+    repo.upsert_check_finding(tmp_db, **_probe_finding(scan_id, page_id, None))
+    repo.upsert_check_finding(tmp_db, **_probe_finding(scan_id, page_id, "Open menu"))
     (revealed,) = tmp_db.execute("SELECT revealed_by FROM page_a11y_findings").fetchone()
     assert revealed is None

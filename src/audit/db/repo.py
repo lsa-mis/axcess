@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
+from audit import browser_checks
 from audit.analyzer.interaction.base import StateCapture
 from audit.crawler.frame_snapshot import SavedFrame
 from audit.crawler.search import SearchOutcome
 from audit.crawler.style_snapshot import SheetRef, StoredStyles
 from audit.db.schema import has_column, write_batch
+from audit.labels import PAGE_CHECK_TYPES
 from audit.protected.redaction import redact_note
 
 
@@ -773,7 +776,7 @@ def upsert_axe_violation(
     return int(row["id"])
 
 
-def upsert_keyboard_finding(
+def upsert_check_finding(
     conn: sqlite3.Connection,
     *,
     page_id: int,
@@ -790,23 +793,16 @@ def upsert_keyboard_finding(
     html_snippet: str,
     target_hash: str,
     criterion_sc: str | None,
-    pipeline: str = "keyboard",
+    pipeline: str,
     screenshot_hash: str | None = None,
     revealed_by: str | None = None,
     revealed_state_key: str | None = None,
     before_screenshot_hash: str | None = None,
 ) -> int:
-    """Idempotent upsert for a keyboard-trap probe finding.
+    """Idempotent upsert for what a browser check found.
 
-    Same shape as :func:`upsert_axe_violation`, the row format is
-    identical, but the natural key carries the ``pipeline='keyboard'``
-    discriminator so the UI's Issues view can tag the row's source.
-    Mirrors :func:`upsert_semantic_finding`'s design pattern; we use a
-    dedicated function (rather than overloading the axe helper) so
-    callers don't have to remember to pass the pipeline kwarg, and so
-    a future audit of "which call sites write keyboard findings" is
-    a single grep instead of a "find all upsert_axe_violation
-    callers and check their pipeline arg" exercise.
+    ``pipeline`` is the check's key. The table takes any name (migration 0059), so
+    one that ``audit.labels`` does not list is refused here: no report would show it.
 
     ``revealed_by`` names the control that had to be pressed before the
     problem existed (the form error check's submit control), so the report
@@ -818,6 +814,8 @@ def upsert_keyboard_finding(
     ``screenshot_hash``, the picture after it (migration 0035). Only the
     form error check has a before state; the other probes leave it empty.
     """
+    if pipeline not in PAGE_CHECK_TYPES:
+        raise ValueError(f"No check is called {pipeline!r}.")
     conn.execute(
         """
         INSERT INTO page_a11y_findings (
@@ -876,195 +874,6 @@ def upsert_keyboard_finding(
         (page_id, rule_id, target_hash),
     ).fetchone()
     return int(row["id"])
-
-
-def upsert_responsive_finding(
-    conn: sqlite3.Connection,
-    *,
-    page_id: int,
-    scan_id: int,
-    rule_id: str,
-    wcag_sc: str | None,
-    wcag_scs: str | None,
-    wcag_level: str | None,
-    impact: str | None,
-    help: str,
-    help_url: str,
-    target_selector: str,
-    failure_summary: str,
-    html_snippet: str,
-    target_hash: str,
-    criterion_sc: str,
-    pipeline: str = "responsive",
-    screenshot_hash: str | None = None,
-) -> int:
-    """Idempotent upsert for a responsive/zoom probe finding.
-
-    The row format is identical to the keyboard probe's, both are
-    dynamic Playwright probes writing into ``page_a11y_findings`` —
-    so this delegates to :func:`upsert_keyboard_finding`, which is
-    pipeline-parameterized. A dedicated entry point keeps the
-    per-pipeline call-site audit a single grep (the documented
-    convention for this module).
-    """
-    return upsert_keyboard_finding(
-        conn,
-        page_id=page_id,
-        scan_id=scan_id,
-        rule_id=rule_id,
-        wcag_sc=wcag_sc,
-        wcag_scs=wcag_scs,
-        wcag_level=wcag_level,
-        impact=impact,
-        help=help,
-        help_url=help_url,
-        target_selector=target_selector,
-        failure_summary=failure_summary,
-        html_snippet=html_snippet,
-        target_hash=target_hash,
-        criterion_sc=criterion_sc,
-        pipeline=pipeline,
-        screenshot_hash=screenshot_hash,
-    )
-
-
-def upsert_focus_finding(
-    conn: sqlite3.Connection,
-    *,
-    page_id: int,
-    scan_id: int,
-    rule_id: str,
-    wcag_sc: str | None,
-    wcag_scs: str | None,
-    wcag_level: str | None,
-    impact: str | None,
-    help: str,
-    help_url: str,
-    target_selector: str,
-    failure_summary: str,
-    html_snippet: str,
-    target_hash: str,
-    criterion_sc: str,
-    pipeline: str = "focus",
-    screenshot_hash: str | None = None,
-) -> int:
-    """Idempotent upsert for a live-page focus probe finding (SC 2.4.11).
-
-    Same row format as the keyboard/responsive probes, delegates to the
-    pipeline-parameterized :func:`upsert_keyboard_finding`.
-    """
-    return upsert_keyboard_finding(
-        conn,
-        page_id=page_id,
-        scan_id=scan_id,
-        rule_id=rule_id,
-        wcag_sc=wcag_sc,
-        wcag_scs=wcag_scs,
-        wcag_level=wcag_level,
-        impact=impact,
-        help=help,
-        help_url=help_url,
-        target_selector=target_selector,
-        failure_summary=failure_summary,
-        html_snippet=html_snippet,
-        target_hash=target_hash,
-        criterion_sc=criterion_sc,
-        pipeline=pipeline,
-        screenshot_hash=screenshot_hash,
-    )
-
-
-def upsert_visual_finding(
-    conn: sqlite3.Connection,
-    *,
-    page_id: int,
-    scan_id: int,
-    rule_id: str,
-    wcag_sc: str | None,
-    wcag_scs: str | None,
-    wcag_level: str | None,
-    impact: str | None,
-    help: str,
-    help_url: str,
-    target_selector: str,
-    failure_summary: str,
-    html_snippet: str,
-    target_hash: str,
-    criterion_sc: str,
-    pipeline: str = "visual",
-    screenshot_hash: str | None = None,
-) -> int:
-    """Idempotent upsert for a visual (VLM) probe finding (SC 1.3.2).
-
-    Same row format as the other dynamic-probe pipelines, delegates to the
-    pipeline-parameterized :func:`upsert_keyboard_finding`.
-    """
-    return upsert_keyboard_finding(
-        conn,
-        page_id=page_id,
-        scan_id=scan_id,
-        rule_id=rule_id,
-        wcag_sc=wcag_sc,
-        wcag_scs=wcag_scs,
-        wcag_level=wcag_level,
-        impact=impact,
-        help=help,
-        help_url=help_url,
-        target_selector=target_selector,
-        failure_summary=failure_summary,
-        html_snippet=html_snippet,
-        target_hash=target_hash,
-        criterion_sc=criterion_sc,
-        pipeline=pipeline,
-        screenshot_hash=screenshot_hash,
-    )
-
-
-def upsert_markup_finding(
-    conn: sqlite3.Connection,
-    *,
-    page_id: int,
-    scan_id: int,
-    rule_id: str,
-    wcag_sc: str | None,
-    wcag_scs: str | None,
-    wcag_level: str | None,
-    impact: str | None,
-    help: str,
-    help_url: str,
-    target_selector: str,
-    failure_summary: str,
-    html_snippet: str,
-    target_hash: str,
-    criterion_sc: str | None,
-    pipeline: str = "markup",
-    screenshot_hash: str | None = None,
-) -> int:
-    """Idempotent upsert for a page code check finding (``pipeline='markup'``).
-
-    Same row format as the other browser checks, delegates to the
-    pipeline-parameterized :func:`upsert_keyboard_finding`. ``wcag_sc`` and
-    ``criterion_sc`` are None for a best-practice rule.
-    """
-    return upsert_keyboard_finding(
-        conn,
-        page_id=page_id,
-        scan_id=scan_id,
-        rule_id=rule_id,
-        wcag_sc=wcag_sc,
-        wcag_scs=wcag_scs,
-        wcag_level=wcag_level,
-        impact=impact,
-        help=help,
-        help_url=help_url,
-        target_selector=target_selector,
-        failure_summary=failure_summary,
-        html_snippet=html_snippet,
-        target_hash=target_hash,
-        criterion_sc=criterion_sc,
-        pipeline=pipeline,
-        screenshot_hash=screenshot_hash,
-    )
 
 
 def upsert_semantic_finding(
@@ -1227,71 +1036,44 @@ def increment_scan_alfa_counters(
     )
 
 
-def increment_scan_method_coverage(
-    conn: sqlite3.Connection,
-    *,
-    scan_id: int,
-    method: Literal[
-        "semantic", "keyboard", "responsive", "markup", "focus", "motion", "reading_order"
-    ],
-    pages_delta: int = 1,
-) -> None:
-    """Record pages actually evaluated by a non-engine scan method.
-
-    ``method`` is a closed literal mapped to a trusted column name; callers
-    cannot supply SQL.  Counting completed evaluations separately from
-    findings lets reports distinguish "checked and found no issue" from
-    "selected but never ran".
-    """
-
-    if pages_delta == 0:
-        return
-    columns = {
-        "semantic": "semantic_pages_analyzed",
-        "keyboard": "keyboard_pages_probed",
-        "responsive": "responsive_pages_probed",
-        # Migration 0038: pages the page code check ran on.
-        "markup": "markup_pages_checked",
-        # Migration 0058: pages each of these gave an answer on. The last two
-        # are the two parts of the Motion and reading-order check.
-        "focus": "focus_pages_checked",
-        "motion": "motion_pages_checked",
-        "reading_order": "reading_order_pages_checked",
-    }
-    column = columns[method]
+def count_semantic_page(conn: sqlite3.Connection, *, scan_id: int) -> None:
+    """Count one page the AI review read, also when it found nothing there."""
     conn.execute(
-        f"UPDATE scans SET {column} = {column} + ? WHERE id = ?",  # noqa: S608
-        (pages_delta, scan_id),
+        "UPDATE scans SET semantic_pages_analyzed = semantic_pages_analyzed + 1 WHERE id = ?",
+        (scan_id,),
     )
 
 
-def record_form_check(
-    conn: sqlite3.Connection,
-    *,
-    scan_id: int,
-    pressed: int,
-    skipped: int,
-    not_checked: int,
+def add_check_counts(
+    conn: sqlite3.Connection, *, scan_id: int, check: str, counts: Mapping[str, int]
 ) -> None:
-    """Count one page the form error check ran on, and what it did there.
+    """Add what a browser check counted on one page to the scan's counts.
 
-    ``pressed`` counts the forms whose submit control was pressed,
-    ``not_checked`` the pressed ones with no verdict, ``skipped`` the ones
-    never pressed (migration 0036). Called once per page the check ran on,
-    including a page with no forms, so the report can say how many pages
-    were checked.
+    Counting the pages apart from what was found lets a report tell "checked, and
+    found nothing" from "never ran". The names are the check's own
+    (``browser_check.CheckResult``); ``pages`` is in every one.
     """
-    conn.execute(
-        """
-        UPDATE scans
-           SET forms_pages_checked = forms_pages_checked + 1,
-               forms_pressed = forms_pressed + ?,
-               forms_skipped = forms_skipped + ?,
-               forms_not_checked = forms_not_checked + ?
-         WHERE id = ?
-        """,
-        (pressed, skipped, not_checked, scan_id),
+    if check not in browser_checks.KEYS:
+        raise ValueError(f"No browser check is called {check!r}.")
+    conn.executemany(
+        "INSERT INTO scan_check_counts (scan_id, check_key, name, value) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(scan_id, check_key, name) DO UPDATE SET value = value + excluded.value",
+        [(scan_id, check, name, value) for name, value in counts.items() if value],
     )
+
+
+def check_counts(conn: sqlite3.Connection, scan_id: int) -> dict[str, Counter[str]]:
+    """Each browser check's counts in a scan, by its key and then by name.
+
+    Zero for whatever was not counted. Whether a zero says anything depends on the
+    report: see ``browser_checks.CheckInfo.counted_since``.
+    """
+    counts: dict[str, Counter[str]] = {key: Counter() for key in browser_checks.KEYS}
+    for row in conn.execute(
+        "SELECT check_key, name, value FROM scan_check_counts WHERE scan_id = ?", (scan_id,)
+    ):
+        counts.setdefault(row["check_key"], Counter())[row["name"]] = row["value"]
+    return counts
 
 
 def upsert_alfa_finding(

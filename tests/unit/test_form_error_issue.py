@@ -51,7 +51,7 @@ def _scan_with(conn: sqlite3.Connection, **kwargs: Any) -> int:
         render_mode="js",
         html_hash="0" * 64,
     )
-    repo.upsert_keyboard_finding(conn, page_id=page_id, scan_id=scan_id, **kwargs)
+    repo.upsert_check_finding(conn, page_id=page_id, scan_id=scan_id, **kwargs)
     conn.commit()
     return scan_id
 

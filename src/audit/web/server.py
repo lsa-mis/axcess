@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import threading
+from collections import Counter
 from collections.abc import Callable, Coroutine, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -50,7 +51,14 @@ from pydantic import (
 from starlette.background import BackgroundTask
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from audit import __version__, coverage_matrix, evaluation, occurrence_reviews, terminal_command
+from audit import (
+    __version__,
+    browser_checks,
+    coverage_matrix,
+    evaluation,
+    occurrence_reviews,
+    terminal_command,
+)
 from audit.ai.manager import AIManager
 from audit.ai.model_client import (
     ModelEndpoint,
@@ -65,7 +73,6 @@ from audit.ai.state import effective_settings as effective_ai_settings
 from audit.ai.state import load_config as load_ai_config
 from audit.ai.state import semantic_model as ai_semantic_model
 from audit.analyzer.alfa import availability as alfa_availability
-from audit.analyzer.focus.probe import MAX_FOCUSABLE
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
 from audit.blob_store import BlobStore
@@ -81,6 +88,7 @@ from audit.crawler.orchestrator import (
 from audit.crawler.search import SearchConfig, search_url_allowed
 from audit.crawler.start_sign_in import strip_userinfo
 from audit.crawler.user_agent import chosen_user_agent
+from audit.db import repo as scan_repo
 from audit.db.reports import end_scan, scan_coverage
 from audit.db.schema import MAX_STATUS_CHANGES, connect
 from audit.element_words import MAX_TITLE_LENGTH
@@ -2218,6 +2226,7 @@ def create_app(
                 else None
             )
             method_coverage = _scan_method_coverage(conn, scan_id)
+            checked_pages = scan_repo.check_counts(conn, scan_id)
             unfinished = can_continue(conn, scan_id)
             continuing = continue_options(conn, scan)
         payload: dict[str, Any] = {
@@ -2258,7 +2267,7 @@ def create_app(
             # Coverage truth: which detection methods were on for this
             # scan (derived from config_json + counters). Lets the UI
             # show when a scan was a partial / static-only run.
-            "methods_used": _methods_used(scan, method_coverage),
+            "methods_used": _methods_used(scan, method_coverage, checked_pages),
             # The WCAG version this scan was audited against. A scan stored
             # before the setting existed ran 2.2 and reads as 2.2.
             "wcag_version": stored_wcag_version(scan.get("config_json")),
@@ -6995,7 +7004,63 @@ def _state_rule_checks(cfg: Mapping[str, Any]) -> str:
     return "the rule check (axe)"
 
 
-def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[str, Any]]:
+#: The order of the rows in "What was checked". One that is not here comes last.
+_CHECKED_ORDER = (
+    "search",
+    "rendered",
+    "axe",
+    "alfa",
+    "markup",
+    "image",
+    "semantic",
+    "keyboard",
+    "focus",
+    "responsive",
+    "visual",
+    "interaction",
+    "forms",
+    "documents",
+)
+
+
+def _browser_check_row(
+    key: str, cfg: dict[str, Any], *, pages: int, rendered: bool, rendered_pages: int, states: bool
+) -> dict[str, Any]:
+    """One browser check's row, from its own ``check.json`` and ``report.yaml``.
+
+    ``states``: the scan ran the checks in the page states that Click-Through opens.
+    """
+    check = browser_checks.info(key)
+    words = browser_checks.words(key).checked
+    return {
+        "key": key,
+        "label": check.label,
+        # A report without the setting is from before the check, or from when it was off
+        # unless chosen.
+        "enabled": (bool(cfg.get(check.setting)) and rendered) or pages > 0,
+        "checked_count": pages,
+        "total_count": rendered_pages,
+        "unit": "page",
+        "verb": "checked",
+        # The hosted sign-in service stores the mark and keeps no counts. A count above
+        # zero proves nothing without the mark: a report started before the counts and
+        # continued after them has only its later pages.
+        "coverage_known": (
+            check.counted_since is None or int(cfg.get(check.counted_since) or 0) >= 1
+        )
+        and "protected_work_spec" not in cfg,
+        "description": " ".join(
+            [words.does, *(more for name, more in words.does_with_setting.items() if cfg.get(name))]
+        ),
+        "caveat": words.limit if states else words.limit_without_states or words.limit,
+    }
+
+
+def _methods_used(
+    scan: dict[str, Any],
+    coverage: dict[str, int],
+    counts: Mapping[str, Mapping[str, int]] | None = None,
+) -> list[dict[str, Any]]:
     """Describe configured methods and the evidence that they actually ran.
 
     Selection and completion are deliberately separate. A configured local
@@ -7003,6 +7068,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     that fell back to static HTML. Older reports without durable method
     counters are labeled unknown instead of having coverage inferred from a
     zero-finding result.
+
+    ``counts`` is what each browser check counted (``repo.check_counts``).
     """
     import json as _json
 
@@ -7014,18 +7081,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     alfa_ran_counters = int(scan.get("alfa_pages_scanned") or 0) > 0
     interaction_pages = int(scan.get("interaction_pages_probed") or 0)
     interaction_states = int(scan.get("interaction_states_total") or 0)
-    forms_pages = int(scan.get("forms_pages_checked") or 0)
-    markup_pages = int(scan.get("markup_pages_checked") or 0)
-    focus_pages = int(scan.get("focus_pages_checked") or 0)
-    motion_pages = int(scan.get("motion_pages_checked") or 0)
-    reading_order_pages = int(scan.get("reading_order_pages_checked") or 0)
-    # Scans before migration 0058 kept no counts for these two checks, and the
-    # hosted sign-in service still keeps none. Unlike the checks below, a count
-    # above zero proves nothing here: a report started before that migration and
-    # continued after it counts only its later pages.
-    focus_visual_counted = (
-        int(cfg.get("focus_visual_coverage_version") or 0) >= 1 and "protected_work_spec" not in cfg
-    )
+    checked = {key: Counter((counts or {}).get(key)) for key in browser_checks.KEYS}
     coverage_version = int(cfg.get("method_coverage_version") or 0)
     scan_status = str(scan.get("status") or "")
     page_count = int(scan.get("page_count") or 0)
@@ -7041,7 +7097,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         flag("interaction_checks_enabled", default=False)
         and int(cfg.get("interaction_coverage_version") or 0) >= 3
     )
-    method_specs = [
+    method_specs: list[dict[str, Any]] = [
         {
             "key": "search",
             "label": "Site search",
@@ -7099,28 +7155,6 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             ),
         },
         {
-            "key": "markup",
-            "label": CHECK_LABEL["markup"],
-            # Scans before migration 0038 never ran it and stored no setting.
-            "enabled": (flag("markup_checks_enabled", default=False) and rendered)
-            or markup_pages > 0,
-            "checked_count": markup_pages,
-            "total_count": coverage["rendered_pages"],
-            "unit": "page",
-            "verb": "checked",
-            "description": (
-                "Reads each page's code for problems the rule check (axe) misses, such as "
-                "a field named only by its placeholder text."
-            ),
-            # One sentence, as every limit in this table.
-            "caveat": (
-                "A person checks its guesses about text that looks like a heading."
-                if checks_in_states
-                else "It reads each page only as it loads, not after clicking, and a person "
-                "checks its guesses about text that looks like a heading."
-            ),
-        },
-        {
             "key": "image",
             "label": CHECK_LABEL["image"],
             # Reading text in images (OCR) is the check. The vision model only
@@ -7153,73 +7187,6 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             "caveat": "A person confirms each result before it counts.",
         },
         {
-            "key": "keyboard",
-            "label": CHECK_LABEL["keyboard"],
-            # Pre-flip scans never ran it (old default False).
-            "enabled": flag("keyboard_probe_enabled", default=False) and rendered,
-            "checked_count": int(scan.get("keyboard_pages_probed") or 0),
-            "total_count": coverage["rendered_pages"],
-            "unit": "page",
-            "verb": "checked",
-            "coverage_known": coverage_version >= 1,
-            "description": "Presses Tab, Shift+Tab and Escape to find places focus gets stuck.",
-            "caveat": "It does not replace a full keyboard test by a person.",
-        },
-        {
-            "key": "focus",
-            "label": CHECK_LABEL["focus"],
-            # Its setting is stored since the check exists: absent, it never ran.
-            "enabled": (flag("focus_checks_enabled", default=False) and rendered)
-            or focus_pages > 0,
-            "checked_count": focus_pages,
-            "total_count": coverage["rendered_pages"],
-            "unit": "page",
-            "verb": "checked",
-            "coverage_known": focus_visual_counted,
-            "description": (
-                "Moves keyboard focus through each page to find controls that a sticky header "
-                "or footer hides, and controls that change the Tab order."
-            ),
-            "caveat": (
-                f"It tries up to {MAX_FOCUSABLE} controls on a page, and does not check for a "
-                "focus outline, the box that shows where the keyboard is."
-            ),
-        },
-        {
-            "key": "responsive",
-            "label": CHECK_LABEL["responsive"],
-            "enabled": flag("responsive_checks_enabled", default=False) and rendered,
-            "checked_count": int(scan.get("responsive_pages_probed") or 0),
-            "total_count": coverage["rendered_pages"],
-            "unit": "page",
-            "verb": "checked",
-            "coverage_known": coverage_version >= 1,
-            "description": (
-                "Checks narrow screens, 200% text, and wider text spacing for cut-off content."
-            ),
-            "caveat": "A person confirms whether cut-off content is a barrier.",
-        },
-        {
-            "key": "visual",
-            "label": CHECK_LABEL["visual"],
-            # As for the focus check: absent, it never ran.
-            "enabled": (flag("visual_checks_enabled", default=False) and rendered)
-            or motion_pages > 0,
-            "checked_count": motion_pages,
-            "total_count": coverage["rendered_pages"],
-            "unit": "page",
-            "verb": "checked",
-            "coverage_known": focus_visual_counted,
-            "description": (
-                "Finds video that plays by itself and scrolling text (marquee), and, with the "
-                "vision model, compares the reading order on screen with the page code."
-            ),
-            "caveat": (
-                "It does not look for flashing, which can cause seizures, and misses other "
-                "movement, such as a carousel."
-            ),
-        },
-        {
             "key": "interaction",
             "label": CLICK_THROUGH,
             "enabled": flag("interaction_checks_enabled", default=False) or interaction_pages > 0,
@@ -7248,37 +7215,6 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             ),
         },
         {
-            "key": "forms",
-            "label": CHECK_LABEL["forms"],
-            # Off unless the scan turned it on (New scan does, by default, for
-            # public websites); never in a sign-in scan.
-            "enabled": flag("form_error_checks_enabled", default=False) and rendered,
-            "checked_count": forms_pages,
-            "total_count": coverage["rendered_pages"],
-            "unit": "page",
-            "verb": "checked",
-            # Scans before migration 0036 kept no counts: their zero says
-            # nothing, so they say coverage was not recorded.
-            "coverage_known": forms_pages > 0
-            or int(cfg.get("form_check_coverage_version") or 0) >= 1,
-            "description": (
-                "Presses each form's submit button once, with nothing typed, and checks "
-                "that the form says in words what is wrong."
-                + (
-                    " This scan let it send a form to the site when every field was "
-                    "empty, and check the page the site sent back."
-                    if flag("form_send_empty_forms", default=False)
-                    else ""
-                )
-            ),
-            # One sentence, as every limit in this table. Which forms it never
-            # presses is the safety rule (analyzer/forms/base.skip_reason).
-            "caveat": (
-                "It never presses sign-in, payment, search or delete forms, checks only "
-                "the first step of a form, and a person confirms each result."
-            ),
-        },
-        {
             # Counted from the list the Documents tab shows, so the two agree.
             "key": "documents",
             "label": "Document check",
@@ -7299,7 +7235,20 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "(alt text) and table headers."
             ),
         },
+        *(
+            _browser_check_row(
+                key,
+                cfg,
+                pages=checked[key]["pages"],
+                rendered=rendered,
+                rendered_pages=coverage["rendered_pages"],
+                states=checks_in_states,
+            )
+            for key in browser_checks.KEYS
+        ),
     ]
+    place = {key: index for index, key in enumerate(_CHECKED_ORDER)}
+    method_specs.sort(key=lambda method: place.get(str(method["key"]), len(place)))
 
     for method in method_specs:
         method.setdefault("coverage_known", True)
@@ -7315,7 +7264,11 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             method["result"] = f"This kind of scan does not record which {did}"
         elif method["key"] == "visual" and method["coverage_known"]:
             method.update(
-                _with_reading_order(method, reading_order_pages, vision_model=flag("vlm_enabled"))
+                _with_reading_order(
+                    method,
+                    checked["visual"]["reading_order_pages"],
+                    vision_model=flag("vlm_enabled"),
+                )
             )
         elif method["key"] == "documents" and method["enabled"] and method["checked_count"]:
             clear = coverage.get("documents_with_clear_problems", 0)
@@ -7325,8 +7278,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 else "no clear accessibility problems found"
             )
             method["result"] = f"{method['result']}; {found}"
-        elif method["key"] == "forms" and forms_pages > 0:
-            method["result"] = "; ".join([str(method["result"]), *_form_clauses(scan)])
+        elif method["key"] == "forms" and method["coverage_known"] and checked["forms"]["pages"]:
+            method["result"] = "; ".join([str(method["result"]), *_form_clauses(checked["forms"])])
         elif (
             method["key"] == "search" and method["enabled"] and coverage.get("search_attention", 0)
         ):
@@ -7338,7 +7291,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     return method_specs
 
 
-def _form_clauses(scan: dict[str, Any]) -> list[str]:
+def _form_clauses(counts: Mapping[str, int]) -> list[str]:
     """What the form error check did with the forms it found, in counts.
 
     "2 pages checked" holds for a page whose every form was skipped as a
@@ -7349,9 +7302,9 @@ def _form_clauses(scan: dict[str, Any]) -> list[str]:
     def plural(count: int, unit: str) -> str:
         return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
 
-    pressed = int(scan.get("forms_pressed") or 0)
-    skipped = int(scan.get("forms_skipped") or 0)
-    not_checked = int(scan.get("forms_not_checked") or 0)
+    pressed, skipped, not_checked = (
+        counts.get(name, 0) for name in ("pressed", "skipped", "not_checked")
+    )
     clauses = [f"{plural(pressed, 'form')} pressed"]
     if skipped:
         clauses.append(

@@ -19,6 +19,7 @@ from audit.crawler import connection
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import CrawlConfig, PageChecks, run_crawl
 from audit.crawler.search import SearchConfig, SearchField, SearchTarget
+from audit.db import repo
 from audit.protected.companion import _ProtectedBrowserCrawler
 from audit.protected.egress import ProtectedEgressPolicy
 from audit.protected.session import ManualAuthenticationSession, ManualAuthState, _KeptSignIn
@@ -434,8 +435,8 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
     # The form check opens a page again first. These two had given themselves an address
     # that Axcess does not open, so it left them out, and the report says so.
     assert asked.count("/courses?state=MI") == asked.count("/route") == 1
-    forms = tmp_db.execute("SELECT forms_pages_checked FROM scans").fetchone()
-    assert forms[0] == len(rows) - 2
+    [scan_id] = tmp_db.execute("SELECT id FROM scans").fetchone()
+    assert repo.check_counts(tmp_db, scan_id)["forms"]["pages"] == len(rows) - 2
 
 
 async def test_a_picture_for_a_hosted_scan_is_read_without_opening_its_page_again() -> None:

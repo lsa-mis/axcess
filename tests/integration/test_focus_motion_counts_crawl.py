@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from audit.crawler.orchestrator import CrawlConfig, run_crawl
+from audit.db import repo
 from audit.web.server import _methods_used, _scan_method_coverage
 
 from .test_saved_copy_styles_crawl import _serve
@@ -44,12 +45,11 @@ def test_a_page_a_check_failed_on_is_not_counted(
 
     scan = dict(tmp_db.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone())
     assert scan["page_count"] == 3
-    assert scan["focus_pages_checked"] == 2
-    assert scan["motion_pages_checked"] == 2
-    assert scan["reading_order_pages_checked"] == 0
+    counts = repo.check_counts(tmp_db, scan_id)
+    assert (counts["focus"], counts["visual"]) == ({"pages": 2}, {"pages": 2})
     rows = {
         row["key"]: (row["state"], row["result"])
-        for row in _methods_used(scan, _scan_method_coverage(tmp_db, scan_id))
+        for row in _methods_used(scan, _scan_method_coverage(tmp_db, scan_id), counts)
     }
     assert rows["focus"] == ("partial", "2 of 3 pages checked")
     assert rows["visual"] == (

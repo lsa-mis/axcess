@@ -32,12 +32,12 @@ def _row(
     *,
     status: str = "completed",
     coverage: dict[str, int] | None = None,
-    **counts: int,
+    **counts: dict[str, int],
 ) -> tuple[str, str]:
     """One row's state and result, in a report with two saved pages."""
-    scan = {"status": status, "page_count": 2, "config_json": json.dumps(config), **counts}
+    scan = {"status": status, "page_count": 2, "config_json": json.dumps(config)}
     pages = {"opened_pages": 2, "rendered_pages": 2, "analyzed_images": 0, "discovered_images": 0}
-    rows = {row["key"]: row for row in _methods_used(scan, {**pages, **(coverage or {})})}
+    rows = {row["key"]: row for row in _methods_used(scan, {**pages, **(coverage or {})}, counts)}
     return rows[key]["state"], rows[key]["result"]
 
 
@@ -52,7 +52,7 @@ def _row(
 def test_a_page_the_focus_check_failed_on_is_not_counted(
     pages: int, expected: tuple[str, str]
 ) -> None:
-    assert _row("focus", focus_pages_checked=pages) == expected
+    assert _row("focus", focus={"pages": pages}) == expected
 
 
 def test_a_focus_check_that_found_something_did_run() -> None:
@@ -60,7 +60,7 @@ def test_a_focus_check_that_found_something_did_run() -> None:
     Issues table lists that, so the row must not say "Did not run"."""
     found = {"focus_found": 1}
     assert _row("focus", coverage=found) == ("partial", "0 of 2 pages checked")
-    assert _row("focus", coverage=found, focus_pages_checked=2) == ("checked", "2 pages checked")
+    assert _row("focus", coverage=found, focus={"pages": 2}) == ("checked", "2 pages checked")
 
 
 @pytest.mark.parametrize(
@@ -77,13 +77,13 @@ def test_a_focus_check_that_found_something_did_run() -> None:
 def test_the_motion_check_says_both_its_counts(
     motion: int, reading_order: int, expected: tuple[str, str]
 ) -> None:
-    counts = {"motion_pages_checked": motion, "reading_order_pages_checked": reading_order}
-    assert _row("visual", **counts) == expected
+    counts = {"pages": motion, "reading_order_pages": reading_order}
+    assert _row("visual", visual=counts) == expected
 
 
 def test_the_motion_check_without_the_vision_model_ran_in_full() -> None:
     config = {**_COUNTED, "vlm_enabled": False}
-    assert _row("visual", config, motion_pages_checked=2) == (
+    assert _row("visual", config, visual={"pages": 2}) == (
         "checked",
         "2 pages checked; reading order not compared, because the vision model was off",
     )
@@ -94,8 +94,7 @@ def test_a_report_from_before_the_counts_says_not_recorded(key: str) -> None:
     """Never 0, and never the count of the later pages alone: a scan begun
     before the counts and continued after them has some pages counted."""
     assert _row(key, _BEFORE_THE_COUNTS) == _NOT_RECORDED
-    later = {"focus_pages_checked": 1, "motion_pages_checked": 1}
-    assert _row(key, _BEFORE_THE_COUNTS, **later) == _NOT_RECORDED
+    assert _row(key, _BEFORE_THE_COUNTS, **{key: {"pages": 1}}) == _NOT_RECORDED
     # The hosted sign-in service keeps no counts, whatever its settings say.
     hosted = {**_COUNTED, "protected_work_spec": {}}
     assert _row(key, hosted) == (

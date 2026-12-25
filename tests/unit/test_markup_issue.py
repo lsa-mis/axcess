@@ -38,7 +38,7 @@ def _scan(conn: sqlite3.Connection, url: str = "https://x.test/") -> tuple[int, 
 
 
 def _store(conn: sqlite3.Connection, scan_id: int, page_id: int, **kwargs: Any) -> None:
-    repo.upsert_markup_finding(conn, page_id=page_id, scan_id=scan_id, **kwargs)
+    repo.upsert_check_finding(conn, page_id=page_id, scan_id=scan_id, **kwargs)
     conn.commit()
 
 

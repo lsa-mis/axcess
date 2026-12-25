@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from audit.crawler.orchestrator import CrawlConfig, _ensure_scan, config_json_for_scan
-from audit.db import repo
 
 MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0058_focus_motion_counts"
 COUNTS = "focus_pages_checked, motion_pages_checked, reading_order_pages_checked"
@@ -39,9 +38,7 @@ def _scan(conn: sqlite3.Connection, config: dict[str, object]) -> int:
 
 def test_forward_rollback_forward_and_counting(tmp_db: sqlite3.Connection) -> None:
     scan = _scan(tmp_db, {MARK: 1, "seed_url": SEED})
-    repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="focus")
-    repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="focus")
-    repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="motion")
+    tmp_db.execute("UPDATE scans SET focus_pages_checked = 2, motion_pages_checked = 1")
     read = f"SELECT {COUNTS} FROM scans WHERE id = ?"  # noqa: S608 - fixed SQL
     assert tuple(tmp_db.execute(read, (scan,)).fetchone()) == (2, 1, 0)
 

@@ -185,7 +185,7 @@ class MarkupFinding:
         return h.hexdigest()
 
     def to_repo_kwargs(self) -> dict[str, Any]:
-        """Kwargs for ``repo.upsert_markup_finding``, the row format the other
+        """Kwargs for ``repo.upsert_check_finding``, the row format the other
         browser checks use."""
         rule = self.rule
         return {

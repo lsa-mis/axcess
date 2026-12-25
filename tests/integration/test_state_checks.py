@@ -13,16 +13,15 @@ from typing import Any
 import pytest
 
 from audit.analyzer.axe import AxeAnalyzer
-from audit.analyzer.focus import FocusProbe
+from audit.analyzer.browser_check import PAGES, CheckResult, Setup
 from audit.analyzer.forms import ErrorIdentificationProbe
+from audit.analyzer.forms.check import FormsCheck
 from audit.analyzer.interaction import InteractionProbe
-from audit.analyzer.keyboard import KeyboardProbe
-from audit.analyzer.markup import MarkupProbe
-from audit.analyzer.responsive import ResponsiveProbe
+from audit.analyzer.page_checks import CHECKS, by_key
 from audit.analyzer.state_checks import LIMIT, MAX_ALIKE
-from audit.analyzer.visual import VisualProbe
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.orchestrator import CrawlConfig
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -94,16 +93,12 @@ class _Site:
 
         await self.context.route("**/*", answer)
         axe = AxeAnalyzer.from_bundled()
+        setup = Setup(CrawlConfig(seed_url="http://page.test/"))
         self.fetcher = JsFetcher(
             user_agent="test",
             shared_context=self.context,
             axe_analyzer=axe,
-            keyboard_probe=KeyboardProbe(),
-            focus_probe=FocusProbe(),
-            responsive_probe=ResponsiveProbe(),
-            markup_probe=MarkupProbe(),
-            visual_probe=VisualProbe(),
-            form_error_probe=ErrorIdentificationProbe(),
+            checks=by_key(*(check.build(setup) for check in CHECKS)),
             interaction_probe=InteractionProbe(axe=axe),
             capture_screenshots=True,
         )
@@ -150,7 +145,7 @@ async def test_a_problem_behind_a_click_is_found(browser: Any, body: str, rule: 
     opener = "Open the dialog" if "role=dialog" in body else "Show more"
     assert _rows(result) == [(rule, opener)]
     (found,) = result.state_findings
-    assert found.screenshot
+    assert found.picture
     # The state it was in is saved, so the inspector can show it.
     assert found.state_key in {
         state.state_key
@@ -195,14 +190,14 @@ async def test_an_editor_that_fades_out_for_escape_is_no_trap(browser: Any) -> N
 
 async def test_the_report_counts_a_form_pressed_in_a_dialog(browser: Any) -> None:
     async with _Site(browser, {"/": _dialog(_RED_FORM)}) as site:
-        assert (await site.scan()).form_outcomes == {"fail": 1}
+        assert (await site.scan()).checks["forms"].counts == {"pressed": 1}
 
 
 async def test_a_form_in_a_dialog_is_never_sent(browser: Any) -> None:
     """Also when the scan may send empty forms: that is for the page's own."""
     form = "<form action=/sent method=post><label>Name <input name=n></label><button>Add</button>"
     async with _Site(browser, {"/": _dialog(form + "</form>")}) as site:
-        site.fetcher._form_error_probe = ErrorIdentificationProbe(send_empty=True)
+        site.fetcher._checks = by_key(FormsCheck(ErrorIdentificationProbe(send_empty=True)))
         await site.scan()
         assert not site.asked["POST /sent"]
 
@@ -212,8 +207,7 @@ async def test_the_zoom_check_sees_the_page_as_it_opens(browser: Any) -> None:
     check then said that the page as it loads needs sideways scrolling."""
     async with _Site(browser, {"/": _panel("<div style='width:700px'>Wide.</div>")}) as site:
         result = await site.scan()
-    assert result.responsive_check_ran
-    assert result.responsive_findings == ()
+    assert result.checks["responsive"] == CheckResult(answered=(PAGES,))
 
 
 async def test_a_page_that_does_not_load_again(browser: Any) -> None:
@@ -222,7 +216,7 @@ async def test_a_page_that_does_not_load_again(browser: Any) -> None:
     async with _Site(browser, {"/": body}) as site:
         site.then["/"] = 500
         result = await site.scan()
-    assert not result.responsive_check_ran
+    assert "responsive" not in result.checks
     assert _rows(result) == [("markup-placeholder-only", "Show more")]
 
 
@@ -262,6 +256,5 @@ async def test_a_page_with_nothing_to_focus_is_checked_all_the_same(browser: Any
     async with _Site(browser, {"/": ""}) as site:
         result = await site.scan()
         assert site.asked["GET /"] == 1
-    assert result.focus_check_ran
-    assert result.motion_check_ran
-    assert result.keyboard_traps == ()
+    for key in ("keyboard", "focus", "visual"):
+        assert result.checks[key] == CheckResult(answered=(PAGES,))

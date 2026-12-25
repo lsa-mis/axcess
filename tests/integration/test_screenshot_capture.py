@@ -26,7 +26,8 @@ from PIL import Image
 
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.interaction.safety import asks_by_itself
-from audit.analyzer.responsive import ResponsiveProbe
+from audit.analyzer.page_checks import by_key
+from audit.analyzer.responsive.check import ResponsiveCheck
 from audit.crawler import js_fetcher
 from audit.crawler.js_fetcher import JsFetcher
 
@@ -586,7 +587,7 @@ async def test_a_page_that_gives_no_screenshot_is_not_asked_for_each_one(  # typ
     fetcher = JsFetcher(
         user_agent="test",
         axe_analyzer=AxeAnalyzer.from_bundled(),
-        responsive_probe=ResponsiveProbe(),
+        checks=by_key(ResponsiveCheck()),
         capture_screenshots=True,
         shared_context=page.context,
         shared_pages=(page,),
@@ -612,7 +613,8 @@ async def test_a_page_that_gives_no_screenshot_is_not_asked_for_each_one(  # typ
     images = [v.target_hash for v in after.axe_violations if v.rule_id == "image-alt"]
     assert len(images) == 3
     assert after.screenshots.keys() >= set(images)
-    assert [f.target_selector for f in after.responsive_findings if f.screenshot] == ["div#wide"]
+    wide = after.checks["responsive"].found
+    assert [item.occurrence.target_selector for item in wide if item.picture] == ["div#wide"]
 
 
 async def test_a_picture_leaves_the_code_of_a_field_as_it_was(page) -> None:  # type: ignore[no-untyped-def]

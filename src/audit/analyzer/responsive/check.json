@@ -1,0 +1,8 @@
+{
+  "label": "Zoom and layout check",
+  "setting": "responsive_checks_enabled",
+  "form_field": "skip_responsive",
+  "counts_tries": true,
+  "older_than_its_setting": true,
+  "counted_since": "method_coverage_version"
+}

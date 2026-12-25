@@ -1,0 +1,6 @@
+{
+  "label": "Focus check",
+  "setting": "focus_checks_enabled",
+  "form_field": "skip_focus",
+  "counted_since": "focus_visual_coverage_version"
+}
