@@ -576,9 +576,10 @@ merge.
 - AI features and files with **Remove private details** hide one more kind of
   secret in a link: a named code that opens a private file for anyone who has the
   link, such as `sig` (Azure), `X-Amz-Signature` (Amazon), `verifier` (Canvas) or
-  `rlkey` (Dropbox). In a redacted file, such a link may no longer open. The
-  notes you save keep the whole link. A code in the path of a link, as SharePoint
-  and Box have it, can still show.
+  `rlkey` (Dropbox). In a redacted file, such a link may no longer open. What
+  Axcess takes out of the notes you save has not changed, so a Dropbox link there
+  still opens. A code in the path of a link, as SharePoint and Box have it, can
+  still show.
 - Scans: one image with an address that cannot be read, such as
   `http://example.edu:port/logo.png`, no longer costs its page everything else.
   The report showed the page as loaded, with no issues, and without its links

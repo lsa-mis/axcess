@@ -190,8 +190,9 @@ def redact_text(value: str) -> str:
 def redact_note(value: str) -> str:
     """The same for what a person writes, such as their notes about an issue.
 
-    The code in a link to a file stays, because the person wants the file to open. A
-    redacted download hides it.
+    A code that only the rule for links knows stays, such as "rlkey", so a Dropbox link
+    in a note still opens. A redacted download hides it. What :func:`is_sensitive_key`
+    knows is taken out here too: a link to a file at Amazon has an "X-Amz-Credential".
     """
 
     return _redact_text(value, _LINKS_IN_A_NOTE)

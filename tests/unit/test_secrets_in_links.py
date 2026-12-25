@@ -490,9 +490,16 @@ def test_a_saved_note_or_reason_has_no_secret_from_a_link() -> None:
     assert normalize_status_rationale("accepted_risk", text.format("abc")) == safe
 
 
-def test_a_link_to_a_file_in_a_saved_note_still_opens_the_file() -> None:
+@pytest.mark.parametrize(
+    "note",
+    [
+        "See https://www.dropbox.com/a.mov?rlkey=0a1b&dl=0 at 0:30.",
+        # In element code, a link is read as the value of its attribute.
+        '<a href="https://example.org/a.mov?rlkey=0a1b">See</a>',
+    ],
+)
+def test_a_link_to_a_file_in_a_saved_note_still_opens_the_file(note: str) -> None:
     """A person put it there on purpose. Only what leaves Axcess redacted is without its code."""
-    note = "See https://www.dropbox.com/a.mov?rlkey=0a1b&dl=0 at 0:30."
     assert normalize_notes(note) == note
     assert normalize_title(note) == note
     assert normalize_status_rationale("accepted_risk", note) == note
