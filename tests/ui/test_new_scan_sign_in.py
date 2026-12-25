@@ -189,16 +189,12 @@ async def test_the_card_while_the_window_is_open_then_closed_then_reopened(
     # Window open.
     await expect(page.get_by_role("heading", name=OPEN_TITLE)).to_be_visible()
     assert await _heading_has_focus(page, OPEN_TITLE)
-    await expect(page.get_by_text("Sign-in", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Sign-in", exact=True)).to_have_count(0)
     await expect(page.get_by_role("button", name=START)).to_be_visible()
     await expect(page.get_by_role("button", name="Cancel sign-in")).to_be_visible()
     await expect(page.get_by_role("button", name="Reopen sign-in window")).to_have_count(0)
-    await expect(
-        page.get_by_text(
-            "If you close the sign-in window before you start, Axcess keeps your sign-in "
-            "for 30 minutes, in memory only."
-        )
-    ).to_be_visible()
+    # How long a sign-in is kept is said once the window is closed (below).
+    await expect(page.get_by_text("30 minutes")).to_have_count(0)
 
     # The person closes the sign-in window.
     fake_sign_in.instances[0].close_window()
