@@ -776,10 +776,17 @@ def _names_a_secret(parameter: str) -> bool:
     )
 
 
-#: Finds a name of this policy inside a link, by the rule that every redactor has.
-_LINKS = SecretsInLinks(marker="[redacted]", is_secret=_names_a_secret, hide_patterns=str)
-#: The same for a text that a person may send to someone else, so with more names.
-_TEXTS = replace(_LINKS, is_secret=lambda name: _names_a_secret(name) or is_sensitive_key(name))
+#: Finds a name of this policy inside a link, by the rule that every redactor has. A code for
+#: one private file that only the redactors know, such as "rlkey", does not count here:
+#: opening such a link changes nothing.
+_LINKS = SecretsInLinks(
+    marker="[redacted]", is_secret=_names_a_secret, hide_patterns=str, file_codes=False
+)
+#: The same for a text that a person may send to someone else, so with more names. There such
+#: a code counts too: whoever has it can open the file.
+_TEXTS = replace(
+    _LINKS, is_secret=lambda name: _names_a_secret(name) or is_sensitive_key(name), file_codes=True
+)
 
 
 def _reject_decoded_control_characters(*components: str) -> None:

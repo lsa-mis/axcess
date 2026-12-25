@@ -586,6 +586,14 @@ merge.
   another link, and the years in `Plan%202024-2028.pdf` as a phone number.
 - Files with **Remove private details** hide a few more secrets in links, such
   as a password with a bracket or an "&" in it.
+- AI features and files with **Remove private details** hide one more kind of
+  secret in a link: a named code that opens a private file for anyone who has the
+  link, such as `sig` (Azure), `X-Amz-Signature` (Amazon), `verifier` (Canvas) or
+  `rlkey` (Dropbox). In a redacted file, such a link may no longer open. The log
+  file of a sign-in scan hides these codes too. Which links such a scan opens has
+  not changed. What Axcess takes out of the notes you save has not changed either,
+  so a Dropbox link there still opens. A code in the path of a link, as SharePoint
+  and Box have it, can still show.
 - Scans: one image with an address that cannot be read, such as
   `http://example.edu:port/logo.png`, no longer costs its page everything else.
   The report showed the page as loaded, with no issues, and without its links

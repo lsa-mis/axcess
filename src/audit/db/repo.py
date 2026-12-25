@@ -16,7 +16,7 @@ from audit.crawler.frame_snapshot import SavedFrame
 from audit.crawler.search import SearchOutcome
 from audit.crawler.style_snapshot import SheetRef, StoredStyles
 from audit.db.schema import has_column, write_batch
-from audit.protected.redaction import redact_text
+from audit.protected.redaction import redact_note
 
 
 def record_search_run(
@@ -577,7 +577,7 @@ def normalize_status_rationale(status: str, rationale: str | None) -> str | None
     normalized = rationale.strip() if rationale is not None else ""
     if len(normalized) > MAX_STATUS_RATIONALE_LENGTH:
         raise ValueError(f"rationale must be at most {MAX_STATUS_RATIONALE_LENGTH} characters")
-    safe = redact_text(normalized) if normalized else ""
+    safe = redact_note(normalized) if normalized else ""
     if len(safe) > MAX_STATUS_RATIONALE_LENGTH:
         safe = safe[:MAX_STATUS_RATIONALE_LENGTH].rstrip()
     if status in _DECISIVE_STATUSES and not safe:
