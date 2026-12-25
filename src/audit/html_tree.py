@@ -186,6 +186,11 @@ _LETTER = {
 # In ISO-2022-JP, what no browser knows. After such an escape, Python would read
 # the Japanese that follows as plain text.
 _STRAY_ESCAPE = re.compile(rb"\x1b(?!\([BIJ]|\$[@B])|[\x0e\x0f]")
+# The escapes that browsers know have three bytes. Right after another one, and for a
+# line break or a tab inside Japanese, browsers show "\ufffd". Python says nothing.
+_ESCAPE_BEFORE_ESCAPE = re.compile(rb"\x1b..(?=\x1b)")
+_JAPANESE_PART = re.compile(rb"\x1b(?:\$.|\(I)[^\x1b]+")
+_NO_CONTROLS = bytes(0xFF if byte < 0x20 and byte != 0x1B else byte for byte in range(256))
 
 # Japanese in ISO-2022-JP: what stands between the escape it starts with and the next.
 _JAPANESE = re.compile(rb"\x1b(?:\([IJ]|\$[@B])([\x21-\x7e]++)(?=\x1b)")
@@ -278,7 +283,10 @@ def _read(page: bytes, codec: str) -> str:
     if codec.startswith("utf"):
         return page.decode(codec, "replace")
     if codec == "iso2022_jp_ext":
-        page = _STRAY_ESCAPE.sub(b"\xff", page)  # A byte that nobody can read.
+        # "\xff" is a byte that nobody can read, in place of what Python would let pass.
+        page = _STRAY_ESCAPE.sub(b"\xff", page)
+        page = _ESCAPE_BEFORE_ESCAPE.sub(lambda escape: escape[0] + b"\xff", page)
+        page = _JAPANESE_PART.sub(lambda part: part[0].translate(_NO_CONTROLS), page)
     text = page.decode(codec, _READ_ON)
     for ours, theirs in zip(*_SWAPS.get(codec, ("", "")), strict=True):
         text = text.replace(ours, theirs)
