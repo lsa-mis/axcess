@@ -21,11 +21,6 @@ if (-not $source) {
     throw "Tesseract is required to build the Windows desktop app (choco install tesseract)."
 }
 
-$sourceTessdata = Join-Path $source "tessdata"
-if (-not (Test-Path (Join-Path $sourceTessdata "eng.traineddata"))) {
-    throw "Tesseract English language data is missing from $sourceTessdata."
-}
-
 if (Test-Path $destination) {
     Remove-Item $destination -Recurse -Force
 }
@@ -37,7 +32,29 @@ New-Item $shareDestination -ItemType Directory -Force | Out-Null
 
 Copy-Item (Join-Path $source "tesseract.exe") $binaryDestination
 Get-ChildItem $source -Filter "*.dll" -File | Copy-Item -Destination $binaryDestination
-Copy-Item $sourceTessdata $shareDestination -Recurse
+Copy-Item (Join-Path $source "tessdata") $shareDestination -Recurse
+
+# The English language file. The installer does not contain it: it downloads it
+# while it installs, and a silent install hides a failed download and reports
+# success. That stopped the Windows build on 2026-12-25 (run 305 of "Desktop
+# test build"). So it is downloaded here, with retries, and checked.
+# - Always, not only when it is missing, so that every build tries this code.
+# - Not by installing again: the installer's source shows that it then opens
+#   the old uninstaller's window, and nobody is there to press its button.
+# The checksum is the one Homebrew pins, so the macOS app has the same file.
+# "curl.exe", because "curl" is another command in Windows PowerShell.
+$languageFile = Join-Path $shareDestination "tessdata\eng.traineddata"
+$languageUrl = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
+$languageSha256 = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+& curl.exe --fail --location --no-progress-meter --max-time 120 `
+    --retry 5 --retry-delay 30 --retry-all-errors `
+    --output $languageFile $languageUrl
+if ($LASTEXITCODE -ne 0) {
+    throw "Tesseract's English language file could not be downloaded from $languageUrl."
+}
+if ((Get-FileHash $languageFile -Algorithm SHA256).Hash -ne $languageSha256) {
+    throw "Tesseract's English language file from $languageUrl does not match its checksum."
+}
 
 $bundledTesseract = Join-Path $binaryDestination "tesseract.exe"
 $env:TESSDATA_PREFIX = Join-Path $shareDestination "tessdata"

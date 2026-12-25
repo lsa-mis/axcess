@@ -229,6 +229,7 @@ In `src/audit/alfa_runner/`.
 | Node.js, inside Playwright | 26.15.1 | The Python `playwright` package | Up to date |
 | Python | 3.13.17 on Mac and Windows, 3.13.18 on Linux | The newest 3.13 when the installer is built | 3.13.18 |
 | Tesseract, which reads text in images | 5.5.5 on Mac, 5.5.3 on Windows, 4.1.1 on Linux | Homebrew, Chocolatey and Ubuntu 22.04 when the installer is built | 5.5.6 |
+| Tesseract's English language data | `tessdata_fast` 4.1.0 on Windows | `desktop/scripts/bundle-tesseract-windows.ps1`, checked by SHA-256. On Mac and Linux, it comes from the same place as Tesseract. | Up to date |
 | llama.cpp, the AI program | b12284 | `src/audit/ai/catalog.json`, checked by SHA-256 | 1.2.0. None of its published advisories affects b12284. |
 | AI models: Ternary Bonsai 2, in 4B, 9B and 27B | Fixed revisions | `src/audit/ai/catalog.json`, checked by SHA-256 | Not checked. Downloaded only when a person sets up AI. |
 | axe-core | 4.10.2 | A copy in `src/audit/web/static/axe.min.js` | 4.14.1. No known problem in ours. A new one changes what scans find, and needs `node scripts/build_axe_rule_catalog.mjs`. |
