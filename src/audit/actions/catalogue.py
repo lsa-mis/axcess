@@ -1912,6 +1912,7 @@ _IMAGE_ONLY_COUNTS = {"finding_count", "by_severity"}
 _SCAN_STATUS_FIELDS = (
     "id",
     "seed_url",
+    "address",
     "status",
     "can_continue",
     "waiting_for_connection",
