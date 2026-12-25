@@ -20,6 +20,10 @@ merge.
   critical.
 - Websites open in your browser can no longer give commands to Axcess, such as
   starting a scan or deleting a report.
+- Someone signed in to the same computer with another account can no longer open
+  your Axcess. Each start makes a key that only your account can read. If you run
+  Axcess from source, use the link that `make run` prints, or `uv run axcess open`.
+  The address alone now says "Axcess did not open".
 - A file that a scanned site sent as an image can no longer run as a page in
   Axcess. Opened by its own address, a drawing (SVG) or a file that is not an
   image is downloaded instead.
@@ -45,6 +49,22 @@ merge.
 - Settings, **Workspace**: **Open first in the page inspector** chooses what
   is open above every page you inspect, such as **Manual review**. It starts
   as **Last one used**, which works as before.
+- New scan: a website address can name several sites, with `*`, `?` or `[12]`.
+  `*.bus.umich.edu` scans bus.umich.edu and every site under it that a scanned
+  page links to. An address such as `bus*.umich.edu` names no one site to begin
+  at, so Axcess asks for **Site to start at**. The organization's name must be
+  written out: `bus*` and `*.edu` are refused.
+- Scans wait for a lost internet connection. The scan shows **Waiting for
+  connection** and checks every 10 seconds whether the site answers. Then it goes
+  on by itself, and loads again the pages, images and documents that were cut off.
+  Before, it listed every page it tried as one that could not be loaded. In one
+  real scan that was 508 pages in 7 minutes. A scan of a site on your own network
+  does not wait.
+- Axcess keeps a record of each change, export and refused request, in
+  `security-events.jsonl` in its log folder. Each line says when it was and what
+  asked for it: the app window, the `axcess` command, an AI agent or another
+  program. It holds no codes, typed reasons or page text, and only your account
+  can read it.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
@@ -257,6 +277,17 @@ merge.
   which sites can tell apart. This covers public scans, sign-in scans after
   you sign in, and the Google Drive download. It uses a little more memory
   and starts a little more slowly.
+- New scan: **Follow links to subdomains** stays under the address you start from.
+  A scan of www.bus.umich.edu follows links to bus.umich.edu and the sites under
+  it. It used to go on to lsa.umich.edu and the rest of umich.edu. So a new report
+  can have fewer pages than an older one. An older report that you continue keeps
+  the old rule.
+- New scan: **Fast scan** works with Rule check (axe) too. Neither rule check, axe
+  or Alfa, checks a page that was read without a browser, and the report says so.
+  Alfa used to open such a page in a browser of its own.
+- The commands `audit crawl`, `audit export`, `audit status` and
+  `audit synthesize` are gone. Use `axcess scan start`, `axcess report export`,
+  `axcess scan status` and `axcess report list`.
 - Scans check a page faster: 9 seconds instead of 11, in a test with 27 saved
   pages of 11 websites. Occurrences that show together, such as the links of a
   menu, are now cut out of one screenshot instead of one each. In the report,
@@ -780,6 +811,18 @@ merge.
 - Axcess works while the computer has no internet. Reports said "No reports
   yet", and **Save status** did nothing and said nothing until the connection
   was back. When a status cannot be saved, Axcess now says so at once.
+- Desktop app: on some networks, the first start ended with "Axcess could not
+  start". Axcess looked up the computer's name 53 times to set up the reports
+  database. Where each lookup is slow, that took 79 seconds, and the app waits for
+  60. It now takes 0.6 seconds.
+- **What was checked** no longer says Not selected for **Image text check** when
+  only the image model was off. The scan had read the text in the images.
+- Issues: a search also finds an issue type by the name of its WCAG criterion,
+  such as "contrast".
+- Sign-in scans wait 2.5 seconds at most for a page to go quiet, as public scans
+  do. They waited up to 10.
+- Sign-in scans save what the frames (iframes) of a page hold, as public scans do,
+  so the page inspector can show it.
 - Stopping a scan: the page now says "Partial report", with "Review what
   the scan found", as soon as you press Stop. It said "No report was
   produced" for about 15 seconds, even when the scan had saved pages,
