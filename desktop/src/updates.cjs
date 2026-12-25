@@ -16,6 +16,8 @@ const REPOSITORY = "lsa-mis/axcess";
 const RELEASES_API_URL = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const RELEASES_PAGE_URL = `https://github.com/${REPOSITORY}/releases/latest`;
 const RELEASE_DOWNLOAD_PATH = `/${REPOSITORY}/releases/download/`;
+/** How to open Axcess the first time, when macOS stops it. Shipped apps link here. */
+const FIRST_LAUNCH_URL = "https://lsa-mis.github.io/axcess/get-started/#first-launch";
 
 /** Split "0.1.57" into [0, 1, 57]; returns null for anything else. */
 function parseVersion(text) {
@@ -139,6 +141,38 @@ function isNewerRelease(release, currentVersion) {
 }
 
 /**
+ * Offer the new disk image on a Mac, where Axcess cannot update itself (the
+ * top of this file says why).
+ *
+ * `show` shows a message and gives the number of the button pressed; `open`
+ * opens an address in the browser. The steps are a button, because a message
+ * shows an address as text that cannot be clicked. The message then comes
+ * back: the steps are for after the download, which is still to choose.
+ */
+async function offerMacDownload({ release, running, show, open }) {
+  const [download, steps, later] = [0, 1, 2];
+  let pressed;
+  do {
+    pressed = await show({
+      type: "info",
+      title: "Update available",
+      message: `Axcess ${release.version} is available.`,
+      detail:
+        `You are running ${running}. To install it: click Download and wait ` +
+        "for the download to finish, quit Axcess, double-click the downloaded " +
+        "file, drag Axcess to Applications, choose Replace, and re-run Axcess.\n\n" +
+        "Until Axcess is officially launched, macOS may prevent you from running " +
+        "it. To get past this, choose Open the macOS steps.",
+      buttons: ["Download", "Open the macOS steps", "Later"],
+      defaultId: download,
+      cancelId: later,
+    });
+    if (pressed === steps) open(FIRST_LAUNCH_URL);
+  } while (pressed === steps);
+  if (pressed === download && isReleaseAssetUrl(release.dmgUrl)) open(release.dmgUrl);
+}
+
+/**
  * Versions are semver, MAJOR.MINOR.PATCH, and read as they are: "0.2.3".
  * The team chooses the release line, MAJOR.MINOR ("0.2", config.releaseLine
  * in desktop/package.json); every release published from main counts up
@@ -181,6 +215,7 @@ function nextReleaseVersion(tags, line) {
 }
 
 module.exports = {
+  FIRST_LAUNCH_URL,
   RELEASES_API_URL,
   RELEASES_PAGE_URL,
   compareVersions,
@@ -189,6 +224,7 @@ module.exports = {
   isNewerRelease,
   isReleaseAssetUrl,
   nextReleaseVersion,
+  offerMacDownload,
   packageVersion,
   parseVersion,
   releaseFileName,

@@ -1,10 +1,12 @@
 name: Desktop preview release
 
 # Publishes the preview release that installed apps are offered: GitHub
-# release desktop-v0.2.N, marked latest, with one file per platform. Only a
-# person starts it (Actions > Desktop preview release > Run workflow, on
-# main). Merges and pull requests run desktop-build.yml ("Desktop test
-# build") instead, which makes the same files but never publishes them.
+# release desktop-v0.2.N, marked latest, with one file for Mac, one for
+# Linux, two for Windows (installer and portable zip), and the two files the
+# Windows updater reads. Only a person starts it (Actions > Desktop preview
+# release > Run workflow, on main). Merges and pull requests run
+# desktop-build.yml ("Desktop test build") instead, which makes the same
+# files but never publishes them.
 on:
   workflow_dispatch:
 
@@ -12,7 +14,9 @@ permissions:
   contents: read
 
 # One release at a time, and a second run waits rather than cancelling the
-# first part-way through its upload.
+# first part-way through its upload. GitHub keeps one run waiting: a third
+# takes the second's place. No change is lost, because the third builds the
+# same `main` or a later one.
 concurrency:
   group: desktop-release
   cancel-in-progress: false
@@ -49,7 +53,7 @@ jobs:
       VERSION: ${{ needs.build.outputs.version }}
       TAG: desktop-v${{ needs.build.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Collect installers
@@ -57,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          # One file per platform, named in plain words with its version by
+          # The files people download, named in plain words with the version by
           # releaseFileName (desktop/src/updates.cjs), and the two files the
           # Windows updater reads: latest.yml (which installer is newest) and
           # the installer's .blockmap (so an update downloads only what

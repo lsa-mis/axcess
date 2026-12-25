@@ -45,6 +45,11 @@ screenshots, raw HTML, and browser session state are not returned to Axcess.
 The companion closes the browser and removes its dedicated ephemeral
 profile/cache as described below.
 
+The companion also reports how the scan is going. It can send only the events in
+one closed list, `CompanionEvent` in `src/audit/protected/models.py`, and the
+host refuses every other one, because events are stored as plain text. Add a new
+event to that list: the companion and the host both use it.
+
 | Axcess may do | Axcess must not do |
 | --- | --- |
 | Open a local headed browser and wait for the auditor to sign in. | Collect, prompt for, replay, or persist credentials or MFA factors. |
@@ -327,6 +332,14 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    `audit protected-companion pair` and `audit protected-companion run` remain
    compatible aliases for installations that already use the main Axcess CLI.
 
+   Install the same version of Axcess on the service and on the auditor's
+   computer. The companion sends its `COMPANION_VERSION`
+   (`src/audit/protected/models.py`) when it asks for the scan, in the header
+   `X-Axcess-Companion-Version`. The proxy has to pass that header on. The service
+   refuses every other version, before it hands out the scan or holds it for 90
+   seconds. So a companion from before 2026-12-24 gets no scan: it would open links
+   that sign out, delete or remove.
+
 5. Complete the application sign-in and MFA yourself in the visible browser.
    When the browser has returned to an approved application origin, press
    Enter in the terminal. Do not paste a password, OTP, passkey, or recovery
@@ -334,12 +347,33 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
 6. The companion does not check where sign-in landed. When you press Enter,
    it switches the browser to its scan policy (see
    [Crawl and egress rules](#crawl-and-egress-rules)) and starts the crawl from
-   the landed page if that page is inside the seed's crawl scope, or from the
-   seed if it is not. Every crawled page's requested and final URL must be on
+   the landed page. It starts from the seed instead if that page is outside the
+   seed's crawl scope, or is one that the crawl leaves out, such as a delete page
+   or a document. Every crawled page's requested and final URL must be on
    an approved target origin; a page anywhere else stops the run as failed. If
    it sees an expired session, login redirect, 401/403, or required
    re-verification, it stops with `authentication_required`, closes the
    session, and requires a new manual sign-in before any continuation.
+
+   The run goes on without a page that is too large, crashes, stops answering,
+   answers with an error, or is a file that the browser shows, such as a PDF at an
+   address that does not name it. It also goes on without Alfa on a page where Alfa
+   cannot run, and without AI help when the auditor's computer has no local AI
+   service. The same goes when that service gives no usable answer about an image:
+   it is not running, does not have the model, takes too long, or answers in another
+   form. The report, its redacted summary and the companion's last message count
+   these pages for each reason. They never name one.
+
+   After a new sign-in the run starts over at the first page and comes to the same
+   pages again. So the report counts the pages that could not be checked in the
+   latest run only, and the companion's last message is about its own run. A page
+   counts once, with its first result, however many addresses lead to it. Only a page
+   that is too large, crashes or stops answering counts for each address, because the
+   companion does not learn where that address led.
+
+   Every other page that does not load counts as an ended sign-in, and stops the
+   run. That includes a file that the browser downloads from an address that does
+   not name it. An address that names a document is not opened at all.
 7. Review the protected report through the proxy-authorized UI. Public list,
    token-only, normal export, diff, MCP/chat, webhook, and external-model paths
    must not be used for protected evidence. After a report is completed and
@@ -371,9 +405,10 @@ Protected image analysis is deliberately narrow: any raster-image processing
 is bounded and in memory only, is not persisted as a blob or screenshot, and
 returns only an aggregate image-of-text lead. It is not a general image
 downloader or evidence-attachment path. Inline SVG text may also produce an
-aggregate lead. Do not treat an absent protected-image lead as proof that all
-protected images were evaluated; the report's enabled/skipped-method context
-and manual review remain authoritative.
+aggregate lead. The companion reads the images from an empty page of the same
+website, so it does not open their page again. Do not treat an absent
+protected-image lead as proof that all protected images were evaluated; the
+report's enabled/skipped-method context and manual review remain authoritative.
 
 The companion's browser policy has two phases. During the brief human sign-in
 phase, every seed, navigation, redirect, popup, worker, request, and resource
@@ -388,11 +423,14 @@ Once the auditor confirms sign-in, the browser switches to a public-HTTPS scan
 policy with no origin allowlist and no `GET`/`HEAD`-only rule, because a real
 application loads its data and assets from other hosts. Any method may then
 reach any public HTTPS origin, but the policy still rejects plain HTTP, URL
-userinfo, sensitive query parameters, and any host that is or resolves to a
-loopback, private, or other non-public address. The pages the crawl visits
-are limited separately: the companion follows only links that are on an
-approved target origin and inside the seed's crawl scope, and it checks each
-page's requested and final URL against the approved target origins.
+userinfo, and any host that is or resolves to a loopback, private, or other
+non-public address. The pages the crawl visits are limited separately: the
+companion follows only links that are on an approved target origin, inside the
+seed's crawl scope and without sensitive query parameters, and it checks each
+page's requested and final URL against the approved target origins. It does so
+before the page's checks start, so they press no key on another website that a
+redirect led to. A page that moves to another website later, during its checks, is
+not noticed.
 
 These checks run on each request before the browser sends it. The browser
 then connects on its own, with its own DNS lookup, so a DNS answer that
@@ -402,6 +440,30 @@ address it had checked. It was removed in October 2026: it tried one address
 at a time with a 15-second wait each, with no switch from IPv6 to IPv4, so
 sign-in pages behind a full-tunnel VPN loaded very slowly or not at all. The
 note at the top of `src/audit/protected/egress.py` records the tradeoff.
+
+The companion leaves out every link that the app's own scans leave out
+(`url_policy.link_refusal`): an address with `/logout`, `/sign-out`, `/delete`,
+`/remove` or the like in it, and one that names a document, such as a PDF or a
+Word file. `blocked_url_patterns` and `excluded_scopes` in the work item can add
+to these, and cannot take any away. A link that changes something under another
+word, such as `?action=delete`, is still opened.
+
+The companion takes an anchor such as `#contact` off every page address before it
+checks it, and never keeps it, because a sign-in can leave a token there. A route
+such as `#/projects` stays: it is a page of its own.
+
+A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a secret
+too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. So it
+follows no link to such an address, because a token in a link can change something.
+It also looks inside another address, as in `/go?next=/confirm?token=1`. The report
+does not say so. A page may load such an address, or move to one, by itself, as in
+any browser: applications check their session that way. That ends when Axcess first
+uses the page: presses a key, moves the focus, scrolls or clicks. If the sign-in
+ended on such an address, the crawl starts there without the parameter.
+
+The companion tells pages apart by their whole address, so `?state=MI` and
+`?state=OH` are two pages. That address stays in its memory. Axcess gets only a
+keyed hash of it.
 
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed

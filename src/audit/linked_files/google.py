@@ -53,6 +53,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import httpx
 
+from audit.crawler.fetcher import REQUEST_FAILED
 from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.linked_files.fetch import FETCH_TIMEOUT_S, MAX_FILE_BYTES, FetchedFile
 from audit.logging import get_logger
@@ -123,7 +124,7 @@ async def fetch_export(
             fetched, _final = await _get(client, address, max_bytes=max_bytes)
     except TimeoutError:
         return FetchedFile("timed_out")
-    except (httpx.HTTPError, ValueError):
+    except REQUEST_FAILED:
         return FetchedFile("broken_link")
     return fetched
 
@@ -223,7 +224,7 @@ async def fetch_drive_file(
                     fetched, final = await _get(client, anyway, max_bytes=max_bytes)
     except TimeoutError:
         return FetchedFile("timed_out")
-    except (httpx.HTTPError, ValueError):
+    except REQUEST_FAILED:
         return FetchedFile("broken_link")
     if fetched.outcome != "ok" or not _looks_like_html(fetched.body):
         return fetched

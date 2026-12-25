@@ -383,9 +383,11 @@ export default function CommandPalette({
           <span className="inline-flex items-center gap-1">
             <kbd className="rounded-2xs border border-edge bg-surface-muted px-1 py-0.5">↵</kbd> open or change
           </span>
-          <span className="ml-auto inline-flex items-center gap-1">
-            <CornerDownLeft className="h-3 w-3" aria-hidden /> ⌘K or Ctrl+K opens search anytime
-          </span>
+          {prefs.shortcuts === "on" && (
+            <span className="ml-auto inline-flex items-center gap-1">
+              <CornerDownLeft className="h-3 w-3" aria-hidden /> ⌘K or Ctrl+K opens search anytime
+            </span>
+          )}
         </div>
       </div>
     </div>

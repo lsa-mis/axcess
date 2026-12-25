@@ -22,6 +22,8 @@ What each check guards:
   replaced by an "All pages" link, and the theme switch is hidden. That is
   what keeps "Every page can be read and navigated without JavaScript. Search
   and the light or dark switch need it." true.
+- When scripts run but a script file does not load, "All pages" replaces
+  search, and the controls that need no file still work.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, Route, sync_playwright
+
+from audit.coverage_matrix import load_matrix
 
 from .conftest import BASE, ROOT, ROUTES
 
@@ -75,11 +79,10 @@ SITE_NAMES = {
     "VoiceOver",
 }
 # WCAG criterion names are W3C titles ("Focus Visible") and keep their capitals.
-CRITERION_NAMES = sorted(
-    (c["name"] for c in json.loads((ROOT / "site/src/data/coverage.json").read_text())["criteria"]),
-    key=len,
-    reverse=True,
-)
+# From the product, not from the site's coverage.json: that file is made by the
+# build, and reading it here stopped pytest before it could skip these tests on
+# a checkout with no built site.
+CRITERION_NAMES = sorted((c.name for c in load_matrix()), key=len, reverse=True)
 
 # Every control on a page, with its visible text and any aria-label.
 CONTROL_SELECTOR = ", ".join(
@@ -237,6 +240,45 @@ def test_without_scripts_the_phone_menu_and_all_pages_link_work(
     link.focus()
     page.keyboard.press("Enter")
     page.wait_for_url(f"{ORIGIN}{BASE}docs/hosting/")
+    ctx.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+@pytest.mark.parametrize("lost", ["*.js", "ui-core.*.js"])
+def test_when_a_script_file_does_not_load_all_pages_replaces_search(
+    site_browser: Browser, dist: Path, lost: str, width: int
+) -> None:
+    """``*.js`` is every file. ``ui-core`` is what the search script asks for to draw its box."""
+    ctx = _context(site_browser, dist, viewport={"width": width, "height": 800})
+    ctx.route(f"**/_astro/{lost}", lambda route: route.abort())
+    page = _open(ctx, "docs/hosting/")
+
+    page.locator("a.all-pages").wait_for()
+    assert not page.locator("site-search > button").first.is_visible()
+    assert not page.locator(".expressive-code .copy").first.is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+    # The other controls' scripts are in the page, so they still work.
+    if width == 320:
+        page.locator("button.sl-menu-button").click()
+    theme = page.locator("ax-theme-toggle button:visible")
+    before = theme.get_attribute("aria-pressed")
+    theme.click()
+    assert theme.get_attribute("aria-pressed") != before
+    page.goto(f"{ORIGIN}{BASE}get-started/")
+    page.get_by_role("tab", name="Windows").click()
+    assert page.locator("#windows").is_visible()
+    assert not page.locator("#linux").is_visible()
+    ctx.close()
+
+
+def test_search_stays_when_every_script_file_loads(site_browser: Browser, dist: Path) -> None:
+    ctx = _context(site_browser, dist)
+    page = _open(ctx, "docs/hosting/")
+    page.locator("site-search .pagefind-ui").wait_for(state="attached")
+    assert page.locator("site-search > button").first.is_enabled()
+    assert not page.locator("a.all-pages").is_visible()
+    assert not page.evaluate("document.documentElement.classList.contains('ax-script-failed')")
     ctx.close()
 
 

@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from audit.crawler import bot_check_pause, js_fetcher, live_progress, tab_watch
+from audit.crawler import bot_check_pause, js_fetcher, live_progress, stuck_page
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
 
 PAGES = 6
@@ -110,6 +110,7 @@ def _scan(
     *,
     minimized: bool,
     person: Callable[[int], Awaitable[None]] | None = None,
+    interaction_checks_enabled: bool = False,
 ) -> CrawlSummary:
     config = CrawlConfig(
         seed_url=site.address,
@@ -124,7 +125,7 @@ def _scan(
         linked_files_enabled=False,
         vlm_enabled=False,
         semantic_enabled=False,
-        interaction_checks_enabled=False,
+        interaction_checks_enabled=interaction_checks_enabled,
         visual_checks_enabled=False,
         responsive_checks_enabled=False,
     )
@@ -143,18 +144,22 @@ def _scan(
 async def _at_the_check(
     crawl: asyncio.Task[CrawlSummary], person: Callable[[int], Awaitable[None]]
 ) -> None:
-    """Run ``person`` each time the scan waits at a bot check."""
+    """Run ``person`` once for each bot check the scan asks about.
+
+    Told apart by when each began: the next page can ask at once, so there may
+    be no moment in between when the scan asks nothing.
+    """
+    answered: set[str] = set()
     while not crawl.done():
         for scan_id in list(bot_check_pause._pauses):
-            if live_progress.waiting_for_bot_check(scan_id):
-                wait = live_progress.bot_check(scan_id) or {}
+            wait = live_progress.bot_check(scan_id)
+            if (
+                live_progress.waiting_for_bot_check(scan_id)
+                and wait is not None
+                and wait["since"] not in answered
+            ):
+                answered.add(wait["since"])
                 await person(scan_id)
-                # Until this wait is over, not until none is on: the next
-                # tab's can start at once, and nobody would answer it.
-                while live_progress.waiting_for_bot_check(scan_id) and not crawl.done():
-                    if (live_progress.bot_check(scan_id) or {}).get("since") != wait["since"]:
-                        break
-                    await asyncio.sleep(0.05)
         await asyncio.sleep(0.05)
 
 
@@ -175,14 +180,14 @@ def test_every_page_loads_in_one_window_with_a_tab_per_worker(
     )
     release = js_fetcher.TabPool.release
 
-    async def counted(pool: Any, page: Any) -> None:
+    async def counted(pool: Any, page: Any, **doubt: Any) -> None:
         context = page.context
         assert context.browser.contexts == [context], "a page got a window of its own"
         cover = 1 if minimized else 0
         seen.add(len(context.pages) - cover)
         # A print dialog holds its page until a person closes it.
         assert "native code" not in await page.evaluate("String(window.print)")
-        await release(pool, page)
+        await release(pool, page, **doubt)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(js_fetcher.TabPool, "release", counted)
@@ -381,8 +386,8 @@ def test_a_page_whose_script_never_ends_does_not_hang_the_scan(
     browsers: list[Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(tab_watch, "ASK_EVERY_SECONDS", 0.5)
-    monkeypatch.setattr(tab_watch, "SILENT_SECONDS", 3.0)
+    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.5)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 6)
     site.scripts["/p1"] = "<script>setTimeout(() => { while (true); }, 300)</script>"
 
     summary = _scan(tmp_db, site, minimized=False)
@@ -391,3 +396,25 @@ def test_a_page_whose_script_never_ends_does_not_hang_the_scan(
     # Read without a browser, and only once: its script would freeze it again.
     assert _titles(tmp_db) == _own_titles()
     assert sum(path == "/p1" for path, _human in site.asked) == 2
+
+
+def test_a_frozen_page_does_not_hold_the_checks_of_the_other_tabs(
+    tmp_db: sqlite3.Connection,
+    site: _Site,
+    browsers: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Click-Through in another tab waited until the frozen page was given up."""
+    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 1.0)
+    monkeypatch.setattr(stuck_page, "SILENT_MINUTES", 15)
+    site.scripts["/p1"] = "<script>setTimeout(() => { while (true); }, 300)</script>"
+
+    summary = _scan(tmp_db, site, minimized=False, interaction_checks_enabled=True)
+
+    assert summary.status == "completed"
+    saved = [
+        row["url_normalized"].rsplit("/", 1)[1]
+        for row in tmp_db.execute("SELECT url_normalized FROM pages ORDER BY id")
+    ]
+    assert len(saved) == PAGES + 1
+    assert saved[-1] == "p1", "another page was done only after the frozen one"

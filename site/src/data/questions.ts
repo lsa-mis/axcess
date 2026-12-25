@@ -70,12 +70,12 @@ export const QUESTIONS: Question[] = [
     ],
   },
   // Default standard: src/audit/wcag_version.py:3-4. Manual list with steps:
-  // the written report's "Needs manual testing" table
-  // (src/audit/exports/audit_report.py, _wcag_coverage_matrix).
+  // "What you still check" on the app's Coverage page
+  // (src/audit/web/frontend/src/components/coverage/ChecksView.tsx).
   {
     id: "how-much",
     q: "How much does it check?",
-    a: `Axcess has at least one check that helps with ${covered} of the ${total} WCAG 2.2 Level A and AA criteria. That doesn't mean a scan decides those ${covered} on its own, or that a site that passes them meets WCAG. The other ${manualOnly} have no check yet. The written report lists them, with what a person needs to test for each. New scans check against WCAG 2.1 Level AA by default, the current U-M standard, and you can choose 2.2 instead.`,
+    a: `Axcess has at least one check that helps with ${covered} of the ${total} WCAG 2.2 Level A and AA criteria. That doesn't mean a scan decides those ${covered} on its own, or that a site that passes them meets WCAG. The other ${manualOnly} have no check yet. The app's Coverage page lists them, with what you still check for each. New scans check against WCAG 2.1 Level AA by default, the current U-M standard, and you can choose 2.2 instead.`,
     links: [{ href: "/coverage/", text: "See every criterion on What Axcess checks" }],
   },
   {
@@ -157,7 +157,7 @@ export const QUESTIONS: Question[] = [
       "It blocks form submissions and other requests that could change data on the site.",
       "It does not leave the page or open new windows while it clicks.",
       "It stops after 100 clicks, 5 levels of menus, or 2 minutes on each page.",
-      "The form error check types nothing, and by default stops the form from being sent. Only if you choose it on New scan does it send forms whose every field is empty; the site may still act on those, so choose it only for a site you own or a test site. It never presses sign-in, payment, search or delete forms, and never runs in a sign-in scan.",
+      "The form error check types nothing, and by default stops the form from being sent. Only if you choose it on New scan does it send forms whose every field is empty; the site may still act on those, so choose it only for a site you own or a test site. It never presses sign-in, payment, search or delete forms. In a sign-in scan it is off unless you turn it on, because there it presses each form as you, the person signed in.",
     ],
     after: "Scans of public sites follow the site's instructions for automated visitors (robots.txt) by default.",
     links: [{ href: "/docs/glossary/#click-through", text: "Click-Through, in the glossary" }],

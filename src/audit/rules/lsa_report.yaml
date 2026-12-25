@@ -1,0 +1,1119 @@
+# The LSA audit report's words for each rule: the fewest that stay clear.
+#
+# Read by audit/exports/lsa_report.py for the tester's sheet, Issues Overview.
+# The issue page, the written report, the fix brief and the report's own "AI
+# agent data" sheet keep the full guidance in audit_report.yaml. This file is
+# for one cell in a row, which the team fills with a sentence or two when it
+# writes the form by hand (the developer's request, 2026-12-21: "precise,
+# lowest character possible").
+#
+# One entry for each card of audit_report.yaml, under the same group and key.
+# tests/unit/test_lsa_report_texts.py checks that none is missing or extra,
+# and the limits below.
+#
+#   name    The issue type's name, for the rule check (Alfa) only. Its title in
+#           the app quotes the page, which must not reach a name here
+#           (exports/lsa_report.py, rule 1). At most 60 characters.
+#   fix     What to Fix. One to three steps, one short sentence or two each,
+#           at most 120 characters a step. The usual fix first.
+#   check   The step of How to Reproduce that shows the problem: what to do,
+#           then what is wrong. At most 120 characters.
+#   impact  Impact, only where the ITS form has no words for the criterion: a
+#           best practice, a Level AAA criterion or a WCAG 2.2 one. Every Alfa
+#           and image entry has one, because their criterion is known only in
+#           a report. At most 110 characters.
+#
+# Plain text, with code written as it is typed (<main>, alt=""). Each text is
+# a shorter form of its card and adds no fact the card does not have. The
+# words follow docs/plain-language.md.
+
+axe_rules:
+  image-alt:
+    fix:
+      - 'Add alt text that says what the image means.'
+      - 'In a link or button, say what it does.'
+      - 'Only decoration? Use alt="".'
+    check: 'Read the image with a screen reader. It has no alt text.'
+  color-contrast:
+    fix:
+      - 'Change the text or background color to reach 4.5:1, or 3:1 for large text.'
+      - 'Change it once, in the shared color setting.'
+    check: 'Check the two colors with a contrast checker.'
+  link-name:
+    fix:
+      - 'Say where the link goes: with text, alt text on its image, or aria-label.'
+      - 'Remove an empty link that repeats the one beside it.'
+    check: 'Open the list of links in a screen reader. This link has no name.'
+  label:
+    fix:
+      - 'Add a visible <label> whose "for" matches the field''s id.'
+      - 'Do not use a placeholder as the only label.'
+    check: 'Tab to the field with a screen reader. It says no name.'
+  html-has-lang:
+    fix:
+      - 'Add the language in the page template, such as <html lang="en">.'
+    check: 'Look at <html> in the page code. It has no lang.'
+  tabindex:
+    fix:
+      - 'Change a tabindex above 0 to 0, or remove it.'
+      - 'Put the code in reading order.'
+    check: 'Press Tab through the page. Focus gets here out of order.'
+    impact: 'Keyboard and screen reader users cannot predict where focus goes next.'
+  target-size:
+    fix:
+      - 'Make the control at least 24 by 24 pixels, or add space around it.'
+    check: 'Read its width and height in the developer tools.'
+    impact: 'People with limited hand control can miss it, or press the wrong one.'
+  link-in-text-block:
+    fix:
+      - 'Underline links inside text, in the shared style.'
+    check: 'Turn on a grayscale filter. The link looks like the text around it.'
+  region:
+    fix:
+      - 'Put the content in the right landmark: <header>, <nav>, <main>, <aside> or <footer>.'
+      - 'Fix it once, in the shared template.'
+    check: 'Open the list of landmarks in a screen reader. This content is in none of them.'
+    impact: 'Screen reader users who move by landmark can miss this content.'
+  landmark-one-main:
+    fix:
+      - 'Put the page''s own content in one <main>.'
+    check: 'Open the list of landmarks in a screen reader. There is no main.'
+    impact: 'Screen reader users cannot jump to the main content.'
+  page-has-heading-one:
+    fix:
+      - 'Mark the page''s title as its one <h1>.'
+      - 'Mark the section titles below it as <h2> and <h3>.'
+    check: 'Open the list of headings in a screen reader. There is no level 1.'
+    impact: 'Screen reader users cannot jump to the title, or hear what the page is.'
+  heading-order:
+    fix:
+      - 'Set the heading one level below the heading before it.'
+      - 'Change its size with CSS, not with its level.'
+    check: 'Open the list of headings in a screen reader. The levels skip a step here.'
+    impact: 'Screen reader users can think a section is missing.'
+  accesskeys:
+    fix:
+      - 'Give each accesskey its own key, or remove it.'
+    check: 'Search the page code for accesskey. Two elements have the same key.'
+    impact: 'Keyboard users cannot tell what the shortcut will do.'
+  area-alt:
+    fix:
+      - 'Give each <area> an alt that says where it goes.'
+      - 'Give the map''s image its own alt.'
+    check: 'Tab to the area with a screen reader. It says no name.'
+  aria-allowed-attr:
+    fix:
+      - 'Move the attribute to the element people use, such as the button.'
+      - 'Or use a native element, or a role that supports it.'
+    check: 'Look up the role in WAI-ARIA. It does not support this attribute.'
+  aria-allowed-role:
+    fix:
+      - 'Remove the role, or put it on an element that allows it.'
+    check: 'Look up the element in ARIA in HTML. It does not allow this role.'
+    impact: 'Screen readers can say the wrong kind of element.'
+  aria-braille-equivalent:
+    fix:
+      - 'Give the element a name to go with aria-braillelabel.'
+      - 'Give it an aria-roledescription to go with aria-brailleroledescription.'
+      - 'Or remove the braille attribute.'
+    check: 'Open the Accessibility panel in the developer tools. The matching name is missing.'
+  aria-command-name:
+    fix:
+      - 'Add text or an aria-label that says what it does.'
+      - 'Better: use a real <button> or <a href>.'
+    check: 'Go to the control with a screen reader. It says no name.'
+  aria-conditional-attr:
+    fix:
+      - 'Native checkbox: remove aria-checked.'
+      - 'Table row that opens: use role="treegrid" on the table. If not, remove the attribute.'
+    check: 'Go to it with a screen reader. The state it says can be wrong.'
+  aria-deprecated-role:
+    fix:
+      - 'Use a current role, or a real list (<ul> or <ol>).'
+    check: 'Read the role in the page code. ARIA no longer uses it.'
+  aria-dialog-name:
+    fix:
+      - 'Point aria-labelledby at the dialog''s title, or add an aria-label.'
+    check: 'Open the dialog with a screen reader on. It says no name.'
+    impact: 'Screen reader users are not told what the dialog is for.'
+  aria-hidden-body:
+    fix:
+      - 'Remove aria-hidden="true" from <body>, and from any script that adds it.'
+      - 'Behind an open dialog, hide only the rest of the page.'
+    check: 'Read the page with a screen reader. It reads nothing.'
+  aria-hidden-focus:
+    fix:
+      - 'Hide it from everyone: display: none or hidden.'
+      - 'Or show it to everyone: remove aria-hidden.'
+      - 'Must it stay in view, but not be used? Add inert.'
+    check: 'Press Tab with a screen reader on. Focus lands here and nothing useful is read.'
+  aria-input-field-name:
+    fix:
+      - 'Point aria-labelledby at the visible label.'
+      - 'Better: use a native field with a <label>.'
+    check: 'Tab to the field with a screen reader. It says no name.'
+  aria-meter-name:
+    fix:
+      - 'Point aria-labelledby at the text that says what it measures, or add an aria-label.'
+    check: 'Go to the meter with a screen reader. It does not say what it measures.'
+  aria-progressbar-name:
+    fix:
+      - 'Point aria-labelledby at the text that names the task, or add an aria-label.'
+    check: 'Go to the progress bar with a screen reader. It does not say which task it is.'
+  aria-prohibited-attr:
+    fix:
+      - 'Move the name to the link or button people use.'
+      - 'A picture? Add role="img".'
+    check: 'Go to it with a screen reader. Its aria-label may not be read.'
+  aria-required-attr:
+    fix:
+      - 'Add the missing attribute, and keep its value up to date.'
+      - 'Better: use the native element.'
+    check: 'Go to it with a screen reader. It does not say its state or level.'
+  aria-required-children:
+    fix:
+      - 'Put the item roles directly inside the container.'
+      - 'Give any wrapper in between role="none".'
+    check: 'Look inside it in the developer tools. An item role is missing or wrong.'
+  aria-required-parent:
+    fix:
+      - 'Put the item inside its container role, such as tablist.'
+      - 'Not part of a widget? Remove its role.'
+    check: 'Look around it in the developer tools. Its container role is missing.'
+  aria-roles:
+    fix:
+      - 'Correct the role, such as button for "btn".'
+      - 'Better: use the native element. No role fits? Remove it.'
+    check: 'Read the role in the page code. Browsers do not know it.'
+  aria-text:
+    fix:
+      - 'Put role="text" around plain text only, or remove it.'
+    check: 'Go to the link or control inside it with VoiceOver. It says nothing.'
+    impact: 'Screen reader users reach a control that says nothing.'
+  aria-toggle-field-name:
+    fix:
+      - 'Put text in the control, or point aria-labelledby at its label.'
+      - 'Better: use a native checkbox or radio button with a <label>.'
+    check: 'Go to the control with a screen reader. It says no name.'
+  aria-tooltip-name:
+    fix:
+      - 'Put the text inside the tooltip element.'
+      - 'Point the control''s aria-describedby at the tooltip.'
+    check: 'Tab to the control with a screen reader. It does not read the tooltip.'
+  aria-treeitem-name:
+    fix:
+      - 'Put text in the item, or add an aria-label.'
+    check: 'Move through the tree with a screen reader. This item says no name.'
+    impact: 'Screen reader users cannot tell this item from the others.'
+  aria-valid-attr:
+    fix:
+      - 'Correct the spelling, such as aria-labelledby for aria-labeledby.'
+      - 'No such attribute? Remove it.'
+    check: 'Look up the attribute in WAI-ARIA. It does not exist.'
+  aria-valid-attr-value:
+    fix:
+      - 'Use a value the attribute allows.'
+      - 'If the value is an id, make sure one element on the page has it.'
+    check: 'Look up the attribute in WAI-ARIA. It does not take this value.'
+  autocomplete-valid:
+    fix:
+      - 'Use a value from WCAG''s list, such as email or given-name.'
+      - 'None fits? Remove autocomplete.'
+    check: 'Read the autocomplete value. It is not on WCAG''s list of input purposes.'
+  avoid-inline-spacing:
+    fix:
+      - 'Remove !important from line-height, letter-spacing and word-spacing in the style attribute.'
+    check: 'Use a text spacing tool. The space in this text does not change.'
+  blink:
+    fix:
+      - 'Remove <blink> and keep its text.'
+      - 'To make it stand out, use bold or a border.'
+    check: 'Search the page code for "blink". Many browsers no longer show it blinking.'
+  button-name:
+    fix:
+      - 'Put text in the button that says what it does.'
+      - 'For an icon button, add text only screen readers read.'
+    check: 'Tab to the button with a screen reader. It says "button" and no name.'
+  bypass:
+    fix:
+      - 'Make the first link on the page "Skip to main content".'
+      - 'Put the content in <main>, and give sections real headings.'
+    check: 'Press Tab from the top. Nothing lets you skip the menus.'
+  color-contrast-enhanced:
+    fix:
+      - 'Need Level AAA? Change the color to reach 7:1, or 4.5:1 for large text.'
+      - 'If your policy asks for Level AA only, you do not have to fix this.'
+    check: 'Check the two colors with a contrast checker.'
+    impact: 'People with low vision can find the text hard to read.'
+  definition-list:
+    fix:
+      - 'In <dl>, put each term (<dt>) before its descriptions (<dd>).'
+      - 'Move anything else into a <dt> or <dd>, or out of the list.'
+    check: 'Look at the <dl> in the page code. Its terms and descriptions do not pair up.'
+  dlitem:
+    fix:
+      - 'Put the <dt> and <dd> inside a <dl>.'
+      - 'Used only for its look? Use a <div> or <p>.'
+    check: 'Look around it in the page code. There is no <dl>.'
+  document-title:
+    fix:
+      - 'Add a <title>. Put the page''s own name first, then the site''s.'
+    check: 'Read the browser tab. It does not name the page.'
+  duplicate-id-aria:
+    fix:
+      - 'Give each element its own id.'
+      - 'Then update the labels and ARIA attributes that use it.'
+    check: 'Search the page code for the id. More than one element has it.'
+  empty-heading:
+    fix:
+      - 'Not a heading? Delete it, and use CSS for space.'
+      - 'A heading? Add text that names the section.'
+    check: 'Open the list of headings in a screen reader. This one is blank.'
+    impact: 'Screen reader users hear a heading that says nothing.'
+  empty-table-header:
+    fix:
+      - 'Heads a row or column? Add text that names it.'
+      - 'Heads nothing? Change <th> to <td>.'
+    check: 'Look at the header cell. It has no text.'
+    impact: 'Screen reader users do not hear what the row or column holds.'
+  form-field-multiple-labels:
+    fix:
+      - 'Join the labels into one <label>.'
+      - 'Move extra help out, and link it with aria-describedby.'
+    check: 'Tab to the field with a screen reader. It can read only one of the labels.'
+  frame-focusable-content:
+    fix:
+      - 'Remove the negative tabindex from the <iframe>.'
+    check: 'Press Tab through the page. Focus never enters the frame.'
+  frame-tested:
+    fix:
+      - 'Your own page? Scan the frame''s address.'
+      - 'Another company''s? Test it by hand, and ask them for accessibility information.'
+    check: 'Use the frame with a keyboard and a screen reader. Axcess did not check inside it.'
+    impact: 'Problems inside the frame can be missed.'
+  frame-title:
+    fix:
+      - 'Add a title that says what the frame holds, such as title="Campus map".'
+    check: 'Go to the frame with a screen reader. It says no name.'
+  frame-title-unique:
+    fix:
+      - 'Give each frame a title that says what it holds.'
+      - 'Frames that show the same thing can share a title.'
+    check: 'Compare the frames'' titles. Different frames have the same one.'
+  html-lang-valid:
+    fix:
+      - 'Use a valid code, such as en, fr-CA or pt-BR.'
+    check: 'Read the lang on <html>. It is not a valid code.'
+  html-xml-lang-mismatch:
+    fix:
+      - 'Keep one correct lang on <html>, and remove xml:lang.'
+    check: 'Read <html> in the page code. lang and xml:lang differ.'
+  identical-links-same-purpose:
+    fix:
+      - 'Different places? Give each link its own words.'
+      - 'Same content? Nothing to fix.'
+    check: 'Open the links with this name. They go to different places.'
+    impact: 'Screen reader users cannot tell the links apart.'
+  image-redundant-alt:
+    fix:
+      - 'Use alt="" when the text beside it says the same.'
+      - 'Or write alt text that adds something.'
+    check: 'Read it with a screen reader. You hear the same words twice.'
+    impact: 'Screen reader users hear the same words twice.'
+  input-button-name:
+    fix:
+      - 'Put the button''s text in value, such as value="Send message".'
+    check: 'Tab to the button with a screen reader. It says "button" and no name.'
+  input-image-alt:
+    fix:
+      - 'Add an alt that says what the button does, such as alt="Search".'
+    check: 'Tab to the button with a screen reader. It does not say what it does.'
+  label-title-only:
+    fix:
+      - 'Add a visible <label> tied to the field.'
+      - 'Keep the title only if it adds a hint.'
+    check: 'Look at the field. No label shows, only a hint.'
+    impact: 'People using touch, a keyboard or a magnifier may never see the hint.'
+  landmark-banner-is-top-level:
+    fix:
+      - 'Site header: move it out of the region around it, beside <main>.'
+      - 'Part of the page: remove role="banner".'
+    check: 'Look around it in the developer tools. It is inside another landmark.'
+    impact: 'Screen reader users find the site header harder to reach.'
+  landmark-complementary-is-top-level:
+    fix:
+      - 'Move it out of the header, menu or footer: beside <main>, or straight inside it.'
+    check: 'Look around it in the developer tools. It is inside another landmark.'
+    impact: 'Screen reader users find side content harder to reach or skip.'
+  landmark-contentinfo-is-top-level:
+    fix:
+      - 'Site footer: move it out of the region around it, beside <main>.'
+      - 'Part of the page: remove role="contentinfo".'
+    check: 'Look around it in the developer tools. It is inside another landmark.'
+    impact: 'Screen reader users find the site footer harder to reach.'
+  landmark-main-is-top-level:
+    fix:
+      - 'Close the header, menu or other region before <main> starts.'
+      - 'A wrapper around the whole page? Remove its landmark role.'
+    check: 'Look around <main> in the developer tools. It is inside another landmark.'
+    impact: 'Screen reader users get a confusing picture of the page.'
+  landmark-no-duplicate-banner:
+    fix:
+      - 'Keep one site header.'
+      - 'Change the others to <div>, or move each into its <article> or <section>.'
+    check: 'Open the list of landmarks in a screen reader. It has more than one banner.'
+    impact: 'Screen reader users cannot tell which one is the site header.'
+  landmark-no-duplicate-contentinfo:
+    fix:
+      - 'Keep one site footer.'
+      - 'Change the others to <div>, or move each into its <article> or <section>.'
+    check: 'Open the list of landmarks in a screen reader. It has more than one site footer.'
+    impact: 'Screen reader users cannot tell which one is the site footer.'
+  landmark-no-duplicate-main:
+    fix:
+      - 'Keep one <main> around the page''s own content.'
+      - 'Change the others to <div>, or hide views that do not show.'
+    check: 'Open the list of landmarks in a screen reader. It has more than one main.'
+    impact: 'Screen reader users can jump to the wrong content.'
+  landmark-unique:
+    fix:
+      - 'Give each one its own name, such as <nav aria-label="Footer">.'
+      - 'Not a real page region? Remove its role.'
+    check: 'Open the list of landmarks in a screen reader. Two have the same type and name.'
+    impact: 'Screen reader users cannot tell the regions apart.'
+  list:
+    fix:
+      - 'Put only <li> straight inside <ul> or <ol>.'
+      - 'Move headings before the list, and wrappers inside each <li>.'
+    check: 'Look inside the list in the page code. It holds other elements.'
+  listitem:
+    fix:
+      - 'Put each <li> straight inside a <ul> or <ol>.'
+      - 'Not a list? Use <div> or <article>.'
+    check: 'Look around the <li> in the page code. It is not in a list.'
+  marquee:
+    fix:
+      - 'Remove <marquee> and show still text.'
+      - 'Must it move? Add a button that stops it.'
+    check: 'Watch the page. The text moves by itself.'
+  meta-refresh:
+    fix:
+      - 'Remove the refresh tag.'
+      - 'New address? Redirect on the server. New content? Add an "Update now" button.'
+    check: 'Open the page and wait. It reloads or moves on by itself.'
+  meta-refresh-no-exceptions:
+    fix:
+      - 'Remove the refresh tag.'
+      - 'New address? Redirect on the server. New content? Add an "Update now" button.'
+    check: 'Search the page source for http-equiv="refresh". Its delay is not 0.'
+    impact: 'People can lose their place when the page changes by itself.'
+  meta-viewport:
+    fix:
+      - 'Remove user-scalable=no and maximum-scale from the viewport tag.'
+    check: 'Read the viewport tag in the page code. It blocks or limits zoom.'
+  meta-viewport-large:
+    fix:
+      - 'Remove maximum-scale from the viewport tag, or set it to 5 or more.'
+    check: 'Read the viewport tag in the page code. It limits zoom to less than 500%.'
+    impact: 'Some people with low vision need to zoom in further.'
+  nested-interactive:
+    fix:
+      - 'Put the two controls side by side, not one inside the other.'
+      - 'Outer element not a control? Remove its role.'
+    check: 'Press Tab through it with a screen reader. The inner control has no name or role.'
+  no-autoplay-audio:
+    fix:
+      - 'Remove autoplay, or add muted.'
+      - 'Must it play? Add a pause button near the start of the page.'
+    check: 'Load the page with sound on. It plays, and no control stops it.'
+  object-alt:
+    fix:
+      - 'Add an aria-label that says what the object is.'
+      - 'Only decoration? Add role="none".'
+    check: 'Go to the object with a screen reader. It says no name.'
+  presentation-role-conflict:
+    fix:
+      - 'Decoration? Remove its tabindex and aria- attributes.'
+      - 'Not decoration? Remove role="none", and give an image alt text.'
+    check: 'Read it with a screen reader. Browsers differ: it can be read or skipped.'
+    impact: 'Screen reader users can land on an empty or confusing item.'
+  role-img-alt:
+    fix:
+      - 'Add an aria-label that says what the image shows.'
+      - 'Only decoration? Add aria-hidden="true".'
+    check: 'Go to it with a screen reader. It says "image" and no name.'
+  scope-attr-valid:
+    fix:
+      - 'Use scope="col" or scope="row", and only on <th>.'
+      - 'Data cell? Remove scope.'
+    check: 'Read the cell''s scope in the page code. It is misspelled, or on a <td>.'
+    impact: 'Screen reader users can hear the wrong header, or none.'
+  scrollable-region-focusable:
+    fix:
+      - 'Add tabindex="0", a role and a name to the scrolling area.'
+      - 'No need to scroll? Remove the fixed height.'
+    check: 'In Safari, press Tab through the page. The area never gets focus, so you cannot scroll it.'
+  select-name:
+    fix:
+      - 'Add a <label> whose "for" matches the list''s id.'
+    check: 'Tab to the list with a screen reader. It says no name.'
+  server-side-image-map:
+    fix:
+      - 'Use <map> with an <area>, link and alt for each region.'
+      - 'Or list the same choices as text links.'
+    check: 'Press Tab. You cannot reach the regions of the image.'
+  skip-link:
+    fix:
+      - 'Give the main content the id the link points to.'
+    check: 'Press Tab once, then Enter. Focus does not move to the content.'
+    impact: 'Keyboard users cannot skip the menus.'
+  summary-name:
+    fix:
+      - 'Put text in <summary> that says what the section holds.'
+    check: 'Tab to it with a screen reader. It says no name.'
+  svg-img-alt:
+    fix:
+      - 'Add an aria-label that says what the graphic means.'
+      - 'Only decoration? Use aria-hidden="true", with no role="img".'
+    check: 'Go to the graphic with a screen reader. It says no name.'
+  table-duplicate-name:
+    fix:
+      - 'Keep the <caption>, and remove the summary attribute.'
+    check: 'Compare the table''s caption and summary. They say the same.'
+    impact: 'Screen reader users hear the same words twice.'
+  td-headers-attr:
+    fix:
+      - 'List only the ids of <th> cells in the same table.'
+      - 'Simple table? Use scope instead of headers.'
+    check: 'Search the table for each id in headers. One is wrong or missing.'
+  th-has-data-cells:
+    fix:
+      - 'Use scope="col" for a column''s header and scope="row" for a row''s.'
+      - 'No data under it? Remove the header, or add the data.'
+    check: 'Move through the table with a screen reader. This header is not read with any cell.'
+  valid-lang:
+    fix:
+      - 'Use a valid code for the passage''s language, such as lang="es".'
+    check: 'Read the element''s lang in the page code. It is not a valid code.'
+  video-caption:
+    fix:
+      - 'Add a captions file with all speech, who speaks, and important sounds.'
+      - 'No sound in the video? Add a text version instead.'
+    check: 'Play the video with captions on. There are none.'
+
+image_findings:
+  essential_missing:
+    fix:
+      - 'Best: use real text instead of the image.'
+      - 'Or add alt text with the same words the image shows.'
+    check: 'Read the image with a screen reader. It does not say the words it shows.'
+    impact: 'Blind people miss the words in the image.'
+  essential_inadequate:
+    fix:
+      - 'Best: use real text instead of the image.'
+      - 'Or give the alt text the same words the image shows.'
+    check: 'Compare the alt text with the words in the image. They do not match.'
+    impact: 'Screen reader users hear other words, or none.'
+  essential_partial:
+    fix:
+      - 'Best: use real text instead of the image.'
+      - 'Or add the missing words to the alt text.'
+    check: 'Compare the alt text with the words in the image. Some are missing.'
+    impact: 'Screen reader users can miss a date, a price or a step.'
+  essential_adequate:
+    fix:
+      - 'Use real text instead of the image, unless its look matters, as in a logo.'
+    check: 'Zoom to 200%. The words in the image blur.'
+    impact: 'People cannot resize, restyle or translate words in an image.'
+  informational_missing:
+    fix:
+      - 'Add alt text that gives the image''s meaning in a short phrase.'
+      - 'A chart? Put its data on the page too.'
+    check: 'Read the image with a screen reader. It has no alt text.'
+    impact: 'Screen reader users miss what the image adds.'
+  logo_missing:
+    fix:
+      - 'Use the name the logo shows as its alt text.'
+      - 'If it is a link, say where it goes, such as "Acme home".'
+    check: 'Read the logo with a screen reader. It has no alt text.'
+    impact: 'Screen reader users cannot tell whose site this is.'
+  decorative_missing:
+    fix:
+      - 'Add alt="" so screen readers skip it.'
+    check: 'Read the image in the page code. It has no alt.'
+    impact: 'Screen reader users can hear a file name that means nothing.'
+  decorative_adequate:
+    fix:
+      - 'If the same words are on the page, use alt="".'
+    check: 'Read it with a screen reader. You can hear the same words twice.'
+    impact: 'Screen reader users can hear the same words twice.'
+  decorative_inadequate:
+    fix:
+      - 'Only decoration? Use alt="".'
+      - 'Its words are nowhere else? Put them in the alt text.'
+    check: 'Compare the alt text with the words in the image.'
+    impact: 'If the words matter, screen reader users miss them.'
+  decorative_partial:
+    fix:
+      - 'Only decoration? Use alt="".'
+      - 'If not, put all its words in the alt text.'
+    check: 'Compare the alt text with the words in the image. Some are missing.'
+    impact: 'Screen reader users hear only some of the words.'
+  informational_adequate:
+    fix:
+      - 'Make sure the alt text gives the key message.'
+      - 'A chart? Put its data on the page too.'
+    check: 'Compare the alt text with what the image tells people.'
+    impact: 'Matching words can still leave out the meaning.'
+  informational_inadequate:
+    fix:
+      - 'Write alt text that gives the key message.'
+      - 'A chart? Put its data on the page too.'
+    check: 'Compare the alt text with the image. It leaves out what the image tells people.'
+    impact: 'Screen reader users miss what the image adds.'
+  informational_partial:
+    fix:
+      - 'Add the missing labels or numbers to the alt text, or to the page.'
+    check: 'Compare the alt text with the image. Some of it is missing.'
+    impact: 'Screen reader users get only part of the information.'
+  logo_adequate:
+    fix:
+      - 'If the logo is a link, say where it goes, such as "Acme home".'
+    check: 'Read the logo with a screen reader. Does it say where the link goes?'
+    impact: 'Screen reader users may not know where the link goes.'
+  logo_inadequate:
+    fix:
+      - 'Use the name the logo shows as its alt text.'
+      - 'If it is a link, say where it goes, such as "Acme home".'
+    check: 'Compare the alt text with the logo. It does not give the name.'
+    impact: 'Screen reader users do not hear whose logo it is.'
+  logo_partial:
+    fix:
+      - 'Use the name as the logo shows it.'
+      - 'If it is a link, say where it goes, such as "Acme home".'
+    check: 'Compare the alt text with the logo. The name is different.'
+    impact: 'Screen reader users may not recognize the organization.'
+  no_meaningful_text_adequate:
+    fix:
+      - 'Make the alt text say what the image is for, not repeat a watermark or file name.'
+    check: 'Compare the alt text with the image.'
+    impact: 'Alt text that repeats stray marks tells people nothing.'
+  no_meaningful_text_inadequate:
+    fix:
+      - 'Only decoration? Use alt="".'
+      - 'If not, write a short description.'
+    check: 'Compare the alt text with the image.'
+    impact: 'Screen reader users can miss what the image shows.'
+  no_meaningful_text_missing:
+    fix:
+      - 'Only decoration? Use alt="".'
+      - 'If not, write a short description. In a link, say where it goes.'
+    check: 'Read the image with a screen reader. It has no alt text.'
+    impact: 'Screen reader users can hear a file name that means nothing.'
+  no_meaningful_text_partial:
+    fix:
+      - 'Real words in the image? Put them all in the alt text.'
+      - 'If not, use a short description, or alt="" for decoration.'
+    check: 'Compare the alt text with the image.'
+    impact: 'Screen reader users can miss some of the words.'
+  unclassified_adequate:
+    fix:
+      - 'Make sure the alt text has every word that matters.'
+      - 'Where you can, use real text instead of the image.'
+    check: 'Compare the alt text with the words in the image.'
+    impact: 'Short alt text can leave out a date or a condition.'
+  unclassified_inadequate:
+    fix:
+      - 'Put the image''s words in the alt text.'
+      - 'Already on the page, or only for looks? Use alt="".'
+    check: 'Compare the alt text with the words in the image. It is empty or different.'
+    impact: 'Screen reader users can miss the words in the image.'
+  unclassified_missing:
+    fix:
+      - 'Put the image''s words in the alt text.'
+      - 'Already on the page, or only for looks? Use alt="".'
+    check: 'Read the image with a screen reader. It has no alt text.'
+    impact: 'Screen reader users can miss the words in the image.'
+  unclassified_partial:
+    fix:
+      - 'Add the missing words to the alt text.'
+      - 'Too many words? Put them on the page beside the image.'
+    check: 'Compare the alt text with the words in the image. Some are missing.'
+    impact: 'Screen reader users can miss a date, a price or a condition.'
+
+semantic_criteria:
+  '2.1.2':
+    fix:
+      - 'Let Tab and Shift+Tab move focus out. Look for a script that blocks Tab.'
+      - 'If it needs another key to leave, say so before and inside it.'
+    check: 'Press Tab and Shift+Tab here. Focus does not leave.'
+  '2.4.4':
+    fix:
+      - 'Name the destination in the link text, such as "Download the 2025 report (PDF)".'
+    check: 'Read the link with the text around it. It does not say where it goes.'
+  '1.4.10':
+    fix:
+      - 'Replace fixed widths with max-width: 100%, and let rows wrap.'
+      - 'Let only tables and maps scroll sideways, in their own box.'
+    check: 'Set the window to 1280 pixels wide and zoom to 400%. The page scrolls sideways.'
+  '2.4.11':
+    fix:
+      - 'Add scroll-padding as tall as the sticky bar.'
+      - 'Or make the bar shorter.'
+    check: 'Press Tab or Shift+Tab to this control. A sticky bar covers all of it, not just part.'
+    impact: 'Keyboard users cannot see which control has focus.'
+  '2.4.3':
+    fix:
+      - 'Remove the tabindex above 0. Links, buttons and form fields need none.'
+      - 'A custom control? Change it to 0, so Tab still reaches it.'
+      - 'To move the element earlier, move it in the page code.'
+    check: 'Press Tab from the top. Focus jumps out of reading order.'
+  '1.4.2':
+    fix:
+      - 'Remove autoplay.'
+      - 'Must it play? Add a pause button near the start of the page.'
+    check: 'Load the page with sound on. It plays, and no control you can reach with Tab stops it.'
+  '2.2.2':
+    fix:
+      - 'Add a pause button people can reach with Tab.'
+      - 'Or do not start the motion by itself.'
+    check: 'Watch the page. The motion does not stop, and no button you can reach with Tab pauses it.'
+  '1.3.2':
+    fix:
+      - 'Put the page code in reading order, and use CSS only for layout.'
+    check: 'Read the page from the top with a screen reader. The order changes the meaning.'
+  '1.4.4':
+    fix:
+      - 'Let the box grow: use min-height, not height, and remove overflow: hidden.'
+    check: 'Zoom to 200%. The text is cut off.'
+  '1.4.12':
+    fix:
+      - 'Let the box grow: use min-height, not height, and let text wrap.'
+    check: 'Use a text spacing tool. The text is cut off.'
+  '1.2.1':
+    fix:
+      - 'Add a transcript on the page: all speech, who speaks, and important sounds.'
+    check: 'Look for a transcript by the player. There is none.'
+  '2.4.6':
+    fix:
+      - 'Name the section''s topic in the heading.'
+    check: 'Read only the heading. It does not say what the section is about.'
+  '3.3.1':
+    fix:
+      - 'Beside each field in error, say what is wrong, in words.'
+      - 'Tie the message to the field with aria-describedby.'
+    check: 'Send the form empty. No text says which field is wrong, or why.'
+  '3.3.2':
+    fix:
+      - 'Add a visible <label> that says what to enter.'
+      - 'A set format? Say so beside the field.'
+    check: 'Look at the field. It does not say what to enter, or in what format.'
+
+markup_rules:
+  markup-placeholder-only:
+    fix:
+      - 'Add a visible <label> tied to the field.'
+      - 'Keep the placeholder only for an example.'
+    check: 'Type in the field. Its only label disappears.'
+  markup-label-for-missing:
+    fix:
+      - 'Make the label''s "for" match the field''s id.'
+      - 'A label for a group? Use <fieldset> and <legend>.'
+    check: 'Click the label. The cursor does not move to a field.'
+  markup-title-repeats-text:
+    fix:
+      - 'Remove the title.'
+      - 'If it was meant to add something, put it in the visible text.'
+    check: 'Read it with a screen reader. You can hear the same words twice.'
+    impact: 'Screen reader users can hear the same words twice.'
+  markup-styled-as-heading:
+    fix:
+      - 'If it starts a section, mark it as a heading at the right level, such as <h2>.'
+    check: 'Open the list of headings in a screen reader. This text is not in it.'
+
+alfa_rules:
+  sia-r1:
+    name: 'The page has no title'
+    fix:
+      - 'Add a <title>. Put the page''s own name first, then the site''s.'
+    check: 'Read the browser tab. It does not name the page.'
+    impact: 'People cannot tell which page they are on.'
+  sia-r2:
+    name: 'Images have no name for screen readers'
+    fix:
+      - 'Add alt text that says what the image means.'
+      - 'Only decoration? Use alt="".'
+    check: 'Read the image with a screen reader. It says no name.'
+    impact: 'Screen reader users get nothing from the image.'
+  sia-r4:
+    name: 'The page does not say what language it is in'
+    fix:
+      - 'Add the language in the page template, such as <html lang="en">.'
+    check: 'Look at <html> in the page code. It has no lang.'
+    impact: 'Screen readers can say the words wrongly.'
+  sia-r5:
+    name: 'The page''s language code is not valid'
+    fix:
+      - 'Use a valid code, such as en or fr-CA.'
+    check: 'Read the lang on <html>. It is not a valid code.'
+    impact: 'Screen readers can say the words wrongly.'
+  sia-r7:
+    name: 'A passage''s language code is not valid'
+    fix:
+      - 'Use a valid code for the passage''s language, such as lang="es".'
+    check: 'Read the element''s lang in the page code. It is not a valid code.'
+    impact: 'Screen readers can say the passage wrongly.'
+  sia-r8:
+    name: 'Form fields have no name for screen readers'
+    fix:
+      - 'Add a visible <label> tied to the field.'
+      - 'A custom field? Point aria-labelledby at its label.'
+    check: 'Go to the field with a screen reader. It says no name.'
+    impact: 'Screen reader users do not know what to enter.'
+  sia-r9:
+    name: 'The page reloads or moves on after a timer'
+    fix:
+      - 'Remove the refresh tag.'
+      - 'New address? Redirect on the server. New content? Add a "Refresh" button.'
+    check: 'Open the page and wait. It reloads or moves on by itself.'
+    impact: 'People who need more time lose their place.'
+  sia-r10:
+    name: 'A field has an autocomplete value browsers do not know'
+    fix:
+      - 'Use a value from WCAG''s list, such as email or given-name.'
+      - 'Not about the user? Remove autocomplete.'
+    check: 'Read the autocomplete value. It is not on WCAG''s list of input purposes.'
+    impact: 'Browsers cannot fill in the person''s details for them.'
+  sia-r11:
+    name: 'Links have no name for screen readers'
+    fix:
+      - 'Say where the link goes: with text, alt text on its image, or aria-label.'
+      - 'Remove an empty link that repeats the one beside it.'
+    check: 'Open the list of links in a screen reader. This link has no name.'
+    impact: 'Screen reader users do not know where the link goes.'
+  sia-r12:
+    name: 'Buttons have no name for screen readers'
+    fix:
+      - 'Put text in the button that says what it does.'
+      - 'An icon button? Add an aria-label.'
+    check: 'Go to the button with a screen reader. It says "button" and no name.'
+    impact: 'Screen reader users do not know what the button does.'
+  sia-r13:
+    name: 'An embedded frame has no name'
+    fix:
+      - 'Add a title that says what the frame holds, such as title="Campus map".'
+    check: 'Go to the frame with a screen reader. It says no name.'
+    impact: 'Screen reader users do not know what the frame holds.'
+  sia-r14:
+    name: 'A control''s name does not include its visible words'
+    fix:
+      - 'Start its name (aria-label or aria-labelledby) with the visible words.'
+      - 'Or remove that attribute, so the visible words are the name.'
+    check: 'Open the Accessibility panel in the developer tools. The name there leaves out the visible words.'
+    impact: 'Voice control fails when people say the words they see.'
+  sia-r15:
+    name: 'Different embedded frames share the same name'
+    fix:
+      - 'Give each frame a title that says what it holds.'
+      - 'Frames with the same purpose can share a name.'
+    check: 'Compare the frames'' names. Different frames have the same one.'
+    impact: 'Screen reader users cannot tell the frames apart.'
+  sia-r16:
+    name: 'Elements with a role miss an attribute it needs'
+    fix:
+      - 'Add the missing attribute, and keep its value up to date.'
+      - 'Better: use the native element.'
+    check: 'Go to it with a screen reader. It does not say its state or level.'
+    impact: 'Screen reader users do not hear if it is on, off, open or closed.'
+  sia-r17:
+    name: 'Hidden content can still get keyboard focus'
+    fix:
+      - 'Hide it from everyone: display: none or hidden.'
+      - 'Or show it to everyone: remove aria-hidden.'
+      - 'Must it stay in view, but not be used? Add inert.'
+    check: 'Press Tab with a screen reader on. Focus lands here and nothing useful is read.'
+    impact: 'Screen reader users land on something they cannot identify.'
+  sia-r24:
+    name: 'A video has no full text version'
+    fix:
+      - 'Add a full text version: all speech, sounds and actions, in order.'
+      - 'Put it on the page, or link to it beside the video.'
+    check: 'Look for a text version by the video. There is none.'
+    impact: 'Deafblind people cannot follow the video.'
+  sia-r27:
+    name: 'A video has no captions'
+    fix:
+      - 'Add a captions file with all speech, who speaks, and important sounds.'
+    check: 'Play the video with captions on. There are none.'
+    impact: 'Deaf and hard of hearing people miss the speech and sounds.'
+  sia-r28:
+    name: 'An image button has no name for screen readers'
+    fix:
+      - 'Add an alt that says what the button does, such as alt="Search".'
+    check: 'Tab to the button with a screen reader. It does not say what it does.'
+    impact: 'Screen reader users do not know what the button does.'
+  sia-r30:
+    name: 'Audio has no transcript'
+    fix:
+      - 'Add a transcript on the page: all speech, who speaks, and important sounds.'
+    check: 'Look for a transcript by the player. There is none.'
+    impact: 'Deaf and hard of hearing people miss what is said.'
+  sia-r35:
+    name: 'A silent video has no text description'
+    fix:
+      - 'Describe the video in text: scenes, actions and words on screen.'
+      - 'Put it beside the video, or link to it.'
+    check: 'Look for a text description by the video. There is none.'
+    impact: 'Blind people get nothing from a silent video.'
+  sia-r37:
+    name: 'A video has no audio description'
+    fix:
+      - 'Publish a version with audio description of what the soundtrack leaves out.'
+    check: 'Listen without watching. You miss something important on screen.'
+    impact: 'Blind people miss what happens on screen.'
+  sia-r38:
+    name: 'A video has no audio description or text version'
+    fix:
+      - 'Add a full text version of the video, or audio description.'
+      - 'Level AA needs audio description.'
+    check: 'Listen without watching. You miss something important on screen.'
+    impact: 'Blind people miss what happens on screen.'
+  sia-r39:
+    name: 'An image''s name is a file name'
+    fix:
+      - 'Replace the file name with alt text that says what the image means.'
+      - 'Only decoration? Use alt="".'
+    check: 'Read the image with a screen reader. It says a file name.'
+    impact: 'Screen reader users hear a file name that means nothing.'
+  sia-r41:
+    name: 'Links with the same name go to different places'
+    fix:
+      - 'Different places? Give each link its own words.'
+      - 'Same content? Nothing to fix.'
+    check: 'Open the links with this name. They go to different places.'
+    impact: 'Screen reader users cannot tell the links apart.'
+  sia-r42:
+    name: 'An item is not inside its container'
+    fix:
+      - 'Put the item inside its container role: <li> in <ul>, or a tab in a tab list.'
+      - 'Not part of a widget? Remove its role.'
+    check: 'Look around it in the developer tools. Its container role is missing.'
+    impact: 'Screen reader users do not hear what the item belongs to.'
+  sia-r43:
+    name: 'A graphic has no name for screen readers'
+    fix:
+      - 'Add an aria-label that says what the graphic means.'
+      - 'Only decoration? Use aria-hidden="true", with no role="img".'
+    check: 'Go to the graphic with a screen reader. It says no name.'
+    impact: 'Screen reader users miss what the graphic means.'
+  sia-r44:
+    name: 'The page is locked to one orientation'
+    fix:
+      - 'Remove the CSS that rotates the page in one orientation.'
+    check: 'Turn the device. The page does not turn with it.'
+    impact: 'People who cannot turn their device must read sideways.'
+  sia-r45:
+    name: 'A table cell''s headers list points to the wrong cells'
+    fix:
+      - 'List only the ids of header cells in the same table.'
+      - 'Simple table? Use scope instead of headers.'
+    check: 'Search the table for each id in headers. One is wrong or missing.'
+    impact: 'Screen reader users hear a value without its header.'
+  sia-r46:
+    name: 'A table header is not linked to any data cells'
+    fix:
+      - 'Line the header up with its data cells.'
+      - 'No data? Change <th> to <td>, or remove it.'
+    check: 'Move through the table with a screen reader. This header is not read with any cell.'
+    impact: 'Screen reader users can hear the wrong header, or none.'
+  sia-r47:
+    name: 'Page code blocks zoom or limits it'
+    fix:
+      - 'Remove user-scalable=no and maximum-scale from the viewport tag.'
+    check: 'Read the viewport tag in the page code. It blocks or limits zoom.'
+    impact: 'Some people with low vision cannot make the text bigger.'
+  sia-r50:
+    name: 'Sound starts by itself with no way to stop it'
+    fix:
+      - 'Remove autoplay, or add muted.'
+      - 'Must it play? Add a pause button near the start of the page.'
+    check: 'Load the page with sound on. It plays, and no control stops it.'
+    impact: 'The sound can drown out a screen reader.'
+  sia-r62:
+    name: 'Links in text stand out by color alone'
+    fix:
+      - 'Underline links inside text, in the shared style.'
+      - 'Keep a clear cue on hover and focus too.'
+    check: 'Turn on a grayscale filter. The link looks like the text around it.'
+    impact: 'People who cannot see the color miss the link.'
+  sia-r63:
+    name: 'An embedded object has no name'
+    fix:
+      - 'Add an aria-label that says what the object is.'
+      - 'Only decoration? Add aria-hidden="true".'
+    check: 'Go to the object with a screen reader. It says no name.'
+    impact: 'Screen reader users may not know it is there.'
+  sia-r64:
+    name: 'Headings have no text'
+    fix:
+      - 'Not a heading? Delete it, and use CSS for space.'
+      - 'A heading? Add text that names the section.'
+    check: 'Look at the heading in the Accessibility panel of the developer tools. It has no name.'
+    impact: 'Screen reader users hear a heading that says nothing.'
+  sia-r65:
+    name: 'Nothing shows which element has keyboard focus'
+    fix:
+      - 'Remove outline: none, or add a focus style with 3:1 contrast.'
+    check: 'Press Tab to it. Nothing shows that it has focus.'
+    impact: 'Keyboard users lose their place.'
+  sia-r66:
+    name: 'Text misses the stricter Level AAA contrast ratio'
+    fix:
+      - 'Need Level AAA? Change the color to reach 7:1, or 4.5:1 for large text.'
+    check: 'Check the two colors with a contrast checker.'
+    impact: 'People with low vision can find the text hard to read.'
+  sia-r67:
+    name: 'Decoration can still reach screen readers'
+    fix:
+      - 'Decoration? Remove its tabindex and aria- attributes.'
+      - 'Not decoration? Give it a real name.'
+    check: 'Look at its code. It is marked as decoration and also named or focusable.'
+    impact: 'Screen reader users can hear an image that should be skipped.'
+  sia-r68:
+    name: 'A container is missing the items it needs'
+    fix:
+      - 'Put the item roles directly inside the container, such as a row in a table.'
+      - 'Remove empty rows used for space.'
+    check: 'Look inside it in the developer tools. The items it needs are missing.'
+    impact: 'Screen reader users cannot move through it.'
+  sia-r69:
+    name: 'Text does not stand out enough from its background'
+    fix:
+      - 'Change the text or background color to reach 4.5:1, or 3:1 for large text.'
+      - 'Text on a photo? Put it on a solid panel.'
+    check: 'Check the two colors with a contrast checker.'
+    impact: 'People with low vision or color blindness cannot read the text.'
+  sia-r71:
+    name: 'Text is justified'
+    fix:
+      - 'Align the text to one side: text-align: start.'
+    check: 'Look at the paragraph. The gaps between words are uneven.'
+    impact: 'Some people with cognitive disabilities cannot follow the text.'
+  sia-r73:
+    name: 'Lines of text are too close together'
+    fix:
+      - 'Set line-height to 1.5 or more on body text.'
+      - 'Leave a clear gap between paragraphs.'
+    check: 'Read the line height in the developer tools. It is under 1.5 times the text size.'
+    impact: 'Some people lose their place between lines.'
+  sia-r74:
+    name: 'Text size is set in pixels'
+    fix:
+      - 'Set the text size in rem, not px.'
+      - 'Do not set the font size of <html> in px, or rem will not grow. Use 100%, or leave it out.'
+    check: 'Make the browser''s default text bigger. This text does not grow.'
+    impact: 'People who set bigger text in the browser do not get it here.'
+  sia-r76:
+    name: 'A table header does not work as a header'
+    fix:
+      - 'Labels a column? Add scope="col". A row? Add scope="row".'
+      - 'Labels nothing? Change <th> to <td>.'
+    check: 'Move through the table with a screen reader. This header is not read.'
+    impact: 'Screen reader users hear values without their row or column.'
+  sia-r77:
+    name: 'A table cell has no header'
+    fix:
+      - 'Give each column, or each row, of data a header cell (<th>).'
+      - 'Only layout? Remove the <th> cells.'
+    check: 'Move to the cell with a screen reader. No header is read.'
+    impact: 'Screen reader users hear the value without knowing what it is for.'
+  sia-r80:
+    name: 'Line height is set in a fixed unit'
+    fix:
+      - 'Set line-height as a number, such as 1.5, not in px.'
+    check: 'Make the browser''s default text bigger. The lines crowd together.'
+    impact: 'Lines can overlap when people make the text bigger.'
+  sia-r81:
+    name: 'Links with the same name may go to different places'
+    fix:
+      - 'Different places? Give each link its own words.'
+      - 'Same page? Nothing to fix.'
+    check: 'Open the links with this name. They go to different places.'
+    impact: 'Screen reader users cannot tell the links apart.'
+  sia-r84:
+    name: 'Keyboard users cannot scroll this area'
+    fix:
+      - 'Add tabindex="0", a role and a name to the scrolling box.'
+      - 'No need to scroll? Remove the fixed size.'
+    check: 'In Safari, press Tab through the page. The box never gets focus, so you cannot scroll it.'
+    impact: 'Keyboard users cannot reach the hidden part.'
+  sia-r90:
+    name: 'A control has another control inside it'
+    fix:
+      - 'Put the two controls side by side, not one inside the other.'
+      - 'Outer element not a control? Remove its role.'
+    check: 'Press Tab through it with a screen reader. The inner control has no name or role.'
+    impact: 'Screen reader users do not know what they have reached.'
+  sia-r91:
+    name: 'Letter spacing is locked'
+    fix:
+      - 'Remove !important from letter-spacing in the style attribute.'
+    check: 'Use a text spacing tool. The space between letters does not change.'
+    impact: 'People who need more space between letters cannot get it.'
+  sia-r92:
+    name: 'Word spacing is locked'
+    fix:
+      - 'Remove !important from word-spacing in the style attribute.'
+    check: 'Use a text spacing tool. The space between words does not change.'
+    impact: 'People who need more space between words cannot get it.'
+  sia-r93:
+    name: 'Line height is locked'
+    fix:
+      - 'Remove !important from line-height in the style attribute.'
+    check: 'Use a text spacing tool. The space between lines does not change.'
+    impact: 'People who need more space between lines cannot get it.'
+  sia-r94:
+    name: 'Menu items have no name'
+    fix:
+      - 'Put text in the menu item that says what it does.'
+      - 'Only an icon? Add an aria-label.'
+    check: 'Move through the menu with a screen reader. This item says no name.'
+    impact: 'Screen reader users cannot tell the choices apart.'
+  sia-r95:
+    name: 'Keyboard users cannot reach controls inside a frame'
+    fix:
+      - 'Remove the negative tabindex from the <iframe>.'
+    check: 'Press Tab through the page. Focus never enters the frame.'
+    impact: 'Keyboard users cannot use the controls in the frame.'
+  sia-r96:
+    name: 'The page reloads or moves on by itself'
+    fix:
+      - 'Remove the refresh tag.'
+      - 'New address? Redirect on the server. New content? Add a "Refresh" button.'
+    check: 'Search the page source for http-equiv="refresh". Its delay is not 0.'
+    impact: 'People lose their place when the page changes by itself.'
+  sia-r110:
+    name: 'Role values are misspelled or not allowed'
+    fix:
+      - 'Correct the role, such as button for "btn".'
+      - 'Better: use the native element. No role needed? Remove it.'
+    check: 'Read the role in the page code. Browsers do not know it.'
+    impact: 'Screen reader users do not know what the element is.'
+  sia-r111:
+    name: 'Controls are smaller than 44 by 44 pixels'
+    fix:
+      - 'Make the area people press at least 44 by 44 pixels. Use padding, not margin.'
+    check: 'Read its width and height in the developer tools.'
+    impact: 'People with limited hand control can miss it, or press the wrong one.'
+  sia-r113:
+    name: 'Buttons or links are too small and too close together'
+    fix:
+      - 'Make the control at least 24 by 24 pixels, or add space around it.'
+    check: 'Read its width and height in the developer tools.'
+    impact: 'People with limited hand control can press the wrong one.'
+  sia-r116:
+    name: 'Expandable sections have no name'
+    fix:
+      - 'Put text in <summary> that says what the section holds.'
+    check: 'Tab to it with a screen reader. It says no name.'
+    impact: 'Screen reader users do not know what the section holds.'

@@ -293,7 +293,7 @@ function useProgramAccess() {
 }
 
 /** What a row shows; a setting of this browser also has its key. */
-type Row = Pick<Setting, "label" | "description"> & { options: ReadonlyArray<Option<string>> };
+type Row = Pick<Setting, "label" | "description" | "choicesBelow"> & { options: ReadonlyArray<Option<string>> };
 
 function SettingRow({
   row,
@@ -306,7 +306,16 @@ function SettingRow({
 }) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-3 px-5 py-4 xl:flex-row xl:items-center xl:justify-between xl:gap-8">
+    <div
+      className={cn(
+        "flex flex-col gap-3 px-5 py-4",
+        // Five choices of two words each leave the words beside them a column
+        // about 130px wide, so that row keeps them under its words on a wide
+        // screen too. Not a drop-down list: every setting here shows all its
+        // choices at once (SC 3.2.4 Consistent Identification, Level AA).
+        !row.choicesBelow && "xl:flex-row xl:items-center xl:justify-between xl:gap-8",
+      )}
+    >
       <div className="min-w-0">
         <p id={`${id}-label`} className="text-sm font-semibold text-fg">
           {row.label}

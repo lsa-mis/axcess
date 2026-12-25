@@ -209,7 +209,7 @@ def _static_alfa_config(**overrides: object) -> CrawlConfig:
         ('{"axe_level": "AA"}', "2.1", "2.2"),
     ],
 )
-async def test_the_engines_run_the_scan_version(
+async def test_the_checks_are_built_for_the_scan_version(
     tmp_db: sqlite3.Connection,
     monkeypatch: pytest.MonkeyPatch,
     existing_config: str | None,
@@ -219,15 +219,15 @@ async def test_the_engines_run_the_scan_version(
     monkeypatch.setattr(orchestrator, "alfa_availability", lambda: AlfaAvailability(True))
     if existing_config is not None:
         _interrupted_scan(tmp_db, existing_config)
-    # Every rule engine (axe, and Alfa's worker in the scan browser's tab)
-    # is built from the config ``build_page_checks`` gets, so recording
-    # its version records the version they run.
+    # What the page fetcher is given. That it hands this on to both rule
+    # engines is tested on a real page (tests/integration/test_wcag_version_crawl.py).
     seen: list[str] = []
     real_build = orchestrator.build_page_checks
 
-    async def recording_build(config: CrawlConfig, *args: Any, **kwargs: Any) -> Any:
-        seen.append(config.wcag_version)
-        return await real_build(config, *args, **kwargs)
+    async def recording_build(*args: Any, **kwargs: Any) -> Any:
+        checks = await real_build(*args, **kwargs)
+        seen.append(checks.fetcher_kwargs()["wcag_version"])
+        return checks
 
     monkeypatch.setattr(orchestrator, "build_page_checks", recording_build)
     async with httpx.AsyncClient(transport=httpx.MockTransport(_site)) as client:

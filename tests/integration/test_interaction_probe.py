@@ -24,6 +24,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
@@ -31,7 +32,9 @@ from structlog.testing import capture_logs
 
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.interaction import InteractionProbe, safety
-from audit.analyzer.interaction.safety import guard_closes_tabs_of
+from audit.analyzer.interaction.safety import asks_by_itself, guard_closes_tabs_of
+from audit.analyzer.responsive import ResponsiveProbe
+from audit.crawler.js_fetcher import JsFetcher
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "site" / "interaction"
 
@@ -671,8 +674,16 @@ async def _new_tabs(browser, class_page, *, session=False):  # type: ignore[no-u
         if opener and not guard_closes_tabs_of(opener):
             await tab.close()
 
+    by_itself: list[str] = []
+
+    async def note_who_asks(route):  # type: ignore[no-untyped-def]
+        if await asks_by_itself(route.request):
+            by_itself.append(urlsplit(route.request.url).path)
+        await route.fallback()
+
     if session:  # what a sign-in scan does with a tab a site opens
         context.on("page", close_opened)
+        await context.route("**/*", note_who_asks)
     home = f"http://127.0.0.1:{server.server_port}/"
     try:
         page = await context.new_page()
@@ -683,6 +694,10 @@ async def _new_tabs(browser, class_page, *, session=False):  # type: ignore[no-u
             may_send=lambda url: url.startswith(home),
         ).run(page)
         assert page.url == home
+        if session:
+            # The form is sent because of a press, so a sign-in scan holds its
+            # address to the stricter rule: no token in it.
+            assert by_itself == ["/"]
         return result, [one for one in asked if one[1] != "/favicon.ico"], len(context.pages), home
     finally:
         await context.close()
@@ -887,6 +902,31 @@ async def test_a_button_that_opens_a_tab_reports_where_it_pointed(browser) -> No
         )
     finally:
         await context.close()
+
+
+async def test_a_page_with_its_own_back_button_is_checked_to_the_end(page, axe) -> None:  # type: ignore[no-untyped-def]
+    """Click-Through presses it. It led to the empty page that a new tab starts with, so
+    every check after it looked at nothing (found 2026-12-24)."""
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        body = """<h1>Course</h1><button onclick="history.back()">Go back</button>
+        <button onclick="document.body.append('More')">Show more</button>
+        <p style="width:900px">Wider than a small window</p>"""
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.context.route("https://site.test/**", site)
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=page.context,
+        axe_analyzer=axe,
+        interaction_probe=InteractionProbe(axe=axe),
+        responsive_probe=ResponsiveProbe(),
+    )
+
+    result = await fetcher.fetch("https://site.test/")
+
+    assert (result.interaction_clicks_succeeded, result.interaction_states) == (2, 1)
+    assert result.responsive_findings
 
 
 async def test_time_budget_retains_earlier_evidence_and_removes_guard(page) -> None:  # type: ignore[no-untyped-def]

@@ -15,6 +15,7 @@ import re
 import secrets
 import sqlite3
 import uuid
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -27,11 +28,13 @@ from audit.protected.models import (
     AgentEnrollmentCreate,
     AgentEnrollmentRecord,
     AgentEnrollmentStatus,
+    CompanionEvent,
     ProtectedArtifactCreate,
     ProtectedArtifactRecord,
     ProtectedAuditEvent,
     ProtectedIndexFinding,
     ProtectedIndexPipeline,
+    ProtectedLeftOut,
     ProtectedPageIndex,
     ProtectedScanCreate,
     ProtectedScanRecord,
@@ -846,6 +849,51 @@ def record_protected_audit_event(
         return _insert_audit_event(conn, event=event)
 
 
+def get_protected_left_out(conn: sqlite3.Connection, *, scan_id: int) -> ProtectedLeftOut:
+    """What a hosted scan could not check, from the events that its companion sent.
+
+    When a sign-in ends, the next run starts over at the first page. It comes
+    again to each page that could not be checked, so only the latest run counts
+    those: a sum of all runs would count one page twice. A page that was checked
+    keeps its first result, so what that result lacks counts whatever the run.
+    """
+    rows = conn.execute(
+        """
+        SELECT run, event_type, reason, COUNT(*) AS times, SUM(ai_unanswered) AS ai_unanswered
+          FROM (SELECT event_type, json_extract(details_json, '$.reason') AS reason,
+                       json_extract(details_json, '$.ai_unanswered') AS ai_unanswered,
+                       SUM(event_type = ?) OVER (ORDER BY id) AS run
+                  FROM protected_audit_events
+                 WHERE scan_id = ?)
+         GROUP BY run, event_type, reason
+         ORDER BY run
+        """,
+        (CompanionEvent.CRAWL_STARTED.event_type, scan_id),
+    ).fetchall()
+    listed = {(event.event_type, event.reason): event for event in CompanionEvent}
+    sent: defaultdict[int, Counter[CompanionEvent]] = defaultdict(Counter)
+    for row in rows:
+        event = listed.get((row["event_type"], row["reason"]))
+        if event is not None:
+            sent[row["run"]][event] = row["times"]
+    runs = [ProtectedLeftOut.in_one_run(events) for events in sent.values()]
+    without_alfa = conn.execute(
+        """
+        SELECT page_count - alfa_pages_scanned AS pages FROM scans
+         WHERE id = ? AND json_extract(config_json, '$.alfa_enabled')
+        """,
+        (scan_id,),
+    ).fetchone()
+    latest = runs[-1] if runs else ProtectedLeftOut.in_one_run(Counter())
+    return ProtectedLeftOut(
+        pages=latest.pages,
+        pages_without_alfa=max(0, without_alfa["pages"]) if without_alfa else 0,
+        pages_without_ai=sum(run.pages_without_ai for run in runs),
+        ai_off_reason=next((run.ai_off_reason for run in runs if run.ai_off_reason), None),
+        pages_ai_unanswered=sum(row["ai_unanswered"] or 0 for row in rows),
+    )
+
+
 def record_protected_page_index(
     conn: sqlite3.Connection,
     *,
@@ -941,6 +989,7 @@ def record_protected_page_index(
                     "finding_count": len(page.findings),
                     "axe_evaluated": page.axe_evaluated,
                     "alfa_evaluated": page.alfa_evaluated,
+                    "ai_unanswered": page.ai_unanswered,
                 },
             ),
         )

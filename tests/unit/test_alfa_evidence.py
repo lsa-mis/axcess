@@ -11,13 +11,14 @@ import pytest
 from audit.analyzer.alfa import _parse_finding
 from audit.analyzer.alfa_evidence import (
     bounded_evidence_json,
+    element_html,
     humanize_target,
     normalize_finding,
     parse_evidence,
 )
 from audit.db import repo
 from audit.evaluation import get_page_evidence
-from audit.exports.audit_report import issue_locations
+from audit.exports.audit_report import _locations_for_row
 from audit.exports.collector import collect_scan
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.markdown_report import render_markdown
@@ -142,7 +143,7 @@ def test_legacy_normalization_is_consistent_without_mutating_storage(
             exported_link
             == f"https://audit.example/app/scans/{scan}/pages/{page}#finding-{finding_id}"
         )
-    locations, _ = issue_locations(tmp_db, row)
+    locations, _ = _locations_for_row(tmp_db, row)
     assert locations[0].description == "Text “Same”"
     assert locations[0].selector == "Text “Same”"
     assert "background sizing" in locations[0].detail
@@ -162,6 +163,71 @@ def test_legacy_normalization_is_consistent_without_mutating_storage(
         ).fetchone()[0]
         == LEGACY
     )
+
+
+def test_evidence_on_every_page_is_read_once_and_each_occurrence_stays_its_own(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shared header stores the same evidence on every page of a large report."""
+    scan = int(
+        tmp_db.execute(
+            "INSERT INTO scans (seed_url,status,config_json) VALUES ('https://example.test/','completed','{}')"
+        ).lastrowid
+    )
+    for path in ("c", "a", "b"):
+        page = int(
+            tmp_db.execute(
+                "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode) "
+                "VALUES (?, ?, 200, 'js')",
+                (scan, f"https://example.test/{path}"),
+            ).lastrowid
+        )
+        for outcome in ("failed", "cant_tell"):
+            repo.upsert_alfa_finding(
+                tmp_db,
+                page_id=page,
+                scan_id=scan,
+                rule_id="sia-r69",
+                wcag_sc="1.4.3",
+                wcag_scs="1.4.3",
+                wcag_level="AA",
+                help="WCAG 1.4.3: Contrast (Minimum)",
+                help_url="https://alfa.siteimprove.com/rules/sia-r69",
+                target_selector='{"type":"text","data":"Menu"}',
+                failure_summary="Alfa requires expert review.",
+                html_snippet=f"<header>{path}</header>",
+                target_hash=outcome,
+                engine_outcome=outcome,
+                engine_evidence_json=LEGACY,
+            )
+    read: list[dict[str, object]] = []
+
+    def counted(finding: dict[str, object]) -> dict[str, object]:
+        read.append(finding)
+        return normalize_finding(finding)
+
+    monkeypatch.setattr(a11y_queries, "normalize_finding", counted)
+    a11y_queries._read_alfa.cache_clear()
+    groups = a11y_queries.grouped_by_rule(tmp_db, scan)
+    a11y_queries._read_alfa.cache_clear()
+
+    # Once for each outcome: what the evidence means depends on it.
+    assert len(read) == 2
+    assert [group["outcome_group"] for group in groups] == ["failed", "cant_tell"]
+    for group in groups:
+        # By the page's address, not in the order the scan found them.
+        assert [found["html_snippet"] for found in group["findings"]] == [
+            "<header>a</header>",
+            "<header>b</header>",
+            "<header>c</header>",
+        ]
+        for found in group["findings"]:
+            stored = tmp_db.execute(
+                "SELECT id, page_id, pipeline, engine_outcome, target_selector, failure_summary, "
+                "html_snippet, engine_evidence_json FROM page_a11y_findings WHERE id = ?",
+                (found["id"],),
+            ).fetchone()
+            assert found == {**found, **normalize_finding(dict(stored))}
 
 
 def test_failed_expectation_excludes_passed_expectation_and_target_messages() -> None:
@@ -230,6 +296,50 @@ def test_long_diagnostics_keep_incomplete_notice_in_every_text_export(state: str
         assert "Incomplete evidence" in rendered
         assert "**Diagnostic:**" in rendered
         assert "Why it failed" not in rendered
+
+
+def test_element_html_is_what_the_page_wrote() -> None:
+    """Alfa saves an element as JSON; an export that shows its code shows HTML."""
+    link = (
+        '{"type":"element","name":"a","attributes":[{"type":"attribute","name":"href",'
+        '"value":"/a?b=1&c=2"},{"type":"attribute","name":"class","value":"cta"}],"text":"A < B"}'
+    )
+    assert element_html(link) == '<a href="/a?b=1&amp;c=2" class="cta">A &lt; B</a>'
+    # An image has no closing tag, and its text is nothing.
+    image = (
+        '{"type":"element","name":"img","attributes":'
+        '[{"type":"attribute","name":"src","value":"a.png"}],"text":""}'
+    )
+    assert element_html(image) == '<img src="a.png">'
+    assert element_html(f"[{link},{image}]").endswith('</a> <img src="a.png">')
+    assert element_html('{"type":"text","data":"Some text"}') == "Some text"
+    assert element_html('{"type":"document"}') == ""
+    # Not such JSON: another check's HTML, or a record cut short.
+    assert element_html("<p>Hello</p>") == "<p>Hello</p>"
+    assert element_html(link[:-5]) == link[:-5]
+
+
+def test_element_html_marks_what_the_record_does_not_hold() -> None:
+    """A record is a summary: a link with words must not read as an empty one."""
+    # The runner keeps at most two attributes, and nothing inside the element.
+    link = (
+        '{"type":"element","path":"/html[1]/body[1]/a[1]","name":"a","attributes":'
+        '[{"name":"class","value":"nav"},{"name":"href","value":"/about"}]}'
+    )
+    assert element_html(link) == '<a class="nav" href="/about" …>…</a>'
+    # An image holds nothing, so only its attributes can be missing.
+    image = '{"type":"element","name":"img","attributes":[{"name":"src","value":"a.png"}]}'
+    assert element_html(image) == '<img src="a.png" …>'
+    assert element_html(f"[{link},{image}]") == (
+        '<a class="nav" href="/about" …>…</a> <img src="a.png" …>'
+    )
+    assert element_html('{"type":"element","name":"button","attributes":{"invalid":true}}') == (
+        "<button …>…</button>"
+    )
+    # An older record has every attribute and the element's own words. It says
+    # nothing of the elements inside it: this link can hold an image.
+    logo = '{"type":"element","name":"a","attributes":[{"name":"href","value":"/"}],"text":""}'
+    assert element_html(logo) == '<a href="/">…</a>'
 
 
 def test_unknown_structured_target_is_compact_and_known_text_stays_readable() -> None:

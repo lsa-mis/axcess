@@ -59,6 +59,8 @@ _NAMES = {
     "Sheet",
     "Sheets",
     "Siteimprove",
+    # Named in the motion check's hint, as a kind of video it misses (2026-12-23).
+    "YouTube",
     "XPath",
     "Level",
     "Enter",
@@ -103,7 +105,14 @@ _PHRASES = (
     # (ExportMenu.tsx); both are proper names.
     "University of Michigan Information and Technology Services",
     "Accessibility Team",
-    "Claude Code",  # product name, in the fix brief's export hints, lib/terms.ts
+    # The college the LSA audit report export is for (lib/terms.ts,
+    # EXPORT_FORMAT_HINT.xlsx), a proper name.
+    "University of Michigan College of Literature, Science, and the Arts",
+    # The Export panel's checkbox, named in that export's hint ("Turn on
+    # Remove private details (redact) before ..."): a term in
+    # docs/plain-language.md's table, matched whole.
+    "Remove private details",
+    "Claude Code",  # product name
     # Google's own menu and item names, as Google writes them, in "Sign in to
     # Google for Google files" ("File, Details"): matched whole, so a lone
     # "File" or "Details" elsewhere still fails.

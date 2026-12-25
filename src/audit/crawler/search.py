@@ -17,6 +17,7 @@ from audit.analyzer.alfa import AlfaError
 from audit.analyzer.alfa_states import AlfaPageChecks, AlfaStateCheck
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
 from audit.analyzer.interaction import DEFAULT_BLOCKED_LABELS, RevealedViolation
+from audit.analyzer.interaction.safety import mark_operated, open_page
 from audit.crawler import url_policy
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
 
@@ -215,8 +216,11 @@ class SearchExplorer:
                         result = page.locator(self.config.results_selector).nth(index)
                         href = await result.get_attribute("href", timeout=self.config.timeout_ms)
                         if href:
-                            candidate = urljoin(page.url, href)
-                            remember(candidate)
+                            # One that cannot be read, such as "https://[site]/x",
+                            # is passed over, as on any page (``discover_links``).
+                            # It ended the whole search until 2026-12-24.
+                            with suppress(ValueError):
+                                remember(urljoin(page.url, href))
                             clicked += 1
                             continue
                         if not await self._can_click(result):
@@ -267,11 +271,7 @@ class SearchExplorer:
 
     async def _open_results(self, page: Page, result_page: int, *, reset: bool = False) -> None:
         if reset or url_policy.normalize(page.url) != self.entry_url:
-            response = await page.goto(
-                self.entry_url, wait_until="load", timeout=self.config.timeout_ms
-            )
-            if response is None:
-                await page.reload(wait_until="load", timeout=self.config.timeout_ms)
+            await open_page(page, self.entry_url, timeout_ms=self.config.timeout_ms)
         if not self.can_visit(page.url):
             raise ValueError("out_of_scope")
         for field in self.config.fields:
@@ -282,6 +282,7 @@ class SearchExplorer:
             kind = await locator.get_attribute("type")
             if (kind or "").lower() in {"password", "file", "hidden", "submit", "button"}:
                 raise ValueError("unsafe_field")
+            mark_operated(page)  # Not sooner: the page may need to check its session first.
             if field.kind == "select":
                 await locator.select_option(label=field.value, timeout=self.config.timeout_ms)
             else:

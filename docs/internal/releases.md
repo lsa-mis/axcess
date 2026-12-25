@@ -51,8 +51,10 @@ page, under **Artifacts** (you need to be signed in to GitHub).
 
 A new test build on the same branch cancels one that is still in progress
 (`cancel-in-progress: true`). It never cancels a release's builds: they run
-in a separate group. Two release runs never cancel each other either; the
-second waits until the first finishes.
+in a separate group. A release that is running is never cancelled either: a
+second run waits until it finishes. GitHub keeps only one run waiting, so a
+third takes the second's place. No change is lost, because the third builds
+the same `main` or a later one.
 
 ### The build jobs
 
@@ -62,7 +64,8 @@ second waits until the first finishes.
 | `build-windows` ("Windows x64 desktop artifact") | `windows-2022` | `axcess-windows-x64` |
 | `build-linux` ("Linux x64 AppImage") | `ubuntu-22.04` | `axcess-linux-x64` |
 
-Both jobs use Python 3.13 and Node 22 and run the same steps in this order:
+All three jobs use Python 3.13 and Node 22 and run the same steps in this
+order:
 
 1. Build the React review app in `src/audit/web/frontend`.
 2. Install the pinned [Siteimprove Alfa](../glossary.md#siteimprove-alfa)
@@ -73,14 +76,19 @@ Both jobs use Python 3.13 and Node 22 and run the same steps in this order:
 6. Bundle Tesseract [OCR](../glossary.md#ocr) into `desktop/ocr-runtime`.
    macOS installs it with Homebrew and runs
    `desktop/scripts/bundle-tesseract-macos.sh`. Windows installs it with
-   Chocolatey and runs `desktop/scripts/bundle-tesseract-windows.ps1`.
+   Chocolatey and runs `desktop/scripts/bundle-tesseract-windows.ps1`, which
+   downloads the English language data itself, checked by SHA-256, because
+   Tesseract's installer can leave it out without an error. Linux installs it
+   with apt and runs `desktop/scripts/bundle-tesseract-linux.sh`.
 7. Freeze the Python backend with PyInstaller (`desktop/backend.spec`) into
    `desktop/backend-dist`.
 8. Package with Electron Forge. macOS runs `npm run make` with up to three
    attempts. Windows runs `npm run make:windows`: Forge packages the app,
    `scripts/make-windows-installer.cjs` has electron-builder wrap that folder
    in the NSIS installer and write `latest.yml`, and
-   `scripts/verify-packaged.cjs` checks the packaged app.
+   `scripts/verify-packaged.cjs` checks the packaged app. Linux runs
+   `npm run make:linux`, the same with `scripts/make-linux-appimage.cjs`,
+   which makes the AppImage.
 9. On Windows, check the installer's accessibility:
    `desktop/scripts/check-installer-accessibility.ps1` installs Axcess on
    the runner, runs Microsoft's Axe.Windows (pinned by version and SHA-256)
@@ -186,8 +194,8 @@ built-in token, so no repository secrets are involved.
    artifacts: `Axcess-0.2.3-Mac-Apple-Silicon.dmg`,
    `Axcess-0.2.3-Windows-Installer.exe` with its `.blockmap`,
    `Axcess-0.2.3-Windows-Portable.zip`, `Axcess-0.2.3-Linux.AppImage` and
-   `latest.yml`: one file per platform, and the two the Windows updater
-   reads. It stops if any is missing, or if there are more than these six.
+   `latest.yml`: the four files people download, and the two the Windows
+   updater reads. It stops if any is missing, or if there are more than these six.
    There is no second name for any file. The site's download links open
    `https://github.com/lsa-mis/axcess/releases/latest`, and the script in
    `site/src/components/DownloadLink.astro` points each at its file in that
@@ -216,8 +224,20 @@ The notes come from the message of the commit the workflow built:
   signed preview that needs right-click and Open on first launch.
 
 For a pull request merge commit, the subject is GitHub's "Merge pull request"
-line, so the body you write when merging is what readers see. There is no
-other changelog.
+line, so the body you write when merging is what readers see. If you only press
+the merge button, the body is the pull request's title and nothing else. The
+first notes for 0.2.15 were lost that way.
+
+So write the notes in a file, such as
+[release-notes/0.2.15.md](release-notes/0.2.15.md). It holds only what readers
+see, so it has no title of its own. Merge the pull request that has the notes
+last, right before the release, and give the merge that file:
+
+```bash
+gh pr merge <number> --merge --body-file docs/internal/release-notes/0.2.15.md
+```
+
+[CHANGELOG.md](../../CHANGELOG.md) lists every change in more detail.
 
 ## What does not gate a release
 
@@ -391,7 +411,8 @@ has to make because the workflow does not.
    `run-browser-tests` label, which runs the "Integration suites" job.
 4. If "Detection evaluations" ran on the pull request, confirm it passed.
 5. Write the merge commit message as release notes. Its body becomes the
-   "What changed" section.
+   "What changed" section. [Release notes](#release-notes) says how to keep
+   them from getting lost.
 
 ### Merge, then run the release
 

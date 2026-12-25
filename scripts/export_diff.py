@@ -23,8 +23,8 @@ Usage, from the checkout that has this script (the branch)::
     #    failed render, 2 means there was nothing to compare.
     python scripts/export_diff.py compare /tmp/exports-base /tmp/exports-branch
 
-Leave out ``--blob-dir`` and the workbooks embed no evidence screenshots, so
-the screenshot embedding goes uncompared; compare warns when that happened.
+Leave out ``--blob-dir`` and the LSA audit report has no pictures, so they go
+uncompared; compare warns when that happened.
 
 ``render --db PATH --out DIR [--blob-dir DIR] [--scan ID ...]``
     Takes a consistent snapshot of ``PATH`` through SQLite's backup API from
@@ -36,8 +36,8 @@ the screenshot embedding goes uncompared; compare warns when that happened.
     written as the raw ``.xlsx`` and as its semantic fingerprint
     (``.xlsx.json``) for reading diffs. The UI base URL, Markdown generation
     time and workbook audit date are pinned, so a render is reproducible.
-    ``--blob-dir`` passes a read-only blob store, as the route does, so
-    workbooks embed evidence screenshots. ``manifest.json`` records the
+    ``--blob-dir`` passes a read-only blob store, as the route does, so the
+    LSA audit report has its pictures. ``manifest.json`` records the
     snapshot's SHA-256 so compare can tell a data change from a code change,
     and lists the protected scans skipped because the route refuses them.
     ``DIR`` must be new or empty. Exits 2, having written nothing, when a
@@ -55,7 +55,7 @@ the screenshot embedding goes uncompared; compare warns when that happened.
     same way. Exits 2 when neither directory holds an export. The manifests
     are never compared as content; compare warns when both renders came from
     the same ``audit`` package, read different database snapshots, or did
-    not both embed evidence from the same ``--blob-dir``.
+    not both read pictures from the same ``--blob-dir``.
 
 Rendering goes through ``tests/support/export_render.py``, which calls the
 route's own entry points (``collect_scan``, the per-format renderers,
@@ -144,7 +144,7 @@ def _render(args: argparse.Namespace) -> int:
         print(f"error: output directory is not empty: {out}", file=sys.stderr)
         return 2
     if args.blob_dir and not Path(args.blob_dir).is_dir():
-        # A mistyped path would silently render workbooks without evidence.
+        # A mistyped path would silently render workbooks without pictures.
         print(f"error: blob directory not found: {args.blob_dir}", file=sys.stderr)
         return 2
     blob_store = BlobStore(Path(args.blob_dir)) if args.blob_dir else None
@@ -165,7 +165,7 @@ def _render(args: argparse.Namespace) -> int:
     written = 0
     print(f"audit package: {audit_package}")
     if blob_store is None:
-        print("note: no --blob-dir, so workbooks embed no evidence screenshots")
+        print("note: no --blob-dir, so the LSA audit report has no pictures")
 
     with tempfile.TemporaryDirectory(prefix="export-diff-") as scratch:
         copy = Path(scratch) / "audit.db"
@@ -375,14 +375,12 @@ def _warn_on_manifests(left: Path, right: Path) -> None:
             side for side, blobs in (("a", left_blobs), ("b", right_blobs)) if blobs is None
         )
         print(
-            f"warning: render {missing} ran without --blob-dir, so workbook evidence "
-            "screenshots were not compared",
+            f"warning: render {missing} ran without --blob-dir, so the LSA audit "
+            "report's pictures were not compared",
             file=sys.stderr,
         )
     elif left_blobs != right_blobs:
-        print(
-            "warning: the two renders embedded evidence from different --blob-dir", file=sys.stderr
-        )
+        print("warning: the two renders read pictures from different --blob-dir", file=sys.stderr)
 
 
 def _compare(args: argparse.Namespace) -> int:
@@ -455,7 +453,9 @@ def main(argv: list[str] | None = None) -> int:
     render = commands.add_parser("render", help="render all exports from a database copy")
     render.add_argument("--db", required=True, help="source audit.db (opened read-only)")
     render.add_argument("--out", required=True, help="new or empty output directory")
-    render.add_argument("--blob-dir", help="blob store to embed workbook evidence from (read-only)")
+    render.add_argument(
+        "--blob-dir", help="blob store to read the LSA audit report's pictures from (read-only)"
+    )
     render.add_argument(
         "--scan", type=int, action="append", help="limit to this scan id (repeatable)"
     )

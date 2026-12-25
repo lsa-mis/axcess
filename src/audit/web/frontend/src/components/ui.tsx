@@ -4,12 +4,11 @@ import { createElement, forwardRef, useEffect, useId, useLayoutEffect, useRef, u
 import { Check, ChevronDown, ChevronRight, ScanEye } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "../lib/cn";
-import type { Severity, FindingStatus, ReviewDecision, ScanStatus } from "../api/types";
+import { inAppPath } from "../lib/webAddress";
+import type { Severity, FindingStatus, ScanStatus } from "../api/types";
 import type { ScanHold } from "../lib/scanProgress";
 import {
   OPENS_NEW_WINDOW,
-  REVIEW_DECISION_HELP,
-  REVIEW_DECISION_LABEL,
   scanStatusLabel,
   STATUS_HELP,
   STATUS_LABEL,
@@ -36,29 +35,15 @@ export function StatusChip({ value }: { value: FindingStatus }) {
 }
 
 /**
- * What a person decided about an element in the page inspector, as a chip.
- * The same neutral chip as StatusChip, for the same reason: it is a
- * person's workflow decision, not a severity, so its three values look
- * alike and differ by their words alone (the words carry the meaning, never
- * colour, SC 1.4.1 Use of Color, Level A).
- */
-export function ReviewDecisionChip({ value }: { value: ReviewDecision | null }) {
-  const key = value ?? "none";
-  return (
-    <span title={REVIEW_DECISION_HELP[key] || undefined} className={WORKFLOW_CHIP}>
-      {REVIEW_DECISION_LABEL[key]}
-    </span>
-  );
-}
-
-/**
  * How far a person has got checking a page's occurrences in the page
  * inspector: "Not checked yet", "3 of 19 checked" or "All checked". The
- * same neutral chip as StatusChip and ReviewDecisionChip: it is a person's
- * progress, not a severity, so it is not colour-coded. "All checked" adds a
- * check mark, so a finished page stands out by shape, not only by words,
- * and in forced colors too (the icon is drawn in the text colour). The
- * words say the count, so "partly checked" says how much is left.
+ * same neutral chip as StatusChip: it is a person's progress, not a
+ * severity, so it is not colour-coded. The inspector's own counts are words
+ * with no chip, because they stand beside buttons (ElementReview). "All
+ * checked" adds a check mark, so a finished page stands out by shape, not
+ * only by words, and in forced colors too (the icon is drawn in the text
+ * colour). The words say the count, so "partly checked" says how much is
+ * left.
  */
 export function CheckedChip({ checked, total }: { checked: number; total: number }) {
   const done = total > 0 && checked >= total;
@@ -572,10 +557,23 @@ const VARIANT_CLASSES: Record<Variant, string> = {
   link: "report-link border-0 bg-transparent px-1 py-0 underline motion-safe:active:scale-100",
 };
 
-/** Flat button variants. */
+/**
+ * Flat button variants.
+ *
+ * ``busy``: the button's own request is under way. It looks and says that it
+ * is not available, and a press does nothing, but it keeps focus. Use it, not
+ * ``disabled``, while an answer is awaited: a browser takes focus away from a
+ * disabled button, so the reader was left on nothing, at the top of the page.
+ * ``disabled`` is for what cannot be done at all. SC 2.4.3 Focus Order (Level
+ * A); WAI-ARIA APG, "Focusability of disabled controls"
+ * (https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/). Several
+ * screens still do the same by hand, with ``aria-disabled`` and a check in
+ * ``onClick``: prefer this.
+ */
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
   size?: Size;
+  busy?: boolean;
 };
 // forwardRef so callers that must move focus back to the trigger, a
 // disclosure closing on Escape, for one, can hold the element itself
@@ -590,11 +588,14 @@ export function buttonClasses(variant: Variant = "secondary", size: Size = "md")
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  function Button({ variant = "secondary", size = "md", className, ...rest }, ref) {
+  function Button({ variant = "secondary", size = "md", busy = false, className, onClick, ...rest }, ref) {
     return (
       <button
         ref={ref}
-        className={cn(buttonClasses(variant, size), className)}
+        className={cn(buttonClasses(variant, size), busy && "cursor-not-allowed opacity-60", className)}
+        {...(busy && { "aria-disabled": true })}
+        // Also stops a busy submit button, and Enter in its form.
+        onClick={busy ? (event) => event.preventDefault() : onClick}
         {...rest}
       />
     );
@@ -1076,11 +1077,14 @@ export function Checkbox({
   error?: string;
 }) {
   const showWarning = tone === "warning" && checked;
-  // The hint used to sit inside the label and so inside the accessible
-  // name, which made every row's name a paragraph. It is a description now,
-  // the same relationship `describedBy` always had.
+  // The hint is a description, the same relationship `describedBy` always had.
+  // It sits inside the label, so that a press on it counts, and there it is a
+  // part of the name too: every row's name was a paragraph, and a screen reader
+  // said the hint twice. So a row with one takes its name from the label's own
+  // words (`aria-labelledby`), which HTML alone cannot say.
   const generatedId = useId();
   const inputId = id ?? generatedId;
+  const labelId = `${inputId}-label`;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
   const description = [hint ? hintId : null, error ? errorId : null, describedBy]
@@ -1107,6 +1111,7 @@ export function Checkbox({
         name={name}
         disabled={disabled}
         aria-invalid={error ? true : undefined}
+        aria-labelledby={hint ? labelId : undefined}
         aria-describedby={description || undefined}
         // 22×22 visual control. Padding on the parent label provides the
         // 44×44 hit zone. Border-strong gives 3:1 or more against every
@@ -1123,7 +1128,9 @@ export function Checkbox({
         )}
       />
       <span className="flex flex-col gap-0.5 text-fg">
-        <span className="leading-snug">{label}</span>
+        <span id={labelId} className="leading-snug">
+          {label}
+        </span>
         {hint && (
           <span id={hintId} className="text-xs text-fg-muted">
             {hint}
@@ -1234,6 +1241,11 @@ const TYPEAHEAD_RESET_MS = 500;
  * `data-value` on the trigger and on each option carries the raw value, so
  * tests and tooling can pick an option without depending on its wording.
  *
+ * `busy` is `Button`'s: the choice is being saved, so the box cannot be
+ * opened, but it keeps focus. With `disabled`, a status saved from a table row
+ * left the reader on nothing (heard with Orca, 2026-12-08). SC 2.4.3 Focus
+ * Order (Level A).
+ *
  * An option's `detail` is its second line, in the open list only (2026-12-17,
  * for the page inspector's Page state list): the box stays as short as the
  * label, and the list still says everything a reader needs to choose (SC
@@ -1252,6 +1264,7 @@ export function Select({
   id,
   className,
   disabled = false,
+  busy = false,
   "aria-describedby": extraDescribedBy,
 }: {
   label: string;
@@ -1264,6 +1277,7 @@ export function Select({
   id?: string;
   className?: string;
   disabled?: boolean;
+  busy?: boolean;
   "aria-describedby"?: string;
 }) {
   const generated = useId();
@@ -1299,6 +1313,7 @@ export function Select({
   const last = () => move(options.length, -1);
 
   const openAt = (index: number) => {
+    if (busy) return;
     setActive(enabled(index) ? index : first());
     setOpen(true);
   };
@@ -1430,12 +1445,13 @@ export function Select({
           aria-describedby={describedBy || undefined}
           data-value={value}
           disabled={disabled}
+          aria-disabled={busy || undefined}
           onClick={() => (open ? setOpen(false) : openAt(selectedIndex))}
           onKeyDown={onKeyDown}
           // Clicks in the list keep focus here (see its onMouseDown), so a
           // blur means focus really went elsewhere.
           onBlur={() => setOpen(false)}
-          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {/* Every option is laid out invisibly in the same cell, so the box
               is as wide as its longest option, as a native select is, and
@@ -1539,7 +1555,7 @@ export function Select({
  * absolute in-app paths, so there is nothing to gain by decorating one.
  */
 export function withReturnTrail(to: string, origin?: string, backTo?: string): string {
-  if (!origin || !backTo || !to.startsWith("/") || to.startsWith("//")) return to;
+  if (!origin || !backTo || !inAppPath(to)) return to;
   const [beforeHash, ...hashParts] = to.split("#");
   const hash = hashParts.length ? `#${hashParts.join("#")}` : "";
   const [path, query = ""] = beforeHash.split("?");
@@ -1606,7 +1622,8 @@ export function PageLink({
   showUrlBelow?: boolean;
   /** Target selector to outline on the inspected page (when known directly). */
   selector?: string | null;
-  /** The occurrence's ID, where a view lists occurrences (see below). */
+  /** The occurrence's ID, where a view lists occurrences: for the link's name
+   *  (see below), and for the inspector to open that one. */
   occurrenceId?: number | null;
   /** Exact element markup (html_snippet), the most reliable locator. */
   snippet?: string | null;
@@ -1653,6 +1670,9 @@ export function PageLink({
     // The snippet (exact element markup) is the reliable locator; the DB caps
     // it at 4000 chars, so mirror that, no point truncating below the source.
     if (snippet) params.set("snippet", snippet.slice(0, 4000));
+    // Several rules can fail on one element, and several elements can have the
+    // same code: this is the one that is meant.
+    if (occurrenceId != null) params.set("occurrence", String(occurrenceId));
     if (issue) params.set("issue", issue);
     if (image) params.set("image", image);
     if (origin) params.set("origin", origin);

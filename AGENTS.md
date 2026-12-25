@@ -125,6 +125,26 @@ other Asana project on behalf of this repo.
   beside the crawl: a page queues its PDFs (`queue_page`) and its worker
   moves on. Never make a page worker await a document download. See
   `docs/internal/document-check.md`.
+- `src/audit/html_tree.py` is the HTML parser that reads every page. Import
+  `HTMLParser` and `Node` from it, never from selectolax. A walk that numbers
+  elements for a report uses its `css_in_turn`: old reports count that way.
+  Read a link's address with its `link_attribute`, which knows SVG drawings.
+  A page as its server sent it goes through its `as_utf_8` once, before
+  anything reads it. Give any other reader of a saved page its `as_text`,
+  never the bytes: the page can still name the encoding it had before.
+  An older report can hold a page as its server sent it. Two places read
+  such a page in their own way, and say why: `_own_addresses` in
+  `image_addresses.py` and `_decode_stored_html` in `page_inspector.py`.
+- `src/audit/image_addresses.py` gives an image the address its own page has
+  for it (`page_images.src_url`, migration 0054). `images` keeps a file once
+  for every report, so `images.src_url_canonical` is where some scan first
+  found the file, which can be another site. Never show or export that one
+  directly: read an image's address with `address_sql`.
+- `src/audit/secrets_in_links.py` finds and hides the secrets inside a link.
+  Two redactors share it: `exports/redaction.py`, for the files a person
+  downloads, and `protected/redaction.py`, for what the AI model is given,
+  for saved notes and for sign-in scans. Change how a link is read there,
+  never in one of the two.
 - `src/audit/synthesizer/` turns raw evidence into image findings, severity,
   priority, remediation, and scan diffs.
 - `src/audit/db/` owns SQLite migrations, transactions, repositories, and the
@@ -142,6 +162,13 @@ other Asana project on behalf of this repo.
   `axcess` and asks it for its data folder; `src/audit/terminal_command.py`
   adds the command to the person's terminal. See `docs/desktop-app.md`.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
+- `src/audit/occurrence_reviews.py` saves a person's answers in the page
+  inspector (migrations 0032, 0053, 0056) and is the only writer of
+  `occurrence_reviews`. `src/audit/repeat_groups.py` lists the confirmed
+  problems of an issue type and says which occurrences are of one kind;
+  `src/audit/element_words.py` names an element in its own words. The
+  inspector, the LSA report and the command all read these. Do not work them
+  out again in the UI.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
 - `src/audit/exports/` renders snapshots for download only.

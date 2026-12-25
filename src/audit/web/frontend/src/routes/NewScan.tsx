@@ -17,7 +17,6 @@ import {
   settingsFromSnapshot,
   toLocalLoginPayload,
   validateScan,
-  mayBePattern,
   withAddressRules,
   type FieldError,
   type FieldKey,
@@ -28,6 +27,7 @@ import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
 import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
 import { hasAddressPassword, startWaitNote } from "../lib/scanQueue";
+import { withScheme } from "../lib/webAddress";
 
 const FIELD_IDS = {
   url: "scan-url",
@@ -69,6 +69,40 @@ function signInIdFrom(raw: string | null): string | null {
  * privacy fact).
  */
 type EndNotice = { reason: SignInEnd; minutes: number; google?: boolean; withGoogle?: boolean };
+
+/**
+ * What was entered in the form, by history entry, so that Back returns to it.
+ * A reader who looked something up in Coverage and went Back used to find an
+ * empty form with every setting at its default. W3C COGA, "Making Content
+ * Usable", "Let Users Go Back" (https://www.w3.org/TR/coga-usable/) names a
+ * Back button that clears what was entered as one to avoid (paraphrased).
+ *
+ * Only Back and Forward return to it, from the report of the scan it started
+ * too, to correct a setting and start again. New scan, opened from another
+ * page, starts empty. Rejected: one form for the whole visit. A page limit
+ * left from an earlier try would still be set, and a scan with the wrong
+ * settings looks like a right one.
+ *
+ * In memory only: a reload starts empty, and nothing is written to storage. A
+ * sign-in scan's confirmations are not kept. They are given for each scan.
+ *
+ * ``from`` is the report whose settings were laid over the form ("Scan again").
+ * None were when they could not be loaded, and Back asks for them once more.
+ */
+const entries = new Map<string, { settings: ScanSettings; from: number | null }>();
+
+/**
+ * The settings without what can be a secret, which a saved report leaves out
+ * too (src/audit/web/scan_settings.py): a typed browser name, by which some
+ * sites let a scanner in, and an address with an "@", which can hold a user
+ * name and password (https://user:password@site/). The box is empty then, and
+ * Start asks for it. Rejected: the address without its password. The site
+ * would turn that scan away, and nothing would have said why.
+ */
+function withoutSecrets(settings: ScanSettings): ScanSettings {
+  const address = (typed: string) => (typed.includes("@") ? "" : typed);
+  return { ...settings, url: address(settings.url), start_at: address(settings.start_at), user_agent: "" };
+}
 
 /**
  * Start a scan: two tabs, one form.
@@ -115,6 +149,7 @@ export default function NewScanRoute() {
   const googleSignInId = mode === "public" ? signInIdFrom(searchParams.get("google_sign_in")) : null;
   const inCard = inHandoff || signInId !== null;
   const inGoogleCard = googleSignInId !== null;
+  const fromScanId = positiveId(searchParams.get("from"));
   const location = useLocation();
   const alreadyWaiting = Boolean((location.state as { alreadyWaiting?: boolean } | null)?.alreadyWaiting);
   const [endNotice, setEndNotice] = useState<EndNotice | null>(null);
@@ -124,6 +159,16 @@ export default function NewScanRoute() {
     params.delete("scan");
     params.delete("sign_in");
     params.delete("google_sign_in");
+    // The chosen tab, pressed while its form is shown, changes nothing. The
+    // press added a step to the history that looked the same, so Back seemed
+    // not to work, and it closed the open groups and moved focus to the address
+    // box. On a card it goes on, to ask what is waiting (below).
+    if (next === mode && !inCard && !inGoogleCard) return;
+    // Only the report's own tab is about the report to scan again. The other one
+    // has its own defaults, so its address must not name the report: the line
+    // above that form said "Loading the settings" for ever and, on the way back
+    // by a press, that they had been copied.
+    if (snapshot && snapshot.mode !== next) params.delete("from");
     setEndNotice(null);
     if (next === "login") {
       params.set("mode", "login");
@@ -143,22 +188,41 @@ export default function NewScanRoute() {
     setSearchParams(params);
   };
 
-  const [settings, setSettings] = useState<ScanSettings>(() =>
-    applyPolicy({ ...policy.defaults, url: searchParams.get("url") ?? "" }, policy),
+  const [settings, setSettings] = useState<ScanSettings>(
+    () =>
+      entries.get(location.key)?.settings ??
+      applyPolicy({ ...policy.defaults, url: searchParams.get("url") ?? "" }, policy),
   );
   // A new tab is a new kind of scan: everything but the address starts from
-  // that mode's defaults, which is also what the default card claims.
+  // that mode's defaults, which is also what the default card claims. Back to
+  // a tab returns to what was entered there. An address left empty stays empty,
+  // and is not filled in from the other tab: it may have held a password
+  // (withoutSecrets).
+  const shownMode = useRef(mode);
   useEffect(() => {
-    setSettings((previous) => applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)));
+    if (shownMode.current === mode) return;
+    shownMode.current = mode;
+    const left = entries.get(location.key);
+    appliedFrom.current = left?.from ?? null; // as at the start (below)
+    setSettings(
+      (previous) =>
+        left?.settings ?? applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
+    );
     setErrors([]);
-  }, [mode]);
+    // Focus goes to the tab when nothing has it (SC 2.4.3 Focus Order, Level A):
+    // the box that had it went with the other tab's form, and after Back this
+    // form's box does not take it (ScanForm). It does not stay on the tab left.
+    const at = document.activeElement;
+    if (at === document.body || at?.getAttribute("role") === "tab") {
+      document.getElementById(scanTabId(mode))?.focus({ preventScroll: true });
+    }
+  }, [mode, location.key]);
 
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [authorized, setAuthorized] = useState(false);
   const [imageAck, setImageAck] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
-  const fromScanId = positiveId(searchParams.get("from"));
   const previousSettings = useQuery({
     queryKey: ["scan-settings", fromScanId],
     queryFn: () => api.getScanSettings(fromScanId ?? 0),
@@ -166,30 +230,44 @@ export default function NewScanRoute() {
     retry: false,
     staleTime: Infinity,
   });
-  // Applied once per scan id and only on the tab the scan belongs to, after
-  // the tab-change reset above, so switching tabs by hand afterwards still
-  // starts that tab from its own defaults.
-  const appliedFrom = useRef<number | null>(null);
+  // Laid over a new form once, and only on the tab the scan belongs to, after
+  // the tab-change reset above. A form that was kept has them already. A tab
+  // chosen by hand afterwards still starts from its own defaults: its address
+  // does not name the scan (selectMode).
+  const appliedFrom = useRef<number | null>(entries.get(location.key)?.from ?? null);
   const snapshot = previousSettings.data;
   useEffect(() => {
     // Not while a card is shown: switching tabs would leave the card.
     if (!snapshot || appliedFrom.current === snapshot.scan_id || inCard || inGoogleCard) return;
     if (snapshot.mode !== mode) {
-      // A link that named the wrong tab: move to the scan's own tab first.
-      setSearchParams((previous) => {
-        const params = new URLSearchParams(previous);
-        params.delete("scan");
-        params.delete("sign_in");
-        if (snapshot.mode === "login") params.set("mode", "login");
-        else params.delete("mode");
-        return params;
-      });
+      // A link that named the wrong tab, or a waiting sign-in whose card came
+      // first and is gone: move to the scan's own tab first. The address is
+      // replaced, since the reader did not make this move: Back came to the
+      // wrong tab again and stayed there, on "Loading the settings".
+      setSearchParams(
+        (previous) => {
+          const params = new URLSearchParams(previous);
+          params.delete("scan");
+          params.delete("sign_in");
+          if (snapshot.mode === "login") params.set("mode", "login");
+          else params.delete("mode");
+          return params;
+        },
+        { replace: true },
+      );
       return;
     }
     appliedFrom.current = snapshot.scan_id;
     setSettings(settingsFromSnapshot(snapshot, policyFor(mode)));
     setErrors([]);
   }, [snapshot, mode, setSearchParams, inCard, inGoogleCard]);
+  // Kept for Back, but not while a report's settings are on their way: when the
+  // reader leaves before they arrive, they are still to be laid over the form.
+  const copyFailed = previousSettings.isError;
+  useEffect(() => {
+    if (fromScanId !== null && appliedFrom.current !== fromScanId && !copyFailed) return;
+    entries.set(location.key, { settings: withoutSecrets(settings), from: appliedFrom.current });
+  }, [location.key, settings, fromScanId, copyFailed]);
 
   const update = (patch: Partial<ScanSettings>) => {
     // The address and the subdomain switch stay in step (withAddressRules).
@@ -511,7 +589,8 @@ export default function NewScanRoute() {
   // so the reader hears what happened first; the next Tab reaches that field.
   useEffect(() => {
     if (endNotice && !inCard && !inGoogleCard) endNoticeRef.current?.focus();
-  }, [endNotice, inCard, inGoogleCard]);
+    // `mode`: again after the move to a report's own tab (above), a new form too.
+  }, [endNotice, inCard, inGoogleCard, mode]);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -520,15 +599,21 @@ export default function NewScanRoute() {
     // An address with wildcards that names no one site needs "Site to start
     // at". The server decides what a pattern is (the browser cannot parse
     // "?" or "[" in a site name), so its answer, already on screen under the
-    // address, names the field here. The server checks again on Start.
-    // An empty box is "missing" whatever the last answer said: that answer
-    // may be about text just deleted, and the check waits for a pause.
-    const startAtProblem = !preview.data?.needs_start_at
+    // address, names the field here. The server checks again on Start, so an
+    // answer about other text than the form now holds says nothing: pressing
+    // Enter right after correcting the site must start the scan, not show the
+    // old message again (PR #92 review). An empty box is "missing" as long as
+    // the answer is about this address, even if its own text was just deleted.
+    const answer = preview.data?.about.url === withScheme(settings.url) ? preview.data : null;
+    const startAt = settings.start_at.trim();
+    const startAtProblem = !answer?.needs_start_at
       ? null
-      : !settings.start_at.trim()
+      : !startAt
         ? START_AT.missing
-        : preview.data.start_at_error;
-    if (startAtProblem && mayBePattern(settings.url)) found.push({ field: "start_at", message: startAtProblem });
+        : answer.about.startAt === startAt
+          ? answer.start_at_error
+          : null;
+    if (startAtProblem) found.push({ field: "start_at", message: startAtProblem });
     setErrors(found);
     setEndNotice(null);
     if (found.length) return;
@@ -547,6 +632,8 @@ export default function NewScanRoute() {
     const params = new URLSearchParams(searchParams);
     params.delete("scan");
     params.delete("sign_in");
+    // A report's settings stay in the form that is left here (selectMode).
+    params.delete("from");
     params.set("mode", "login");
     return `/scans/new?${params.toString()}`;
   })();

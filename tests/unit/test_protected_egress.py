@@ -10,7 +10,9 @@ import pytest
 from audit.protected.egress import (
     EgressViolation,
     ProtectedEgressPolicy,
+    may_hold_secret,
     redact_url,
+    without_secrets,
 )
 
 
@@ -114,6 +116,7 @@ def test_browser_routes_preserve_hash_identity(fragment: str) -> None:
         "#!/callback?code=secret",
         "#/callback?access%255Ftoken=secret",
         "#/path%00",
+        "#/path?page%2500=1",
         "#/path#access_token=secret",
         "#//other.example/path",
         "?token=secret#/projects",
@@ -123,6 +126,71 @@ def test_browser_routes_do_not_relax_secret_checks(suffix: str) -> None:
     policy = ProtectedEgressPolicy(["https://app.example.edu"], resolver=_public_resolver)
     with pytest.raises(EgressViolation):
         policy.validate_page_url(f"https://app.example.edu/{suffix}")
+
+
+@pytest.mark.parametrize(
+    ("address", "kept"),
+    [
+        ("courses?state=MI", "courses"),
+        ("courses?dept=cs&state=MI&page=2", "courses?dept=cs&page=2"),
+        ("home?ticket=ST-1&", "home"),
+        ("?continue=/;SAMLResponse=secret", "?continue=/"),
+        ("?access%255Ftoken=secret&tab=1", "?tab=1"),
+        ("?state=MI;OH&show=staff;faculty", "?show=staff;faculty"),
+        # What follows a secret can be the end of it, also when it reads like a parameter.
+        ("?view=all;ticket=abc;part=secret&tab=1", "?view=all&tab=1"),
+        ("#/courses?state=MI", "#/courses"),
+        ("?key=1#!/courses?session=fall&page=2", "#!/courses?page=2"),
+        ("#/callback;token=secret", ""),
+        ("#!/access_token=secret&expires_in=3600", ""),
+    ],
+)
+def test_the_rest_of_an_address_with_a_secret_can_be_kept(address: str, kept: str) -> None:
+    policy = ProtectedEgressPolicy(["https://app.example.edu"], resolver=_public_resolver)
+    site = "https://app.example.edu/"
+
+    with pytest.raises(EgressViolation, match="sensitive_query_parameter"):
+        policy.validate_page_url(site + address)
+    assert without_secrets(site + address) == site + kept
+    assert policy.validate_page_url(site + kept).url == site + kept
+    # Nothing else is changed, or let through.
+    assert without_secrets(site + kept) == site + kept
+    assert without_secrets("http://a@b/?q=%00;x=a+b&&y") == "http://a@b/?q=%00;x=a+b&&y"
+
+
+@pytest.mark.parametrize(
+    ("address", "kept"),
+    [
+        ("?view=all%3Bticket%3Dsecret&page=2", "?page=2"),
+        ("?next=/confirm?token=secret", ""),
+        ("?next=https%3A%2F%2Fapp.example.edu%2Fgo%3Fticket%3Dsecret&page=2", "?page=2"),
+        ("?next=https://me:secret@app.example.edu/", ""),
+        ("#/courses?next=%2Fgo%3Ftoken%3Dsecret&page=2", "#/courses?page=2"),
+        ("#/confirm%3Btoken%3Dsecret", ""),
+        ("?return_to=https%3A%2F%2Fapp.example.edu%2Fcourses%3Fpage%3D2", None),
+        ("search?q=token&for=state", None),
+        ("page;jsessionid=A1?view=all", None),
+        ("#/session", None),
+        # A code for one private file. Only a redactor has to know it: it changes nothing.
+        ("files/7?verifier=A1", None),
+    ],
+)
+def test_the_scan_opens_no_address_with_a_secret_inside_a_value(
+    address: str, kept: str | None
+) -> None:
+    """The site can go on to an address in a value. And ``url_policy.normalize`` makes one
+    value of "?view=all;ticket=...". ``None``: an address with nothing to hide."""
+    site = "https://app.example.edu/"
+    assert may_hold_secret(site + address) is (kept is not None)
+    assert without_secrets(site + address) == site + (address if kept is None else kept)
+
+
+def test_a_person_can_still_type_a_start_address_with_one_inside_a_value() -> None:
+    """The sign-in goes on from there, and the scan starts where it ends."""
+    policy = ProtectedEgressPolicy(["https://app.example.edu"], resolver=_public_resolver)
+    for path in ("login", "#/login"):
+        start = f"https://app.example.edu/{path}?next=%2Fcourses%3Fstate%3DMI"
+        assert policy.validate_page_url(start).url == start
 
 
 def test_browser_routes_still_require_approved_origin_and_public_dns() -> None:

@@ -101,9 +101,14 @@ def _executable(name: str) -> str:
     return f"{name}.exe" if sys.platform == "win32" else name
 
 
+def packaged() -> bool:
+    """Whether this program came with the app, even if the app's files are now missing."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def find() -> InstalledApp | None:
     """The installed app this program is part of, or None when run from source."""
-    if not getattr(sys, "frozen", False):
+    if not packaged():
         return None
     programs = Path(sys.executable).resolve().parent
     resources = programs.parent.parent

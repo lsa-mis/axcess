@@ -36,30 +36,47 @@ policy, rewrite it as something a teammate would Slack you.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from html import unescape
 from typing import Any
+from urllib.parse import urljoin
 
-from audit import coverage_matrix, evaluation
+from audit import click_paths, coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import (
     STRUCTURED_TARGET_LABEL,
     bounded_summary,
+    element_html,
     normalize_finding,
 )
+from audit.element_words import describe_element, element_title, image_title
+from audit.element_words import shorten as _short
 from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
-from audit.exports.redaction import redact_evidence
+from audit.exports.redaction import redact_evidence, redact_field
+from audit.image_addresses import address_sql, file_address
 from audit.labels import (
     CHECK_LABEL,
     CHECK_TYPES,
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
+    LSA_REPORT,
+    LSA_SHEET_ABOUT,
     PAGE_CHECK_TYPES,
     REVIEW_LANE_LABELS,
 )
+from audit.markdown_text import tags_as_text
+from audit.occurrence_reviews import ScanReviews
+from audit.repeat_groups import TEXT_IN_IMAGE
+from audit.synthesizer.alt_compare import text_shown
+from audit.typed_text import typed_findings, typed_images
 from audit.web import issues as issues_mod
+from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 from audit.web.screen_reader_checks import plain_text as sr_plain_text
 
@@ -263,10 +280,60 @@ class IssueLocation:
     # instance a reader can reproduce and one they cannot: "open the Account
     # menu, then look at the field" versus "load the page".
     revealed_by: str | None = None
+    # Every control to operate, in order, ending with that one. None when the
+    # scan did not save them (``audit.click_paths``).
+    click_path: tuple[str, ...] | None = None
     # The occurrence's own record and review status, for exports that list
     # one row per occurrence (the ITS technical review).
     finding_id: int | None = None
     status: str | None = None
+    # The element's code (HTML) as the check saved it, for an export that
+    # shows it beside the locator (the LSA audit report). None for an image
+    # place, which has no element code. In a redacted export it is read from
+    # the redacted copy of the evidence, like ``description``.
+    html_snippet: str | None = None
+    # What the element says, or the image: a name for the place where no person
+    # gave it a title. The page's own text, and in a redacted export read from
+    # the redacted copy. See ``audit.element_words``, and ``audit.typed_text`` for
+    # what it leaves out.
+    words: str = ""
+    # What the check reported about this place, whole and on one line.
+    # ``detail`` is the same text cut to fit a sentence of the written report
+    # (120 characters), which cuts a contrast result off before its colours.
+    # For an export with room for it (the LSA audit report), which cuts it
+    # itself. In a redacted export it is redacted here, before any reader
+    # cuts it: a cut made first could remove what the redactor needs to see
+    # a secret, such as the end of a quoted form value. None for an image
+    # place.
+    report: str | None = None
+    # The same report as the check's separate messages, without its tool's
+    # lead-in ("Fix any of the following:"), for a cell that shows each on a
+    # line of its own. Redacted before it is split, for the reason above.
+    messages: tuple[str, ...] = ()
+    # Filled only by ``reviewed_locations``. The image as it is placed on this
+    # page (``page_images.id``), the unit a person reviews: one image can be
+    # on several pages, and twice on one.
+    page_image_id: int | None = None
+    # What the person who checked this place wrote about it: "Issue notes" in
+    # the page inspector. Their words, which can quote the page.
+    notes: str = ""
+    # The title they gave the problem, or "".
+    title: str = ""
+    # How many elements, on any page, they marked as repeats of this one.
+    repeats: int = 0
+    # The alt text the local AI model suggested for this image, when a person
+    # asked for one on the Images tab. A lead to check, and it can repeat
+    # words from the image or the page.
+    suggested_alt: str = ""
+    # The image's own file in the blob store (``images.blob_path``), for an
+    # export that shows the picture. None when the scan saved none. Never an
+    # evidence screenshot, which shows the page around the element.
+    image_file: str | None = None
+
+    @property
+    def clicks(self) -> tuple[str, ...]:
+        """What to click to see it, in order, as far as the scan saved it."""
+        return click_paths.known(self.click_path, self.revealed_by)
 
 
 @dataclass(frozen=True)
@@ -450,51 +517,52 @@ def _project_row_for_statuses(
     for finding_id in selected_ids:
         status = status_by_id[finding_id]
         selected_summary[status] = selected_summary.get(status, 0) + 1
-    occurrence_count, page_count = _projected_scope_counts(conn, row.pipeline, selected_ids)
+    by_page = _occurrences_by_page(conn, row.pipeline, selected_ids)
+    occurrence_count = sum(by_page.values())
     high_confidence_occurrences = min(int(row.high_confidence_occurrence_count), occurrence_count)
     return replace(
         row,
         finding_ids=selected_ids,
         status_summary=selected_summary,
         occurrence_count=occurrence_count,
-        page_count=page_count,
+        page_count=len(by_page),
         high_confidence_occurrence_count=high_confidence_occurrences,
     )
 
 
-def _projected_scope_counts(
+def _occurrences_by_page(
     conn: sqlite3.Connection,
     pipeline: str,
     finding_ids: tuple[int, ...],
-) -> tuple[int, int]:
-    """Return occurrence/page counts for one status-filtered finding subset."""
+) -> dict[int, int]:
+    """How many occurrences of these findings each page has, by ``pages.id``.
 
-    finding_ids_json = json.dumps(finding_ids)
+    An image has one occurrence at every place it is in on this scan's pages.
+    """
+
     if pipeline == "image":
-        result = conn.execute(
+        rows = conn.execute(
             """
-            SELECT COUNT(*) AS occurrence_count,
-                   COUNT(DISTINCT p.id) AS page_count
+            SELECT p.id AS page_id, COUNT(*) AS occurrence_count
               FROM findings f
               JOIN page_images pi ON pi.image_id = f.image_id
               JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
              WHERE f.id IN (SELECT value FROM json_each(?))
+             GROUP BY p.id
             """,
-            (finding_ids_json,),
-        ).fetchone()
+            (json.dumps(finding_ids),),
+        )
     else:
-        result = conn.execute(
+        rows = conn.execute(
             """
-            SELECT COUNT(*) AS occurrence_count,
-                   COUNT(DISTINCT page_id) AS page_count
+            SELECT page_id, COUNT(*) AS occurrence_count
               FROM page_a11y_findings
              WHERE id IN (SELECT value FROM json_each(?))
+             GROUP BY page_id
             """,
-            (finding_ids_json,),
-        ).fetchone()
-    if result is None:  # pragma: no cover - aggregate SELECT always returns one row
-        return (0, 0)
-    return (int(result["occurrence_count"] or 0), int(result["page_count"] or 0))
+            (json.dumps(finding_ids),),
+        )
+    return {int(row["page_id"]): int(row["occurrence_count"]) for row in rows}
 
 
 def build_audit_cards(
@@ -569,7 +637,7 @@ def render_audit_report(
     if expert_record["exists"]:
         lines.extend(_expert_evaluation_record(conn, scan.id, expert_record))
         lines.append("")
-    lines.extend(_page_hotspots(conn, scan, cards))
+    lines.extend(_page_hotspots(conn, cards))
     lines.append("")
     lines.extend(_worklist_by_owner(cards))
     lines.append("")
@@ -601,7 +669,7 @@ def render_audit_report(
         "evaluation."
     )
     lines.append("")
-    return "\n".join(lines)
+    return tags_as_text("\n".join(lines))
 
 
 def _expert_evaluation_record(
@@ -960,10 +1028,9 @@ def _coverage_and_method(
         )
         lines.append("")
     alfa_total = scan.alfa_failed_total + scan.alfa_cant_tell_total
-    retained_alfa = sum(1 for finding in scan.a11y_findings if finding.pipeline == "alfa")
-    if alfa_total > retained_alfa:
+    if alfa_total > scan.alfa_saved_total:
         lines.append(
-            f"_Alfa reported {alfa_total} actionable outcome(s), while {retained_alfa} "
+            f"_Alfa reported {alfa_total} actionable outcome(s), while {scan.alfa_saved_total} "
             "page-level evidence record(s) are retained. Per-page evidence may have been capped; "
             "use the totals as coverage context, not as a complete evidence inventory._"
         )
@@ -1025,9 +1092,11 @@ def _dom_state_coverage(interaction: InteractionCoverage) -> list[str]:
                 f"| {page.states} | {page.limit_text} |"
             )
         if len(limited) > _MAX_LIMITED_PAGES:
+            # The LSA audit report lists every one of these pages, with
+            # no cap (lsa_report._about_data).
             lines.append(
                 f"| _…and {len(limited) - _MAX_LIMITED_PAGES} more page(s)_ | | | "
-                f"_see the workbook's {CLICK_THROUGH} sheet_ |"
+                f'_see the "{LSA_SHEET_ABOUT}" sheet of the {LSA_REPORT}_ |'
             )
         lines.append("")
         lines.append(
@@ -1081,7 +1150,7 @@ def _wcag_coverage_matrix() -> list[str]:
     for c in covered:
         lines.append(
             f"| {c.sc} | {c.name} | {c.level} | {lbl[c.method]} "
-            f"| {_clean(c.automated_check)} | {_clean(c.manual_check)} |"
+            f"| {_clean(_strip_html(c.automated_check))} | {_clean(_strip_html(c.manual_check))} |"
         )
     lines.append("")
 
@@ -1095,7 +1164,7 @@ def _wcag_coverage_matrix() -> list[str]:
     lines.append("| SC | Criterion | Lvl | What to test |")
     lines.append("|---|---|---|---|")
     for c in manual:
-        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(c.manual_check)} |")
+        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(_strip_html(c.manual_check))} |")
     return lines
 
 
@@ -1109,15 +1178,16 @@ def _clean(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _page_hotspots(
-    conn: sqlite3.Connection,
-    scan: ExportScan,
-    cards: list[AuditCard],
-) -> list[str]:
-    """Top pages ranked by a severity-weighted count of open findings.
+def _page_hotspots(conn: sqlite3.Connection, cards: list[AuditCard]) -> list[str]:
+    """Top pages ranked by a severity-weighted count of open occurrences.
 
     Lets a team that can only touch a few pages this sprint pick the
     ones where a fix clears the most (and the most severe) issues.
+
+    It counts every open occurrence of every card, not the few places a card
+    lists (``MAX_LOCATIONS_PER_CARD``). Counted from those, a page with
+    hundreds of occurrences lost to one with three that each happened to be
+    first in a card.
     """
     lines = ["## Page hotspots", ""]
     if not cards:
@@ -1125,42 +1195,53 @@ def _page_hotspots(
         return lines
 
     # Weight by severity so one critical outranks several minors.
-    weight = {"Critical": 4.0, "Serious": 3.0, "Moderate": 2.0, "Minor": 1.0}
-    page_score: dict[str, float] = {}
-    page_issue_count: dict[str, int] = {}
-    page_title_for: dict[str, str | None] = {}
+    weight = {"Critical": 4, "Serious": 3, "Moderate": 2, "Minor": 1}
+    load: dict[int, int] = {}
+    occurrences: dict[int, int] = {}
     for card in cards:
-        w = weight.get(card.severity, 1.0)
-        for loc in card.locations:
-            url = loc.page_url or "(unknown)"
-            page_score[url] = page_score.get(url, 0.0) + w
-            page_issue_count[url] = page_issue_count.get(url, 0) + 1
-            if url not in page_title_for:
-                page_title_for[url] = loc.page_title
+        by_page = _occurrences_by_page(conn, card.pipeline, tuple(card.finding_ids))
+        for page_id, count in by_page.items():
+            load[page_id] = load.get(page_id, 0) + weight.get(card.severity, 1) * count
+            occurrences[page_id] = occurrences.get(page_id, 0) + count
 
-    if not page_score:
+    if not load:
         lines.append(
             "_Open issues are present but not pinned to specific pages, "
             "see the issue cards for details._"
         )
         return lines
 
+    # Pages with the same load: the one with more to fix first, then the one
+    # the scan opened first.
+    worst = sorted(load, key=lambda page: (-load[page], -occurrences[page], page))[:MAX_HOTSPOTS]
+    pages = {
+        int(row["id"]): row
+        for row in conn.execute(
+            "SELECT id, url_normalized, title FROM pages"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(worst),),
+        )
+    }
+
     lines.append(
-        "Pages carrying the most (and most severe) open findings. Fixing "
+        "Pages carrying the most (and most severe) open occurrences. Fixing "
         "shared templates here clears issues across the rest of the site too."
     )
     lines.append("")
-    lines.append("| Page | Weighted load | Findings shown |")
+    lines.append("| Page | Weighted load | Occurrences |")
     lines.append("|---|---:|---:|")
-    ranked = sorted(page_score.items(), key=lambda kv: -kv[1])[:MAX_HOTSPOTS]
-    for url, score in ranked:
-        title = page_title_for.get(url)
+    for page_id in worst:
+        url, title = pages[page_id]["url_normalized"], pages[page_id]["title"]
         label = f"{url} ({title})" if title else url
-        lines.append(f"| {_md_escape(_short(label, 90))} | {score:.0f} | {page_issue_count[url]} |")
+        lines.append(
+            f"| {_md_escape(_short(label, 90))} | {load[page_id]} | {occurrences[page_id]} |"
+        )
     lines.append("")
     lines.append(
-        "_Weighted load = sum of severity weights (Critical 4 · Serious 3 · "
-        "Moderate 2 · Minor 1) for the sample locations shown per card._"
+        "_Weighted load: each open occurrence on the page adds the weight of its severity "
+        "(Critical 4 · Serious 3 · Moderate 2 · Minor 1). An element repeated on many pages, "
+        "such as a shared menu, counts only on the first page it was found on. An image counts "
+        "at every place it is shown._"
     )
     return lines
 
@@ -1503,34 +1584,132 @@ def _locations_for_row(
     return locations, overflow
 
 
+# What a rule check's tool writes before its messages. It says nothing about
+# the place.
+_REPORT_LEAD_IN = re.compile(
+    r"^(?:Fix (?:any|all) of the following:"
+    r"|The test target fails the following requirements:)\s*"
+)
+# Alfa's words for "a person must decide", which an export of what a person
+# decided does not need.
+_ALFA_UNDECIDED = "The rule has outstanding questions that must be answered for the test target"
+
+
+def _report_messages(text: str) -> tuple[str, ...]:
+    """A check's report as its separate messages, one line each."""
+    messages: list[str] = []
+    for line in text.splitlines():
+        message = _REPORT_LEAD_IN.sub("", " ".join(line.split())).removeprefix("- ")
+        if message and message != _ALFA_UNDECIDED:
+            messages.append(message)
+    return tuple(messages)
+
+
+# The rule checks whose occurrences are images that need better alt text.
+_ALT_TEXT_RULES = frozenset(
+    {"image-alt", "image-redundant-alt", "input-image-alt", "sia-r2", "sia-r28", "sia-r39"}
+)
+# And those whose occurrences are images, which a report can show. The other one
+# is about an image used as a map (``<img ismap>``), not about its alt text.
+_IMAGE_RULES = _ALT_TEXT_RULES | {"server-side-image-map"}
+_SRC = re.compile(r"""<\w+\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+
+
+def _image_address(html_snippet: str, page_url: str) -> str | None:
+    """The address of the image an occurrence points at, from its saved code.
+
+    The rule check (Alfa) saves an element as JSON, the others as HTML. The
+    address is joined to ``page_url``, where the page was read, as the scan did
+    when it saved the image.
+    None when the code has none: an occurrence is never matched on a guess.
+    """
+    src = ""
+    if html_snippet.lstrip().startswith("{"):
+        try:
+            attributes = json.loads(html_snippet).get("attributes") or []
+        except (AttributeError, ValueError):
+            return None
+        for attribute in attributes:
+            if isinstance(attribute, dict) and attribute.get("name") == "src":
+                src = str(attribute.get("value") or "")
+    else:
+        found = _SRC.search(html_snippet)
+        src = unescape(found[1] or found[2] or "") if found else ""
+    if not src.strip():
+        return None
+    try:
+        return file_address(urljoin(page_url, src.strip()))
+    except ValueError:
+        return None
+
+
 def _locations_for_ids(
     conn: sqlite3.Connection,
     row: Any,
     sample: list[int],
     *,
     redact: bool = False,
+    placements: bool = False,
+    suggestions: Mapping[int, str] | None = None,
 ) -> list[IssueLocation]:
     """Load the locations of one batch of a row's finding ids (redacted when
-    asked; see ``_locations_for_row``)."""
+    asked; see ``_locations_for_row``).
+
+    With ``placements``, for an image issue type, ``sample`` holds
+    ``page_images`` ids instead, and each gives its own location: that is
+    the unit a person reviews (:func:`reviewed_locations`). Either way an
+    image's address is the one at the place located
+    (:mod:`audit.image_addresses`).
+
+    ``suggestions`` adds the alt text suggested for each image, by
+    ``images.id``. A rule check's place then also gets its image's address and
+    file.
+    """
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
+    read: dict[int, dict[str, SavedImage]] = {}
+
+    def images_on(page_id: int) -> dict[str, SavedImage]:
+        """A page's saved images, by address. Read once, however many places are on it."""
+        if page_id not in read:
+            read[page_id] = images_on_page(conn, page_id)
+        return read[page_id]
 
     if row.pipeline in PAGE_CHECK_TYPES:
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
+                   COALESCE(NULLIF(p.final_url, ''), p.url_normalized) AS read_at,
                    a.target_selector, a.html_snippet, a.failure_summary, a.revealed_by,
+                   {click_paths.saved_sql(conn)} AS click_path,
                    a.pipeline, a.engine_outcome, a.engine_evidence_json,
-                   a.id AS finding_id, a.status AS status
+                   a.page_id AS page_id, a.id AS finding_id, a.status AS status
               FROM page_a11y_findings a
               JOIN pages p ON p.id = a.page_id
              WHERE a.id IN ({placeholders})
             """,  # noqa: S608, placeholders are int-only
             tuple(sample),
         ).fetchall()
+        typed = typed_findings(conn, sample)
+        # "axe:image-alt", with or without an outcome after it.
+        rule = row.issue_key.partition(":")[2].partition(":")[0]
         for raw in db_rows:
-            r = normalize_finding(redact_evidence(dict(raw)) if redact else dict(raw))
+            saved = redact_evidence(dict(raw)) if redact else dict(raw)
+            r = normalize_finding(saved)
+            suggested, address, image = "", None, None
+            if suggestions is not None and rule in _IMAGE_RULES:
+                # The saved code, not the redacted copy: an address with a
+                # part taken out would match no image.
+                address = _image_address(str(raw["html_snippet"] or ""), str(raw["read_at"]))
+                if address is not None:
+                    image = images_on(int(raw["page_id"])).get(address)
+                if image is not None and rule in _ALT_TEXT_RULES:
+                    suggested = suggestions.get(image.id, "")
             detail = r["failure_summary"] or ""
+            report = " ".join(str(detail).split())
+            if redact and report:
+                report = redact_field(report)
+            messages = _report_messages(redact_field(str(detail)) if redact else str(detail))
             target = str(r.get("target_display") or r["target_selector"] or "")
             locations.append(
                 IssueLocation(
@@ -1539,13 +1718,13 @@ def _locations_for_ids(
                     description=(
                         target
                         if r["pipeline"] == "alfa"
-                        else _describe_dom_location(target, str(r["html_snippet"] or ""))
+                        else describe_element(target, str(r["html_snippet"] or ""))
                     ),
                     selector=(
                         str(r["target_selector"]) if target == STRUCTURED_TARGET_LABEL else target
                     )
                     or None,
-                    image_url=None,
+                    image_url=address if image is not None else None,
                     detail=(
                         bounded_summary(detail, r.get("engine_evidence_status"), maximum=240)
                         if r["pipeline"] == "alfa"
@@ -1553,28 +1732,62 @@ def _locations_for_ids(
                     )
                     or None,
                     revealed_by=str(r["revealed_by"] or "") or None,
+                    click_path=click_paths.read(r["click_path"]),
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
+                    html_snippet=(
+                        element_html(r["html_snippet"])
+                        if r["pipeline"] == "alfa"
+                        else str(r["html_snippet"] or "")
+                    )
+                    or None,
+                    words=element_title(
+                        str(saved["target_selector"] or ""),
+                        str(saved["html_snippet"] or ""),
+                        typed=r["finding_id"] in typed,
+                    ),
+                    report=report or None,
+                    messages=messages,
+                    suggested_alt=suggested,
+                    image_file=image.file if image is not None else None,
                 )
             )
     else:  # image pipeline
+        # An image is stored once for every scan that saw it (``images`` is
+        # shared), so ``page_images`` links it to pages of other scans of the
+        # same site too. Only this scan's pages are this report's places:
+        # without ``p.scan_id = f.scan_id`` a report listed pages that
+        # another report saved, mixing two scans' evidence (AGENTS.md: never
+        # mix data from different scan_id values). The issue list's own
+        # page query (``issues``) has always kept to one scan.
+        wanted, one_per = ("pi.id", "pi.id") if placements else ("f.id", "f.id, p.id")
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
-                   i.src_url_canonical AS image_url,
+                   p.id AS page_id,
+                   i.id AS image_id, {address_sql(conn)} AS image_url,
+                   i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
+                   pi.id AS page_image_id, pi.alt_text AS alt_text,
+                   pi.context_snippet AS snippet, i.has_svg_text AS drawing,
+                   {TEXT_IN_IMAGE} AS text_in_image,
                    f.id AS finding_id, f.status AS status
               FROM findings f
               JOIN images i ON i.id = f.image_id
               JOIN page_images pi ON pi.image_id = i.id
-              JOIN pages p ON p.id = pi.page_id
-             WHERE f.id IN ({placeholders})
-             GROUP BY f.id, p.id
-            """,  # noqa: S608, placeholders are int-only
+              JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+             WHERE {wanted} IN ({placeholders})
+             GROUP BY {one_per}
+            """,  # noqa: S608, fixed column names, and placeholders are int-only
             tuple(sample),
         ).fetchall()
+        typed = typed_images(conn, [int(r["page_image_id"]) for r in db_rows])
         for r in db_rows:
             pos = r["position"]
+            shown = text_shown(r["text_in_image"], r["snippet"], drawing=bool(r["drawing"]))
+            says = [str(r["alt_text"] or ""), shown]
+            if redact:
+                says = [redact_field(text) for text in says]
             locations.append(
                 IssueLocation(
                     page_url=str(r["page_url"] or ""),
@@ -1588,23 +1801,136 @@ def _locations_for_ids(
                     detail=None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
+                    words=image_title(*says, typed=r["page_image_id"] in typed),
+                    page_image_id=int(r["page_image_id"]) if placements else None,
+                    suggested_alt=(suggestions.get(int(r["image_id"]), "") if suggestions else ""),
+                    image_file=r["image_file"] or None,
                 )
             )
     return locations
 
 
-def issue_locations(
+@dataclass(frozen=True)
+class ReviewedLocations:
+    """One issue type's occurrences, by what a person decided about each.
+
+    The decision is their answer to the page inspector's "Is this a real
+    problem?" (:mod:`audit.occurrence_reviews`), not the occurrence's status.
+    One marked "not a problem" is in none of these, so no count of it can
+    reach a report (the developer's rule, 2026-12-23).
+    """
+
+    #: Confirmed problems, each with its issue notes. Occurrences
+    #: still open come first, each half in the order the scan recorded them.
+    #: Two results on one element are one place here, and one repeat below
+    #: (``ScanReviews.doubles``).
+    to_report: list[IssueLocation]
+    #: How many are repeats: the same as one already confirmed. More than the
+    #: places' own ``repeats`` add up to when nobody said which one some are.
+    repeats: int
+    #: How many nobody has checked yet: each element once, as the Issues table
+    #: counts them (``issues.elements_not_checked``), and an image at each
+    #: place it is in.
+    not_checked: int
+
+
+def reviewed_locations(
     conn: sqlite3.Connection,
     row: Any,
+    reviews: ScanReviews,
     *,
-    limit: int | None = MAX_LOCATIONS_PER_CARD,
     redact: bool = False,
-) -> tuple[list[IssueLocation], int]:
-    """Expose retained locations for review-only rows that have no issue card.
+    suggestions: Mapping[int, str] | None = None,
+) -> ReviewedLocations:
+    """Split a row's occurrences by a person's review, and locate the ones to report.
 
-    ``limit=None`` returns every occurrence (the ITS review lists each one).
+    For an export that lists only what a person chose to report (the LSA
+    audit report). It counts what the ITS technical review counts: an
+    element the Issues table lists once, on the first page it was found, can
+    still be reviewed on a later page (``repeat_finding_ids``), and an image
+    is reviewed where it is placed on a page, not once for the image.
+
+    There is no limit: each one to report was decided by hand, one at a time.
+
+    ``suggestions`` adds the alt text suggested for each image to its places.
     """
-    return _locations_for_row(conn, row, limit=limit, redact=redact)
+    image = row.pipeline == "image"
+    counted: tuple[int, ...]
+    if image:
+        counted = tuple(
+            int(found[0])
+            for found in conn.execute(
+                """
+                SELECT pi.id
+                  FROM findings f
+                  JOIN page_images pi ON pi.image_id = f.image_id
+                  JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                 WHERE f.id IN (SELECT value FROM json_each(?))
+                 ORDER BY pi.id
+                """,
+                (json.dumps(list(row.finding_ids)),),
+            )
+        )
+        reviewed, ids = reviews.images, counted
+    else:
+        counted = tuple(row.finding_ids)
+        reviewed, ids = reviews.findings, (*counted, *row.repeat_finding_ids)
+    decisions = {
+        occurrence: reviewed[occurrence].decision for occurrence in ids if occurrence in reviewed
+    }
+    order = [occurrence for occurrence in ids if decisions.get(occurrence) == "report"]
+    again = reviews.doubles
+    repeats = [
+        reviewed[occurrence].repeat_of
+        for occurrence, decision in decisions.items()
+        if decision == "repeat" and reviewed[occurrence].id not in again
+    ]
+    repeats_of = Counter(again.get(problem, problem) for problem in repeats if problem)
+    on_element: dict[int, list[int]] = defaultdict(list)
+    for one in order:
+        problem = reviewed[one].id
+        on_element[again.get(problem, problem)].append(one)
+
+    located: dict[int, IssueLocation] = {}
+    for start in range(0, len(order), _LOCATION_BATCH):
+        for location in _locations_for_ids(
+            conn,
+            row,
+            order[start : start + _LOCATION_BATCH],
+            redact=redact,
+            placements=image,
+            suggestions=suggestions,
+        ):
+            occurrence = location.page_image_id if image else location.finding_id
+            if occurrence is not None:
+                located[occurrence] = location
+
+    def closed(location: IssueLocation) -> bool:
+        return location.status not in _OPEN_STATUSES
+
+    to_report = []
+    for problem, occurrences in on_element.items():
+        said = [reviewed[one] for one in occurrences]
+        places = [located[one] for one in occurrences if one in located]
+        if places:
+            place = replace(
+                min(places, key=closed),
+                notes=next((review.notes for review in said if review.notes), ""),
+                title=next((review.title for review in said if review.title), ""),
+                repeats=repeats_of[problem],
+            )
+            to_report.append(place)
+    # The sort is stable, so each half keeps the order above.
+    to_report.sort(key=closed)
+    return ReviewedLocations(
+        to_report=to_report,
+        repeats=len(repeats),
+        not_checked=(
+            sum(decisions.get(placement) is None for placement in counted)
+            if image
+            else issues_mod.elements_not_checked(conn, row, reviews.findings)
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1680,137 +2006,9 @@ def _format_location(loc: IssueLocation) -> str:
     detail = f" **Observed evidence:** {loc.detail}" if loc.detail else ""
     # Without this, a click-revealed instance reads as if it were on the page
     # at load, and whoever checks it reports "not reproducible".
-    seen = (
-        f' **Seen after:** activating "{_md_escape(loc.revealed_by)}" on this page.'
-        if loc.revealed_by
-        else ""
-    )
+    clicks = _md_literal(click_paths.in_a_sentence(loc.clicks))
+    seen = f" **Seen after:** activating {clicks} on this page." if clicks else ""
     return f"- **Page:** {page}. **Location on page:** {loc.description}.{target}{seen}{detail}"
-
-
-def _describe_dom_location(selector: str, html_snippet: str) -> str:
-    """Describe an observed DOM target without guessing visual coordinates."""
-    import html
-    import json
-    import re
-
-    if selector.lstrip().startswith(("{", "[")):
-        try:
-            target = json.loads(selector)
-        except (TypeError, ValueError):
-            return "Document or element recorded in Alfa's structured target evidence"
-        if isinstance(target, list) and target:
-            target = target[0]
-        if isinstance(target, dict):
-            node_type = str(target.get("type") or "")
-            if node_type == "document":
-                return "Document root (the page as a whole)"
-            if node_type == "attribute":
-                name = str(target.get("name") or "attribute")
-                value = target.get("value")
-                suffix = f" with value “{_short(str(value), 60)}”" if value else ""
-                return f"The {name} attribute{suffix}"
-            if node_type == "text":
-                data = " ".join(str(target.get("data") or "").split())
-                return (
-                    f"Text node containing “{_short(data, 60)}”" if data else "An empty text node"
-                )
-            if node_type == "element":
-                tag = str(target.get("name") or "element").lower()
-                structured_attrs = {
-                    str(item.get("name") or "").lower(): str(item.get("value") or "")
-                    for item in target.get("attributes") or []
-                    if isinstance(item, dict) and item.get("name")
-                }
-                text_parts = [
-                    str(child.get("data") or "")
-                    for child in target.get("children") or []
-                    if isinstance(child, dict) and child.get("type") == "text"
-                ]
-                text_value = _short(" ".join(" ".join(text_parts).split()), 60)
-                kind = {
-                    "a": "link",
-                    "button": "button",
-                    "img": "image",
-                    "input": f"{structured_attrs.get('type', 'text')} input",
-                    "iframe": "embedded frame",
-                    "meta": "metadata element",
-                }.get(tag, f"{tag} element")
-                label = (
-                    structured_attrs.get("aria-label")
-                    or structured_attrs.get("alt")
-                    or structured_attrs.get("title")
-                )
-                if label:
-                    return f"{kind.capitalize()} labeled “{_short(label, 60)}”"
-                if text_value:
-                    return f"{kind.capitalize()} containing “{text_value}”"
-                for attr in ("href", "src", "name", "placeholder", "type", "id"):
-                    if structured_attrs.get(attr):
-                        return (
-                            f"{kind.capitalize()} with {attr} "
-                            f"“{_short(structured_attrs[attr], 60)}”"
-                        )
-                return f"Empty {kind}"
-        return "Element recorded in Alfa's structured target evidence"
-
-    snippet = " ".join(html_snippet.split())
-    tag_match = re.search(r"<\s*([a-zA-Z][\w:-]*)\b", snippet)
-    tag = tag_match.group(1).lower() if tag_match else ""
-    attrs: dict[str, str] = {}
-    if tag_match:
-        opening_end = snippet.find(">", tag_match.end())
-        opening = snippet[tag_match.end() : opening_end if opening_end >= 0 else len(snippet)]
-        for name, _quote, value in re.findall(
-            r"([\w:-]+)\s*=\s*(['\"])(.*?)\2",
-            opening,
-        ):
-            attrs[name.lower()] = html.unescape(value.strip())
-
-    kind = {
-        "a": "link",
-        "button": "button",
-        "img": "image",
-        "input": f"{attrs.get('type', 'text')} input",
-        "select": "selection control",
-        "textarea": "text area",
-        "label": "form label",
-        "h1": "level 1 heading",
-        "h2": "level 2 heading",
-        "h3": "level 3 heading",
-        "h4": "level 4 heading",
-        "nav": "navigation region",
-        "main": "main content region",
-        "aside": "complementary region",
-        "table": "table",
-        "li": "list item",
-        "p": "paragraph",
-        "span": "text element",
-        "div": "content container",
-    }.get(tag, f"{tag} element" if tag else "affected element")
-
-    accessible_label = attrs.get("aria-label") or attrs.get("alt") or attrs.get("title")
-    visible_text = html.unescape(re.sub(r"<[^>]+>", " ", snippet))
-    visible_text = _short(" ".join(visible_text.split()), 60)
-    if accessible_label:
-        description = f"{kind} labeled “{_short(accessible_label, 60)}”"
-    elif visible_text and tag not in {"input", "img"}:
-        description = f"{kind} containing “{visible_text}”"
-    elif attrs.get("name"):
-        description = f"{kind} named “{_short(attrs['name'], 60)}”"
-    elif attrs.get("placeholder"):
-        description = f"{kind} with placeholder “{_short(attrs['placeholder'], 60)}”"
-    else:
-        description = kind.capitalize()
-
-    if attrs.get("id"):
-        description += f" with ID “{_short(attrs['id'], 50)}”"
-    elif attrs.get("class"):
-        classes = " ".join(attrs["class"].split()[:3])
-        description += f" with class “{_short(classes, 60)}”"
-    elif selector:
-        description += " identified by the recorded page selector"
-    return description
 
 
 def _describe_image_location(*, above_fold: bool, position: int | None) -> str:
@@ -1961,10 +2159,17 @@ def _md_escape(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ").strip()
 
 
-def _short(text: str, limit: int) -> str:
-    if not text:
-        return ""
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+# What Markdown reads as emphasis, code, a link, a tag, a strike-through, a
+# table's edge or a character's name (``&amp;``). The "&" of "Q&A" is none.
+_MD_MARKUP = re.compile(r"[\\`*_\[\]<~|]|&(?=#?\w+;)")
+
+
+def _md_literal(text: str) -> str:
+    """Text a scanned page wrote, on one line, so that Markdown shows it as it is.
+
+    Redact it first: a backslash inside an address hides a part of the address.
+    """
+    return _MD_MARKUP.sub(r"\\\g<0>", " ".join(text.split()))
 
 
 def fix_options_for(row: Any, rules: dict[str, Any]) -> tuple[FixOption, ...]:
@@ -2006,11 +2211,13 @@ __all__ = [
     "DroppedFinding",
     "FixOption",
     "IssueLocation",
+    "ReviewedLocations",
     "card_markdown",
     "fix_options_for",
     "load_report_rules",
     "plain_text",
     "render_audit_report",
+    "reviewed_locations",
 ]
 
 # Keep the collector types imported, re-exported through the public

@@ -19,8 +19,9 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from audit import coverage_matrix, evaluation
-from audit.labels import CHECK_LABEL
-from audit.protected.models import ProtectedScanRecord, ProtectedScanStatus
+from audit.labels import CHECK_LABEL, LEFT_OUT_TITLE, left_out_lines
+from audit.protected.models import WCAG_SC, ProtectedScanRecord, ProtectedScanStatus
+from audit.protected.repository import get_protected_left_out
 
 
 class ProtectedExportError(ValueError):
@@ -29,7 +30,6 @@ class ProtectedExportError(ValueError):
 
 _MAX_ISSUE_GROUPS: Final = 250
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
-_WCAG_SC = re.compile(r"^\d\.\d\.\d$")
 # The hosted service's checks, named as the app names them
 # (``audit.labels.CHECK_LABEL``). Only these sources are exported.
 _PIPELINE_LABELS: Final = {
@@ -100,6 +100,9 @@ def render_redacted_protected_report(
     # This is deliberately the protected, outcome-only projection.  It never
     # loads free-text rationale, page references, or manual-evidence records.
     manual_checks = evaluation.list_manual_check_outcomes(conn, scan_id)
+    left_out = left_out_lines(**get_protected_left_out(conn, scan_id=scan_id).model_dump())
+    if left_out:  # Else no heading either, as on the report's page.
+        left_out = [f"### {LEFT_OUT_TITLE}", "", *(f"- {line}" for line in left_out), ""]
 
     created = (generated_at or datetime.now(UTC)).astimezone(UTC).isoformat()
     lines = [
@@ -136,6 +139,7 @@ def render_redacted_protected_report(
         f"- Alfa failed outcomes: {_safe_count(scan['alfa_failed_total'])}",
         f"- Alfa `cant_tell` outcomes: {_safe_count(scan['alfa_cant_tell_total'])}",
         "",
+        *left_out,
         "## Manually documented WCAG check outcomes",
         "",
         "These outcomes are manually documented by the authorized reviewer; they are not "
@@ -203,7 +207,7 @@ def _issue_row(row: sqlite3.Row) -> str:
     rule_id = str(row["rule_id"] or "")
     safe_rule = rule_id if _RULE_ID.fullmatch(rule_id) else "unavailable"
     wcag_sc = str(row["wcag_sc"] or "")
-    safe_sc = wcag_sc if _WCAG_SC.fullmatch(wcag_sc) else "n/a"
+    safe_sc = wcag_sc if WCAG_SC.fullmatch(wcag_sc) else "n/a"
     level = str(row["wcag_level"] or "")
     safe_level = level if level in {"A", "AA", "AAA"} else "n/a"
     outcome = str(row["engine_outcome"] or "")
@@ -229,7 +233,7 @@ def _manual_check_row(check: Mapping[str, Any]) -> str:
     raw_criterion = check.get("criterion")
     raw_sc = raw_criterion.get("sc") if isinstance(raw_criterion, Mapping) else ""
     sc = str(raw_sc or "")
-    criterion = coverage_matrix.by_sc(sc) if _WCAG_SC.fullmatch(sc) else None
+    criterion = coverage_matrix.by_sc(sc) if WCAG_SC.fullmatch(sc) else None
     outcome = _MANUAL_OUTCOME_LABELS.get(str(check.get("outcome") or ""), "n/a")
     if criterion is None:
         return f"| n/a | Unavailable | n/a | {outcome} |"

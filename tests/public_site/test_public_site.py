@@ -204,9 +204,11 @@ def test_internal_links_images_and_anchors_resolve(dist: Path, pages: dict[str, 
         doc = _parse(html)
         for href in doc.links + doc.resources:
             parts = urlsplit(href)
-            if parts.scheme or parts.netloc or not parts.path.startswith(BASE):
+            # "#install" has no path: it is a place on this same page.
+            path = parts.path or BASE + route
+            if parts.scheme or parts.netloc or not path.startswith(BASE):
                 continue
-            target = _target(dist, parts.path)
+            target = _target(dist, path)
             if not target.is_file():
                 broken.append(f"{route} -> {href}")
                 continue

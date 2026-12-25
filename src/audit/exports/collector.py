@@ -13,12 +13,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
-from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
+from audit.image_addresses import address_sql, fill_report
+from audit.labels import ReviewLane
+from audit.synthesizer.alt_compare import AltAdequacy, compare, text_shown, worst
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion, stored_wcag_version
+from audit.web import issues
 
 DEFAULT_UI_BASE = "http://127.0.0.1:8765"
 
@@ -32,6 +38,9 @@ class ExportOccurrence:
     alt_text: str | None
     above_fold: bool
     position: int
+    #: The address this page has for the image, or empty when its saved code
+    #: does not have the image there (:mod:`audit.image_addresses`).
+    image_url: str
 
 
 @dataclass(frozen=True)
@@ -50,12 +59,17 @@ class ExportFinding:
     ocr_text: str | None
     ocr_confidence: float | None
     remediation_hint: str | None
+    #: The address at the first of ``occurrences``. Others can have their own.
     image_url: str
     content_hash: str
     mime: str | None
     has_svg_text: bool
     occurrences: list[ExportOccurrence] = field(default_factory=list)
     ui_url: str = ""
+    # What Issues says of its issue type (``issues.IssueType``): how sure
+    # Axcess is, and the fix in a few short steps.
+    review_lane: ReviewLane = "expert_review"
+    how_to_fix: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Recursive dict form (used by JSON export)."""
@@ -103,6 +117,12 @@ class ExportA11yFinding:
     # into a reproduction step: a developer who cannot reach the barrier
     # closes the ticket as invalid.
     revealed_by: str | None = None
+    # Every control to operate, in order, ending with that one. ``None`` when
+    # the scan did not save them (``audit.click_paths``).
+    click_path: tuple[str, ...] | None = None
+    # As on :class:`ExportFinding`.
+    review_lane: ReviewLane = "expert_review"
+    how_to_fix: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,7 +130,15 @@ class ExportA11yFinding:
 
 @dataclass(frozen=True)
 class ExportScan:
-    """Scan-level metadata paired with its findings."""
+    """Scan-level metadata paired with its findings.
+
+    What the page checks found (``a11y_findings``) is read when a file first
+    asks for it, so the connection must still be open then. A large report has
+    over 100,000 occurrences, and only the files that list them all need them:
+    the others write issue types (``issues.list_issues``). Rejected: a list,
+    kept in the code, of the files that need them. A file missing from it would
+    say that the scan found nothing.
+    """
 
     id: int
     seed_url: str
@@ -122,19 +150,15 @@ class ExportScan:
     error_count: int
     findings: list[ExportFinding]
     by_severity: dict[str, int]
-    # WCAG axe pipeline output, alongside the image-of-text findings
-    # above. Kept on the same scan-level container so every export
-    # format renders both with one collector pass. Empty list when
-    # axe wasn't run (e.g. legacy scans, or `--skip-axe`).
-    a11y_findings: list[ExportA11yFinding] = field(default_factory=list)
+    conn: sqlite3.Connection = field(repr=False, compare=False)
+    ui_base_url: str = DEFAULT_UI_BASE
     axe_pages_scanned: int = 0
     axe_violations_total: int = 0
     alfa_pages_scanned: int = 0
     alfa_failed_total: int = 0
     alfa_cant_tell_total: int = 0
-    by_wcag_level: dict[str, int] = field(
-        default_factory=lambda: {"A": 0, "AA": 0, "AAA": 0, "best_practice": 0}
-    )
+    #: How many of Alfa's results are saved. It can be fewer than it reported.
+    alfa_saved_total: int = 0
     # The WCAG conformance level this scan was checked against (from the
     # scan's stored config). Drives the axe rule set; "AA" for older scans
     # that predate the setting.
@@ -146,6 +170,29 @@ class ExportScan:
     # report made before Axcess recorded it, or a scan that ran no axe.
     axe_core_version: str | None = None
 
+    @cached_property
+    def a11y_findings(self) -> list[ExportA11yFinding]:
+        """What the page checks found, alongside the image findings above.
+
+        Empty when no page check ran (e.g. legacy scans, or `--skip-axe`).
+        """
+        return _collect_a11y_findings(self.conn, self.id, ui_base_url=self.ui_base_url)
+
+    @cached_property
+    def by_wcag_level(self) -> dict[str, int]:
+        counts = {"A": 0, "AA": 0, "AAA": 0, "best_practice": 0}
+        for af in self.a11y_findings:
+            counts[af.wcag_level if af.wcag_level in counts else "best_practice"] += 1
+        return counts
+
+    @cached_property
+    def element_targets(self) -> list[str]:
+        """Each different target the page checks saved, for ``redaction.scan_locators``."""
+        rows = self.conn.execute(
+            "SELECT DISTINCT target_selector FROM page_a11y_findings WHERE scan_id = ?", (self.id,)
+        )
+        return [str(row[0] or "") for row in rows]
+
 
 def collect_scan(
     conn: sqlite3.Connection,
@@ -153,7 +200,7 @@ def collect_scan(
     *,
     ui_base_url: str = DEFAULT_UI_BASE,
 ) -> ExportScan:
-    """Load a scan + all of its findings into a render-ready structure."""
+    """Load a scan and its findings into a render-ready structure."""
     scan_row = conn.execute(
         "SELECT id, seed_url, status, started_at, finished_at, page_count, "
         "finding_count, error_count, "
@@ -164,6 +211,7 @@ def collect_scan(
     ).fetchone()
     if scan_row is None:
         raise ValueError(f"Scan {scan_id} not found")
+    fill_report(conn, scan_id)
 
     # Pull the conformance target out of the stored config (best-effort —
     # an unparseable / missing config falls back to the default "AA").
@@ -184,16 +232,10 @@ def collect_scan(
     for f in findings:
         by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
 
-    a11y_findings = _collect_a11y_findings(conn, scan_id, ui_base_url=ui_base_url)
-    by_wcag_level: dict[str, int] = {
-        "A": 0,
-        "AA": 0,
-        "AAA": 0,
-        "best_practice": 0,
-    }
-    for af in a11y_findings:
-        key = af.wcag_level if af.wcag_level in {"A", "AA", "AAA"} else "best_practice"
-        by_wcag_level[key] = by_wcag_level.get(key, 0) + 1
+    (alfa_saved_total,) = conn.execute(
+        "SELECT COUNT(*) FROM page_a11y_findings WHERE scan_id = ? AND pipeline = 'alfa'",
+        (scan_id,),
+    ).fetchone()
 
     return ExportScan(
         id=int(scan_row["id"]),
@@ -206,13 +248,14 @@ def collect_scan(
         error_count=int(scan_row["error_count"]),
         findings=findings,
         by_severity=by_severity,
-        a11y_findings=a11y_findings,
+        conn=conn,
+        ui_base_url=ui_base_url,
         axe_pages_scanned=int(scan_row["axe_pages_scanned"] or 0),
         axe_violations_total=int(scan_row["axe_violations_total"] or 0),
         alfa_pages_scanned=int(scan_row["alfa_pages_scanned"] or 0),
         alfa_failed_total=int(scan_row["alfa_failed_total"] or 0),
         alfa_cant_tell_total=int(scan_row["alfa_cant_tell_total"] or 0),
-        by_wcag_level=by_wcag_level,
+        alfa_saved_total=int(alfa_saved_total),
         axe_level=axe_level,
         wcag_version=wcag_version,
         axe_core_version=axe_core_version,
@@ -235,8 +278,9 @@ def _collect_a11y_findings(
     # stored row and default that field below so older public reports can still
     # be exported while forward migrations are pending.
     rows = conn.execute(
-        """
-        SELECT a.*, p.id AS page_id, p.url_normalized AS page_url,
+        f"""
+        SELECT a.*, {click_paths.saved_sql(conn)} AS click_path,
+               p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
@@ -250,15 +294,17 @@ def _collect_a11y_findings(
               ELSE 4
             END,
             p.url_normalized, a.rule_id, a.id
-        """,
+        """,  # noqa: S608, a fixed string
         (scan_id,),
     ).fetchall()
     spa_base = ui_base_url.rstrip("/")
     if not spa_base.endswith("/app"):
         spa_base += "/app"
+    types = issues.page_check_types(conn, scan_id, rows)
     out: list[ExportA11yFinding] = []
     for raw in rows:
         r = normalize_finding(dict(raw))
+        issue_type = types[raw["pipeline"], raw["rule_id"], raw["engine_outcome"]]
         out.append(
             ExportA11yFinding(
                 id=int(r["id"]),
@@ -285,6 +331,9 @@ def _collect_a11y_findings(
                 target_display=r.get("target_display"),
                 manual_review_hint=r.get("manual_review_hint"),
                 revealed_by=(str(r["revealed_by"]) if r.get("revealed_by") else None),
+                click_path=click_paths.read(r["click_path"]),
+                review_lane=issue_type.review_lane,
+                how_to_fix=issue_type.how_to_fix,
             )
         )
     return out
@@ -322,6 +371,12 @@ def _collect_findings(
                f.wcag_criterion, f.remediation_hint,
                i.id AS image_id, i.content_hash, i.mime, i.src_url_canonical,
                i.has_svg_text,
+               CASE WHEN i.has_svg_text = 1 THEN (
+                   SELECT pi.context_snippet
+                     FROM page_images pi
+                     JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                    WHERE pi.image_id = i.id ORDER BY pi.position, pi.id LIMIT 1
+               ) END AS snippet,
                b.ocr_text, b.ocr_confidence, b.vlm_classification, b.vlm_rationale
           FROM findings f
           JOIN images i ON i.id = f.image_id
@@ -337,13 +392,16 @@ def _collect_findings(
     occurrences_by_image = _collect_occurrences_for_images(
         conn, scan_id=scan_id, image_ids=[int(row["image_id"]) for row in rows]
     )
+    types = issues.image_types(conn, scan_id)
 
     findings: list[ExportFinding] = []
     for row in rows:
+        issue_type = types.get(int(row["id"]), issues.IssueType())
         occurrences = occurrences_by_image.get(int(row["image_id"]), [])
-        ocr_text = row["ocr_text"] or ""
+        drawing = bool(row["has_svg_text"])
+        shown = text_shown(row["ocr_text"], row["snippet"], drawing=drawing)
         adequacy = (
-            worst([compare(occ.alt_text, ocr_text) for occ in occurrences])
+            worst([compare(occ.alt_text, shown) for occ in occurrences])
             if occurrences
             else AltAdequacy.MISSING
         )
@@ -363,12 +421,16 @@ def _collect_findings(
                     float(row["ocr_confidence"]) if row["ocr_confidence"] is not None else None
                 ),
                 remediation_hint=row["remediation_hint"],
-                image_url=str(row["src_url_canonical"]),
+                image_url=(
+                    occurrences[0].image_url if occurrences else str(row["src_url_canonical"])
+                ),
                 content_hash=str(row["content_hash"]),
                 mime=row["mime"],
                 has_svg_text=bool(row["has_svg_text"]),
                 occurrences=occurrences,
                 ui_url=f"{ui_base_url.rstrip('/')}/findings/{row['id']}",
+                review_lane=issue_type.review_lane,
+                how_to_fix=issue_type.how_to_fix,
             )
         )
     return findings
@@ -394,11 +456,12 @@ def _collect_occurrences_for_images(
         rows = conn.execute(
             f"""
             SELECT pi.image_id, pi.page_id, pi.alt_text, pi.above_fold, pi.position,
-                   p.url_normalized AS page_url
+                   p.url_normalized AS page_url, {address_sql(conn)} AS image_url
               FROM page_images pi
               JOIN pages p ON p.id = pi.page_id
+              JOIN images i ON i.id = pi.image_id
              WHERE pi.image_id IN ({placeholders}) AND p.scan_id = ?
-             ORDER BY pi.image_id, pi.position
+             ORDER BY pi.image_id, pi.position, pi.id
             """,  # noqa: S608, placeholders are bound parameters, not values
             (*chunk, scan_id),
         ).fetchall()
@@ -410,6 +473,7 @@ def _collect_occurrences_for_images(
                     alt_text=r["alt_text"],
                     above_fold=bool(r["above_fold"]),
                     position=int(r["position"]),
+                    image_url=str(r["image_url"]),
                 )
             )
     return by_image
@@ -422,3 +486,10 @@ def _to_iso(value: Any) -> str | None:
     if hasattr(value, "isoformat"):
         return value.isoformat()  # type: ignore[no-any-return]
     return str(value)
+
+
+def numbered(steps: Sequence[str]) -> list[str]:
+    """Steps to fix as lines of text, numbered when there is more than one."""
+    if len(steps) == 1:
+        return list(steps)
+    return [f"{number}. {step}" for number, step in enumerate(steps, start=1)]

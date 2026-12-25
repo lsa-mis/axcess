@@ -33,10 +33,11 @@ on:
       - tests/public_site/**
   workflow_dispatch:
 
+# Read-only, except for the deploy job. The build job runs the staging
+# branch's own code and the packages it names, so it must not hold what a
+# deploy needs.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -79,16 +80,16 @@ jobs:
             echo "::notice::Branch $STAGING_BRANCH does not exist, so there is no staging copy this time."
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.ref.outputs.ref != ''
         with:
           ref: ${{ steps.ref.outputs.ref }}
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         if: steps.ref.outputs.ref != ''
         with:
           enable-cache: true
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.ref.outputs.ref != ''
         with:
           node-version: 22
@@ -116,7 +117,7 @@ jobs:
           PYTHONPATH: src
           AXCESS_SITE_REQUIRED: "1"
         run: uv run --no-sync pytest -p no:cacheprovider tests/public_site
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.ref.outputs.ref != ''
         with:
           name: site-${{ matrix.part }}
@@ -127,14 +128,17 @@ jobs:
     name: Put the live and staging copies together
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read # configure-pages reads the site's settings
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: site-live
           path: live
       - name: Get the staging copy, if it built
         id: staging
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: site-staging
@@ -160,8 +164,8 @@ jobs:
             echo "::error::Assembling changed live files. Nothing was deployed."
             exit 1
           fi
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
@@ -169,10 +173,13 @@ jobs:
     name: Deploy
     needs: assemble
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write # deploy-pages proves which workflow this deploy is from
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

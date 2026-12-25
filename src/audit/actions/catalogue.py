@@ -15,16 +15,19 @@ turned into the stored values (``false_positive``) by each input's ``wire``.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Generic, Literal, Self, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
+from audit.db.schema import MAX_STATUS_CHANGES
+from audit.element_words import MAX_TITLE_LENGTH
 from audit.labels import (
     AI_ISOLATION_REASON_LABEL,
     AI_RUNTIME_START_LABEL,
@@ -117,6 +120,9 @@ class Action(Generic[Given]):
     #: A route to read first, and how its answer completes the input. Not read
     #: when its address needs an input that was left out.
     fill: tuple[str, Callable[[Given, Any], Given]] | None = None
+    #: It can do without that route. An Axcess older than this command
+    #: (``--server``) may not have it, and the result then leaves out what it gives.
+    fill_may_be_missing: bool = False
 
     def as_data(self, result: Any) -> dict[str, Any]:
         """The result for a program: ``--json`` and the MCP tool's answer.
@@ -131,7 +137,11 @@ class Action(Generic[Given]):
     def fill_path(self, given: Given) -> str | None:
         if self.fill is None:
             return None
-        inputs = given.model_dump(by_alias=True)
+        # Also those that ``wire`` leaves out, such as the limit.
+        inputs = {
+            field.serialization_alias or name: getattr(given, name)
+            for name, field in type(given).model_fields.items()
+        }
         if any(inputs[name] is None for name in _PATH_FIELD.findall(self.fill[0])):
             return None
         return _PATH_FIELD.sub(lambda m: quote(str(inputs[m.group(1)]), safe=""), self.fill[0])
@@ -175,6 +185,13 @@ def inspector_address(scan_id: int, page_id: int, state: str | None = None) -> s
     return f"{page_address(scan_id, page_id)}/inspect{chosen}"
 
 
+def problem_address(scan_id: int, issue_key: str, problem: dict[str, Any]) -> str:
+    """The page inspector, open on the element of a confirmed problem, with its review."""
+    (occurrence, *_) = problem["a11y_finding_ids"] or problem["page_image_ids"]
+    chosen = urlencode({"issue": issue_key, "occurrence": occurrence})
+    return f"{inspector_address(scan_id, problem['page_id'])}?{chosen}"
+
+
 def occurrence_address(scan_id: int, page_id: int, occurrence: int) -> str:
     """The occurrence itself, on its page's screen."""
     return f"{page_address(scan_id, page_id)}#finding-{occurrence}"
@@ -189,15 +206,16 @@ def _with_address(item: dict[str, Any], address: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 ReportNumber = Field(serialization_alias="scan_id", ge=1, description="The report's number.")
-#: Applied here, not by the server, so it is never sent.
+#: Applied here, not by the server, so these two are never sent.
 Limit = Field(default=50, ge=1, le=500, exclude=True, description="The most to show.")
+Offset = Field(default=0, ge=0, exclude=True, description="How many to pass over first.")
 
 StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk", "not-a-problem"]
 HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
 ManualResultWord = Literal["not-started", "pass", "fail", "not-tested", "needs-follow-up"]
 ExpertReviewWord = Literal["draft", "in-progress", "complete"]
-#: The three choices of "Checked by a person" (``REVIEW_DECISION_LABEL``).
-DecisionWord = Literal["problem", "repeat", "not-checked"]
+#: The answers to "Is this a real problem?" (``REVIEW_DECISION_LABEL``), and none.
+DecisionWord = Literal["problem", "repeat", "not-a-problem", "not-checked"]
 PageSortWord = Literal["load-problems", "address", "occurrences", "images", "page-states"]
 ImageGroupWord = Literal["with-text", "without-alt-text", "with-alt-text"]
 AltTextWord = Literal[
@@ -212,7 +230,7 @@ OnOffWord = Literal["on", "off"]
 DocumentResultWord = Literal["mostly-sure", "not-sure", "could-not-check"]
 ChangeWord = Literal["new", "still-found", "no-longer-found"]
 FileWord = Literal[
-    "issue-types",
+    "lsa-report",
     "its-review",
     "written-report",
     "fix-brief",
@@ -234,6 +252,7 @@ EXPERT_REVIEW_BY_WORD = {word(label): stored for stored, label in EXPERT_REVIEW_
 DECISION_BY_WORD: dict[DecisionWord, str | None] = {
     "problem": "report",
     "repeat": "repeat",
+    "not-a-problem": "not_a_problem",
     "not-checked": None,
 }
 IMAGE_GROUP_BY_WORD: dict[ImageGroupWord, str] = {
@@ -265,11 +284,13 @@ PAGE_SORT_BY_WORD: dict[PageSortWord, str] = {
 }
 WORD_BY_CHANGE = {stored: word(label) for stored, label in CHANGE_LABEL.items()}
 
-#: The files a report can be saved as, by the word typed for each: the ones the
-#: app's Export panel offers, in its order, and the Jira file, which the server
-#: makes too.
+#: The files a report can be saved as, by the word typed for each: the two the
+#: app's Export panel offers, in its order, and the others the server makes. The
+#: panel offered those too until 2026-12-21. They left it because they hold
+#: results no person has checked (``audit.web.export_options``), and stay here
+#: for a script and an AI agent, which can read every result anyway.
 FILE_BY_WORD: dict[FileWord, str] = {
-    "issue-types": "xlsx",
+    "lsa-report": "xlsx",
     "its-review": "its",
     "written-report": "audit",
     "fix-brief": "brief",
@@ -398,9 +419,11 @@ class ReportExport(ActionInput):
     file: FileWord = Field(
         serialization_alias="fmt",
         description=(
-            "The file to save. issue-types: Excel, one row for each issue type, with how to fix "
-            "it. its-review: Excel, the University of Michigan ITS Accessibility Team's form, "
-            "with only the elements a person checked as a problem to report. written-report: "
+            "The file to save. lsa-report: Excel, the University of Michigan College of LSA's "
+            "audit report form, one row for each issue type, with how to fix it. its-review: "
+            "Excel, the University of Michigan ITS Accessibility Team's form. Both have only the "
+            "problems a person confirmed. The files below also have results no person has "
+            "checked. written-report: "
             "Markdown, the whole report as text. fix-brief: Markdown, open issue types with where "
             "and how to fix them, for a coding agent; not the whole report, and always redacted. "
             "occurrence-list: CSV, one row for each occurrence. all-data: JSON, every detail the "
@@ -467,6 +490,9 @@ class IssueShow(ActionInput):
         description="The issue type's key (issue_key), from the list: axe:color-contrast.",
     )
     limit: int = Limit
+    offset: int = Offset
+    #: Its confirmed problems, which its details do not have (``_with_confirmed``).
+    _confirmed: dict[str, Any] = PrivateAttr(default_factory=dict)
 
 
 class OccurrenceList(ActionInput):
@@ -522,7 +548,7 @@ class OccurrenceSetStatusMany(ActionInput):
     occurrences: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The occurrences' numbers (occurrence_numbers), from an issue type.",
     )
     reason: str | None = Reason
@@ -771,7 +797,7 @@ class ImageSetStatusMany(ActionInput):
     images: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The images' numbers (image_numbers), from an image issue type.",
     )
     reason: str | None = Reason
@@ -839,9 +865,10 @@ class PageStates(ActionInput):
 class PageCode(ActionInput):
     report: int = ReportNumber
     page: int = PageNumber
+    # No longest length: the key holds the page's address and the control's
+    # locator, and the server takes it whole.
     state: str | None = Field(
         default=None,
-        max_length=700,
         description="The key of a page state (state_key): the page after something was clicked. "
         "Left out: the page as it loaded.",
     )
@@ -865,9 +892,11 @@ class PageReview(ActionInput):
     report: int = ReportNumber
     page: int = PageNumber
     decision: DecisionWord = Field(
-        description="What a person decided after they looked. problem: a real problem to report. "
-        "repeat: the same as one already reported, such as a menu on another page. not-checked: "
-        "take a decision back.",
+        description="What a person answered after they looked. problem: a real problem, so the "
+        "Excel files list it. repeat: a real problem, but the same as one already confirmed, such "
+        "as a menu on another page. not-a-problem: it is fine; its status becomes Not a problem. "
+        "not-checked: take an answer back. When a confirmed problem is taken back, or is not one, "
+        "each of its repeats goes to another problem of its own kind, or back to not-checked.",
     )
     occurrence: list[int] | None = Field(
         default=None,
@@ -885,14 +914,32 @@ class PageReview(ActionInput):
     notes: str | None = Field(
         default=None,
         max_length=2000,
-        description="Notes for the people who fix it. They are in the saved files. Left out: the "
-        "notes stay as they are.",
+        description="Issue notes, for the people who fix it. The Excel files show them with a "
+        "confirmed problem. Left out: the notes stay as they are.",
+    )
+    repeat_of: int | None = Field(
+        default=None,
+        ge=1,
+        description="With repeat: the number of the confirmed problem it is the same as, from "
+        "this action's answer or from issue show. When that one has two numbers, either will do. "
+        "The LSA audit report counts the repeats of each problem. Left out: a repeat of no "
+        "problem in particular.",
+    )
+    title: str | None = Field(
+        default=None,
+        max_length=MAX_TITLE_LENGTH,
+        description="With problem: what to call it in the LSA audit report. Empty: the element's "
+        "own words. Left out: the title stays as it is.",
     )
 
     @model_validator(mode="after")
     def _something_to_review(self) -> PageReview:
         if not self.occurrence and not self.image_on_page:
             raise ValueError("Give at least one occurrence or image-on-page.")
+        if self.repeat_of is not None and self.decision != "repeat":
+            raise ValueError("Give repeat-of only with the decision repeat.")
+        if self.title is not None and self.decision != "problem":
+            raise ValueError("Give a title only with the decision problem.")
         return self
 
     def wire(self) -> dict[str, Any]:
@@ -1139,7 +1186,14 @@ class ScanChoices(ActionInput):
         "way. A press can start, change or delete things. Only on a site you own or a test site.",
     )
     keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
-    focus_check: bool | None = _choice("skip_focus", "Check that keyboard focus is never hidden.")
+    # What a check finds, and what its name suggests but it does not, is said
+    # here as on New scan (SWITCHES in components/newScan/copy.ts): an agent
+    # tells the person what a scan will look for from these words.
+    focus_check: bool | None = _choice(
+        "skip_focus",
+        "Check that keyboard focus is never hidden: that no sticky header or footer covers the "
+        "link, button or field it reaches. It does not check for a focus outline.",
+    )
     page_code_check: bool | None = _choice(
         "skip_markup", "Check the page code for problems the rule check misses."
     )
@@ -1156,8 +1210,9 @@ class ScanChoices(ActionInput):
     zoom_check: bool | None = _choice("skip_responsive", "Check narrow screens and zoom.")
     document_check: bool | None = _choice(
         "skip_documents",
-        "Check the documents the pages link to. Downloads each one once, also from other sites, "
-        "and keeps the result, not the file.",
+        "Check the documents the pages link to: PDF, Word (.docx) and PowerPoint (.pptx) files, "
+        "Google Docs and Google Slides. Other kinds are only listed. Downloads each one once, "
+        "also from other sites, and keeps the result, not the file.",
     )
     google_sign_in: bool | None = _choice(
         "google_sign_in",
@@ -1174,14 +1229,27 @@ class ScanChoices(ActionInput):
         "Download every document the pages link to, with no limit. A site with a large document "
         "library can take many hours.",
     )
-    image_text_check: bool | None = _choice("skip_ocr", "Read text inside images (OCR).")
+    image_text_check: bool | None = _choice(
+        "skip_ocr", "Read text inside images (OCR), and compare it with the alt text."
+    )
     ai_image_check: bool | None = _choice(
-        "skip_vlm", "Compare image text with alt text, with a local AI model. Slower."
+        "skip_vlm",
+        "Let a local AI model (vision model) sort the images with text by what the text is for. "
+        "The image text check compares it with the alt text even without this. Slower.",
     )
     ai_review: bool | None = _choice(
-        "skip_semantic", "Review wording with a local AI model. A person must confirm each result."
+        "skip_semantic",
+        "Review the wording of links, headings and form labels with a local AI model, and look "
+        "for a transcript near each audio player. A person must confirm each result.",
     )
-    motion_check: bool | None = _choice("skip_visual", "Check motion and animation.")
+    motion_check: bool | None = _choice(
+        "skip_visual",
+        "Check motion and animation: video that plays by itself with no pause button that the "
+        "keyboard can reach, and scrolling text (marquee). It does not press the button, so "
+        "check that it works. It does not look for flashing, which can cause seizures, or for "
+        "other movement, and it misses video that starts only when you scroll to it. With the "
+        "AI image check on, it also compares the reading order on screen with the page code.",
+    )
     fast: bool | None = _choice(
         "static_only",
         "Fast scan: read page code without the browser. Most pages then miss the checks that "
@@ -1376,8 +1444,8 @@ class SignInOpen(ScanChoices):
     )
     image_text_check: bool | None = _sign_in_choice(
         "skip_ocr",
-        "Read text inside images (OCR). Choosing it allows Axcess to save images from signed-in "
-        "pages, and their text, on this computer.",
+        "Read text inside images (OCR), and compare it with the alt text. Choosing it allows "
+        "Axcess to save images from signed-in pages, and their text, on this computer.",
     )
     requests_per_second: float | None = _sign_in_choice(
         "rps", "Page requests per second.", ge=0.1, le=5
@@ -1709,16 +1777,16 @@ _PAGE_OCCURRENCE_FIELDS = (
     "revealed_by",
     "revealed_state_key",
     "can_suggest",
-    "review",
 )
-_PAGE_IMAGE_FIELDS = (
-    "issue_key",
-    "src_url_canonical",
-    "alt_text",
-    "ocr_text",
-    "can_suggest",
-    "review",
-)
+#: The same, but an Axcess older than this command (``--server``) does not send
+#: them. Occurrences of one ``kind`` are often repeats of one problem.
+_NEWER_PAGE_OCCURRENCE_FIELDS = ("issue_key", "kind", "click_path")
+_PAGE_IMAGE_FIELDS = ("issue_key", "src_url_canonical", "alt_text", "ocr_text", "can_suggest")
+
+
+def _review(stored: dict[str, Any]) -> dict[str, Any]:
+    """A review as the server sends it. An older one sends only the answer and the notes."""
+    return {"id": None, "title": "", "repeat_of": None, **stored}
 
 
 def _page(given: PageShow, answer: Any) -> Any:
@@ -1738,6 +1806,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
+                **{name: row.get(name) for name in _NEWER_PAGE_OCCURRENCE_FIELDS},
+                "review": row["review"] and _review(row["review"]),
                 "has_screenshot": row["screenshot_hash"] is not None,
                 "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),
@@ -1749,6 +1819,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "image_on_page": image["occurrence_id"],
                 **{name: image[name] for name in _PAGE_IMAGE_FIELDS},
+                "kind": image.get("kind"),
+                "review": image["review"] and _review(image["review"]),
             }
             for image in places[: given.limit]
         ],
@@ -1812,13 +1884,44 @@ def _page_code(given: PageCode, answer: Any) -> Any:
     }
 
 
+def _named(given: PageReview, answer: Any) -> list[dict[str, Any]]:
+    """The review of each occurrence given. An older server sends one, for them all."""
+    if "named" in answer:
+        return list(answer["named"])
+    occurrences = [(one, None) for one in given.occurrence or []]
+    images = [(None, one) for one in given.image_on_page or []]
+    return [
+        {**_review(answer), "a11y_finding_id": occurrence, "page_image_id": image}
+        for occurrence, image in (*occurrences, *images)
+    ]
+
+
 def _page_review(given: PageReview, answer: Any) -> Any:
+    went: Counter[tuple[str | None, bool]] = Counter()
+    for repeats in answer.get("moved", ()):
+        went[repeats["decision"], repeats["repeat_of"] is not None] += repeats["elements"]
     return {
         "report": given.report,
         "page_id": given.page,
         "occurrences": given.occurrence or [],
         "images_on_page": given.image_on_page or [],
-        **answer,
+        **{name: answer[name] for name in ("decision", "notes", "updated_at")},
+        # One for each of them, because each confirmed problem has a number of
+        # its own, named for the input that takes it.
+        "answers": [
+            {
+                "occurrence": review["a11y_finding_id"],
+                "image_on_page": review["page_image_id"],
+                "problem": review["id"] if review["decision"] == "report" else None,
+                **{name: review[name] for name in ("decision", "notes", "title", "repeat_of")},
+            }
+            for review in _named(given, answer)
+        ],
+        # What became of the repeats of a problem that is no longer one. Those of
+        # one that became a repeat without a problem (no --repeat-of) have none.
+        "repeats_moved": went["repeat", True],
+        "repeats_without_problem": went["repeat", False],
+        "repeats_to_check_again": went[None, False],
         "app_address": inspector_address(given.report, given.page),
     }
 
@@ -2069,22 +2172,57 @@ def _issue_list(given: IssueList, answer: Any) -> Any:
     }
 
 
+#: A confirmed problem, for choosing which one a repeat is the same as.
+_CONFIRMED_FIELDS = (
+    "title",
+    "words",
+    "kind",
+    "colors",
+    "page_id",
+    "page_url",
+    "page_title",
+    "a11y_finding_ids",
+    "page_image_ids",
+)
+
+
+def _with_confirmed(given: IssueShow, confirmed: Any) -> IssueShow:
+    given._confirmed = confirmed
+    return given
+
+
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
     row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
     numbers = answer["row"]["finding_ids"]
     # Named for the action that takes them: the two have numbers of their own.
     kind = "image_numbers" if row["pipeline"] == "image" else "occurrence_numbers"
+    shown = slice(given.offset, given.offset + given.limit)
     return {
         **answer,
         "row": row,
-        kind: numbers[: given.limit],
+        kind: numbers[shown],
         "total_numbers": len(numbers),
         "total_pages": len(pages),
         "pages": [
             _with_address(page, page_address(given.report, page["page_id"]))
-            for page in pages[: given.limit]
+            for page in pages[shown]
         ],
+        "confirmed": [
+            {
+                # Named for the input of "page review" that takes it.
+                "problem": problem["review_id"],
+                # When its element has two of this issue type. An answer can name either.
+                "other_numbers": problem["review_ids"][1:],
+                **{name: problem[name] for name in _CONFIRMED_FIELDS},
+                "repeats": sum(problem["repeats"].values()),
+                # Not ``given.issue``: an Alfa one can be short, without its outcome.
+                "app_address": problem_address(given.report, answer["row"]["issue_key"], problem),
+            }
+            for problem in given._confirmed.get("confirmed", ())
+        ],
+        # None where it is not known (``fill_may_be_missing``).
+        "total_confirmed": given._confirmed.get("total_confirmed"),
         "app_address": issue_address(given.report, given.issue),
     }
 
@@ -2092,6 +2230,8 @@ def _issue(given: IssueShow, answer: Any) -> Any:
 def _occurrence_list(given: OccurrenceList, answer: Any) -> Any:
     return {
         "report": given.report,
+        # Not sent by an Axcess older than this command (``--server``).
+        "total": answer.get("total"),
         "occurrences": [
             _with_address(row, occurrence_address(given.report, row["page_id"], row["id"]))
             for row in answer["findings"]
@@ -2710,6 +2850,8 @@ _NO_AI_HERE = (
 _FILL_SIGN_IN = ("/api/local-sign-ins/current", _the_waiting_one)
 _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
+#: What a person saves in a review. Both boxes start with the element's own words.
+_QUOTES_THE_PAGE = ("notes", "title")
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "address", "site_url", "failure_reason", "blocked", "progress")
@@ -2790,8 +2932,8 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="report files",
-        summary="List the files a report can be saved as, with their sizes. A large report takes "
-        "some seconds.",
+        summary="List the Excel files the app offers for a report, with their sizes. A large "
+        "report takes some seconds.",
         input=ReportFiles,
         method="GET",
         path="/api/scans/{scan_id:int}/exports",
@@ -2845,6 +2987,12 @@ ACTIONS: tuple[Action[Any], ...] = (
         input=IssueShow,
         method="GET",
         path="/api/scans/{scan_id:int}/issues/{issue_key:path}",
+        fill=(
+            "/api/scans/{scan_id:int}/confirmed-problems"
+            "?issue_key={issue_key}&limit={limit}&offset={offset}",
+            _with_confirmed,
+        ),
+        fill_may_be_missing=True,
         result=_issue,
         lines=plain.issue,
         page_text=(
@@ -2853,6 +3001,10 @@ ACTIONS: tuple[Action[Any], ...] = (
             "row.locations",
             "pages[].page_url",
             "pages[].page_title",
+            "confirmed[].title",
+            "confirmed[].words",
+            "confirmed[].page_url",
+            "confirmed[].page_title",
         ),
         missing="Report #{report} has no issue type “{issue}”, or there is no such report.",
     ),
@@ -2872,6 +3024,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].html_snippet",
             "occurrences[].engine_evidence_json",
             "occurrences[].revealed_by",
+            "occurrences[].click_path",
             "occurrences[].page_url",
             "occurrences[].page_title",
         ),
@@ -3008,10 +3161,13 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].target_selector",
             "occurrences[].failure_summary",
             "occurrences[].revealed_by",
+            "occurrences[].click_path",
             "occurrences[].revealed_state_key",
+            *(f"occurrences[].review.{name}" for name in _QUOTES_THE_PAGE),
             "images[].src_url_canonical",
             "images[].alt_text",
             "images[].ocr_text",
+            *(f"images[].review.{name}" for name in _QUOTES_THE_PAGE),
         ),
     ),
     Action(
@@ -3041,8 +3197,8 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="page review",
-        summary="Record what a person decided about occurrences on one page: a problem to "
-        "report, or a repeat of one already reported.",
+        summary="Record what a person decided about occurrences on one page: a real problem, a "
+        "repeat of one, or not a problem.",
         input=PageReview,
         method="PUT",
         path="/api/scans/{scan_id:int}/pages/{page_id:int}/review",
@@ -3050,6 +3206,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         "Nothing was changed.",
         result=_page_review,
         lines=plain.page_review,
+        page_text=("notes", *(f"answers[].{name}" for name in _QUOTES_THE_PAGE)),
     ),
     Action(
         name="page export",

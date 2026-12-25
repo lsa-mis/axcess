@@ -20,11 +20,12 @@
  * before protected scans became a mode of the one New scan form. They are
  * cheap to keep and the alternative is a 404 on a bookmark.
  */
-import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import { lazy, Suspense, useDeferredValue, type ReactNode } from "react";
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import AppShell from "./components/AppShell";
 import ProtectedReportGate from "./components/ProtectedReportGate";
 import AiWelcomeGate from "./components/AiWelcomeGate";
+import StatusReasonDialog from "./components/StatusReasonDialog";
 import { StatusMessage } from "./components/ui";
 
 const A11yRoute = lazy(() => import("./routes/A11y"));
@@ -64,11 +65,9 @@ const AiSetupRoute = lazy(() => import("./routes/AiSetup"));
 const AiWelcomeRoute = lazy(() => import("./routes/AiWelcome"));
 const NotFoundRoute = lazy(() => import("./routes/NotFound"));
 
-export default function App() {
+/** Every screen, by address. A child route of App (main.tsx says why). */
+export function Screens() {
   return (
-    <AppShell>
-      <AiWelcomeGate>
-      <Suspense fallback={<StatusMessage className="py-8 text-sm text-fg-muted">Loading page…</StatusMessage>}>
         <Routes>
         {/* The Dashboard (routes/Dashboard.tsx) is hidden for now: Reports
             is the landing page and leads with the most recent scan. */}
@@ -135,8 +134,48 @@ export default function App() {
         <Route path="/welcome/ai" element={<AiWelcomeRoute />} />
         <Route path="*" element={<NotFoundRoute />} />
         </Routes>
+  );
+}
+
+const loadingPage = <StatusMessage className="py-8 text-sm text-fg-muted">Loading page…</StatusMessage>;
+
+/**
+ * Shows the first screen in a window as soon as its code is here.
+ *
+ * A screen opened by its address (Axcess starting, a reload, a new tab, a
+ * panel of Compare reports) has no code yet. Left to Suspense alone, React
+ * showed "Loading page…" and then held the screen back until that message had
+ * been up for 300 ms, though the code takes about 10 ms from a server on this
+ * computer. A value that starts out false and is then deferred draws the same
+ * message as ordinary content first, and React replaces ordinary content when
+ * the screen is ready, however soon that is. A slow server still gets the
+ * message for as long as the code takes.
+ *
+ * Links inside Axcess never waited: the router keeps the old screen up until
+ * the new one is ready. Report screens wait for their record too, and
+ * ProtectedReportGate does the same for them. Rejected: drawing nothing until
+ * the code is here, which leaves an empty window on a slow server (W3C COGA,
+ * "Making Content Usable", https://www.w3.org/TR/coga-usable/, paraphrased:
+ * give people feedback on what is happening).
+ */
+function FirstScreen({ children }: { children: ReactNode }) {
+  const mayOpen = useDeferredValue(true, false);
+  return mayOpen ? children : loadingPage;
+}
+
+export default function App() {
+  return (
+    <AppShell>
+      <AiWelcomeGate>
+      <Suspense fallback={loadingPage}>
+        <FirstScreen>
+          <Outlet />
+        </FirstScreen>
       </Suspense>
       </AiWelcomeGate>
+      {/* Opens over whichever screen is about to save a status (its comment
+          says why there is one, and here). */}
+      <StatusReasonDialog />
     </AppShell>
   );
 }

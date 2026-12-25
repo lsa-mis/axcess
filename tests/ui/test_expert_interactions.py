@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest
@@ -44,7 +43,7 @@ async def test_export_menu_offers_every_format_with_the_draft_label_in_urls(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
-    """One control carries all four downloads, each acknowledging draft state."""
+    """One control carries both downloads, each acknowledging draft state."""
     base, scan_id = live_server
     page = await new_page()
     await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
@@ -53,10 +52,8 @@ async def test_export_menu_offers_every_format_with_the_draft_label_in_urls(
     await trigger.click()
     await playwright_async.expect(trigger).to_have_attribute("aria-expanded", "true")
     for name, fmt in (
-        ("Issue types with fixes (Excel)", "xlsx"),
-        ("Written report (Markdown)", "audit"),
-        ("Occurrence list (CSV)", "csv"),
-        ("All report data (JSON)", "json"),
+        ("LSA audit report (Excel)", "xlsx"),
+        ("ITS technical review (Excel)", "its"),
     ):
         link = page.get_by_role("link", name=name)
         await playwright_async.expect(link).to_be_visible()
@@ -77,11 +74,11 @@ async def test_export_menu_closes_on_escape_and_returns_focus(
     trigger = page.get_by_role("button", name="Export report")
     await trigger.click()
     await playwright_async.expect(
-        page.get_by_role("link", name="Issue types with fixes (Excel)")
+        page.get_by_role("link", name="LSA audit report (Excel)")
     ).to_be_visible()
     await page.keyboard.press("Escape")
     await playwright_async.expect(
-        page.get_by_role("link", name="Issue types with fixes (Excel)")
+        page.get_by_role("link", name="LSA audit report (Excel)")
     ).to_be_hidden()
     await playwright_async.expect(trigger).to_be_focused()
 
@@ -117,7 +114,7 @@ async def test_issue_table_filters_are_keyboard_operable(
     await playwright_async.expect(filters).to_have_attribute("aria-expanded", "false")
 
 
-async def test_cancelled_legacy_rationale_prompt_keeps_the_persisted_status(
+async def test_cancelled_legacy_rationale_keeps_the_persisted_status(
     live_server: tuple[str, int],
     new_page: Any,
     choose_option: Any,
@@ -129,10 +126,11 @@ async def test_cancelled_legacy_rationale_prompt_keeps_the_persisted_status(
     status = page.get_by_role("combobox", name="Change status to:")
     persisted = await status.get_attribute("data-value")
     await choose_option(page, "Change status to:", "in_progress")
-    page.once(
-        "dialog",
-        lambda dialog: asyncio.create_task(dialog.dismiss()),
-    )
-    await page.get_by_role("button", name="Save status", exact=True).click()
+    save = page.get_by_role("button", name="Save status", exact=True)
+    await save.click()
+    await page.get_by_role("button", name="Cancel status change", exact=True).click()
     await page.get_by_text("Status not changed", exact=True).wait_for()
     assert await status.get_attribute("data-value") == persisted
+    # Nothing is left to save, but the button that asked still gets focus back.
+    await playwright_async.expect(save).to_be_disabled()
+    await playwright_async.expect(save).to_be_focused()

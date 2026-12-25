@@ -32,7 +32,9 @@ Two scans back the goldens:
   new.
 * ``rich_scan``, seeded by ``tests/support/rich_scan.py``, which reaches the
   paths the small fixture does not (see that module), rendered with a blob
-  store holding its evidence screenshots, as the route renders it.
+  store holding its evidence screenshots, as the route renders it. No
+  export embeds them since the LSA audit report replaced the issue workbook
+  (December 2026); the path check below makes sure none starts to.
 
 ``scan`` has no ``audit`` golden on purpose. The one audit-report golden
 that predates this harness, ``scan_audit.md``, pins a different fixture
@@ -57,9 +59,10 @@ import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import NoReturn
 
 import pytest
+from openpyxl import load_workbook
 from support.export_render import (
     EXPORT_EXTENSIONS,
     EXPORT_FORMATS,
@@ -72,9 +75,9 @@ from support.rich_scan import seed_rich_reviews, seed_rich_scan, write_evidence_
 from support.xlsx_fingerprint import dumps_fingerprint, fingerprint_diff, fingerprint_xlsx
 from test_exports_csv_json import scan_fixture  # noqa: F401  # fixture behind scan.csv
 
+from audit import labels
 from audit.blob_store import BlobStore
-from audit.exports import xlsx_export
-from audit.exports.audit_report import load_report_rules
+from audit.exports import lsa_report
 from audit.web import issues
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
@@ -85,7 +88,7 @@ UPDATE_ENV = "AUDIT_UPDATE_GOLDEN"
 _EXISTING_FINALS = ("csv", "json", "jira", "markdown")
 
 # Formats rendered as .xlsx, pinned through the workbook fingerprint: the
-# Axcess workbook and the filled-in ITS technical review.
+# LSA audit report and the filled-in ITS technical review.
 _WORKBOOKS = frozenset({"xlsx", "its"})
 
 # Unchanged lines a draft diff keeps around each change, so a reader can see
@@ -276,8 +279,8 @@ def test_scan_export_matches_golden(
 
 @pytest.fixture
 def rich_scan(tmp_db: sqlite3.Connection) -> int:
-    # With a person's reviews, so the ITS technical review pins real rows.
-    # Only that workbook reads reviews; every other export is unchanged.
+    # With a person's reviews, so the two Excel files pin real rows. The other
+    # exports read statuses, which none of these reviews changes.
     scan_id = seed_rich_scan(tmp_db)
     seed_rich_reviews(tmp_db, scan_id)
     return scan_id
@@ -316,50 +319,67 @@ def test_rich_scan_reaches_the_paths_its_goldens_pin(
     rows = issues.list_issues(tmp_db, rich_scan)
     keys = {row.issue_key for row in rows}
 
-    # More issues than tabs: the workbook pools the rest.
-    assert len(rows) > xlsx_export._MAX_ISSUE_SHEETS + 5
+    # The LSA audit report (format xlsx since 2026-12-21) lists only the
+    # problems a person confirmed: an issue type with a repeat left out and
+    # counted, and one "not a problem" left out and not counted, a place with
+    # a title, issue notes and that repeat, and one without, a confirmed
+    # image, a Click-Through page that stopped early, the expert review's
+    # record, and no screenshots, although the store has the scan's evidence
+    # screenshots. It has no file for the confirmed image, so there is no
+    # picture of that either: an image library's output can change with its
+    # version, so no golden holds one. test_exports_lsa_report.py covers the
+    # pictures, and the sheets for one issue type, which need more reviews
+    # than this fixture has.
     rendered = render_unlabeled(tmp_db, rich_scan, "xlsx", blob_store=rich_blobs)
     assert isinstance(rendered, bytes)
-    workbook = fingerprint_xlsx(rendered)
-    assert "More Issues" in workbook["sheet_names"]
-
-    # Evidence screenshots: the wide one is scaled to the evidence column,
-    # the narrow one keeps its size, each row grows to fit its image, a
-    # screenshot whose blob is missing leaves its tab without one, and a
-    # pooled issue's screenshot is embedded nowhere. Tabs are found by the
-    # rule-book titles the workbook prints.
-    def issue_sheet(title: str) -> dict[str, Any]:
-        return next(
-            sheet
-            for sheet in workbook["sheets"]
-            if sheet["cells"] and str(sheet["cells"][0][1]).endswith(f" · {title}")
+    assert sum(len(sheet["images"]) for sheet in fingerprint_xlsx(rendered)["sheets"]) == 0
+    book = load_workbook(io.BytesIO(rendered))
+    agent = book[labels.LSA_SHEET_AGENT]
+    header = [cell.value for cell in agent[1]]
+    places = [
+        dict(zip(header, row, strict=True)) for row in agent.iter_rows(min_row=2, values_only=True)
+    ]
+    contrast = [place for place in places if place["issue_key"] == "axe:color-contrast"]
+    columns = (
+        "scanned_element_locator",
+        lsa_report.REVIEWER_TITLE,
+        lsa_report.REVIEWER_NOTES,
+        "occurrence_repeats",
+    )
+    assert [tuple(place[name] for name in columns) for place in contrast] == [
+        ("p > span.muted", "Muted grey text", "Muted grey text on white fails contrast.", 1),
+        ("footer small", None, None, 0),
+    ]
+    assert {
+        (
+            place["occurrences_to_report"],
+            place["occurrences_repeated"],
+            place["occurrences_not_checked"],
         )
-
-    cards = load_report_rules()
-    embedded = set()
-    for title, (width, height) in {
-        cards["axe_rules"]["color-contrast"]["title"]: (240, 60),
-        cards["axe_rules"]["page-has-heading-one"]["title"]: (160, 90),
-    }.items():
-        sheet = issue_sheet(title)
-        [image] = sheet["images"]
-        assert (image["width"], image["height"]) == (width, height)
-        assert sheet["rows"][image["anchor"][1:]][0] == height * 0.75
-        embedded.add(image["sha256"])
-    assert len(embedded) == 2
-    assert issue_sheet(cards["axe_rules"]["link-name"]["title"])["images"] == []
-    pooled = next(sheet for sheet in workbook["sheets"] if sheet["title"] == "More Issues")
-    assert cards["semantic_criteria"]["2.1.2"]["title"] in {cell[1] for cell in pooled["cells"]}
-    assert sum(len(sheet["images"]) for sheet in workbook["sheets"]) == 2
+        for place in contrast
+    } == {(2, 1, 0)}
+    assert "In an image" in {place["where_it_shows"] for place in places}
+    # Checked by nobody, so not listed, whatever its status or lane.
+    assert "axe:label" not in {place["issue_key"] for place in places}
+    about = [
+        (str(label), str(text))
+        for label, text in book[labels.LSA_SHEET_ABOUT].iter_rows(
+            min_col=1, max_col=2, values_only=True
+        )
+        if label is not None and text is not None
+    ]
+    facts = dict(about)
+    listed = {place["issue_key"] for place in places}
+    assert facts["Occurrences listed"].startswith(f"{len(places)}.")
+    assert facts["Repeats left out"].startswith("1.")
+    assert facts["Issue types with nothing to report"].startswith(f"{len(rows) - len(listed)}.")
+    stopped = [text for label, text in about if label == f"{labels.CLICK_THROUGH} stopped early"]
+    assert [text.split(" · ", 1)[0] for text in stopped] == ["https://example.org/"]
+    assert facts["Expert review: reviewer"] == "Fixture Reviewer"
 
     # A best-practice group, which never becomes a card, on several pages.
     heading = next(row for row in rows if row.issue_key == "axe:page-has-heading-one")
     assert heading.conformance == "BP" and heading.page_count == 3
-    references = next(sheet for sheet in workbook["sheets"] if sheet["title"] == "Page References")
-    heading_rows = [
-        cell for cell in references["cells"] if cell[0].startswith("A") and cell[1] == heading.title
-    ]
-    assert len(heading_rows) == 3
 
     # The inline SVG is judged against its text snippet, not an empty OCR.
     assert "image:unclassified_inadequate" in keys

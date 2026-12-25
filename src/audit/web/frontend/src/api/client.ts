@@ -9,28 +9,30 @@ import type {
   ScanQueue,
   ScanSettingsSnapshot,
   A11yByRuleResponse,
-  A11yDrillFinding,
+  A11yRuleGroupFinding,
+  A11yDrillPage,
   A11yRollup,
-  AbilityLabel,
   AlfaCapability,
-  ConformanceLabel,
+  ConfirmedProblems,
   ComparisonCategory,
   ComparisonReport,
   SiteHistory,
-  FindingType,
   IssueDetail,
   EvaluationRecord,
   ManualChecksResponse,
   ManualOutcome,
   PageEvidence,
+  PageReviews,
   ScanPagesResponse,
   ScanPagesSort,
   ScanDocumentsResponse,
   PageInspection,
   DiffReport,
   ExportFormat,
-  OccurrenceReview,
   OccurrenceReviewRequest,
+  ReviewToPutBack,
+  ReviewsSaved,
+  SavedOccurrenceReview,
   ExportOptions,
   FindingDetail,
   AltCheckAllStatus,
@@ -265,29 +267,6 @@ async function downloadExport(
   };
 }
 
-/**
- * One report export's text, for the clipboard rather than a file.
- *
- * Same URL and refusals as ``downloadExport`` (a running, failed or deleted
- * scan is refused with the server's own message), so copying a file and
- * downloading it can never disagree about what the file holds.
- */
-async function fetchExportText(
-  scanId: number,
-  format: ExportFormat,
-  redact = false,
-): Promise<string> {
-  const res = await fetch(exportUrl(scanId, format, true, redact), {
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new ApiError(res.status, apiErrorMessage(res.status, body));
-  }
-  return res.text();
-}
-
 /** The comparison API's row cap (``comparison.MAX_PAGE_SIZE``). Issue groups
  *  are bounded by the rule catalogue, so every group of two reports fits. */
 export const COMPARISON_MAX_ROWS = 500;
@@ -374,11 +353,26 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  /** Quick, unlike the page's evidence, which has them too. */
+  getPageReviews: (scanId: number, pageId: number) =>
+    request<PageReviews>(`/api/scans/${scanId}/pages/${pageId}/reviews`),
+  /** What a person confirmed so far for one issue type, on every page: the likeliest to be
+   *  repeated on this one. */
+  getConfirmedProblems: (scanId: number, issueKey: string, pageId: number) =>
+    request<ConfirmedProblems>(
+      `/api/scans/${scanId}/confirmed-problems?${new URLSearchParams({ issue_key: issueKey, page_id: String(pageId) })}`,
+    ),
   /** Save a person's review of the occurrences on one element of a page. */
   saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>
-    request<OccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
+    request<SavedOccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  /** Put back what one save changed, as it said it, but for what is newer. */
+  undoOccurrenceReview: (scanId: number, changed: ReviewToPutBack[]) =>
+    request<ReviewsSaved>(`/api/scans/${scanId}/reviews/undo`, {
+      method: "POST",
+      body: JSON.stringify({ changed }),
     }),
   getManualChecks: (scanId: number) =>
     request<ManualChecksResponse>(`/api/scans/${scanId}/manual-checks`),
@@ -607,15 +601,18 @@ export const api = {
       `/api/protected-scans/${scanId}/companion-start`,
       { method: "POST" },
     ),
+  /** Answers with the record alone. `getProtectedScan` has the counts too. */
   stopProtectedScan: (scanId: number) =>
-    request<ProtectedScanRecord>(`/api/protected-scans/${scanId}/stop`, { method: "POST" }),
+    request<Omit<ProtectedScanRecord, "progress" | "left_out">>(
+      `/api/protected-scans/${scanId}/stop`,
+      { method: "POST" },
+    ),
   /** Explicit, identity-protected download of the minimal redacted summary. */
   downloadProtectedRedactedExport,
   /** Name, size and draft state of each file the Export panel offers. */
   getExportOptions: (scanId: number, redact = false) =>
     request<ExportOptions>(`/api/scans/${scanId}/exports${redact ? "?redact=true" : ""}`),
   downloadExport,
-  fetchExportText,
   /**
    * Continue a report that is not finished, with its own settings (409 when
    * it has nothing left to scan, or another scan is running). A report whose
@@ -759,6 +756,13 @@ export const api = {
       `/api/scans/${scanId}/a11y/by-rule?${params}`,
     );
   },
+  /** One page of a rule's rows, by their ids. */
+  getA11yByRuleFindings: (scanId: number, ids: number[]) => {
+    const params = new URLSearchParams(ids.map((id) => ["ids", String(id)]));
+    return request<{ findings: A11yRuleGroupFinding[] }>(
+      `/api/scans/${scanId}/a11y/by-rule/findings?${params}`,
+    );
+  },
   /**
    * Drill-down list of individual axe violations for one WCAG SC.
    * Pass `null` (or omit) to get findings with no SC mapping,
@@ -766,20 +770,18 @@ export const api = {
    * empty-string query param as "SC IS NULL," so we have to
    * distinguish: undefined → no filter, null → best-practice only.
    *
-   * Optional ``status`` narrows to a single triage state; pass
-   * empty/undefined for "all statuses."
+   * ``status`` narrows to a single triage state; pass "" for
+   * "all statuses." ``limit`` and ``offset`` say which rows.
    */
   getA11yFindings: (
     scanId: number,
     wcagSc: string | null | undefined,
-    status?: FindingStatus | "",
+    { status, limit, offset }: { status: FindingStatus | ""; limit: number; offset: number },
   ) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (wcagSc !== undefined) params.set("wcag_sc", wcagSc ?? "");
     if (status) params.set("status", status);
-    return request<{ findings: A11yDrillFinding[] }>(
-      `/api/scans/${scanId}/a11y/findings?${params}`,
-    );
+    return request<A11yDrillPage>(`/api/scans/${scanId}/a11y/findings?${params}`);
   },
   /**
    * Update an axe finding's triage status. Mirrors `setStatus` for the
@@ -836,33 +838,11 @@ export const api = {
     );
   },
   /**
-   * Unified Issues table, one row per issue across both pipelines.
-   * Filter args are flat strings (comma-separated for the multi-value
-   * ones if we ever need that; today the backend takes single values).
+   * Unified Issues table, one row per issue across both pipelines: every
+   * row, which the screens filter and sort (routes/Issues.tsx). The route's
+   * own filters are for the `axcess` command and AI agents.
    */
-  listIssues: (
-    scanId: number,
-    filters: {
-      // conformance, review_lane and finding_type take one value or a
-      // comma-separated list ("A,AA"); the server splits them.
-      conformance?: ConformanceLabel | "" | (string & {});
-      responsibility?: string;
-      abilities?: AbilityLabel | "";
-      status?: FindingStatus | "";
-      review_lane?: "likely_barrier" | "measured" | "expert_review" | "informational" | "" | (string & {});
-      finding_type?: FindingType | "" | (string & {});
-      q?: string;
-      sort?: string;
-    } = {},
-  ) => {
-    const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) {
-      if (v) params.set(k, v);
-    }
-    return request<IssuesResponse>(
-      `/api/scans/${scanId}/issues?${params}`,
-    );
-  },
+  listIssues: (scanId: number) => request<IssuesResponse>(`/api/scans/${scanId}/issues`),
   /**
    * Coverage & feature tracker data, what's shipped vs. planned across
    * every detection pipeline. Served from the same source of truth as

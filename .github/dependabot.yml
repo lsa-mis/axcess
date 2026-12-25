@@ -1,8 +1,14 @@
 # Review H5 (2026-12-03): propose upgrades for locked packages with known
 # advisories, so they do not wait for a security review to be noticed. The
 # CI job "Known advisories in locked packages" (ci.yml) fails until they
-# are taken. Weekly, and grouped per ecosystem, so a week's upgrades arrive
-# as one pull request to review and test in the running app.
+# are taken. Weekly, and grouped, so a week's upgrades arrive as a few pull
+# requests to review and test in the running app.
+#
+# A new major version opens only once the pull request with the small updates
+# (group "python" or "npm") is merged or closed. While the one for npm is
+# open, Dependabot skips every major npm version, and the same goes for
+# Python. That is a known bug (dependabot-core issue 15054). The fix is in
+# Dependabot's code, behind a switch that was off for us on 2026-12-23.
 version: 2
 updates:
   - package-ecosystem: uv
@@ -10,8 +16,31 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Every minor and patch version, in one pull request. Major versions
+      # have no group, so each one comes on its own. In one group with the
+      # rest, selectolax 1.0 held back 21 other updates (2026-12-23): it no
+      # longer has the part we read page code with. GitHub's limit of five
+      # open pull requests leaves room for two major versions at a time.
       python:
         patterns: ["*"]
+        exclude-patterns: ["types-*", "*[*]"]
+        update-types: ["minor", "patch"]
+      # Type hints for mypy. Mostly, only the date at the end of their version
+      # changes. Dependabot counts that as neither minor nor patch, so without
+      # this group each of them would open its own pull request.
+      python-types:
+        patterns: ["types-*"]
+      # Packages listed with an extra, such as httpx[http2]. Next to other
+      # packages they make Dependabot drop the whole group without an error
+      # (dependabot-core issue 16431). That lost all 24 Python updates of the
+      # first run (2026-12-23). Once the bug is fixed, the pattern *[*]
+      # matches nothing, and these packages join the first group.
+      python-extras:
+        patterns: ["*[*]"]
+  # Small and major npm updates come apart. The first run (2026-12-23) put
+  # all 36 in one pull request, and it could not be installed: ESLint 10 and
+  # TypeScript 7 are newer than our lint packages accept, and they held back
+  # every other update.
   - package-ecosystem: npm
     directories:
       - /src/audit/web/frontend
@@ -19,10 +48,44 @@ updates:
       - /src/audit/alfa_runner
     schedule:
       interval: weekly
+    # The small updates and two major versions at a time. The next ones open
+    # after these are merged or closed.
+    open-pull-requests-limit: 3
     groups:
+      # Every minor and patch version, in one pull request.
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      # Major versions, which often need code changes. Dependabot runs the
+      # groups from top to bottom, then the packages with no group, each on
+      # its own. Its guide does not promise that order, but its code and logs
+      # show it (2026-12-23). So the open items of
+      # docs/internal/security-review.md come first: Electron, Vite and
+      # Electron Forge. Packages that need each other's new version share a
+      # group.
+      electron-major:
+        patterns: ["electron"]
+        update-types: ["major"]
+      vite-major:
+        patterns: ["vite", "@vitejs/*"]
+        update-types: ["major"]
+      electron-forge-major:
+        patterns: ["@electron-forge/*", "@electron/fuses"]
+        update-types: ["major"]
+      tailwind-major:
+        patterns: ["tailwindcss", "tailwind-merge"]
+        update-types: ["major"]
+      react-major:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+        update-types: ["major"]
+      eslint-major:
+        patterns: ["eslint", "@eslint/js"]
+        update-types: ["major"]
+  # One pull request for all of them. Without a group, each one gets its own.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

@@ -508,10 +508,13 @@ export interface ScanMethodCoverage {
     | "image"
     | "semantic"
     | "keyboard"
+    | "focus"
     | "responsive"
+    | "visual"
     | "interaction"
     | "forms"
     | "markup"
+    | "documents"
     | "search";
   label: string;
   /** Kept for compatibility: means selected/configured, not completed. */
@@ -520,7 +523,7 @@ export interface ScanMethodCoverage {
   result: string;
   checked_count: number;
   total_count: number;
-  unit: "page" | "image" | "state";
+  unit: "page" | "image" | "state" | "document";
   verb: "rendered" | "checked" | "analyzed" | "reviewed";
   coverage_known: boolean;
   description: string;
@@ -998,6 +1001,28 @@ export interface ProtectedScanProgress {
   probe_occurrences: number;
 }
 
+/** Why a hosted sign-in scan could not check a page (`CompanionEvent`, src/audit/protected/models.py). */
+export type ProtectedPageLeftOutReason =
+  | "rendered_content_too_large"
+  | "page_stopped_answering"
+  | "error_status"
+  | "not_html";
+
+/** Why its image text check had no AI help. */
+export type ProtectedAiOffReason = "socket_unavailable" | "loopback_required";
+
+/** What a hosted sign-in scan could not check (`ProtectedLeftOut` in the same file): counts and fixed reasons only. */
+export interface ProtectedLeftOut {
+  pages: Record<ProtectedPageLeftOutReason, number>;
+  /** Pages that were checked, but not by Alfa. */
+  pages_without_alfa: number;
+  /** Pages whose images were checked without AI help, and why. */
+  pages_without_ai: number;
+  ai_off_reason: ProtectedAiOffReason | null;
+  /** Pages with an image about which the AI service gave no usable answer. */
+  pages_ai_unanswered: number;
+}
+
 /**
  * Browser request for a protected-scan draft. Authentication happens only
  * in the local companion's headed browser after this request succeeds.
@@ -1061,6 +1086,7 @@ export interface ProtectedScanRecord {
   updated_at: string;
   /** Page-anonymous progress counts; protected URLs and selectors never appear here. */
   progress: ProtectedScanProgress;
+  left_out: ProtectedLeftOut;
 }
 
 /** Deliberately page-anonymous report card returned by the protected list. */
@@ -1241,6 +1267,8 @@ export interface GroupedFindingOccurrence {
   above_fold: boolean;
   position: number;
   context_snippet: string | null;
+  /** The address this page has for the image. */
+  image_url: string;
 }
 
 export interface GroupedFinding {
@@ -1254,6 +1282,7 @@ export interface GroupedFinding {
   ocr_text: string | null;
   ocr_confidence: number | null;
   vlm_rationale: string | null;
+  /** The address at the first occurrence. Others can have their own. */
   image_url: string;
   content_hash: string;
   mime: string | null;
@@ -1365,8 +1394,8 @@ export interface IssueLocation {
   /** Captured outerHTML of the flagged element, shown as escaped source in
    *  the inline inspector, never executed. Null when none was recorded. */
   html_snippet: string | null;
-  /** For an image issue type, the image file's address as the crawler saved
-   *  it; `target` is then a description, not a locator. Null for DOM rules. */
+  /** For an image issue type, the address this page has for the image file;
+   *  `target` is then a description, not a locator. Null for DOM rules. */
   image_url: string | null;
 }
 
@@ -1386,10 +1415,8 @@ export interface IssuePage {
    *  Visible, in reports made since 2026-11-25), so the caption says so. */
   screenshots_focused: boolean;
   /** How many of `occurrence_count` a person has checked in the page
-   *  inspector (a problem to report, or a repeat). */
+   *  inspector, with any answer. */
   checked_count: number;
-  /** Of those, how many are "a problem to report". */
-  reported_count: number;
 }
 
 export interface IssueDetail {
@@ -1404,6 +1431,30 @@ export interface IssueDetail {
   help_url: string | null;
   /** Numbered screen reader steps for each computer, when the issue type has them. */
   screen_reader_check: ScreenReaderCheck | null;
+}
+
+/** A text color and the background color behind it, as "#rrggbb". */
+export type MeasuredColors = [text: string, background: string];
+
+/** One element a person confirmed as a problem (`src/audit/repeat_groups.py`). */
+export interface ConfirmedProblem {
+  /** The first of `review_ids`: its number, where one is shown. */
+  review_id: number;
+  /** Every review on its element: what a repeat of it names. */
+  review_ids: number[];
+  page_id: number;
+  page_url: string;
+  page_title: string | null;
+  /** What a person called it; "" when nobody has. */
+  title: string;
+  /** The element's own words, which stand in for a missing title. */
+  words: string;
+  kind: string;
+  colors: MeasuredColors | null;
+  a11y_finding_ids: number[];
+  page_image_ids: number[];
+  /** How many elements are marked as its repeats, by the ID of their page. */
+  repeats: Record<string, number>;
 }
 
 /** The steps for one computer. A key to press is written `{Command}`. */
@@ -1421,6 +1472,18 @@ export interface ScreenReaderCheck {
   id: string;
   title: string;
   platforms: ScreenReaderPlatform[];
+}
+
+/**
+ * What a person has decided about the whole report's occurrences in the page
+ * inspector. The Export panel's files list only the ones in ``to_report``
+ * (``review_counts`` in `src/audit/web/issues.py`). Those that are not a
+ * problem are in none of these: the files do not mention them.
+ */
+export interface ReviewCounts {
+  to_report: number;
+  repeats: number;
+  not_checked: number;
 }
 
 export interface IssuesResponse {
@@ -1448,6 +1511,8 @@ export interface IssuesResponse {
     hidden_issue_types: number;
     hidden_occurrences: number;
   };
+  /** Absent from a server started before the field existed. */
+  review_counts?: ReviewCounts;
 }
 
 // ---------------------------------------------------------------
@@ -1489,7 +1554,8 @@ export interface A11yRuleGroup {
   page_count: number;
   status_breakdown: Record<FindingStatus, number>;
   engine_outcomes: { failed: number; cant_tell: number };
-  findings: A11yRuleGroupFinding[];
+  /** Every occurrence, in table order. Its row: `api.getA11yByRuleFindings`. */
+  finding_ids: number[];
 }
 
 export interface A11yByRuleResponse {
@@ -1518,9 +1584,24 @@ export interface A11yDrillFinding extends AlfaEvidenceDisplay {
   status: FindingStatus;
   wcag_sc: string | null;
   wcag_level: WcagLevel | null;
+  /** The control operated before this markup existed; null when the
+   *  finding was present at page load. */
+  revealed_by: string | null;
+  /** Every control to operate, in order, ending with `revealed_by`; null at
+   *  page load, and when the scan did not save them. */
+  click_path: string[] | null;
   page_id: number;
   page_url: string;
   page_title: string | null;
+}
+
+/** `GET /api/scans/{id}/a11y/findings`: one page of one criterion's list. */
+export interface A11yDrillPage {
+  findings: A11yDrillFinding[];
+  /** Every occurrence with the status asked for, not only this page's. */
+  total: number;
+  /** This criterion's occurrences in each status, whatever was asked for. */
+  by_status: Record<FindingStatus, number>;
 }
 
 export interface DiffEntry {
@@ -2041,24 +2122,124 @@ export interface ScanDocumentsResponse {
   files: LinkedFileRow[];
 }
 
-/** What a person decided about an occurrence: a problem to report, or a
- *  repeat of one already reported. Null means not checked yet. */
-export type ReviewDecision = "report" | "repeat";
-/** A person's review of one occurrence, made in the page inspector. */
-export interface OccurrenceReview {
+/** What a person answered to "Is this a real problem?" about an occurrence:
+ *  "report" confirms it, "repeat" is the same as one already confirmed, and
+ *  "not_a_problem" is also its status "Not a problem": each sets the other.
+ *  Null means not checked yet. */
+export type ReviewDecision = "report" | "repeat" | "not_a_problem";
+/** What a review says. */
+export interface ReviewState {
   decision: ReviewDecision | null;
+  /** What a person calls a confirmed problem; "" when nobody has. */
+  title: string;
+  /** For a repeat: the review of the confirmed problem it is the same as.
+   *  Null when nobody said which. */
+  repeat_of: number | null;
   /** Issue notes, as stored: trimmed, with email addresses, phone numbers
    *  and sign-in tokens removed. */
   notes: string;
+}
+/** A person's review of one occurrence, made in the page inspector. */
+export interface OccurrenceReview extends ReviewState {
+  id: number;
   updated_at: string;
 }
+/** An occurrence, by its ID: one of the two, the other is null. */
+export interface OccurrenceId {
+  a11y_finding_id: number | null;
+  page_image_id: number | null;
+}
+/** What a review said before or after a save. Its notes are null when the save left
+ *  them alone: one answer can change thousands of reviews. */
+type SavedState = Omit<ReviewState, "notes"> & { notes: string | null };
+/** What one save did to one occurrence's review, on this page or another. */
+export interface ReviewChange extends OccurrenceId {
+  review_id: number;
+  page_id: number;
+  before: SavedState;
+  after: SavedState;
+  /** Which answer it has after the save. An undo takes back this one only, and
+   *  not a newer one that says the same. */
+  answer_id: string;
+  /** For one that was "not a problem", which is a status too: the last change
+   *  of its status, after the save. An undo sets that status again only if
+   *  nothing has changed it since. */
+  status_change_id: number | null;
+}
+/** What an undo sends for each of them (`occurrence_reviews.ToPutBack`): no more
+ *  than it needs, because one answer can change thousands. */
+export interface ReviewToPutBack
+  extends Pick<ReviewChange, "review_id" | "answer_id" | "status_change_id">,
+    Pick<ReviewState, "decision" | "repeat_of"> {
+  /** Null leaves the notes as they are. */
+  notes: string | null;
+}
+/** Repeats of a problem that a save took back, and what they say now. */
+export interface MovedRepeats {
+  decision: ReviewDecision | null;
+  /** The problem they repeat now. Null for those back to check, and for a
+   *  repeat of no problem in particular. */
+  repeat_of: number | null;
+  /** How many elements: one with two results counts once. */
+  elements: number;
+}
+/** One more element that a "yes" includes, by the occurrences on it. */
+export type ElementToInclude = Pick<OccurrenceReviewRequest, "a11y_finding_ids" | "page_image_ids">;
 /** ``PUT /api/scans/{id}/pages/{page}/review``: every occurrence on one element. */
 export interface OccurrenceReviewRequest {
   a11y_finding_ids: number[];
   page_image_ids: number[];
-  decision: ReviewDecision | null;
-  /** Null sets the decision only, keeping each occurrence's notes. */
-  notes: string | null;
+  /** Left out, each occurrence keeps its answer. */
+  decision?: ReviewDecision | null;
+  /** Left out or null, each occurrence keeps its notes. */
+  notes?: string | null;
+  /** What to call a confirmed problem. "" goes back to the element's own words. */
+  title?: string;
+  /** With "repeat": the confirmed problem it is the same as, by every review on
+   *  its element. Each occurrence then repeats the one of its own kind. */
+  repeat_of?: number[] | null;
+  /** Others on the page that a "yes" includes as repeats, with at most 500 occurrences.
+   *  One that has an answer by now, to any of its occurrences, is left as it is. */
+  repeat_elements?: ElementToInclude[];
+}
+/** What a save did in the report, or an undo of one
+ *  (``POST /api/scans/{id}/reviews/undo``). */
+export interface ReviewsSaved {
+  /** Every review it changed, on this page or another. */
+  changed: ReviewChange[];
+  /** Those it left alone, because of an answer given in the meantime. */
+  kept: (OccurrenceReview & OccurrenceId)[];
+  /** Each occurrence that a save named, as it is stored now. One that said this
+   *  already, from another window, is not among the changed ones. */
+  named?: (OccurrenceReview & OccurrenceId)[];
+}
+/** ``GET /api/scans/{id}/pages/{page}/reviews``: each one on the page, as it is stored now. */
+export interface PageReviews {
+  reviews: (OccurrenceReview & OccurrenceId)[];
+}
+/** ``GET /api/scans/{id}/confirmed-problems``: what a person confirmed so far for one issue
+ *  type, on every page: what others can be a repeat of. At most 500, those of the page that
+ *  asks and those it repeats first (``likeliest_first`` in ``src/audit/repeat_groups.py``). */
+export interface ConfirmedProblems {
+  confirmed: ConfirmedProblem[];
+  /** How many there are, with those left out. */
+  total_confirmed: number;
+}
+/** The review as stored, and what else the save did. */
+export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved> & { moved: MovedRepeats[] };
+
+/** What an occurrence is, for finding others of its kind and for naming it. */
+export interface OccurrenceFacts {
+  /** Its issue type; null for an image the scan found nothing wrong with. */
+  issue_key: string | null;
+  /** The same for two occurrences of one kind, such as text in the same two colors. */
+  kind: string;
+  /** The two colors, when the problem is their contrast. */
+  colors: MeasuredColors | null;
+  /** What the element says, or what it is when it says nothing. */
+  words: string;
+  /** The check could not tell if it is a problem, so the same kind says little. */
+  cant_tell: boolean;
 }
 
 export interface PageEvidence {
@@ -2071,7 +2252,7 @@ export interface PageEvidence {
     render_mode: string;
     fetched_at: string | null;
   };
-  a11y_findings: Array<{
+  a11y_findings: Array<OccurrenceFacts & {
     id: number;
     /** A fix suggestion can be asked for: false for an issue marked "for
      *  information", which the suggestion service refuses. */
@@ -2102,6 +2283,9 @@ export interface PageEvidence {
     /** The control operated before this markup existed; null when the
      *  finding was present at page load. */
     revealed_by: string | null;
+    /** Every control to operate, in order, ending with `revealed_by`; null at
+     *  page load, and when the scan did not save them. */
+    click_path: string[] | null;
     /** Which captured DOM state shows this finding, matching
      *  `PageDomState.state_key`. Null for load-state findings and for reports
      *  made before state capture. The label above cannot stand in for it:
@@ -2113,7 +2297,7 @@ export interface PageEvidence {
     /** A person's review of this occurrence; null until one is saved. */
     review: OccurrenceReview | null;
   }>;
-  image_occurrences: Array<{
+  image_occurrences: Array<OccurrenceFacts & {
     occurrence_id: number;
     alt_text: string | null;
     context_snippet: string | null;
@@ -2125,9 +2309,6 @@ export interface PageEvidence {
     ocr_text: string | null;
     vlm_classification: Classification | null;
     vlm_rationale: string | null;
-    /** The Images with text issue this image is in; null when the scan made
-     *  no finding for it. */
-    issue_key: string | null;
     /** A fix suggestion can be asked for: an image in an issue that is not
      *  marked "for information" (an alt text that already matches is not). */
     can_suggest: boolean;
@@ -2364,9 +2545,9 @@ export interface SiteHistory {
 }
 
 /** A file the report's Export panel offers (``export_options.PANEL_FORMATS``). */
-/** The Export panel's files. ``its`` is the U-M ITS technical review and
- *  ``brief`` the fix brief for a coding agent. */
-export type ExportFormat = "xlsx" | "its" | "audit" | "brief" | "csv" | "json";
+/** The Export panel's files: ``xlsx`` is the LSA audit report and ``its`` the
+ *  U-M ITS technical review. The route serves more formats than the panel. */
+export type ExportFormat = "xlsx" | "its";
 export interface ExportFormatOption {
   format: ExportFormat;
   /** The downloaded file's name, ``_DRAFT`` and ``_REDACTED`` markers included. */

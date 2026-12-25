@@ -133,6 +133,11 @@ websites" check compares the browser's `Origin` with `Host`; a proxy that
 rewrites `Host` to `127.0.0.1:8765` makes every change look like it came
 from another site, and the server refuses it with a 403.
 
+Let the proxy pass requests of up to 16 MB (nginx:
+`client_max_body_size 16m;`; without it, 1 MB). **Undo answer** in the page
+inspector sends about 130 bytes for each answer it puts back, and one answer
+can change thousands of repeats.
+
 **This is deliberately a simple gate, not a multi-user auth system.**
 It stops a network-reachable instance from being wide open. It does
 *not* give people separate accounts, separate data, or audit logs;
@@ -218,15 +223,16 @@ Siteimprove Alfa (if installed), the keyboard, focus, zoom, and Click-Through
 checks, and [OCR](./glossary.md#ocr) with Tesseract.
 
 In the New scan form, the switches that use a model are already off. You find
-them under Advanced settings, **Local AI**: **Review image text with a local
-vision model**, **Review wording with local AI**, and **Check motion and
-animation**. **Read text inside images (OCR)** stays on, because it needs no
-model. They are off by default on the command line too.
+them under **Local AI checks**: **Compare image text with alt text (vision
+model)** and **AI review of wording**. **Check motion and animation** is off
+too. Only its reading-order part uses the vision model. **Read text inside
+images (OCR)** stays on, because it needs no model. The same switches are off
+by default on the command line.
 
 If the AI service isn't reachable when a scan starts, Axcess logs a warning
-and continues without those checks. The report's "What this scan actually checked"
-list shows whether the vision model and the wording check ran. The motion
-check has no row there, so note it separately when it was off.
+and continues without those checks. The report's **What was checked** table shows
+whether the vision model, the wording check, and the motion and reading-order
+check ran.
 
 AI fix suggestions are off by default and also need the AI service. When
 they are on and it is not reachable, the page details show one note saying so;

@@ -36,6 +36,7 @@ import pytest
 import pytest_asyncio
 
 from audit.analyzer.focus import FocusProbe
+from audit.analyzer.focus import probe as focus_probe
 from audit.analyzer.focus.base import RULE_FOCUS_OBSCURED, RULE_POSITIVE_TABINDEX
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "site" / "focus"
@@ -64,7 +65,8 @@ async def page(browser):  # type: ignore[no-untyped-def]
 
 async def _obscured(page) -> list[Any]:  # type: ignore[no-untyped-def]
     """The SC 2.4.11 findings only."""
-    return [f for f in await FocusProbe().run(page) if f.rule_id == RULE_FOCUS_OBSCURED]
+    result = await FocusProbe().run(page)
+    return [f for f in result.findings if f.rule_id == RULE_FOCUS_OBSCURED]
 
 
 async def _leave_scrolled(page, where: str) -> None:  # type: ignore[no-untyped-def]
@@ -119,15 +121,17 @@ async def _walk_with_real_keys(page, key: str, presses: int) -> list[dict[str, A
 
 async def test_clean_page_has_no_findings(page) -> None:  # type: ignore[no-untyped-def]
     await page.goto(_file_url("clean.html"))
-    findings = await FocusProbe().run(page)
-    assert findings == [], "Expected zero findings on the clean fixture, got: " + ", ".join(
-        f.target_selector for f in findings
+    result = await FocusProbe().run(page)
+    assert result.findings == [], "Expected zero findings on the clean fixture, got: " + ", ".join(
+        f.target_selector for f in result.findings
     )
+    # A page with nothing found is a checked page.
+    assert result.checked
 
 
 async def test_detects_element_under_fixed_header(page) -> None:  # type: ignore[no-untyped-def]
     await page.goto(_file_url("obscured.html"))
-    findings = await FocusProbe().run(page)
+    findings = (await FocusProbe().run(page)).findings
     # Exactly the hidden link is flagged; the visible one is not.
     selectors = {f.target_selector for f in findings}
     assert "a#hidden-link" in selectors, f"hidden link not flagged; got {selectors}"
@@ -371,7 +375,7 @@ async def test_probe_leaves_scroll_and_focus_as_it_found_them(page) -> None:  # 
 
 async def test_flags_positive_tabindex_only(page) -> None:  # type: ignore[no-untyped-def]
     await page.goto(_file_url("tabindex.html"))
-    findings = await FocusProbe().run(page)
+    findings = (await FocusProbe().run(page)).findings
     ti = [f for f in findings if f.rule_id == RULE_POSITIVE_TABINDEX]
     selectors = {f.target_selector for f in ti}
     # Only tabindex="3" is flagged; tabindex 0 / -1 / no-tabindex are fine.
@@ -381,3 +385,31 @@ async def test_flags_positive_tabindex_only(page) -> None:  # type: ignore[no-un
     assert f0.wcag_level == "A"
     assert "focus-order" in f0.help_url
     assert f0.to_repo_kwargs()["pipeline"] == "focus"
+
+
+@pytest.mark.parametrize(
+    ("replaced", "kept"),
+    [("Element.prototype.getClientRects", [RULE_POSITIVE_TABINDEX]), ("window.parseInt", [])],
+    ids=["hidden focus", "Tab order"],
+)
+async def test_a_page_the_check_failed_on_is_not_a_checked_page(
+    page,  # type: ignore[no-untyped-def]
+    replaced: str,
+    kept: list[str],
+) -> None:
+    """A page's own code can break either part. The report must not count it."""
+    await page.goto(_file_url("tabindex.html"))
+    await page.evaluate(f"() => {{ {replaced} = () => {{ throw new Error('page code'); }}; }}")
+    result = await FocusProbe().run(page)
+    assert not result.checked
+    # What the other part of the check found is still true, and is kept.
+    assert [f.rule_id for f in result.findings] == kept
+
+
+async def test_a_walk_that_ran_out_of_time_is_not_a_checked_page(
+    page,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(focus_probe, "_WALK_BUDGET_MS", -1)
+    await page.goto(_file_url("obscured.html"))
+    assert not (await FocusProbe().run(page)).checked

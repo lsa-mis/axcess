@@ -1,6 +1,6 @@
 import { Fragment, memo, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { Card, withReturnTrail, StatusMessage } from "../components/ui";
 import SharedColumnHelp from "../components/table/ColumnHelp";
@@ -110,7 +110,7 @@ export default function IssuesRoute() {
   // Each filter is a comma-separated list of the values checked ("A,AA"),
   // kept to the values the group offers, in its order; "" is every row.
   const conformance = parseList(params.get("conformance"), CONFORMANCE_LEVELS);
-  // "" is the default view, not every row: see ``shownByDefault`` below.
+  // "" is the default view, not every row: see "The default view" below.
   const lane = parseList(params.get("type"), REVIEW_LANES);
   const findingType = parseList(params.get("finding_type"), FINDING_TYPES);
   const q = params.get("q") ?? "";
@@ -124,29 +124,25 @@ export default function IssuesRoute() {
   const here = `${location.pathname}${location.search}`;
 
   const scanQuery = useScanQuery(id);
+  // Every issue type of the report in one request, whatever the filters.
+  // They are searched, filtered, sorted and paged here, as Documents does
+  // with its files, so each choice shows at once, and "What was checked",
+  // under the table, still counts the whole report. Search (CommandPalette)
+  // reads the same rows by the same key.
+  //
+  // Until 2026-12-23 each filter, and each pause in typing, asked the server
+  // for the list again. The server builds the whole report's list before it
+  // filters: on a report of 2,520 pages the old rows stayed for about 2.5
+  // seconds under a line that already named the new filter, and for about 50
+  // after a word was typed (W3C COGA, "Making Content Usable", "Provide
+  // Feedback", paraphrased: make the result of each action clear,
+  // https://www.w3.org/TR/coga-usable/#provide-feedback-pattern). Rejected:
+  // a list kept ready on the server. Every changed status would have to throw
+  // it away, and each press would still wait for an answer.
   const issuesQuery = useQuery({
-    // Ordering is done here, not by the server: every row is already in
-    // hand, and the column headers can then sort by any column in either
-    // direction instead of the four orders the API offers.
-    queryKey: ["issues", id, conformance, lane, findingType, q],
-    queryFn: () =>
-      api.listIssues(id, {
-        conformance,
-        review_lane: lane,
-        finding_type: findingType,
-        q,
-        sort: "priority_desc",
-      }),
-    placeholderData: (previous, query) => query?.queryKey[1] === id ? keepPreviousData(previous) : undefined,
-    enabled: Number.isFinite(id),
-  });
-  // The summary above the table describes the whole report, so it needs the
-  // unfiltered rows. Unfiltered, the table's own response is exactly that;
-  // only a filtered table needs the second request.
-  const summaryQuery = useQuery({
-    queryKey: ["issues", id, "workspace-summary"],
+    queryKey: ["issues", id],
     queryFn: () => api.listIssues(id),
-    enabled: Number.isFinite(id) && hasFilter,
+    enabled: Number.isFinite(id),
   });
 
   // Update against the live query string, not the one captured at render.
@@ -205,14 +201,10 @@ export default function IssuesRoute() {
   // Kept from before: the Filter menu opens with nothing checked, its rule
   // being "nothing checked is all" (FilterMenu.tsx), and its How sure group
   // says in words what nothing checked shows (``hint``).
-  const shownByDefault = !lane;
-  const rows = useMemo(() => {
-    const all = issuesQuery.data?.rows ?? [];
-    const visible = shownByDefault
-      ? all.filter((row) => (DEFAULT_REVIEW_LANES as readonly ReviewLane[]).includes(row.review_lane))
-      : all;
-    return sortRows(visible, sort);
-  }, [issuesQuery.data, sort, shownByDefault]);
+  const rows = useMemo(
+    () => sortRows(filterRows(issuesQuery.data?.rows ?? [], { conformance, lane, findingType, q }), sort),
+    [issuesQuery.data, conformance, lane, findingType, q, sort],
+  );
   // The pager sits in the bar over the table, so the rows are paged here,
   // before the table is drawn, and the bar shows even when no row matches.
   // A new filter, search or sort starts over at page 1; the key is built
@@ -222,8 +214,13 @@ export default function IssuesRoute() {
   });
   const region = useRef<HTMLDivElement>(null);
 
-  const error = scanQuery.error ?? issuesQuery.error;
-  if (error) {
+  // An error takes the page only while there is nothing to show. Search loads
+  // the same list again each time it opens: when that failed, an error card
+  // took the place of the table that was already there.
+  if (!scanQuery.data || !issuesQuery.data) {
+    if (!scanQuery.error && !issuesQuery.error) {
+      return <StatusMessage className="text-sm text-fg-muted">Loading issues…</StatusMessage>;
+    }
     return (
       <Card className="p-4 text-sm text-sev-critical" role="alert">
         The Issues table could not load. Nothing in the saved report has changed.
@@ -231,13 +228,9 @@ export default function IssuesRoute() {
       </Card>
     );
   }
-  if (!scanQuery.data || !issuesQuery.data) {
-    return <StatusMessage className="text-sm text-fg-muted">Loading issues…</StatusMessage>;
-  }
 
   const scan = scanQuery.data;
   const data = issuesQuery.data;
-  const summaryRows = hasFilter ? summaryQuery.data?.rows : data.rows;
   const onSort = (next: SortState) => setParam("sort", serializeSort(next));
   const exportMenu = (
     <ExportMenu
@@ -245,8 +238,7 @@ export default function IssuesRoute() {
       site={siteLabel(scan.address)}
       pageCount={scan.page_count}
       issueGroups={data.total_unfiltered}
-      // Also when only the default view holds rows back: the export has them.
-      shownIssueGroups={rows.length < data.total_unfiltered ? rows.length : undefined}
+      review={data.review_counts}
     />
   );
   // The button that was pressed goes away with the column sort, so focus
@@ -405,7 +397,7 @@ export default function IssuesRoute() {
           the numbers with nothing to step over. Why, and what keeps the
           limit in view, is on ReportCoverageNote. */}
       <ReportNotes className="mt-8">
-        <ReportCoverageNote scan={scan} rows={summaryRows} />
+        <ReportCoverageNote scan={scan} rows={data.rows} />
         <ReportScanNote scan={scan} />
         <IssueGlossary />
         {/* Last, after everything a reviewer reads: see ReportDangerZone. */}
@@ -472,7 +464,7 @@ function IssueToolbar({
       label: COLUMN_LABEL.Type,
       value: lane,
       multiple: true,
-      // What nothing checked means in this one group (see ``shownByDefault``
+      // What nothing checked means in this one group (see "The default view"
       // in the route). In words, in the group itself, so the menu and the
       // table never disagree silently.
       hint: "With nothing checked, the table shows every issue type.",
@@ -527,11 +519,40 @@ const CONFORMANCE_LEVELS = ["A", "AA", "AAA", "BP"] as const satisfies readonly 
 /**
  * A filter parameter as the checked values: "AA,A,nope" → "A,AA". Unknown
  * values are dropped and the rest put in the group's order, so a hand-edited
- * or stale link narrows by what it can and the server sees one spelling.
+ * or stale link narrows by what it can.
  */
 function parseList(raw: string | null, allowed: readonly string[]): string {
   const on = new Set(splitFilter(raw ?? ""));
   return allowed.filter((value) => on.has(value)).join(",");
+}
+
+/**
+ * The rows every filter lets through; "" is no filter, or for ``lane`` the
+ * default view.
+ *
+ * The server filters by the same rules for the `axcess` command and AI agents
+ * (``filter_and_sort`` in src/audit/web/issues.py), so one search finds the
+ * same issue types in both. tests/ui/test_issue_filter_menu.py compares the
+ * two: change them together.
+ */
+function filterRows(
+  rows: readonly IssueRow[],
+  { conformance, lane, findingType, q }: { conformance: string; lane: string; findingType: string; q: string },
+): IssueRow[] {
+  const levels = new Set<string>(splitFilter(conformance));
+  const lanes = new Set<string>(lane ? splitFilter(lane) : DEFAULT_REVIEW_LANES);
+  const types = new Set<string>(splitFilter(findingType));
+  const term = q.toLowerCase();
+  return rows.filter(
+    (row) =>
+      (!levels.size || levels.has(row.conformance)) &&
+      lanes.has(row.review_lane) &&
+      (!types.size || row.finding_types.some((type) => types.has(type))) &&
+      // In the words the row shows. A criterion's name counts only with its
+      // number: a row that shows no criterion can still carry a name.
+      (row.title.toLowerCase().includes(term) ||
+        (Boolean(row.wcag_sc) && `${row.wcag_sc} ${row.wcag_name ?? ""}`.toLowerCase().includes(term))),
+  );
 }
 
 const COLUMNS = [

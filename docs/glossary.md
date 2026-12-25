@@ -43,8 +43,8 @@ test the fix, then [rescan](#rescan-comparison) to see if it is still found.
 A result where a [browser check](#browser-check) measured the page itself and
 no AI was used: the [keyboard trap](#keyboard-trap) check, the
 [reflow](#reflow) check at phone width, the check for a changed Tab order (positive tabindex), and the
-[motion check](#motion-check). The measurement is repeatable, but it can miss
-how a person uses the page. For example, focus that looks stuck may leave
+[motion check](#motion-check) when it finds no pause button. The measurement
+is repeatable, but it can miss how a person uses the page. For example, focus that looks stuck may leave
 with a key the check did not press. Check each occurrence on the page before
 you report it.
 
@@ -71,10 +71,11 @@ it; if not, mark it as a [false positive](#false-positive) with a short note.
 - Found by: the reading-order check, the three browser checks that are not
   yet trusted (text cut off at 200% zoom, text cut off with wider text
   spacing, and a focused control hidden behind a sticky bar), the
-  [form error check](#form-error-check) when its result is unclear, image
-  text whose [alt text](#alt-text) is missing or does not match, a
-  [local AI model](#local-ai-model) (such as for link text, headings, or form
-  labels), an [axe-core](#axe-core) "needs review" result, a
+  [form error check](#form-error-check) when its result is unclear, the
+  [motion check](#motion-check) when it cannot tell whether a button pauses
+  the video, image text whose [alt text](#alt-text) is missing or does not
+  match, a [local AI model](#local-ai-model) (such as for link text, headings,
+  or form labels), an [axe-core](#axe-core) "needs review" result, a
   [Siteimprove Alfa](#siteimprove-alfa) "cannot tell" result, or the
   [page code check](#page-code-check)'s guess that text styled like a heading
   should be one.
@@ -100,13 +101,11 @@ One place a problem appears: one element on one page, or in one
 name, that is three occurrences. A report counts these as "476 occurrences",
 and the Issues table counts them in its Issue occurrences column.
 
-- Exports use other words too: the Excel workbook calls each one an
-  Instance, and the CSV, the JSON, and the written report call each one a
-  finding. The workbook's Summary sheet, its Page References sheet, and the
-  heading above the table on the tab for each issue type say occurrence,
-  and so does the list of pages for an image in a Jira ticket and in the
-  Markdown evidence inventory. The data that scripts read uses it too, such
-  as `occurrence_count`.
+- Exports use other words too: the CSV, the JSON, and the written report
+  call each one a finding. The [LSA audit report](#lsa-audit-report) says
+  occurrence, and so does the list of pages for an image in a Jira ticket
+  and in the Markdown evidence inventory. The data that scripts read uses
+  it too, such as `occurrence_count`.
 - From 26 to 28 October 2026 the app called each occurrence an "issue". It
   went back to "occurrence" because people who use Siteimprove know that
   word for each place.
@@ -117,8 +116,10 @@ All the [occurrences](#occurrence) one check found for the same reason (for
 images, the same kind of image with the same [alt text](#alt-text) problem).
 Each issue type is one row in the Issues table, such as "6 issue types". Its name is in the table's Issue type column.
 
-- Exports use other words: the Excel workbook and the written report call a
-  issue type an Issue, and the written report also says issue type.
+- Exports use other words: the written report calls an issue type an
+  Issue, and also says issue type. The [LSA audit report](#lsa-audit-report)
+  keeps its form's column name, "Accessibility Issues identified", and
+  says issue type everywhere else.
 
 ### Issue
 
@@ -205,9 +206,9 @@ Excel exports keep it, for developers.
 
 How badly a problem affects people: Critical, Serious, Moderate, or Minor (for
 local AI checks, this rating shows how confident the model is). Image checks say
-major for Serious and info for Minor, and the workbook and [written
-report](#written-report) show Siteimprove Alfa results, which have no rating, as
-Moderate.
+major for Serious and info for Minor, and the [written
+report](#written-report) shows Siteimprove Alfa results, which have no rating,
+as Moderate.
 
 ### Priority
 
@@ -221,31 +222,45 @@ type is never High: a person must confirm it first.
 Where an [occurrence](#occurrence) stands in review: New, Reviewing, In progress, Fixed,
 Accepted risk (a known problem your team chose not to fix for now), or Not a
 problem (a [false positive](#false-positive)). The last four need a short
-reason. The Excel workbook uses Not Started for New, Resolved for Fixed, and
-Not an Issue for Not a problem.
+reason. The [LSA audit report](#lsa-audit-report) uses the same words. Not a
+problem is also an answer in the page inspector: see
+[Checked by a person](#checked-by-a-person).
 
 ### Checked by a person
 
-A person's choice about an element in the page inspector, under **Your review
-of this element**:
+A person's answer to **Is this a real problem?** about one element, under
+**Manual review** in the page inspector:
 
-- **Not checked yet**: no one has decided. This is where every element starts.
-- **Checked: a problem to report**: a person looked at it, and it is a real
-  problem.
-- **Checked: a repeat of one already reported**: a real problem, but the same
-  as one already reported, such as the same menu on another page. Which
-  elements are repeats is the person's call; Axcess does not decide it.
+- **Yes, confirm it**: a person looked at it, and it is a real problem. The
+  files in the **Export report** menu list only these.
+- **Yes, but a repeat of…**: a real problem, but the same as one already
+  confirmed, such as the same menu on another page. The person chooses which
+  problem it repeats. Axcess suggests elements of the same kind; it does not
+  decide.
+- **No, not a problem**: a person looked at it, and it is fine. The files do
+  not mention it. This is the same decision as the [status](#status) Not a
+  problem, so each sets the other.
 
-It is separate from the [status](#status): In progress means a fix is planned,
-which is a different decision. The **Pages with this issue** table counts it
-for each page: Not checked yet, 2 of 6 checked, or All checked.
+With no answer, an element is **not checked yet**. Every answer counts as
+checked, as in "3 checked" and "16 to check". The **Pages with this issue
+type** table counts them for each page: Not checked yet, 2 of 6 checked, or
+All checked.
+
+A confirmed problem has a **title**, such as “Grey links in the menu”, so that
+several in one issue type can be told apart. It is the element's own words until
+a person changes it with **Change title**. Its repeats are named after it: a
+repeat of “Grey links in the menu”.
+
+The other statuses are a different decision. For example, In progress means a
+fix is planned.
 
 ### Issue notes
 
-What a person writes about one element in the page inspector, for the vendor:
-where the problem is, what is wrong, and what to fix. The name matches the
-Issue notes column of the ITS technical review. Email addresses, phone numbers
-and sign-in tokens are removed when the notes are saved.
+What a person writes about one element in the page inspector, for the report:
+what is wrong, where it is, and what helps to see it. The box is **Issue notes
+for the report**. Axcess writes the first version from the scan. The name
+matches the Issue notes column of the ITS technical review. Email addresses,
+phone numbers and sign-in tokens are removed when the notes are saved.
 
 ## WCAG terms
 
@@ -258,6 +273,15 @@ accessible web content. Axcess checks against WCAG 2.2.
 
 One testable requirement in WCAG, numbered like 1.4.3 (Contrast Minimum).
 WCAG 2.2 has 55 success criteria at Levels A and AA.
+
+### ARIA
+
+Accessible Rich Internet Applications: page code that tells a
+[screen reader](#screen-reader) what an element is, what it is called and what
+state it is in, such as `role="dialog"` or `aria-label`. The W3C, who also
+write WCAG, publish its rules and a guide to using it well. The
+[LSA audit report](#lsa-audit-report) links them for a
+[best practice](#best-practice).
 
 ### Alt text
 
@@ -309,7 +333,8 @@ can choose A or AAA when you start a scan.
 A result that is good practice but not tied to a WCAG success criterion,
 labeled Best practice. When a rule engine finds one, Axcess lists it with
 [Mostly sure](#mostly-sure) issues, so fix the WCAG ones first and treat Best
-practice items as recommended.
+practice items as recommended. The [LSA audit report](#lsa-audit-report) gives
+a page to cite for each: [ARIA](#aria)'s if there is one.
 
 ## Coverage
 
@@ -358,9 +383,12 @@ by reason: over the page limit, beyond the link depth (more clicks from the
 start page than the scan was set to follow), blocked (the site's robots.txt
 asked scanners to stay out, or it is a link a scan never follows, such as
 Sign out), or not reached before the scan ended (it was stopped or failed).
-It gives counts only, not a list. Reports from before these pages were
-counted say "Not recorded". [Continue scan](#continue-scan) can visit them
-and add them to the same report.
+A scan that signs in also never follows a link whose address can hold a
+secret, such as `?token=` or `?state=`, because such a link can change
+something. "How this scan ran" gives counts only, not a list. Reports from
+before these pages were counted say "Not recorded".
+[Continue scan](#continue-scan) can visit the pages a scan did not reach and
+add them to the same report.
 
 ### When a scan does not complete
 
@@ -631,9 +659,10 @@ same name, so the site sees one browser throughout.
 
 ### False positive
 
-A result that turns out not to be a real problem. Mark it as a false positive
-with a short reason, and Axcess keeps that decision with the report and moves
-it out of the written report's worklist.
+A result that turns out not to be a real problem. Answer **No, not a problem**
+in the page inspector, or set the [status](#status) **Not a problem** with a
+short reason. Axcess keeps that decision with the report. The Excel files then
+do not mention it, and the written report moves it out of its worklist.
 
 ### Zero false positive goal
 
@@ -721,14 +750,48 @@ to phone width or pressing Tab through it. Most of its results are marked
 reading-order check, because a vision model judges it, and the three checks
 named under [Measured](#measured) that are not yet trusted. The
 [form error check](#form-error-check)'s clear failures are
-[Mostly sure](#mostly-sure), and its unclear ones Not sure.
+[Mostly sure](#mostly-sure), and its unclear ones Not sure. The
+[motion check](#motion-check) marks a video Not sure when it cannot tell
+whether a button pauses it, or whether the video starts by itself.
 
 ### Motion check
 
-A check for audio that plays by itself with no control, and for autoplaying
-video or scrolling marquee text with no way to pause it (WCAG 1.4.2 and 2.2.2).
-Its results are marked [Measured](#measured), and in the app it runs only
-when you turn on **Check motion and animation**.
+A check for video that plays by itself, and for scrolling text (marquee), with
+no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
+**Check motion and animation**.
+
+- A video starts by itself when its page code says so (`autoplay`), or when a
+  script starts it before anyone presses a key or scrolls.
+- A video of 5 seconds or less is reported only when it repeats. WCAG allows
+  movement that stops within 5 seconds.
+- Axcess judges only a video that shows. A slideshow can play the videos of all
+  its slides at the same time, and a closed panel can hold a video too. Look at
+  the other slides, and open the panels, yourself.
+- A video with a pause button is not reported. The button must say pause or
+  stop, and people must be able to see it and reach it with the Tab key. It
+  must be on or beside the video, or linked to it in the page code
+  (`aria-controls`). Axcess does not press it, so check that it works.
+- A video with no such button is marked [Measured](#measured).
+- Sometimes something else on the page may pause the video. Then the result is
+  marked [Not sure](#not-sure) and names it. For example, the Tab key does not
+  reach it, its name does not say pause, or it is a link within the page. Press
+  it to find out.
+- Sometimes a video is first found playing after Axcess has moved through the
+  page for its other checks, such as the keyboard check. That may have started
+  it, so the result is marked Not sure. Open the page, and see whether the
+  video starts when nobody asks for it.
+- Scrolling text is marked [For information](#for-information), because Axcess
+  does not measure how long it moves. Check it yourself.
+- It does not look for flashing. Content that flashes more than three times in
+  a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
+- It misses other movement, such as a carousel, an animated picture (GIF), or an
+  embedded YouTube or Vimeo video.
+- It misses a video further down a page that starts only when you scroll to it,
+  as most silent ones do. The check looks at the page from its top. Scroll down
+  and look for yourself.
+- It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
+  browser blocks sound until a page gets a key press or a click.
+  [axe-core](#axe-core) looks for it in the page code.
 
 ### Form error check
 
@@ -749,7 +812,8 @@ as "Form may show an error without describing it in text": for example a
 "Required" hint that only turns red, or a message only screen readers get.
 Reports made before 5 November 2026 mark every result Not sure. In the app it is on by
 default for public websites (**Check that forms describe their errors**,
-under **Checks** on New scan) and never runs in a sign-in scan.
+under **Checks** on New scan). In a [sign-in scan](#sign-in-scan) it is off unless
+you turn it on, because there it presses each form as the person who signed in.
 
 ### Page code check
 
@@ -1032,7 +1096,7 @@ can still find and fix each problem. The file name ends in `_REDACTED`, and a
 notice inside the file says the same.
 
 Redaction is best effort. It can miss names and other private text, and it
-does not change text inside images, so screenshots are left out. It changes
+does not change text inside images, so pictures are left out. It changes
 only the download: the report in Axcess keeps everything. Check the file
 before you share it.
 
@@ -1052,10 +1116,33 @@ up.
 
 ### Written report
 
-The report you download as **Written report (Markdown)** from the **Export
-report** menu. It is a plain text file with headings (Markdown format). The Excel
-workbook is a separate export, **Issue types with fixes (Excel)**, with one
-row for each issue type in its Issues Overview sheet.
+A narrative report of every result, as a plain text file with headings
+(Markdown format). It left the **Export report** menu in December 2026,
+because it also holds results nobody has checked.
+[Other files, for scripts and other tools](reading-your-report.md#other-files-for-scripts-and-other-tools)
+says how to get it.
+
+### LSA audit report
+
+The Excel file you download as **LSA audit report (Excel)** from the
+**Export report** menu. It is the audit report form of the University of
+Michigan College of Literature, Science, and the Arts (LSA), filled in from
+one report. It lists only the problems a person confirmed (see
+[Checked by a person](#checked-by-a-person)). It has the LSA Web
+Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
+Overview, one row for each issue type) and a sheet for an AI agent (AI agent
+data, one row for each place). An issue type with more
+than three confirmed problems, or with pictures to show, also gets a sheet
+of its own, which lists them all. Its texts are short: Axcess has the full
+guidance. Each row links a page about its WCAG criterion, or about its
+[best practice](#best-practice) when it has none. It shows each image with a
+confirmed problem, when the scan saved it, with a link to the original and the
+alt text the [local AI model](#local-ai-model) suggested, when there is one. Its
+About this file sheet says what the scan covered and what the
+file left out. Before you give it to an AI agent, download it as a
+[redacted copy](#redacted-copy). Until December 2026 this download was
+**Issue types with fixes (Excel)**, a workbook with a tab for each issue
+type.
 
 ### Local-first
 

@@ -3,10 +3,10 @@
 Axcess copies this file, word for word, into every fix brief
 (:mod:`audit.exports.fix_brief`). A coding agent saves it as
 ``axcess_check.py`` and runs it to check a fix the same way the scan found
-the problem: it opens the page in Chromium with Playwright, adds the
-axe-core version the brief names, and runs only the one axe rule of the issue
-type. The result is the exit code, so it is the same every time for the same
-page code:
+the problem: it opens the page in Chromium with Playwright, waits until the
+page has filled itself in, adds the axe-core version the brief names, and runs
+only the one axe rule of the issue type. The result is the exit code, so it is
+the same every time for the same page code:
 
 * 0: passed. The rule no longer fails at the element (or, for a whole issue
   type, anywhere on the listed pages).
@@ -14,7 +14,8 @@ page code:
 * 2: could not check. For example the element is gone, its locator now
   matches more than one element, the place appears only after a click, the
   axe-core version is not the one the brief names, the page did not load or answered with
-  an error (such as 404 Not Found), or axe-core could not decide (an
+  an error (such as 404 Not Found), the page sent the browser to another
+  address (such as a sign-in page), or axe-core could not decide (an
   "incomplete" result). A person or a new scan in Axcess has to decide.
 
 A pass is never the default. The script finds the saved element in the page
@@ -29,29 +30,69 @@ block that holds the JSON written by Axcess. Page addresses and element
 locators come from the scanned site, so they are only ever data here: they
 go to Playwright and axe-core as values, never into a shell command.
 
-Needs Python 3.9 or later, ``pip install playwright``,
-``playwright install chromium``, and axe-core's ``axe.min.js``.
+Needs Python 3.9 or later, Playwright and its Chromium (see
+:data:`GET_PLAYWRIGHT` and :data:`GET_BROWSER`), and axe-core's ``axe.min.js``.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
 import sys
+from contextlib import suppress
+from io import TextIOWrapper
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 FORMAT = "axcess-fix-brief-checks/1"
 PASSED, FAILED, NOT_CHECKED = 0, 1, 2
+GET_PLAYWRIGHT = "python -m pip install playwright"
+GET_BROWSER = "python -m playwright install chromium"
+
+# The scan waits like this before it checks a page, so that a page that fills itself
+# in after it has loaded is checked when it is full: until the network is quiet, then
+# until no page code (DOM) was added, removed or rewritten for a moment. Some pages
+# never go quiet, so each wait has a limit. What a page adds later is not seen, by the
+# scan or here. This file has to work alone, so these are copies: the first is
+# ``js_idle_timeout_ms`` in audit/crawler/orchestrator.py, and the others have the same
+# names in audit/crawler/js_fetcher.py, which gives the reasons. A test keeps them the
+# same.
+_NETWORK_MAX_MS = 2_500
+_SETTLE_QUIET_MS = 200
+_SETTLE_MAX_MS = 2_000
+_SETTLE_JS = """
+async ({ quietMs, maxMs }) => {
+  const root = document.documentElement;
+  if (!root) return "no-document";
+  const cloaked = () =>
+    document.querySelector("[x-cloak], [v-cloak], [ng-cloak], .ng-cloak") !== null;
+  const start = performance.now();
+  let last = start;
+  const observer = new MutationObserver(() => { last = performance.now(); });
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  try {
+    for (;;) {
+      const now = performance.now();
+      if (now - start >= maxMs) return "timeout";
+      if (now - last >= quietMs && !cloaked()) return "settled";
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } finally {
+    observer.disconnect();
+  }
+}
+"""
 
 _FENCE = re.compile(r"^(`{3,})untrusted-data\n(.*?)\n\1$", re.MULTILINE | re.DOTALL)
 # Finds the saved element (when there is a locator to look for), runs the one
 # rule, and says for each element axe-core reported whether it is that same
 # element (``===`` on the element itself, through axe-core's ``elementRef``).
 # ``count`` is how many elements the locator matches, or -1 if it is not a
-# valid locator in this browser.
+# valid locator in this browser. ``status`` is the HTTP status of the page that
+# the rule ran in, or None in a Chromium older than 109.
 _RUN_RULE = """async ([rule, locator]) => {
     let saved = null;
     let count = null;
@@ -64,6 +105,8 @@ _RUN_RULE = """async ([rule, locator]) => {
             count = -1;
         }
     }
+    // Read before the rule runs: the page can load an axe-core of its own meanwhile.
+    const version = window.axe.version;
     const result = await window.axe.run(document, {
         runOnly: { type: 'rule', values: [rule] },
         resultTypes: ['violations', 'incomplete'],
@@ -73,7 +116,13 @@ _RUN_RULE = """async ([rule, locator]) => {
         target: n.target,
         saved: saved !== null && n.element === saved,
     })));
-    return { count, failing: nodes(result.violations), unsure: nodes(result.incomplete) };
+    return {
+        version,
+        status: performance.getEntriesByType('navigation')[0]?.responseStatus,
+        count,
+        failing: nodes(result.violations),
+        unsure: nodes(result.incomplete),
+    };
 }"""
 
 
@@ -111,7 +160,35 @@ def with_origin(url: str, origin: str | None) -> str:
     if not origin:
         return url
     new, old = urlsplit(origin), urlsplit(url)
-    return urlunsplit((new.scheme, new.netloc, old.path, old.query, ""))
+    return urlunsplit((new.scheme, new.netloc, old.path, old.query, old.fragment))
+
+
+def same_page(opened: str, wanted: str) -> bool:
+    """Whether the browser is at the address that was asked for.
+
+    http or https, a final slash, and the order of the names in the query make
+    no other page. The part after ``#`` does: on some sites it is the page.
+    """
+    keep = "surrogateescape"  # bytes that are no text stay apart from each other
+
+    def steps(path: str) -> list[str]:
+        return [unquote(step, errors=keep) for step in path.removesuffix("/").split("/")]
+
+    def parts(address: str) -> tuple[Any, ...]:
+        at = urlsplit(address)
+        port = None if at.port == {"http": 80, "https": 443}.get(at.scheme) else at.port
+        query = parse_qsl(at.query, keep_blank_values=True, errors=keep)
+        query.sort(key=lambda pair: pair[0])
+        return at.hostname, port, steps(at.path), query, steps(at.fragment)
+
+    return parts(opened) == parts(wanted)
+
+
+def site_of(url: str) -> str:
+    """The site of ``url``, to print. The rest of an address can hold private details."""
+
+    at = urlsplit(url)
+    return f"{at.scheme}://{at.netloc.rsplit('@', 1)[-1]}"
 
 
 def target_text(target: list[Any]) -> str:
@@ -121,17 +198,21 @@ def target_text(target: list[Any]) -> str:
     return " ".join(text.split())
 
 
-def response_problem(response: Any) -> str | None:
+def response_problem(response: Any, status: int | None) -> str | None:
     """Why a page's response cannot be checked, or None if it can.
 
     Playwright does not treat an error page as a failure: a 404 or 500 page
     loads like any other. Checking it would check the error page, and a rule
     such as ``html-has-lang`` could pass there.
+
+    ``response`` is the answer when the page was opened. The page can have
+    reloaded itself since then, and be an error page now. So ``status`` counts
+    first: the one of the page that the rule ran in.
     """
 
     if response is None:
         return "the browser got no response for it"
-    status = int(response.status)
+    status = int(status or response.status)
     if not 200 <= status < 300:
         return f"it answered with HTTP status {status}, not the page"
     return None
@@ -175,16 +256,50 @@ def verdict(
     return PASSED, f"the element on {url}"
 
 
-def run(args: argparse.Namespace) -> int:
-    from playwright.sync_api import sync_playwright
+async def open_browser(playwright: Any) -> Any:
+    """Chromium, or an error that says in plain words why there is none."""
+
+    try:
+        return await playwright.chromium.launch()
+    except Exception as error:
+        browser = "Playwright's browser (Chromium)"
+        if "Executable doesn't exist" not in str(error):
+            raise RuntimeError(f"{browser} could not start. {error}") from error
+        raise RuntimeError(
+            f"{browser} is not installed. With the same Python, run `{GET_BROWSER}`."
+        ) from error
+
+
+async def evaluate(page: Any, script: str, arg: Any, limit: int) -> Any:
+    """``page.evaluate()``, but for ``limit`` milliseconds at most.
+
+    Nothing else can run on a page whose script never ends, and Playwright would wait
+    for it forever. Closing the page ends the call.
+    """
+
+    call = asyncio.ensure_future(page.evaluate(script, arg))
+    done, _ = await asyncio.wait([call], timeout=limit / 1000)
+    if not done:
+        await page.close()
+        with suppress(Exception):
+            await call
+        raise RuntimeError(
+            f"the page did not answer for {limit // 1000} seconds, maybe because a script "
+            "on it never ends"
+        )
+    return call.result()
+
+
+async def run(args: argparse.Namespace) -> int:
+    from playwright.async_api import async_playwright
 
     checks = load_checks(Path(args.brief).read_text(encoding="utf-8"))
     places = pick(checks, args.check)
     axe_source = Path(args.axe).read_text(encoding="utf-8")
+    limit = max(1, args.timeout) * 1000  # to Playwright, 0 would mean no limit
     worst = PASSED
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        page = browser.new_page(viewport=checks["viewport"])
+    async with async_playwright() as playwright:
+        browser = await open_browser(playwright)
         for place in places:
             label = f"check {place['id']} ({place['rule']})"
             if place["after_click"]:
@@ -198,24 +313,46 @@ def run(args: argparse.Namespace) -> int:
             url = with_origin(place["page"], args.origin)
             whole_page = bool(args.whole_page or not place["locator_exact"])
             try:
-                response = page.goto(url, wait_until="load", timeout=args.timeout * 1000)
-                problem = response_problem(response)
-                if problem is not None:
-                    print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
-                    worst = max(worst, NOT_CHECKED)
-                    continue
-                page.evaluate(axe_source)
-                version = page.evaluate("() => window.axe.version")
-                outcome = page.evaluate(
-                    _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
-                )
+                # Each place gets a new tab with nothing kept from the place before, and no
+                # service worker, as a public scan opens its pages. One tab for all gave
+                # wrong answers: it was still busy with the browser's error page after a page
+                # that cannot be loaded, it loaded nothing between two "#/" routes, and a
+                # site's offline page was checked in place of one that is down. Some sites
+                # also reload when their service worker starts, in the middle of the check.
+                async with await browser.new_page(
+                    viewport=checks["viewport"], service_workers="block"
+                ) as page:
+                    response = await page.goto(url, wait_until="load", timeout=limit)
+                    # As long as the scan waits, however short --timeout is: a page checked
+                    # sooner can pass before the problem is on it.
+                    with suppress(Exception):  # some pages never stop asking for more
+                        await page.wait_for_load_state("networkidle", timeout=_NETWORK_MAX_MS)
+                    settle = {"quietMs": _SETTLE_QUIET_MS, "maxMs": _SETTLE_MAX_MS}
+                    await evaluate(page, _SETTLE_JS, settle, _SETTLE_MAX_MS + limit)
+                    await evaluate(page, axe_source, None, limit)
+                    wanted = [place["rule"], None if whole_page else place["locator"]]
+                    outcome = await evaluate(page, _RUN_RULE, wanted, limit)
+                    problem = response_problem(response, outcome["status"])
+                    if problem is not None:
+                        print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
+                        worst = max(worst, NOT_CHECKED)
+                        continue
+                    opened = page.url
+                    if not same_page(opened, url):
+                        print(
+                            f"NOT CHECKED {label}: {url} sent the browser to another address "
+                            f"on {site_of(opened)}. It is not shown in full, because it can "
+                            "hold private details."
+                        )
+                        worst = max(worst, NOT_CHECKED)
+                        continue
             except Exception as error:  # any failure means "not checked"
                 print(f"NOT CHECKED {label}: {url} could not be checked: {error}")
                 worst = max(worst, NOT_CHECKED)
                 continue
-            if version != checks["axe_version"]:
+            if outcome["version"] != checks["axe_version"]:
                 print(
-                    f"NOT CHECKED {label}: axe-core {version}, the brief names "
+                    f"NOT CHECKED {label}: axe-core {outcome['version']}, the brief names "
                     f"{checks['axe_version']}."
                 )
                 worst = max(worst, NOT_CHECKED)
@@ -229,7 +366,7 @@ def run(args: argparse.Namespace) -> int:
                 for node in outcome["unsure"][:10]:
                     print(f"  axe-core could not decide: {target_text(node['target'])}")
             worst = max(worst, status)
-        browser.close()
+        await browser.close()
     return worst
 
 
@@ -244,13 +381,23 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="fail if the rule fails anywhere on the page, not only at the element",
     )
-    parser.add_argument("--timeout", type=int, default=30, help="seconds to load a page")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds to wait for a page")
     args = parser.parse_args(argv)
+    if isinstance(sys.stdout, TextIOWrapper):
+        # On Windows, the output may not know every character of a locator. It then shows
+        # the character's number: an error here would end the check of every place.
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
-        return run(args)
-    except (OSError, ValueError, KeyError) as error:
-        print(f"NOT CHECKED: {error}")
-        return NOT_CHECKED
+        return asyncio.run(run(args))
+    except ModuleNotFoundError:
+        problem = (
+            "Playwright is not installed. With the same Python, run "
+            f"`{GET_PLAYWRIGHT}`, then `{GET_BROWSER}`."
+        )
+    except Exception as error:  # never exit code 1, which means that a rule still fails
+        problem = str(error)
+    print(f"NOT CHECKED: {problem}")
+    return NOT_CHECKED
 
 
 if __name__ == "__main__":

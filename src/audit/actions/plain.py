@@ -11,7 +11,7 @@ otherwise carry terminal codes that move the cursor or forge a line of output.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
@@ -50,6 +50,7 @@ from audit.labels import (
     SUGGESTION_OPTION_LABEL,
     SUGGESTION_STATUS_LABEL,
 )
+from audit.local_time import local_time
 
 if TYPE_CHECKING:
     from audit.actions import catalogue
@@ -115,13 +116,8 @@ def _when(value: str | None) -> str:
     """A stored time, which is UTC, in this computer's own time."""
     if not value:
         return "Not recorded"
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return text(value)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+    moment = local_time(value)
+    return moment.strftime("%Y-%m-%d %H:%M") if moment else text(value)
 
 
 def _scan_status(report: dict[str, Any]) -> str:
@@ -153,6 +149,13 @@ def _statuses(counts: dict[str, int]) -> str:
 def _shown(shown: int, total: int, what: str) -> Iterator[str]:
     if shown < total:
         yield f"Shown: the first {shown:,} of {total:,} {what}. To see more, add --limit."
+
+
+def _more(offset: int, shown: int, total: int, what: str) -> Iterator[str]:
+    """For a list that can also start further on, so that none of it is out of reach."""
+    seen = offset + shown
+    if seen < total:
+        yield f"There are more {what}: {total:,} in all. To see them, add --offset {seen}."
 
 
 # ------------------------------------------------------------------ reports
@@ -443,15 +446,33 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
             f"Page: {text(page['page_url'])}{title} "
             f"({_count(page['occurrence_count'], 'occurrence')}) {page['app_address']}"
         )
-    yield from _shown(len(result["pages"]), result["total_pages"], "pages")
+    yield from _more(given.offset, len(result["pages"]), result["total_pages"], "pages")
     if row["pipeline"] == "image":
         numbers = [f"#{number}" for number in result["image_numbers"]]
-        yield f"Images: {', '.join(numbers)}"
-        yield from _shown(len(numbers), result["total_numbers"], "images")
+        if numbers:
+            yield f"Images: {', '.join(numbers)}"
+        yield from _more(given.offset, len(numbers), result["total_numbers"], "images")
         yield "To change an image's status: axcess image set-status"
     else:
         criterion = f" --criterion {row['wcag_sc']}" if row["wcag_sc"] else ""
         yield (f"To list the occurrences: axcess occurrence list {given.report}{criterion}")
+    for problem in result["confirmed"]:
+        title = text(problem["title"] or problem["words"])
+        repeats = f", {_count(problem['repeats'], 'repeat')}" if problem["repeats"] else ""
+        called = ", ".join(f"#{one}" for one in (problem["problem"], *problem["other_numbers"]))
+        yield (
+            f"Confirmed problem {called}: “{title}”{repeats}, "
+            f"on {text(problem['page_url'])} {problem['app_address']}"
+        )
+    yield from _more(
+        given.offset, len(result["confirmed"]), result["total_confirmed"] or 0, "confirmed problems"
+    )
+    if result["confirmed"]:
+        which = "--image-on-page" if row["pipeline"] == "image" else "--occurrence"
+        yield (
+            f"To mark a repeat of one: axcess page review {given.report} PAGE repeat "
+            f"--repeat-of {result['confirmed'][0]['problem']} {which} NUMBER"
+        )
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE
 
@@ -465,15 +486,32 @@ def occurrence_list(given: catalogue.OccurrenceList, result: Any) -> Iterator[st
         yield "No occurrences match."
         return
     for row in rows:
-        after = f", after clicking {text(row['revealed_by'])}" if row["revealed_by"] else ""
         yield (
             f"Occurrence #{row['id']}: {text(row['help'])} "
-            f"({STATUS_LABEL.get(row['status'], text(row['status']))}{after}) "
+            f"({STATUS_LABEL.get(row['status'], text(row['status']))}{_after_clicks(row)}) "
             f"at {text(row['target_selector'])} on {text(row['page_url'])} {row['app_address']}"
         )
-    if len(rows) == given.limit:
+    if result["total"] is not None:
+        yield from _more(given.offset, len(rows), result["total"], "occurrences")
+    elif len(rows) == given.limit:
         yield f"There may be more. To see them, add --offset {given.offset + given.limit}."
     yield PAGE_TEXT_NOTICE
+
+
+def _after_clicks(row: dict[str, Any]) -> str:
+    """What to click to see an occurrence, in order. Empty if the page shows it as it loads.
+
+    An Axcess older than this command (``--server``) sends the last control only.
+    """
+    clicks = row.get("click_path") or [row["revealed_by"]]
+    if len(clicks) > 1:
+        return f", after clicking {_clicks(clicks)}"
+    return f", after clicking {text(clicks[0])}" if clicks[0] else ""
+
+
+def _clicks(names: list[str]) -> str:
+    """“Menu” then “Help”: quoted, so that it is clear where each name ends."""
+    return " then ".join(f"“{text(name)}”" for name in names)
 
 
 def occurrence_status(given: catalogue.OccurrenceSetStatus, result: Any) -> Iterator[str]:
@@ -776,9 +814,7 @@ def page_list(given: catalogue.PageList, result: Any) -> Iterator[str]:
             f"{_count(row['image_count'], 'image')}, "
             f"{_count(row['page_state_count'], 'page state')}) {row['app_address']}"
         )
-    seen = given.offset + len(result["pages"])
-    if seen < result["total"]:
-        yield f"There are more. To see them, add --offset {seen}."
+    yield from _more(given.offset, len(result["pages"]), result["total"], "pages")
     yield PAGE_TEXT_NOTICE
 
 
@@ -792,11 +828,10 @@ def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
     for row in result["occurrences"]:
         criterion = f", WCAG {row['wcag_sc']}" if row["wcag_sc"] else ""
         impact = f", {IMPACT_LABEL[row['impact']]}" if row["impact"] in IMPACT_LABEL else ""
-        after = f", after clicking {text(row['revealed_by'])}" if row["revealed_by"] else ""
         yield (
             f"Occurrence #{row['occurrence']}: {text(row['help'])} "
             f"({CHECK_LABEL.get(row['pipeline'], text(row['pipeline']))}{criterion}{impact}, "
-            f"{STATUS_LABEL.get(row['status'], text(row['status']))}{after}) "
+            f"{STATUS_LABEL.get(row['status'], text(row['status']))}{_after_clicks(row)}) "
             f"at {text(row['target_selector'])}{_decided(row['review'])}"
         )
     yield from _shown(len(result["occurrences"]), result["total_occurrences"], "occurrences")
@@ -804,7 +839,8 @@ def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
     for image in result["images"]:
         inside = f", text in the image “{text(image['ocr_text'])}”" if image["ocr_text"] else ""
         yield (
-            f"Image on page #{image['image_on_page']}: {text(image['src_url_canonical'])} "
+            f"Image on page #{image['image_on_page']}: "
+            f"{_image_address(image['src_url_canonical'])} "
             f"({_alt(image['alt_text'])}{inside}){_decided(image['review'])}"
         )
     yield from _shown(len(result["images"]), result["total_images"], "images")
@@ -823,7 +859,21 @@ def _decided(review: dict[str, Any] | None) -> str:
     if not review:
         return ""
     notes = f" Notes: {text(review['notes'])}" if review["notes"] else ""
-    return f". {REVIEW_DECISION_LABEL[review['decision'] or 'none']}.{notes}"
+    return f". {_answer(review)}.{notes}"
+
+
+def _answer(review: dict[str, Any]) -> str:
+    """What was answered, with the number that --repeat-of takes.
+
+    A server older than this command (``--server``) gives a problem no number.
+    """
+    said = REVIEW_DECISION_LABEL[review["decision"] or "none"]
+    if review["repeat_of"]:
+        return f"{said} of problem #{review['repeat_of']}"
+    if review["decision"] != "report" or review["id"] is None:
+        return said
+    title = f", “{text(review['title'])}”" if review["title"] else ""
+    return f"{said}, problem #{review['id']}{title}"
 
 
 def page_states(given: catalogue.PageStates, result: Any) -> Iterator[str]:
@@ -836,7 +886,7 @@ def page_states(given: catalogue.PageStates, result: Any) -> Iterator[str]:
         return
     yield f"Page states of page #{given.page}, {text(result['url'])}: {result['total']:,}"
     for state in result["states"]:
-        path = " then ".join(f"“{text(label)}”" for label in state["path_labels"])
+        path = _clicks(state["path_labels"])
         # The key whole: it is what is typed to see the state.
         key = _one_line(state["state_key"])
         yield f"After clicking {path or text(state['revealed_by'])}: {key}"
@@ -872,13 +922,24 @@ def page_code(_given: catalogue.PageCode, result: Any) -> Iterator[str]:
 
 
 def page_review(_given: catalogue.PageReview, result: Any) -> Iterator[str]:
-    for number in result["occurrences"]:
-        yield f"Occurrence #{number}: {REVIEW_DECISION_LABEL[result['decision'] or 'none']}"
-    for number in result["images_on_page"]:
-        yield f"Image on page #{number}: {REVIEW_DECISION_LABEL[result['decision'] or 'none']}"
-    if result["notes"]:
-        yield f"Notes: {_one_line(result['notes'])}"
+    # Notes that several share are said once, under the last of them.
+    for notes, alike in groupby(result["answers"], key=lambda one: one["notes"]):
+        for one in alike:
+            what, number = "Occurrence", one["occurrence"]
+            if number is None:
+                what, number = "Image on page", one["image_on_page"]
+            yield f"{what} #{number}: {_answer({**one, 'id': one['problem']})}"
+        if notes:
+            yield f"Notes: {_one_line(notes)}"
+    if result["repeats_moved"]:
+        yield f"Moved to another problem: {_count(result['repeats_moved'], 'repeat')}"
+    if result["repeats_without_problem"]:
+        yield f"With no problem number now: {_count(result['repeats_without_problem'], 'repeat')}"
+    if result["repeats_to_check_again"]:
+        yield f"To check again: {_count(result['repeats_to_check_again'], 'repeat')}"
     yield f"In the app: {result['app_address']}"
+    if any(one["notes"] or (one["problem"] and one["title"]) for one in result["answers"]):
+        yield PAGE_TEXT_NOTICE
 
 
 # ---------------------------------------------------------------- documents
@@ -1043,6 +1104,15 @@ def _alt(value: str | None) -> str:
     return f"alt text “{text(value)}”" if value else "empty alt text (marked decorative)"
 
 
+def _image_address(url: str) -> str:
+    """An image's address, or that there is none, in the exports' words.
+
+    It is empty where the page's saved code does not have the image
+    (``audit.image_addresses``).
+    """
+    return text(url) or "address not saved"
+
+
 def image_list(given: catalogue.ImageList, result: Any) -> Iterator[str]:
     for word, label in zip(result["counts"], IMAGE_GROUP_LABEL.values(), strict=True):
         counted = result["counts"][word]
@@ -1055,13 +1125,11 @@ def image_list(given: catalogue.ImageList, result: Any) -> Iterator[str]:
         return
     for row in result["images"]:
         yield (
-            f"Image with image_id {row['image_id']}: {text(row['image_url'])} "
+            f"Image with image_id {row['image_id']}: {_image_address(row['image_url'])} "
             f"({_alt(row['alt_text'])}{_inside(row)}, on {_count(row['page_count'], 'page')}). "
             f"{_alt_verdict(row)} {row['app_address']}"
         )
-    seen = given.offset + len(result["images"])
-    if seen < result["total"]:
-        yield f"There are more: {result['total']:,} in all. To see them, add --offset {seen}."
+    yield from _more(given.offset, len(result["images"]), result["total"], "images")
     yield f"To see one: axcess image show {given.report} {result['images'][0]['image_id']}"
     yield PAGE_TEXT_NOTICE
 
@@ -1098,7 +1166,7 @@ def image(given: catalogue.ImageShow, result: Any) -> Iterator[str]:
 
 
 def _one_image(result: Any) -> Iterator[str]:
-    yield f"Image with image_id {result['image_id']}: {text(result['image_url'])}"
+    yield f"Image with image_id {result['image_id']}: {_image_address(result['image_url'])}"
     alt = _alt(result["alt_text"])
     yield f"{alt[0].upper()}{alt[1:]}"
     if result["alt_text_variants"] > 1:
@@ -1180,7 +1248,7 @@ def image_statuses(_given: catalogue.ImageStatuses, result: Any) -> Iterator[str
         return
     for row in result["images"]:
         yield (
-            f"Image #{row['image']}: {text(row['image_url'])} "
+            f"Image #{row['image']}: {_image_address(row['image_url'])} "
             f"({STATUS_LABEL[row['status']]}, {_alt(row['alt_text'])}{_inside(row)}) "
             f"{row['app_address']}"
         )
@@ -1190,7 +1258,8 @@ def image_statuses(_given: catalogue.ImageStatuses, result: Any) -> Iterator[str
 
 
 def image_text(_given: catalogue.ImageShowText, result: Any) -> Iterator[str]:
-    yield f"Image #{result['image']} in report #{result['report']}: {text(result['image_url'])}"
+    address = _image_address(result["image_url"])
+    yield f"Image #{result['image']} in report #{result['report']}: {address}"
     yield f"Status: {STATUS_LABEL[result['status']]}"
     yield f"WCAG criterion: {result['wcag_sc']}"
     if result["image_text"]:

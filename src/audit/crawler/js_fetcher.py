@@ -21,30 +21,33 @@ import gzip
 import io
 import math
 import re
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
+from weakref import WeakSet
 
 from PIL import Image, ImageDraw
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as BrowserTimeout
 
 from audit import check_log
 from audit.analyzer.alfa import AlfaError
 from audit.analyzer.alfa_states import FOCUS_SCREENSHOT_RULES, AlfaPageChecks, alfa_xpath
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
-from audit.analyzer.focus import FocusFinding, FocusProbe
+from audit.analyzer.focus import FocusProbe, FocusResult
 from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
 from audit.analyzer.interaction import (
     InteractionProbe,
     InteractionResult,
     StateCapture,
 )
+from audit.analyzer.interaction.safety import mark_operated, open_page
 from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
-from audit.analyzer.visual import VisualFinding, VisualProbe
+from audit.analyzer.visual import VisualProbe, VisualResult
 from audit.crawler import live_progress
 from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
@@ -64,9 +67,14 @@ from audit.crawler.render_detect import (
 )
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
+from audit.crawler.stuck_page import (
+    CLOSE_LIMIT_S,
+    PageGivenUpError,
+    press_key,
+    visit_while_it_answers,
+)
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
-from audit.crawler.tab_pool import TabPool
-from audit.crawler.tab_watch import SILENT_SECONDS, TabWatch
+from audit.crawler.tab_pool import TabPool, opens_pages
 from audit.crawler.url_policy import normalize
 from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
@@ -75,12 +83,14 @@ if TYPE_CHECKING:
     from playwright.async_api import (
         Browser,
         BrowserContext,
+        FloatRect,
         FrameLocator,
         HttpCredentials,
         Locator,
         Page,
         Playwright,
         Response,
+        Route,
         ViewportSize,
     )
 
@@ -88,9 +98,12 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
+#: Waits for the crawl's request limit (``HostLimiter.pace``).
+Pace = Callable[[str], Awaitable[None]]
 
-class _CopiedTabSignedOutError(Exception):
-    """A tab holding a copied session loaded a sign-in page; check in the first tab."""
+
+class _AskAnotherTabError(Exception):
+    """What this tab showed settles nothing yet (``TabPool.settles``)."""
 
 
 _DEFAULT_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
@@ -148,7 +161,7 @@ async def settle_dom(
     return str(result)
 
 
-# Per-page cap on outlined element screenshots. Each capture costs a
+# Per-page cap on outlined element screenshots. Each capture costs at most a
 # scroll + a screenshot (~50-150 ms); capping the count bounds the
 # crawl-time and storage cost on pathological findings-dense pages. One
 # hundred covers the ordinary "one image per issue instance" case while
@@ -184,11 +197,14 @@ _MARKER_RED = (190, 0, 30, 255)
 _MARKER_WHITE = (255, 255, 255, 255)
 
 # True when the element is the topmost thing at the centre of its box: not
-# clipped away by a closed menu, nor covered by another element.
+# clipped away by a closed menu, nor covered by another element. One taller
+# than the view is looked for at the middle of the view: its own centre is
+# below it, since it shows from its beginning (``_BRING_JS``).
 _ON_TOP_JS = """
 el => {
   const r = el.getBoundingClientRect();
-  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const middle = r.height > innerHeight ? innerHeight / 2 : r.top + r.height / 2;
+  const top = document.elementFromPoint(r.left + r.width / 2, middle);
   return top !== null && (top === el || el.contains(top));
 }
 """
@@ -216,6 +232,163 @@ _CONTENT_BOX_JS = """
   return {x: left, y: top, width: right - left, height: bottom - top};
 }
 """
+
+# Page shown on every side of an element in its picture, and the most the
+# picture is high.
+_PICTURE_PAD_PX = 56
+_PICTURE_HEIGHT_PX = 700
+
+# Scrolls the page to an element for its picture: to the middle of the view.
+# One too tall for that begins below most headers instead, as in the page
+# inspector (toCentre() in Inspector.tsx): its picture shows its beginning,
+# not whichever part the page was at. A low window has no room for the header:
+# the picture needs all of it. With ``stay``, a view that stands further on in
+# an element larger than itself stays there.
+_BRING_JS = (
+    f"(el, stay, pad = {_PICTURE_PAD_PX}, picture = {_PICTURE_HEIGHT_PX})"
+    """ => {
+  const box = el.getBoundingClientRect(), tall = box.height + 2 * pad > innerHeight;
+  if (stay && box.height > innerHeight && box.top < 0 && box.bottom > 0) return;
+  // "instant" overrides a page's smooth-scroll CSS, which would otherwise
+  // leave the box measured mid-animation.
+  el.scrollIntoView(
+    {block: tall ? "start" : "center", inline: "nearest", behavior: "instant"});
+  const header = Math.max(0, Math.min(130, innerHeight - picture));
+  if (tall) scrollBy({top: el.getBoundingClientRect().top - pad - header, behavior: "instant"});
+}
+"""
+)
+
+
+def _clip_around(box: FloatRect, view: ViewportSize) -> FloatRect | None:
+    """The part of the view an element's picture shows, or ``None`` for no part."""
+    x = max(0, box["x"] - _PICTURE_PAD_PX)
+    y = max(0, box["y"] - _PICTURE_PAD_PX)
+    width = min(box["width"] + 2 * _PICTURE_PAD_PX, view["width"] - x)
+    height = min(box["height"] + 2 * _PICTURE_PAD_PX, _PICTURE_HEIGHT_PX, view["height"] - y)
+    if width < 2 or height < 2:
+        return None
+    return {"x": x, "y": y, "width": width, "height": height}
+
+
+# One view of the page for the pictures of several elements
+# (``JsFetcher._capture_elements``). Scrolls to the first of them as
+# ``_capture_element`` does and answers, for each selector, the place of its
+# element, or null when it has to wait for another view. Others join only when
+# scrolling to them would scroll nothing: elements side by side, at the top or
+# the end of a page, or in a header that is fixed. So each one gets the view it
+# would get alone, and a header or a cookie banner that covers it here covers
+# it there too.
+#
+# Rejected: one screenshot for every element that is whole in the view. It
+# saves another 0.2 seconds a page (27 pages of 11 sites, 2026-12-23), but a
+# header, a banner or a chat button can then cover an element that shows when
+# the page is scrolled to it, and each picture is only as right as the tests
+# that look for that.
+_SHARED_VIEW_JS = (
+    """
+async ({selectors, pad}) => {
+  const contentBox = """
+    + _CONTENT_BOX_JS
+    + """;
+  const bring = """
+    + _BRING_JS
+    + """;
+  const box = (el) => el.getBoundingClientRect();
+  const hasSize = (el) => box(el).width >= 2 && box(el).height >= 2;
+  const elements = selectors.map((selector) => {
+    try { return document.querySelector(selector); } catch (e) { return null; }
+  });
+  // Not the parts of a drawing (SVG): this box leaves out the lines around them.
+  const found = elements.filter((el) => el && !el.ownerSVGElement && hasSize(el));
+  if (!found.length) return elements.map(() => null);
+
+  // An element and those around it as the page draws them, shadow roots included.
+  const upFrom = (el) => {
+    const line = [];
+    for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) line.push(n);
+    return line;
+  };
+  // Tries it, then puts everything back: with scroll(), because old libraries
+  // (MooTools, Prototype.js) put a scrollTo() of their own on every element.
+  // Without a doctype, the page may have scrolled and no element with it.
+  // That the element ends up where it was is not enough. A box that scrolls and
+  // the page around it can move by as much, one up and one down, and bring into
+  // sight what the box had cut off.
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const scrollsNothing = (el) => {
+    const page = {left: scrollX, top: scrollY, behavior: "instant"};
+    const around = upFrom(el).map((n) => [n, n.scrollLeft, n.scrollTop]);
+    bring(el);
+    const still = near(scrollX, page.left) && near(scrollY, page.top)
+      && around.every(([n, left, top]) => near(n.scrollLeft, left) && near(n.scrollTop, top));
+    for (const [n, left, top] of around) n.scroll({left, top, behavior: "instant"});
+    if (scrollX !== page.left || scrollY !== page.top) scroll(page);
+    return still;
+  };
+  const first = found[0];
+  bring(first);
+  const together = found.filter((el) => el === first || scrollsNothing(el));
+
+  // Two frames let the page's own code react to the scroll. The timer is for a
+  // tab that is not being drawn and so gets no frames.
+  await new Promise((done) => {
+    requestAnimationFrame(() => requestAnimationFrame(done));
+    setTimeout(done, 150);
+  });
+  // An image that loads or a part that fades in when it comes near needs time.
+  // One screenshot after another gave it that, so the elements it shows with,
+  // all but the first, wait for a view of their own. The page's own lists leave
+  // out its shadow roots. A frame cannot say that all in it has come, so it
+  // counts as one that loads.
+  const roots = (root) => [root, ...[...root.querySelectorAll("*")]
+    .flatMap((n) => n.shadowRoot ? roots(n.shadowRoot) : [])];
+  const changing = roots(document).flatMap((root) => [
+    ...[...root.querySelectorAll("img, iframe")].filter((n) => !n.complete),
+    ...root.getAnimations().filter((a) => a.playState === "running").map((a) => a.effect.target),
+  ]).filter((el) => el && el.checkVisibility()).map(box);
+  // The picture's edges as in _clip_around: one that would begin outside the
+  // window begins at its edge, and ends further on.
+  const ready = (el) => {
+    const r = box(el), left = Math.max(0, r.left - pad), top = Math.max(0, r.top - pad);
+    return upFrom(el).every((n) => getComputedStyle(n).opacity === "1")
+      && !changing.some((a) => a.right > left && a.left < left + r.width + 2 * pad
+        && a.bottom > top && a.top < top + r.height + 2 * pad);
+  };
+  // The page's own code may have taken an element out, or hidden it, since.
+  return elements.map((el) => {
+    if (!together.includes(el) || !hasSize(el) || (el !== first && !ready(el))) return null;
+    const r = box(el);
+    return {x: r.x, y: r.y, width: r.width, height: r.height, mark: contentBox(el)};
+  });
+}
+"""
+)
+
+
+def _cut_out(view_image: Image.Image, place: Any, view: ViewportSize) -> bytes | None:
+    """One element's picture, cut out of a screenshot of the whole view.
+
+    The same size as a screenshot of that part alone: Playwright rounds the
+    size of a clip down.
+    """
+    clip = _clip_around(place, view)
+    if clip is None:
+        return None
+    x, y = round(clip["x"]), round(clip["y"])
+    right = x + math.floor(clip["width"] + 1e-3)
+    bottom = y + math.floor(clip["height"] + 1e-3)
+    output = io.BytesIO()
+    # The outline is drawn on a copy that is packed again, so pack this lightly.
+    view_image.crop((x, y, right, bottom)).save(output, format="PNG", compress_level=1)
+    mark = place["mark"] or place
+    return _draw_issue_outline(
+        output.getvalue(),
+        left=mark["x"] - x,
+        top=mark["y"] - y,
+        width=mark["width"],
+        height=mark["height"],
+    )
 
 
 def _draw_issue_outline(
@@ -268,6 +441,12 @@ def _draw_issue_outline(
 #: How long a page waits for a bot check to clear by itself. In a scan with a
 #: window, a person is asked after that (``JsFetcher._past_bot_check``).
 BOT_CHECK_WAIT_SECONDS = 15.0
+
+
+async def _let_through(route: Route) -> None:
+    """Send a request on as it is, after every other rule has seen it."""
+    with contextlib.suppress(PlaywrightError):
+        await route.fallback()
 
 
 async def _bot_check_cleared(
@@ -358,19 +537,6 @@ def _empty_error_answer(
     )
 
 
-class TabLostError(FetchError):
-    """The page's tab closed before its checks were done.
-
-    The person closed it, or it crashed or froze (``audit.crawler.tab_watch``).
-    ``try_again``: whether the page is worth another tab. Not after a freeze,
-    which the page's own script causes each time.
-    """
-
-    def __init__(self, message: str, *, try_again: bool) -> None:
-        super().__init__(message)
-        self.try_again = try_again
-
-
 class RenderedPageTooLargeError(FetchError):
     """The caller-set rendered-HTML bound was exceeded before extraction.
 
@@ -412,6 +578,8 @@ class JsFetcher:
         shared_pages: tuple[Page, ...] = (),
         copied_session: bool = False,
         private_context: bool = False,
+        may_open: Callable[[str], bool] = lambda _address: True,
+        may_check: Callable[[str], bool] = lambda _address: True,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
@@ -483,6 +651,8 @@ class JsFetcher:
         # When set, capture an outlined screenshot of each live-page
         # finding's element before the context closes (see ``_capture_element``).
         self._capture_screenshots = capture_screenshots
+        # The pages whose last screenshot had no answer in time (``_screenshot``).
+        self._no_screenshots: WeakSet[Page] = WeakSet()
         # Protected scans own one manually-authenticated BrowserContext in the
         # local companion.  Reusing it here keeps cookies/session state in
         # memory without serialising them or creating a fresh anonymous
@@ -492,9 +662,9 @@ class JsFetcher:
         if shared_pages and shared_context is None:
             raise ValueError("shared_pages requires shared_context")
         self._shared_pages = shared_pages
-        # ``copied_session``: the tabs after the first start from a copy of
-        # its sessionStorage, so a sign-in page in one of them is checked in
-        # the first tab before it is believed (``audit.crawler.tab_pool``).
+        # ``copied_session``: the tabs hold copies of the sign-in tab's
+        # sessionStorage, so a sign-in page in one of them is checked in
+        # the others before it is believed (``audit.crawler.tab_pool``).
         self.tab_pool: TabPool | None = (
             TabPool(shared_pages, copied_session=copied_session) if shared_pages else None
         )
@@ -503,6 +673,13 @@ class JsFetcher:
         # into the application log. Public crawling keeps the useful existing
         # diagnostics; the companion receives a generic FetchError instead.
         self._private_context = private_context
+        # Whether the scan may open an address. A shared (signed-in) context lets
+        # its pages load more than that by themselves
+        # (``ManualAuthenticationSession.create_shared_js_fetcher``).
+        self._may_open = may_open
+        # Whether it may check the page that an address led to. The site can send the
+        # browser on to another website.
+        self._may_check = may_check
         # Public local scans can opt into a visible browser so the auditor can
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
@@ -522,8 +699,6 @@ class JsFetcher:
         self._popups: dict[Page, list[Page]] = {}
         # The tab in front of the person at a bot check (``_on_screen``).
         self._asking: Page | None = None
-        # Closes a tab that crashed or froze, in every kind of scan.
-        self._tab_watch = TabWatch()
         # Asks the person to pass a bot check; None in a scan with no window.
         self._bot_check_pause = bot_check_pause
         self._search_explorer = search_explorer
@@ -574,11 +749,15 @@ class JsFetcher:
             # resize it, which shows it. Its tabs are sized one by one.
             **({"no_viewport": True} if self._minimized else {"viewport": self._viewport}),
         )
-        self._tab_watch.watch(context)
         if self._minimized:
             await prepare_minimized_context(context)
         else:
             await refuse_print_dialogs(context)
+        # On for as long as the window is open. The browser turns this on and off
+        # in every tab at once, and waits for each: Click-Through, which has a
+        # rule of its own (``safety.exploration_guard``), waited in one tab until
+        # a page stuck in another was given up, 10 minutes later (2026-12-25).
+        await context.route("**/*", _let_through)
 
         async def open_tab() -> Page:
             page = await context.new_page()
@@ -601,9 +780,7 @@ class JsFetcher:
             return page
 
         tabs = [await open_tab() for _ in range(max(self._tabs, 1))]
-        self.tab_pool = TabPool(
-            tuple(tabs), open_tab=open_tab, crashed=self._tab_watch.crashed_or_froze
-        )
+        self.tab_pool = TabPool(tuple(tabs), open_tab=open_tab)
         if self._minimized:
             cover = await open_cover_tab(context)
             self._minimizer = MinimizedWindows(lambda: context.pages)
@@ -620,7 +797,7 @@ class JsFetcher:
             return  # A sign-in scan's tab: its session closes popups itself.
         while popups:
             with contextlib.suppress(Exception):
-                await popups.pop().close(run_before_unload=False)
+                await asyncio.wait_for(popups.pop().close(run_before_unload=False), CLOSE_LIMIT_S)
         if page.is_closed():
             self._popups.pop(page, None)
             self._guards.pop(page, None)
@@ -651,9 +828,10 @@ class JsFetcher:
         Every page after that fails at once, through no fault of the page,
         so the crawl stops rather than spend each waiting page's tries
         (``orchestrator._worker``). False before the browser starts and
-        after this fetcher closes it itself.
+        after this fetcher closes it itself. A sign-in scan that has lost
+        its last tab is in the same position, whatever its browser does.
         """
-        if self.tab_pool is not None and self.tab_pool.all_closed:
+        if self.tab_pool is not None and self.tab_pool.ran_out:
             return True
         if self._shared_context is not None:
             browser = self._shared_context.browser
@@ -786,22 +964,28 @@ class JsFetcher:
             if minimizer is not None:
                 await minimizer.hide_again()
 
-    async def fetch(self, url: str) -> FetchResult:
+    async def fetch(self, url: str, *, pace: Pace | None = None) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
-        Raises :class:`FetchError` on navigation failure or timeout.
+        Raises :class:`FetchError` on navigation failure or timeout, when the
+        page stops answering (``audit.crawler.stuck_page``), and for an address
+        that the scan may not open (``may_open``).
 
-        A sign-in page in a tab holding a copied session is not believed: the
-        page is loaded again in the first tab, before any check runs on it,
-        and if that tab shows the real page the scan falls back to the first
-        tab alone (``audit.crawler.tab_pool``).
+        A sign-in page in a tab holding a copied session is not believed until
+        the other tabs show it too: the page is loaded again in each, before
+        any check runs on it, and if one shows the real page the scan falls
+        back to that tab alone (``audit.crawler.tab_pool``). ``pace`` is
+        awaited before each of these extra loads, because the caller's turn
+        of the request limit covers one load.
         """
-        try:
-            return await self._fetch(url, primary=False)
-        except _CopiedTabSignedOutError:
-            return await self._fetch(url, primary=True)
+        if not self._may_open(url):
+            raise FetchError("the scan may not open this address")
+        asked: dict[Page, bool] = {}  # What each tab showed (``TabPool.settles``).
+        while True:
+            with contextlib.suppress(_AskAnotherTabError):
+                return await self._fetch(url, asked, pace)
 
-    async def _fetch(self, url: str, *, primary: bool) -> FetchResult:
+    async def _fetch(self, url: str, asked: dict[Page, bool], pace: Pace | None) -> FetchResult:
         if self._browser is None and self._shared_context is None:
             raise RuntimeError("JsFetcher used outside its async context")
         ctx: BrowserContext | None = None
@@ -820,17 +1004,16 @@ class JsFetcher:
                 http_credentials=self._http_credentials,
             )
             owns_context = True
-        if ctx is not None:
-            self._tab_watch.watch(ctx)
         page: Page | None = None
         guard: PageGuard | None = None
-        pooled_page = False
-        alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
-        alfa_handed_over = False
+        pool = self.tab_pool
+        in_doubt = True  # The tab, until the visit says that it is fine.
         try:
-            if self.tab_pool is not None:
-                page = await self.tab_pool.acquire(primary=primary)
-                pooled_page = True
+            if pool is not None:
+                page = await pool.acquire(asked)
+                if asked and pace is not None:
+                    # With the tab in hand, so the load starts when its turn comes.
+                    await pace(url)
                 guard = self._guards.get(page)
                 if guard is not None:
                     guard.refused = None  # The last page's.
@@ -843,6 +1026,47 @@ class JsFetcher:
                     guard = await guard_page(
                         page, self._address_rule, credentials=self._http_credentials
                     )
+            # Watched from here: the waits above are not the page's doing.
+            visit = self._visit(page, guard, url, asked)
+            pause = self._bot_check_pause
+            try:
+                fetched, in_doubt = await visit_while_it_answers(
+                    page, visit, for_a_person=lambda: pause is not None and pause.waiting
+                )
+            except PageGivenUpError as given_up:
+                if pool is not None and not pool.opens_new_tabs:
+                    # Each try could cost the scan one more signed-in tab.
+                    given_up.try_again = False
+                raise
+            return fetched
+        finally:
+            # A shared authenticated context belongs to the companion, which
+            # wipes it only when the scan reaches a terminal state.  Close the
+            # per-page tab, never the session itself.  A public scan with no
+            # window keeps the "new context per fetch" isolation guarantee.
+            if pool is not None:
+                if page is not None:
+                    await self._tidy_tab(page)
+                    await pool.release(page, in_doubt=in_doubt)
+            elif owns_context and ctx is not None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(ctx.close(), CLOSE_LIMIT_S)
+            elif page is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(page.close(), CLOSE_LIMIT_S)
+
+    async def _visit(
+        self, page: Page, guard: PageGuard | None, url: str, asked: dict[Page, bool]
+    ) -> FetchResult:
+        """Load ``url`` in ``page`` and run every check on it.
+
+        Most of this waits for the page without a limit of its own, so it is
+        run only under ``visit_while_it_answers``.
+        """
+        pool = self.tab_pool
+        alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
+        alfa_handed_over = False
+        try:
             # The site's answers for the page itself, in order: see
             # ``_empty_error_answer``.
             answers: list[Response] = []
@@ -855,22 +1079,19 @@ class JsFetcher:
 
             page.on("response", note_answer)
             try:
-                resp = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
-                if resp is None:
-                    # A pooled login tab can navigate within one SPA document
-                    # (e.g. #/about -> #/projects). Playwright returns None for
-                    # that navigation, not an HTTP failure. Reload the selected
-                    # route so it gets the same load/settle lifecycle as a
-                    # public scan, retaining this tab's authenticated storage.
-                    # Never invent a 200: preserve the real response status.
-                    resp = await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
-                if resp is None:
+                resp = await open_page(page, url, timeout_ms=self._nav_timeout_ms)
+                if resp is None:  # Never invent a 200.
                     raise FetchError("Browser navigation returned no document response.")
                 # While the answers are still noted: a bot check that clears
                 # loads the real page with an answer of its own.
                 resp = await self._past_bot_check(page, url, resp, answers)
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
+                if pool is not None and asked and not pool.settles(page, asked, sign_in=False):
+                    if not await opens_pages(page):
+                        # It would take the next tab with it too, and so every tab.
+                        raise PageGivenUpError("The page did not let go of its tab.") from exc
+                    raise _AskAnotherTabError from exc
                 if empty is not None:
                     return empty
                 if self._private_context:
@@ -902,19 +1123,25 @@ class JsFetcher:
                         "Rendered page exceeded the configured extraction limit."
                     )
             html = await page.content()
-            pool = self.tab_pool
-            if pooled_page and pool is not None and pool.checks_copies:
+            if pool is not None and pool.copied_session:
                 # Before any check runs, so nothing is measured or kept from
                 # a page that only a stale copy of the session would show.
+                # Which tabs showed the page decides, never whether the scan
+                # has fallen back since: a copy can still be loading its page
+                # at that moment. Until 2026-12-23 that page went unchecked,
+                # and a sign-in page there was saved as the site's page.
                 on_sign_in = looks_like_authentication_page(
                     page.url, html.encode("utf-8", errors="replace")
                 )
-                if on_sign_in and page is not pool.primary:
-                    raise _CopiedTabSignedOutError
-                if primary and not on_sign_in:
-                    # The first tab shows the real page where a copy showed
-                    # a sign-in page: the copy was signed out.
-                    await pool.fall_back()
+                if on_sign_in or (asked and not 200 <= resp.status < 300):
+                    # A server's error (5xx) can have a password field too, and
+                    # is an error all the same: the tab may be signed in.
+                    if not pool.settles(page, asked, sign_in=on_sign_in and resp.status < 500):
+                        raise _AskAnotherTabError
+                elif any(asked.values()):
+                    # This tab shows the real page where others showed a
+                    # sign-in page: they were signed out.
+                    await pool.fall_back(page)
             status = resp.status
             headers = resp.headers
             # The CSS of the document just serialized, read before any probe
@@ -941,6 +1168,16 @@ class JsFetcher:
             # routes such as ``#/projects`` and also reflects client-side
             # redirects, so it is the rendered document identity we need.
             final_url = page.url
+            if not self._may_check(final_url):
+                # Before the checks, which would press keys there. Nothing of the page is
+                # kept. The caller decides what this means for the scan.
+                return FetchResult(
+                    url=final_url,
+                    status_code=status,
+                    content_type=headers.get("content-type", "text/html"),
+                    body=b"",
+                    retry_after=None,
+                )
             # Run axe against the fully-rendered DOM. We do this *before*
             # closing the context so the page is still live; the analyzer
             # injects axe.min.js and calls `axe.run` over the document.
@@ -1006,11 +1243,37 @@ class JsFetcher:
                 with live_progress.check("markup"):
                     markup_findings = await self._markup_probe.run(page)
                 markup_check_ran = True
+            # The next two checks move through the page as a person with a
+            # keyboard does, and a page can start a video because of that. So
+            # the motion check, which comes after them, has to know which ones
+            # were already playing: those started by themselves.
+            playing = None
+            if (
+                self._visual_probe is not None
+                and 200 <= status < 300
+                and "text/html" in headers.get("content-type", "text/html")
+            ):
+                playing = await self._visual_probe.what_plays(page)
             # Keyboard probe (SC 2.1.2) runs *after* axe because it
             # presses keys and alters focus, axe needs a quiet DOM.
             # Same gating as axe (success page, HTML content). Probe
             # itself never raises (it catches internally).
             keyboard_traps: list[KeyboardTrap] = []
+            # The next checks use the page: they press keys, move the focus, scroll and
+            # click. So each of them can be why the page asks for something, also later.
+            # With none of them on, the page is left alone, and may go on by itself.
+            uses_the_page = any(
+                probe is not None
+                for probe in (
+                    self._keyboard_probe,
+                    self._focus_probe,
+                    self._visual_probe,
+                    self._interaction_probe,
+                    self._responsive_probe,
+                )
+            )
+            if uses_the_page and _not_checked_reason(status, headers) is None:
+                mark_operated(page)
             if (
                 self._keyboard_probe is not None
                 and 200 <= status < 300
@@ -1022,25 +1285,29 @@ class JsFetcher:
             # injects CSS, so every read-only/quiet-DOM consumer must
             # already be done. Probe never raises; restores viewport.
             # Focus probe runs before the viewport-mutating responsive probe.
-            focus_findings: list[FocusFinding] = []
+            focus = FocusResult(findings=[], checked=False)
             if (
                 self._focus_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
                 with live_progress.check("focus"):
-                    focus_findings = await self._focus_probe.run(page)
+                    focus = await self._focus_probe.run(page)
 
             # Visual (VLM) probe, screenshots, so also before the responsive
             # probe mutates the viewport.
-            visual_findings: list[VisualFinding] = []
+            visual = VisualResult(findings=[], motion_checked=False, reading_order_checked=False)
             if (
                 self._visual_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
                 with live_progress.check("visual"):
-                    visual_findings = await self._visual_probe.run(page)
+                    visual = await self._visual_probe.run(page, playing)
+
+            if self._capture_screenshots:
+                # A sign-in scan's tab may have had such a page before this one.
+                self._no_screenshots.discard(page)
 
             # Interaction probe, clicks controls and re-runs axe on each
             # state a click reveals. Given the load-state violations as a
@@ -1110,9 +1377,9 @@ class JsFetcher:
                     all_findings: list[Any] = [
                         *axe_violations,
                         *keyboard_traps,
-                        *focus_findings,
+                        *focus.findings,
                         *markup_findings,
-                        *visual_findings,
+                        *visual.findings,
                         *responsive_findings,
                         # Revealed findings whose element outlived the sweep --
                         # content appended to the page rather than shown in a
@@ -1120,9 +1387,8 @@ class JsFetcher:
                         # the probe already photographed them.
                         *interaction.findings,
                     ]
+                    wanted: dict[str, str] = {}
                     for finding in all_findings:
-                        if len(screenshots) >= MAX_SHOTS_PER_PAGE:
-                            break
                         # Every browser finding exposes these two evidence
                         # attributes directly. AxeViolation intentionally does
                         # not implement the probe-specific to_repo_kwargs()
@@ -1134,9 +1400,16 @@ class JsFetcher:
                             continue
                         if selector in ("", "body", "html", "(unknown)", "(none)"):
                             continue
-                        png = await self._capture_element(page, selector, center=True)
-                        if png:
-                            screenshots[th] = png
+                        wanted.setdefault(th, selector)
+                    # As many as the cap leaves room for, in the order found.
+                    # One that gives no picture leaves its place to the next.
+                    while wanted and len(screenshots) < MAX_SHOTS_PER_PAGE:
+                        room = MAX_SHOTS_PER_PAGE - len(screenshots)
+                        batch = {th: wanted.pop(th) for th in list(wanted)[:room]}
+                        pictures = await self._capture_elements(page, list(batch.values()))
+                        for th, selector in batch.items():
+                            if selector in pictures:
+                                screenshots[th] = pictures[selector]
                     if alfa_checks is not None:
                         # The page states Click-Through saved, so an
                         # occurrence found after a click is photographed in
@@ -1205,6 +1478,7 @@ class JsFetcher:
                 self._form_error_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
+                and self._may_open_again(page)
             ):
                 # The form, outlined, before and after its submit press, when
                 # the scan keeps screenshots; centred, so the picture has the
@@ -1213,7 +1487,11 @@ class JsFetcher:
                     form_results = await self._form_error_probe.run(
                         page,
                         capture=(
-                            (lambda p, selector: self._capture_element(p, selector, center=True))
+                            (
+                                lambda p, selector: self._capture_element(
+                                    p, selector, center=True, stay=True
+                                )
+                            )
                             if self._capture_screenshots
                             else None
                         ),
@@ -1240,10 +1518,13 @@ class JsFetcher:
                 axe_checked=axe_checked,
                 keyboard_traps=tuple(keyboard_traps),
                 responsive_findings=tuple(responsive_findings),
-                focus_findings=tuple(focus_findings),
+                focus_findings=tuple(focus.findings),
+                focus_check_ran=focus.checked,
                 markup_findings=tuple(markup_findings),
                 markup_check_ran=markup_check_ran,
-                visual_findings=tuple(visual_findings),
+                visual_findings=tuple(visual.findings),
+                motion_check_ran=visual.motion_checked,
+                reading_order_check_ran=visual.reading_order_checked,
                 interaction_findings=interaction.findings,
                 interaction_states=interaction.states,
                 interaction_captures=interaction.captures,
@@ -1273,56 +1554,14 @@ class JsFetcher:
                 form_outcomes=form_outcomes,
                 alfa_checks=alfa_checks,
             )
-            if self._tab_watch.gone(page):
-                # The checks that were running got an error for an answer and
-                # took it as "nothing found".
-                raise await self._tab_lost(page)
             alfa_handed_over = True
             return fetched
-        except TabLostError:
-            raise
-        except Exception as exc:
-            if page is not None and self._tab_watch.gone(page, exc):
-                raise await self._tab_lost(page) from exc
-            raise
         finally:
             # A fetch that failed after Alfa snapshots were taken returns no
             # result to await them, so stop them here rather than leave them
             # running for a page that will not be saved.
             if alfa_checks is not None and not alfa_handed_over:
                 alfa_checks.cancel()
-            # A shared authenticated context belongs to the companion, which
-            # wipes it only when the scan reaches a terminal state.  Close the
-            # per-page tab, never the session itself.  A public scan with no
-            # window keeps the "new context per fetch" isolation guarantee.
-            if pooled_page and page is not None and self.tab_pool is not None:
-                await self._tidy_tab(page)
-                await self.tab_pool.release(page)
-            elif owns_context and ctx is not None:
-                await ctx.close()
-            elif page is not None:
-                with contextlib.suppress(Exception):
-                    await page.close()
-
-    async def _tab_lost(self, page: Page) -> TabLostError:
-        """Why ``page``'s tab is gone, for a page that failed because of it."""
-        # Closing the window closes its tabs one after another. Wait for the
-        # rest, or the first would look like one tab closed (``browser_closed``)
-        # and be opened again, with a new window.
-        await asyncio.sleep(0.5)
-        with contextlib.suppress(Exception):
-            # A crashed one may not be closed yet; the pool replaces closed ones.
-            await page.close(run_before_unload=False)
-        if page in self._tab_watch.frozen:
-            return TabLostError(
-                f"The page stopped answering for {SILENT_SECONDS:.0f} seconds, so Axcess "
-                "closed its browser tab.",
-                try_again=False,
-            )
-        return TabLostError(
-            "The page's browser tab closed or crashed before its checks were done.",
-            try_again=True,
-        )
 
     async def _capture_alfa(
         self,
@@ -1404,6 +1643,25 @@ class JsFetcher:
                     page, (saved_states or {})[state_key], targets, screenshots
                 )
 
+    def _may_open_again(self, page: Page) -> bool:
+        """Whether the form check may open the page's address again. Logged if not.
+
+        The scan opened an address that it may open. But the page can have put a token
+        into its own address since, as in "#/form?token=...".
+        """
+        if self._may_open(page.url):
+            return True
+        check_log.not_run(
+            "forms",
+            scope="page",
+            protected=self._private_context,
+            reason=(
+                "The page's address now has a part that can be a secret, so the scan did "
+                "not open the page again, which this check does before it presses anything."
+            ),
+        )
+        return False
+
     async def _capture_in_saved_state(
         self,
         page: Page,
@@ -1429,6 +1687,8 @@ class JsFetcher:
                 gzip.decompress(capture.html).decode("utf-8", errors="replace"), capture.styles
             )
             scratch = await page.context.new_page()
+            # What this copy asks for came up when Axcess clicked.
+            mark_operated(scratch)
             if page.viewport_size:
                 await scratch.set_viewport_size(page.viewport_size)
             main = scratch.main_frame
@@ -1482,12 +1742,72 @@ class JsFetcher:
             log.info("styles.not_saved", url=page.url)
         return snapshot
 
+    async def _screenshot(self, page: Page, **options: Any) -> bytes:
+        """A screenshot of ``page``, unless the last one had no answer in time.
+
+        It waits for every frame, so a frame whose script never ends holds each
+        one for Playwright's full 30 seconds, and then there is no picture: 11
+        minutes for a page with 23 occurrences. So after the first such wait no
+        other is tried on that page. The 30 seconds stay: a page that works can
+        need long on a busy computer.
+        """
+        if page in self._no_screenshots:
+            raise BrowserTimeout("The page's last screenshot had no answer in time.")
+        try:
+            return await page.screenshot(**options)
+        except BrowserTimeout:
+            self._no_screenshots.add(page)
+            log.info(
+                "screenshots.no_answer",
+                **({"protected_context": True} if self._private_context else {"url": page.url}),
+            )
+            raise
+
+    async def _capture_elements(self, page: Page, selectors: list[str]) -> dict[str, bytes]:
+        """Pictures of many elements, each as ``_capture_element`` would take it.
+
+        A screenshot takes about as long for one element as for the whole
+        view, and one for each element took up to half of a page's time in the
+        browser. So the elements that show in one view as they would alone
+        (``_SHARED_VIEW_JS``) are cut out of one screenshot. Every element
+        without a picture after that is taken alone: one the script does not
+        find or measure, and all that still wait when a view or its
+        screenshot fails.
+        """
+        pictures: dict[str, bytes] = {}
+        waiting = list(dict.fromkeys(selectors))
+        view = page.viewport_size or _DEFAULT_VIEWPORT
+        mark_operated(page)  # It scrolls, and a page can ask for something then.
+        with contextlib.suppress(Exception):
+            while waiting:
+                places = await page.evaluate(
+                    _SHARED_VIEW_JS, {"selectors": waiting, "pad": _PICTURE_PAD_PX}
+                )
+                shown = {s: place for s, place in zip(waiting, places, strict=True) if place}
+                if not shown:
+                    break
+                with Image.open(io.BytesIO(await self._screenshot(page))) as image:
+                    if image.size != (view["width"], view["height"]):
+                        break  # Not one image pixel for each page pixel.
+                    for selector, place in shown.items():
+                        png = _cut_out(image, place, view)
+                        if png:
+                            pictures[selector] = png
+                waiting = [selector for selector in waiting if selector not in shown]
+        for selector in dict.fromkeys(selectors):
+            if selector not in pictures:
+                png = await self._capture_element(page, selector, center=True)
+                if png:
+                    pictures[selector] = png
+        return pictures
+
     async def _capture_element(
         self,
         page: Page,
         selector: str,
         *,
         center: bool = False,
+        stay: bool = False,
         must_be_seen: bool = False,
         focus: bool = False,
     ) -> bytes | None:
@@ -1502,9 +1822,15 @@ class JsFetcher:
 
         ``center`` scrolls the element to the middle of the viewport first,
         so the capture has context on every side even when the element sat
-        at a viewport edge. Only the final capture pass asks for it: the
-        interaction probe photographs revealed states, and a scroll there
-        could close a menu that dismisses itself on scroll.
+        at a viewport edge. One too tall for that shows from its beginning
+        (``_BRING_JS``). The interaction probe does not ask for it: it
+        photographs revealed states, and a scroll there could close a menu
+        that dismisses itself on scroll.
+
+        ``stay``, with ``center``, does not go back to the beginning of an
+        element larger than the viewport when the page stands further on in
+        it. The form check asks for it: after its press the page stands at the
+        button, or at the error it went to, and the picture has to show that.
 
         ``must_be_seen`` photographs the element only when it is the topmost
         thing at its own centre (``_ON_TOP_JS``). An element inside a menu
@@ -1533,16 +1859,11 @@ class JsFetcher:
                 return None
             # Keep enough nearby page context for the marker to be useful.
             # Annotation happens on the PNG, never in the audited page DOM.
-            pad = 56
-            vp = page.viewport_size or {"width": 1440, "height": 900}
+            vp = page.viewport_size or _DEFAULT_VIEWPORT
+            mark_operated(page)  # As in ``_capture_elements``.
             with contextlib.suppress(Exception):
-                if center and box["height"] + 2 * pad <= vp["height"]:
-                    # "instant" overrides a page's smooth-scroll CSS, which
-                    # would otherwise leave the box measured mid-animation.
-                    await loc.evaluate(
-                        "el => el.scrollIntoView("
-                        "{block: 'center', inline: 'nearest', behavior: 'instant'})"
-                    )
+                if center:
+                    await loc.evaluate(_BRING_JS, stay)
                 else:
                     await loc.scroll_into_view_if_needed(timeout=1500)
             box = await loc.bounding_box()
@@ -1551,7 +1872,7 @@ class JsFetcher:
             if must_be_seen and not await loc.evaluate(_ON_TOP_JS):
                 return None
             if focus:
-                await page.keyboard.press("Shift")
+                await press_key(page, "Shift")
                 await loc.focus(timeout=1500)
                 if not await loc.evaluate("el => el === document.activeElement"):
                     return None
@@ -1569,17 +1890,14 @@ class JsFetcher:
                     mark = await loc.evaluate(_CONTENT_BOX_JS)
             if not mark:
                 mark = box
-            x = max(0, box["x"] - pad)
-            y = max(0, box["y"] - pad)
-            width = min(box["width"] + 2 * pad, vp["width"] - x)
-            height = min(box["height"] + 2 * pad, 700.0)
-            if width < 2 or height < 2:
+            clip = _clip_around(box, vp)
+            if clip is None:
                 return None
-            png = await page.screenshot(clip={"x": x, "y": y, "width": width, "height": height})
+            png = await self._screenshot(page, clip=clip)
             return _draw_issue_outline(
                 png,
-                left=mark["x"] - x,
-                top=mark["y"] - y,
+                left=mark["x"] - clip["x"],
+                top=mark["y"] - clip["y"],
                 width=mark["width"],
                 height=mark["height"],
                 gap=_FOCUS_MARKER_GAP_PX if focus else _MARKER_GAP_PX,

@@ -48,6 +48,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict
 
+from audit import click_paths
 from audit.crawler import url_policy
 from audit.crawler.scan_browser import guard_page, launch_scan_browser
 from audit.crawler.style_snapshot import StoredStyles, concatenate
@@ -271,20 +272,14 @@ def _dom_states(conn: sqlite3.Connection, page_id: int) -> list[dict[str, Any]]:
         "WHERE page_id = ? ORDER BY rowid",
         (page_id,),
     ).fetchall()
-    states: list[dict[str, Any]] = []
-    for row in rows:
-        try:
-            path = json.loads(row["path_labels"] or "[]")
-        except (ValueError, TypeError):
-            path = []
-        states.append(
-            {
-                "state_key": row["state_key"],
-                "revealed_by": row["revealed_by"],
-                "path_labels": [str(item) for item in path] if isinstance(path, list) else [],
-            }
-        )
-    return states
+    return [
+        {
+            "state_key": row["state_key"],
+            "revealed_by": row["revealed_by"],
+            "path_labels": list(click_paths.read(row["path_labels"]) or ()),
+        }
+        for row in rows
+    ]
 
 
 def _decode_state_html(conn: sqlite3.Connection, page_id: int, state_key: str) -> str | None:
@@ -513,6 +508,11 @@ def _decode_stored_html(blob: bytes | None) -> str | None:
     Returns ``None`` when there is nothing stored or the bytes are not a valid
     gzip stream (e.g. an empty/zero-length page), the caller then falls back
     to an on-demand render.
+
+    A scan now saves every page in UTF-8. Only an older report can hold one as its
+    server sent it. In another encoding, its letters show as "\N{REPLACEMENT CHARACTER}"
+    here until the site is scanned again. ``html_tree.as_text`` would read that page,
+    but misreads one in UTF-8 that has a stray byte and still names another encoding.
     """
     if not blob:
         return None

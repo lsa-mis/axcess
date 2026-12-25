@@ -25,9 +25,9 @@ import io
 import os
 import stat
 import warnings
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urljoin, urlsplit
@@ -37,11 +37,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from selectolax.parser import HTMLParser
 
 from audit.ai.model_client import is_literal_loopback_url
 from audit.analyzer.alfa import AlfaFinding, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
+from audit.analyzer.alfa_states import AlfaPageChecks
 from audit.analyzer.alfa_states import settle as settle_alfa
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeViolation
@@ -52,16 +52,27 @@ from audit.crawler import url_policy
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.js_fetcher import RenderedPageTooLargeError
 from audit.crawler.render_detect import looks_like_authentication_page
+from audit.crawler.stuck_page import PageGivenUpError
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
-from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
+from audit.html_tree import HTMLParser, link_attribute
+from audit.protected.egress import (
+    EgressViolation,
+    ProtectedEgressPolicy,
+    may_hold_secret,
+    without_secrets,
+)
+from audit.protected.handoff import empty_documents
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
+    COMPANION_VERSION,
+    COMPANION_VERSION_HEADER,
+    CompanionEvent,
     ProtectedIndexFinding,
     ProtectedIndexPipeline,
+    ProtectedLeftOut,
     ProtectedPageIndex,
     ProtectedScanRecord,
-    ProtectedScanStatus,
     ProtectedWorkSpec,
 )
 from audit.protected.session import ManualAuthenticationError, ManualAuthenticationSession
@@ -85,6 +96,9 @@ _MAX_OCR_IMAGE_PIXELS = 24_000_000
 _MAX_OCR_STDOUT_BYTES = 1_000_000
 _MAX_OCR_STDERR_BYTES = 64 * 1024
 _HEARTBEAT_INTERVAL_S = 20.0
+_USE_ONE_VERSION = (
+    "The helper app and the service do not fit together. Use the same version of Axcess for both."
+)
 _Awaited = TypeVar("_Awaited")
 
 
@@ -183,12 +197,14 @@ class CompanionCrawlStats:
     """Non-sensitive progress values suitable for a terminal summary."""
 
     pages_indexed: int = 0
-    pages_failed: int = 0
     issue_leads_indexed: int = 0
     images_checked: int = 0
     image_text_leads: int = 0
     alfa_failed: int = 0
     alfa_cant_tell: int = 0
+    left_out: ProtectedLeftOut = field(
+        default_factory=lambda: ProtectedLeftOut.in_one_run(Counter())
+    )
 
 
 class ProtectedCompanionClient:
@@ -237,11 +253,15 @@ class ProtectedCompanionClient:
         return _json_object(response)
 
     async def get_work(self) -> CompanionWork:
-        response = await self._request("GET", f"/api/agents/{self._enrollment_id}/work")
+        response = await self._request(
+            "GET",
+            f"/api/agents/{self._enrollment_id}/work",
+            headers={COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
+        )
         try:
             return CompanionWork.model_validate(_json_object(response))
         except Exception as exc:
-            raise CompanionError("The server returned invalid companion work.") from exc
+            raise CompanionError(_USE_ONE_VERSION) from exc
 
     async def heartbeat(self, run_lease_id: str) -> None:
         await self._request(
@@ -252,20 +272,18 @@ class ProtectedCompanionClient:
 
     async def event(
         self,
-        event_type: str,
+        event: CompanionEvent,
         *,
-        status: ProtectedScanStatus | None = None,
         page_index: ProtectedPageIndex | None = None,
-        details: dict[str, str | int | float | bool | None] | None = None,
         run_lease_id: str,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {"event_type": event_type, "run_lease_id": run_lease_id}
-        if status is not None:
-            payload["status"] = status.value
+        payload: dict[str, Any] = {"event_type": event.event_type, "run_lease_id": run_lease_id}
+        if event.status is not None:
+            payload["status"] = event.status.value
         if page_index is not None:
             payload["page_index"] = page_index.model_dump(mode="json")
-        if details:
-            payload["details"] = details
+        if event.details:
+            payload["details"] = event.details
         response = await self._request(
             "POST", f"/api/agents/{self._enrollment_id}/events", json=payload
         )
@@ -288,6 +306,8 @@ class ProtectedCompanionClient:
             # is authoritative. Do not reinterpret it as a crawler failure
             # and overwrite the paused lifecycle with ``failed``.
             raise CompanionServiceStateError(response.status_code)
+        if response.status_code == 412:
+            raise CompanionError(_USE_ONE_VERSION)
         # Never include the body: it might include an upstream reverse-proxy
         # diagnostic or request context. The bounded status is enough for the
         # auditor to retry pairing or contact the deployment owner.
@@ -322,9 +342,7 @@ class ProtectedCompanionRunner:
             try:
                 await self._await_with_lease(
                     self._client.event(
-                        "companion.manual_authentication_started",
-                        status=ProtectedScanStatus.AWAITING_AUTHENTICATION,
-                        run_lease_id=work.run_lease_id,
+                        CompanionEvent.SIGN_IN_STARTED, run_lease_id=work.run_lease_id
                     ),
                     heartbeat_task,
                 )
@@ -342,20 +360,14 @@ class ProtectedCompanionRunner:
             except ManualAuthenticationError as exc:
                 authentication_notice_sent = True
                 await self._best_effort_terminal_event(
-                    "companion.authentication_required",
-                    status=ProtectedScanStatus.AUTHENTICATION_REQUIRED,
-                    run_lease_id=work.run_lease_id,
+                    CompanionEvent.SIGN_IN_NEEDED, run_lease_id=work.run_lease_id
                 )
                 raise AuthenticationRequiredError(
                     "Manual sign-in did not reach an approved protected application page."
                 ) from exc
 
             await self._await_with_lease(
-                self._client.event(
-                    "companion.authenticated_crawl_started",
-                    status=ProtectedScanStatus.RUNNING,
-                    run_lease_id=work.run_lease_id,
-                ),
+                self._client.event(CompanionEvent.CRAWL_STARTED, run_lease_id=work.run_lease_id),
                 heartbeat_task,
             )
             crawler = _ProtectedBrowserCrawler(
@@ -363,11 +375,7 @@ class ProtectedCompanionRunner:
             )
             stats = await self._await_with_lease(crawler.crawl(), heartbeat_task)
             await self._await_with_lease(
-                self._client.event(
-                    "companion.completed",
-                    status=ProtectedScanStatus.COMPLETED,
-                    run_lease_id=work.run_lease_id,
-                ),
+                self._client.event(CompanionEvent.COMPLETED, run_lease_id=work.run_lease_id),
                 heartbeat_task,
             )
             return stats
@@ -375,9 +383,7 @@ class ProtectedCompanionRunner:
             if not authentication_notice_sent:
                 authentication_notice_sent = True
                 await self._best_effort_terminal_event(
-                    "companion.authentication_required",
-                    status=ProtectedScanStatus.AUTHENTICATION_REQUIRED,
-                    run_lease_id=work.run_lease_id,
+                    CompanionEvent.SIGN_IN_NEEDED, run_lease_id=work.run_lease_id
                 )
             raise
         except CompanionServiceStateError as exc:
@@ -390,23 +396,17 @@ class ProtectedCompanionRunner:
             ) from exc
         except asyncio.CancelledError:
             await self._best_effort_terminal_event(
-                "companion.interrupted",
-                status=ProtectedScanStatus.INTERRUPTED,
-                run_lease_id=work.run_lease_id,
+                CompanionEvent.INTERRUPTED, run_lease_id=work.run_lease_id
             )
             raise
         except CompanionError:
             await self._best_effort_terminal_event(
-                "companion.failed",
-                status=ProtectedScanStatus.FAILED,
-                run_lease_id=work.run_lease_id,
+                CompanionEvent.FAILED, run_lease_id=work.run_lease_id
             )
             raise
         except Exception as exc:
             await self._best_effort_terminal_event(
-                "companion.failed",
-                status=ProtectedScanStatus.FAILED,
-                run_lease_id=work.run_lease_id,
+                CompanionEvent.FAILED, run_lease_id=work.run_lease_id
             )
             raise CompanionError("The protected companion crawl failed.") from exc
         finally:
@@ -476,21 +476,15 @@ class ProtectedCompanionRunner:
 
     async def _best_effort_terminal_event(
         self,
-        event_type: str,
+        event: CompanionEvent,
         *,
-        status: ProtectedScanStatus,
         run_lease_id: str,
     ) -> None:
         """Report a terminal state if the service still accepts this lease."""
 
         with contextlib.suppress(TimeoutError, CompanionError):
             await asyncio.wait_for(
-                self._client.event(
-                    event_type,
-                    status=status,
-                    run_lease_id=run_lease_id,
-                ),
-                timeout=5.0,
+                self._client.event(event, run_lease_id=run_lease_id), timeout=5.0
             )
 
 
@@ -510,18 +504,28 @@ class _ProtectedBrowserCrawler:
         self._client = client
         self._target_policy = ProtectedEgressPolicy(work.approved_target_origins)
         self._scope = url_policy.build_scope(url_policy.normalize_seed_url(work.seed_url))
+        # The service can add to what the scan leaves out. It cannot take the
+        # usual words away: this browser is signed in as the auditor.
+        self._blocked_patterns = (
+            *url_policy.DEFAULT_BLOCKED_URL_PATTERNS,
+            *_config_texts(work.config, "blocked_url_patterns"),
+        )
+        self._excluded_scopes = _config_texts(work.config, "excluded_scopes")
         # Where sign-in actually landed. Scope above stays anchored to the
         # work spec's seed, the auditor's approved area does not move
         # because an identity provider redirected somewhere deeper, but the
         # crawl starts from the signed-in page rather than re-fetching a seed
-        # that is often the sign-in form itself. Out-of-scope landings fall
-        # back to the seed, since every URL is scope-checked again below and
-        # an out-of-scope entry would yield a zero-page scan.
-        self._entry_url = work.seed_url
+        # that is often the sign-in form itself. It starts from the seed after
+        # all if it leaves out links to the landed page: out of scope, that page
+        # would yield a zero-page scan, and a delete page would be opened again.
+        # The seed is not checked. The auditor chose it, and the sign-in window
+        # has opened it already. Only what can be a secret is left out, as it is
+        # of the landed page.
+        self._entry_url = without_secrets(work.seed_url)
         if entry_url is not None:
-            candidate = url_policy.normalize(entry_url)
-            if url_policy.is_in_scope(candidate, self._scope, allow_subdomains=False):
-                self._entry_url = candidate
+            landed_on = url_policy.without_anchor(entry_url)
+            if self._may_open(landed_on):
+                self._entry_url = url_policy.normalize(landed_on)
         self._max_pages = min(_config_int(work.config, "max_pages", 100), _MAX_PAGES)
         self._max_depth = min(_config_int(work.config, "max_depth", 10), _MAX_DEPTH)
         self._seconds_between_pages = 1.0 / _config_float(work.config, "rps", 1.0)
@@ -531,6 +535,21 @@ class _ProtectedBrowserCrawler:
         # use it to make page/finding aliases stable across a lost event
         # response or a manual re-authentication handoff.
         self._index_hmac_key = bytes.fromhex(work.index_hmac_key)
+        self._sent: Counter[CompanionEvent] = Counter()
+        self._ai_unanswered = 0
+
+    async def _tell(
+        self, event: CompanionEvent, page_index: ProtectedPageIndex | None = None
+    ) -> None:
+        """Tell the service, and count it.
+
+        The report and the companion's last message both say what was left out.
+        They can agree only while every page left out goes through here.
+        """
+        await self._client.event(event, page_index=page_index, run_lease_id=self._work.run_lease_id)
+        self._sent[event] += 1
+        if page_index is not None and page_index.ai_unanswered:
+            self._ai_unanswered += 1
 
     async def crawl(self) -> CompanionCrawlStats:
         axe = (
@@ -571,10 +590,12 @@ class _ProtectedBrowserCrawler:
             focus_probe=focus,
             capture_screenshots=False,
             max_rendered_html_chars=_MAX_RENDERED_HTML_CHARS,
+            may_check=self._is_in_scan,
         )
         local_ai = await self._open_local_ai()
         queue: deque[tuple[str, int]] = deque([(self._entry_url, 0)])
         seen: set[str] = {self._entry_url}
+        visited: set[str] = set()
         stats = CompanionCrawlStats()
 
         try:
@@ -584,18 +605,21 @@ class _ProtectedBrowserCrawler:
                     await asyncio.sleep(self._seconds_between_pages)
                     try:
                         result = await fetcher.fetch(url)
-                        self._validate_page_result(requested_url=url, result=result)
+                        result = self._validate_page_result(requested_url=url, result=result)
+                        # After a redirect, a link to a place on the page itself, such as
+                        # "Skip to content", would open the page a second time.
+                        seen.add(result.url)
                     except RenderedPageTooLargeError:
                         # Do not turn an oversized document into Python-side
                         # report evidence or misreport it as expired MFA.
                         # The bounded audit event documents a coverage gap
                         # without retaining a URL or response detail.
-                        await self._client.event(
-                            "companion.page_skipped",
-                            details={"reason": "rendered_content_too_large"},
-                            run_lease_id=self._work.run_lease_id,
-                        )
-                        stats = _replace_stats(stats, pages_failed=stats.pages_failed + 1)
+                        await self._tell(CompanionEvent.PAGE_TOO_LARGE)
+                        continue
+                    except PageGivenUpError:
+                        # It crashed or stopped answering, which says nothing
+                        # about the sign-in.
+                        await self._tell(CompanionEvent.PAGE_GIVEN_UP)
                         continue
                     except FetchError as exc:
                         # In a protected context a failed navigation is treated as
@@ -617,8 +641,19 @@ class _ProtectedBrowserCrawler:
                         raise AuthenticationRequiredError(
                             "The protected browser session needs re-authentication."
                         )
-                    if not result.is_html or not result.is_ok:
-                        stats = _replace_stats(stats, pages_failed=stats.pages_failed + 1)
+                    if result.url in visited:
+                        # Another address of a page that this run has been to, such as
+                        # one that redirects to it. The page counts once, with its
+                        # first result, as in the app's own scans.
+                        if result.alfa_checks is not None:
+                            result.alfa_checks.cancel()
+                        continue
+                    visited.add(result.url)
+                    if not result.is_ok:
+                        await self._tell(CompanionEvent.PAGE_ERROR)
+                        continue
+                    if not result.is_html:
+                        await self._tell(CompanionEvent.PAGE_NOT_HTML)
                         continue
 
                     findings = _index_findings_from_result(
@@ -627,17 +662,14 @@ class _ProtectedBrowserCrawler:
                     alfa_failed = 0
                     alfa_cant_tell = 0
                     alfa_evaluated = False
-                    if result.alfa_checks is not None:
-                        outcome = await settle_alfa(result.alfa_checks)
+                    if alfa is not None:
+                        # Alfa is given only text/html, so an XHTML page has no checks.
+                        outcome = await settle_alfa(result.alfa_checks or AlfaPageChecks())
                         if outcome.load is None:
                             # Engine failure is a coverage limitation, not a
                             # clean page and not a reason to leak worker
                             # diagnostics.
-                            await self._client.event(
-                                "companion.alfa_unavailable",
-                                details={"page": "omitted"},
-                                run_lease_id=self._work.run_lease_id,
-                            )
+                            await self._tell(CompanionEvent.ALFA_UNAVAILABLE)
                         else:
                             alfa_evaluated = True
                             alfa_failed = outcome.load.failed_total
@@ -650,7 +682,7 @@ class _ProtectedBrowserCrawler:
                                 )
                             )
 
-                    image_findings, images_checked = await self._image_text_leads(
+                    image_findings, images_checked, ai_unanswered = await self._image_text_leads(
                         result.body,
                         result.url,
                         local_ai=local_ai,
@@ -666,14 +698,11 @@ class _ProtectedBrowserCrawler:
                         alfa_evaluated=alfa_evaluated,
                         alfa_failed_total=alfa_failed,
                         alfa_cant_tell_total=alfa_cant_tell,
+                        ai_unanswered=ai_unanswered,
                         findings=kept,
                     )
-                    await self._client.event(
-                        "companion.page_indexed",
-                        page_index=page_index,
-                        run_lease_id=self._work.run_lease_id,
-                    )
-                    stats = _replace_stats(
+                    await self._tell(CompanionEvent.PAGE_INDEXED, page_index)
+                    stats = replace(
                         stats,
                         pages_indexed=stats.pages_indexed + 1,
                         issue_leads_indexed=stats.issue_leads_indexed + len(kept),
@@ -698,16 +727,49 @@ class _ProtectedBrowserCrawler:
                 await local_ai.__aexit__(None, None, None)
             if alfa is not None:
                 await alfa.close()
-        return stats
+        left_out = ProtectedLeftOut.in_one_run(self._sent, ai_unanswered=self._ai_unanswered)
+        return replace(stats, left_out=left_out)
 
-    def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> None:
+    def _page_address(self, url: str) -> str:
+        """The address of a page as the scan keeps it, once the policy lets it through.
+
+        Without its anchor: a page with tabs adds one to its own address, and a
+        sign-in can leave a token there, so the policy refuses every address that
+        has one. That ended the whole scan (until 2026-12-24).
+
+        The policy does not look inside a value, because a person can type a start
+        address such as "/login?next=...". The scan opens no other one that has a
+        secret there.
+        """
+        address = self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
+        if may_hold_secret(address):
+            raise EgressViolation("sensitive_query_parameter")
+        return address
+
+    def _is_in_scan(self, landed: str) -> bool:
+        """Whether the page that the browser ended on is one of the approved site.
+
+        Asked before the checks start: a redirect can lead to another website, and a
+        check would press keys there. ``_validate_page_result`` then ends the scan.
+        """
+        try:
+            self._page_address(without_secrets(landed))
+        except EgressViolation:
+            return False
+        return True
+
+    def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> FetchResult:
+        landed = url_policy.without_anchor(result.url)
         try:
             self._target_policy.validate_page_url(requested_url)
-            self._target_policy.validate_page_url(result.url)
+            checked = self._page_address(without_secrets(landed))
         except EgressViolation as exc:
             raise UnsafeProtectedNavigationError(
                 "The protected browser attempted to leave the approved target scope."
             ) from exc
+        # A page can move by itself to an address that the scan would not open. That stays
+        # whole, in memory only: /courses?state=MI and /courses?state=OH are two pages.
+        return replace(result, url=landed if may_hold_secret(landed) else checked)
 
     async def _build_alfa(self) -> AlfaWorker:
         availability = alfa_availability()
@@ -746,11 +808,7 @@ class _ProtectedBrowserCrawler:
             # file on this computer, so it is local by construction. Use it
             # only if it is a socket owned by this user.
             if not is_own_unix_socket(socket_path):
-                await self._client.event(
-                    "companion.local_ai_disabled",
-                    details={"reason": "socket_unavailable"},
-                    run_lease_id=self._work.run_lease_id,
-                )
+                await self._tell(CompanionEvent.AI_SOCKET_MISSING)
                 return None
             base_url = "http://localhost"
             backend = "llama_cpp"
@@ -765,11 +823,7 @@ class _ProtectedBrowserCrawler:
                 else "ollama"
             )
             if not is_literal_loopback_url(base_url):
-                await self._client.event(
-                    "companion.local_ai_disabled",
-                    details={"reason": "loopback_required"},
-                    run_lease_id=self._work.run_lease_id,
-                )
+                await self._tell(CompanionEvent.AI_NOT_ON_THIS_COMPUTER)
                 return None
         client = ProtectedLocalOllama(
             base_url=base_url,
@@ -781,6 +835,16 @@ class _ProtectedBrowserCrawler:
         await client.__aenter__()
         return client
 
+    def _may_open(self, url: str) -> bool:
+        """Whether the scan opens this address, by the rule of the app's own scans."""
+        refusal = url_policy.link_refusal(
+            url,
+            self._scope,
+            blocked_patterns=self._blocked_patterns,
+            excluded_scopes=self._excluded_scopes,
+        )
+        return refusal is None
+
     def _child_urls(self, body: bytes, base_url: str) -> Iterable[str]:
         try:
             tree = HTMLParser(body)
@@ -788,14 +852,14 @@ class _ProtectedBrowserCrawler:
             return ()
         children: list[str] = []
         for anchor in tree.css("a[href]"):
-            href = anchor.attributes.get("href")
+            href = link_attribute(anchor, "href")
             if not href:
                 continue
             try:
-                candidate = self._target_policy.validate_page_url(urljoin(base_url, href)).url
+                candidate = self._page_address(urljoin(base_url, href))
             except (EgressViolation, ValueError):
                 continue
-            if url_policy.is_in_scope(candidate, self._scope, allow_subdomains=False):
+            if self._may_open(candidate):
                 children.append(candidate)
         return tuple(children)
 
@@ -806,14 +870,16 @@ class _ProtectedBrowserCrawler:
         *,
         local_ai: ProtectedLocalOllama | None,
         index_hmac_key: bytes,
-    ) -> tuple[list[ProtectedIndexFinding], int]:
+    ) -> tuple[list[ProtectedIndexFinding], int, bool]:
+        """What was found, how many images were checked, and ``ai_unanswered``."""
         findings: list[ProtectedIndexFinding] = []
         checked = 0
+        ai_unanswered = False
         try:
             refs = extract_image_refs(body, base_url)
             inline_svg = find_inline_svg_text(body)
         except Exception:
-            return findings, checked
+            return findings, checked, ai_unanswered
         for hit in inline_svg[:_MAX_IMAGES_PER_PAGE]:
             findings.append(
                 _image_index_finding(
@@ -836,11 +902,12 @@ class _ProtectedBrowserCrawler:
                 ocr_lead = await _image_has_text(
                     image, language=_config_text(self._config, "ocr_language", "eng")
                 )
-                assessment = (
-                    await local_ai.assess_image(image)
-                    if local_ai is not None and checked <= _MAX_LOCAL_AI_IMAGES_PER_PAGE
-                    else None
-                )
+                assessment = None
+                if local_ai is not None and checked <= _MAX_LOCAL_AI_IMAGES_PER_PAGE:
+                    assessment = await local_ai.assess_image(image)
+                    # Nothing else tells that the service is not running, does
+                    # not have the model, or answers in another form.
+                    ai_unanswered = ai_unanswered or assessment is None
                 # Local AI is an additional lead, never a reason to discard
                 # deterministic OCR output.  We retain only its bounded
                 # severity suggestion—not labels, rationale, OCR, or image
@@ -860,24 +927,24 @@ class _ProtectedBrowserCrawler:
                 # cannot guarantee physical zeroization, but this avoids any
                 # deliberate retention or blob/temp-file path.
                 image.clear()
-        return findings, checked
+        return findings, checked, ai_unanswered
 
     async def _fetch_image_in_memory(self, url: str, *, page_url: str) -> bytearray:
         """Read one same-origin protected image through a bounded JS stream.
 
         ``APIResponse.body()`` buffers an entire response before Axcess can
         apply a byte limit, so it is unsafe for a controlled account facing a
-        malicious or broken image server. Use a fresh page on the approved
-        target origin and a ``ReadableStream`` reader instead. The browser
-        cancels the reader as soon as the cap is exceeded; redirects are
-        refused rather than followed. CDN images are deliberately skipped in
-        this first protected release because a target-origin page cannot read
-        a cross-origin response safely without relaxing CORS or copying
-        authenticated state into another HTTP client.
+        malicious or broken image server. Use a fresh, empty page on the
+        approved target origin (``empty_documents``) and a ``ReadableStream``
+        reader instead. The browser cancels the reader as soon as the cap is
+        exceeded; redirects are refused rather than followed. CDN images are
+        deliberately skipped in this first protected release because a
+        target-origin page cannot read a cross-origin response safely without
+        relaxing CORS or copying authenticated state into another HTTP client.
         """
         try:
             current = self._target_policy.validate_url(url).url
-            source_page = self._target_policy.validate_page_url(page_url).url
+            source_page = self._target_policy.validate_page_url(without_secrets(page_url)).url
         except EgressViolation as exc:
             raise CompanionError(
                 "Protected image URL is outside the approved target scope."
@@ -885,11 +952,12 @@ class _ProtectedBrowserCrawler:
         page: Any = None
         try:
             page = await self._session.context.new_page()
-            await page.goto(
-                source_page,
-                timeout=_NAVIGATION_TIMEOUT_MS,
-                wait_until="domcontentloaded",
-            )
+            async with empty_documents(page):
+                await page.goto(
+                    source_page,
+                    timeout=_NAVIGATION_TIMEOUT_MS,
+                    wait_until="domcontentloaded",
+                )
             response = await page.evaluate(
                 """async ({ url, maxBytes }) => {
                     try {
@@ -1338,6 +1406,11 @@ def _config_text(config: dict[str, Any], key: str, default: str) -> str:
     return value if isinstance(value, str) and value else default
 
 
+def _config_texts(config: dict[str, Any], key: str) -> tuple[str, ...]:
+    value = config.get(key)
+    return tuple(text for text in value if isinstance(text, str)) if isinstance(value, list) else ()
+
+
 def _config_level(config: dict[str, Any]) -> Literal["A", "AA", "AAA"]:
     value = _config_text(config, "axe_level", "AA")
     if value == "A":
@@ -1345,17 +1418,3 @@ def _config_level(config: dict[str, Any]) -> Literal["A", "AA", "AAA"]:
     if value == "AAA":
         return "AAA"
     return "AA"
-
-
-def _replace_stats(stats: CompanionCrawlStats, **updates: int) -> CompanionCrawlStats:
-    values = {
-        "pages_indexed": stats.pages_indexed,
-        "pages_failed": stats.pages_failed,
-        "issue_leads_indexed": stats.issue_leads_indexed,
-        "images_checked": stats.images_checked,
-        "image_text_leads": stats.image_text_leads,
-        "alfa_failed": stats.alfa_failed,
-        "alfa_cant_tell": stats.alfa_cant_tell,
-    }
-    values.update(updates)
-    return CompanionCrawlStats(**values)

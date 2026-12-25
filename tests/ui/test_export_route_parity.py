@@ -84,8 +84,9 @@ def test_harness_matches_the_route_download(
         assert isinstance(harness, bytes)
         served = fingerprint_xlsx(response.content)
         if export_format == "xlsx":
-            # The route's evidence embedding is in play, not just the harness's.
-            assert sum(len(sheet["images"]) for sheet in served["sheets"]) == 2
+            # The LSA audit report holds no screenshots, even though the
+            # route has a blob store with the scan's evidence in it.
+            assert sum(len(sheet["images"]) for sheet in served["sheets"]) == 0
         diff = fingerprint_diff(fingerprint_xlsx(harness), served, labels=("harness", "route"))
         assert not diff, "\n".join(diff)
         return

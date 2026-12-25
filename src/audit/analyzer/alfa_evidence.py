@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from typing import Any
@@ -153,6 +154,75 @@ def humanize_target(raw: Any) -> str:
                 break
         return (_text(target.get("name"), 80) + "".join(selectors))[:240]
     return STRUCTURED_TARGET_LABEL
+
+
+# Elements HTML writes with no closing tag.
+_VOID_ELEMENTS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+
+#: Stands for the part of an element's code that its Alfa record lacks.
+NOT_SAVED = "…"
+
+
+def element_html(raw: Any) -> str:
+    """The element of a stored Alfa target as HTML, the way the page wrote it.
+
+    Alfa saves an element as JSON ({"type": "element", "name": "a",
+    "attributes": [...]}), which a person cannot read. A set of elements
+    (links that share a name) gives the first three. What is not such JSON is
+    returned as it is.
+
+    A record is a summary, not the element's whole code, so ``…`` marks what
+    it lacks. Without the mark, a link with words in it reads as an empty one,
+    which is a different problem with a different fix. The runner
+    (``alfa_runner/evidence.mjs``) keeps at most two attributes and nothing
+    from inside the element. Reports from before September 2026 also have a
+    "text": the element's own words, but not the elements inside it, so an
+    empty one does not mean that the element is empty.
+    """
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return raw
+    if isinstance(value, list):
+        return " ".join(code for code in map(element_html, value[:3]) if code)
+    if not isinstance(value, dict):
+        return str(raw or "")
+    kind = value.get("type")
+    if kind == "text":
+        return str(value.get("data") or "")
+    if kind != "element":
+        return ""
+    name = str(value.get("name") or "")
+    attributes = "".join(
+        f' {item["name"]}="{html.escape(str(item.get("value") or ""))}"'
+        for item in value.get("attributes") or []
+        if isinstance(item, dict) and item.get("name")
+    )
+    if "text" not in value:
+        attributes += f" {NOT_SAVED}"
+    if name in _VOID_ELEMENTS:
+        return f"<{name}{attributes}>"
+    content = html.escape(str(value.get("text") or ""), quote=False) or NOT_SAVED
+    return f"<{name}{attributes}>{content}</{name}>"
 
 
 def evidence_notice(status: str | None) -> str:

@@ -20,7 +20,12 @@ export default function AiWelcomeGate({ children }: { children: ReactNode }) {
     queryFn: api.getAiPreferences,
     retry: false,
   });
-  if (landing && preferences.isLoading) return <StatusMessage>Loading settings…</StatusMessage>;
+  // Only before the first answer. A hosted Axcess has no such settings (404), so
+  // each time the network came back, this counted as a first load and took the
+  // list of reports away for a moment, with the reader's place and focus.
+  if (landing && preferences.isLoading && !preferences.isFetched) {
+    return <StatusMessage>Loading settings…</StatusMessage>;
+  }
   if (landing && preferences.data && !preferences.data.choice_recorded) {
     return <Navigate replace to="/welcome/ai" />;
   }

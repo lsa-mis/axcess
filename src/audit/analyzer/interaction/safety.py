@@ -31,12 +31,13 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
+from weakref import WeakSet
 
 from audit.crawler.url_policy import DEFAULT_BLOCKED_URL_PATTERNS, is_blocked
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import Dialog, Frame, Page, Request, Route
+    from playwright.async_api import Dialog, Frame, Page, Request, Response, Route
 
 log = get_logger(__name__)
 
@@ -251,6 +252,9 @@ async def address_of_new_tab(
         return covered(address) and not is_blocked(address, DEFAULT_BLOCKED_URL_PATTERNS)
 
     tab = await page.context.new_page()
+    # A press is behind all this tab asks for. Unmarked, a sign-in scan took it
+    # for a page asking by itself, and let a form's address hold a token.
+    mark_operated(tab)
     try:
         # The form comes from the page's own address, without loading it again.
         await tab.route(
@@ -348,6 +352,54 @@ def report_refused_popup(page: Page, url: str) -> None:
     sink = _REFUSED_POPUP_SINKS.get(page)
     if sink is not None:
         sink(url)
+
+
+# Tabs whose page Axcess has used since it opened it (``mark_operated``).
+_OPERATED: WeakSet[Page] = WeakSet()
+
+
+def mark_operated(page: Page) -> None:
+    """Note that Axcess is about to use ``page``: press a key, move the focus, scroll or click.
+
+    From then on Axcess can be the cause of whatever the page asks for, also much later,
+    and also on another page that a click led to. So only Axcess ends the note, when it
+    opens the next page (``open_page``).
+    """
+    _OPERATED.add(page)
+
+
+async def open_page(page: Page, address: str, *, timeout_ms: float) -> Response | None:
+    """Open ``address`` in a tab, as if the tab were new.
+
+    The page before ends first. So nothing of it is left that could ask for something,
+    and the note about it ends too (``mark_operated``). It also makes the new page load
+    in full: when only the part after a "#" differs, the browser would keep the old one.
+    What the tab has stored for the site stays.
+    """
+    if page.url != "about:blank":
+        await page.goto("about:blank", timeout=timeout_ms)
+    _OPERATED.discard(page)
+    response = await page.goto(address, wait_until="load", timeout=timeout_ms)
+    # A new tab in a person's browser has nothing to go back to. Here an empty page came
+    # first, so a "Back" button of the page led Click-Through there, and every check
+    # after it looked at nothing.
+    with suppress(Exception):
+        browser = await page.context.new_cdp_session(page)
+        await browser.send("Page.resetNavigationHistory")
+        await browser.detach()
+    return response
+
+
+async def asks_by_itself(request: Request) -> bool:
+    """Whether a page asks for this with no part of Axcess in it.
+
+    No for a page that Axcess has used, and for a window that a page opened: a scan
+    closes those, and the first request of one has no page yet.
+    """
+    with suppress(Exception):
+        page = request.frame.page
+        return page not in _OPERATED and await page.opener() is None
+    return False
 
 
 def safe_url(url: str, blocked_labels: Sequence[str]) -> bool:
@@ -578,6 +630,7 @@ async def exploration_guard(
         # context (seen with the form error check on a real page).
         await page.context.route("**/*", guard)
         _REFUSED_POPUP_SINKS[page] = remember_url
+        mark_operated(page)
         if sends is not None:
             _CLOSES_ITS_TABS.add(page)
         yield

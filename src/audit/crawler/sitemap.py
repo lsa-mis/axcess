@@ -53,8 +53,9 @@ from xml.etree.ElementTree import Element
 
 import httpx
 from defusedxml import ElementTree as defused_et  # noqa: N813
-from selectolax.parser import HTMLParser
 
+from audit.crawler.fetcher import REQUEST_FAILED, whole_answer_in_time
+from audit.html_tree import HTMLParser, link_attribute
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -160,7 +161,8 @@ async def _get_sitemap(
             if not resp.is_redirect:
                 if resp.status_code != 200:
                     return None
-                return await _read_capped(resp, url)
+                async with whole_answer_in_time():
+                    return await _read_capped(resp, url)
             location = resp.headers.get("location", "")
         target = urljoin(url, location)
         if same_host_only and not _same_host(target, url):
@@ -219,7 +221,7 @@ async def urls_from_sitemap(
         content = await _get_sitemap(
             client, sitemap_url, same_host_only=same_host_only, throttle=throttle, budget=budget
         )
-    except httpx.HTTPError as exc:
+    except REQUEST_FAILED as exc:
         log.warning("sitemap.fetch_failed", url=sitemap_url, error=str(exc))
         return []
     if not content:
@@ -275,7 +277,10 @@ def _loc_text(elem: Element) -> str | None:
 
 
 def _same_host(url: str, other: str) -> bool:
-    a, b = urlsplit(url), urlsplit(other)
+    try:
+        a, b = urlsplit(url), urlsplit(other)
+    except ValueError:  # cannot be read, such as "https://[your-domain]/sitemap.xml"
+        return False
     return (
         a.scheme in ("http", "https") and (a.hostname or "").lower() == (b.hostname or "").lower()
     )
@@ -499,7 +504,7 @@ def _folder_of(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{path[: path.rfind('/') + 1]}"
 
 
-def sitemap_hints(page_url: str, body: bytes | str) -> SitemapHints:
+def sitemap_hints(page_url: str, body: bytes | str | str) -> SitemapHints:
     """Where a page says its site's sitemaps are, from its HTML alone.
 
     Sitemap files: ``<link rel="sitemap" href>``, and any link whose file
@@ -516,12 +521,12 @@ def sitemap_hints(page_url: str, body: bytes | str) -> SitemapHints:
     """
     try:
         tree = HTMLParser(body)
-    except Exception:  # selectolax can raise on exotic inputs
+    except Exception:  # the parser can raise on exotic inputs
         return SitemapHints()
     sitemaps: dict[str, None] = {}
     homes: dict[str, None] = {}
     for node in tree.css("link[href], a[href], area[href]"):
-        href = (node.attributes.get("href") or "").strip()
+        href = (link_attribute(node, "href") or "").strip()
         if not href or href.lower().startswith(("javascript:", "mailto:", "#")):
             continue
         try:

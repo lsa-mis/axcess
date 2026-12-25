@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -63,7 +64,10 @@ _INDEX_HMAC_KEY = re.compile(r"^[a-f0-9]{64}$")
 _EVENT_TYPE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
 _OPAQUE_KEY = re.compile(r"^[a-f0-9]{32,128}$")
-_WCAG_SC = re.compile(r"^\d\.\d\.\d$")
+#: The number of a WCAG criterion, such as 1.4.3 or 1.4.10. The report and its
+#: export use it too. Until 2026-12-24 it took one digit at the end, so a problem
+#: with 1.4.10 ended the whole scan.
+WCAG_SC = re.compile(r"^\d\.\d\.\d{1,2}$")
 
 
 def normalize_exact_https_origin(value: str) -> str:
@@ -476,6 +480,115 @@ class ProtectedAuditEvent(BaseModel):
         return value
 
 
+#: The service gives work only to a companion that sends this same number. Raise it
+#: for an event that is new in ``CompanionEvent`` and for a field that is new in
+#: ``ProtectedPageIndex``, because an older service refuses them, which ends the
+#: scan. Raise it too when an older companion must not scan any more.
+#:
+#: 2 (2026-12-24): the companion leaves out the links that
+#: ``url_policy.link_refusal`` names. One from before opens delete links as the
+#: person who signed in. It sends no number, so it gets no work.
+#: 3 (2026-12-24): ``PAGE_ERROR``, ``PAGE_NOT_HTML`` and ``ai_unanswered``.
+COMPANION_VERSION = 3
+COMPANION_VERSION_HEADER = "X-Axcess-Companion-Version"
+
+
+class CompanionEvent(Enum):
+    """Every event a paired companion can report. Both sides use this one list.
+
+    The companion sends only these (``ProtectedCompanionClient.event``), and the
+    service accepts only these (``protected_api.AgentEventRequest``). Until
+    2026-12-24 each had a list of its own. The service did not know two harmless
+    notes, that a page is too large and that the AI socket is missing, and a note
+    that it refuses ends the whole scan.
+
+    Keep the list closed: fixed words only, never one that is filled in during a
+    scan. Events are stored as plain text, so the companion's own words could
+    carry target addresses, selectors, text from images and user data into them.
+    """
+
+    SIGN_IN_STARTED = (
+        "companion.manual_authentication_started",
+        ProtectedScanStatus.AWAITING_AUTHENTICATION,
+    )
+    SIGN_IN_NEEDED = (
+        "companion.authentication_required",
+        ProtectedScanStatus.AUTHENTICATION_REQUIRED,
+    )
+    CRAWL_STARTED = ("companion.authenticated_crawl_started", ProtectedScanStatus.RUNNING)
+    COMPLETED = ("companion.completed", ProtectedScanStatus.COMPLETED)
+    FAILED = ("companion.failed", ProtectedScanStatus.FAILED)
+    INTERRUPTED = ("companion.interrupted", ProtectedScanStatus.INTERRUPTED)
+    #: The only event that brings a page index (``ProtectedPageIndex``).
+    PAGE_INDEXED = ("companion.page_indexed", None)
+    PAGE_TOO_LARGE = ("companion.page_skipped", None, {"reason": "rendered_content_too_large"})
+    #: It crashed, or did not answer for too long (``crawler.stuck_page``).
+    PAGE_GIVEN_UP = ("companion.page_skipped", None, {"reason": "page_stopped_answering"})
+    #: The site answered with an error, such as "not found".
+    PAGE_ERROR = ("companion.page_skipped", None, {"reason": "error_status"})
+    #: A file that the browser shows, such as a PDF. Its address did not name it,
+    #: or the companion would not have opened it (``url_policy.link_refusal``).
+    PAGE_NOT_HTML = ("companion.page_skipped", None, {"reason": "not_html"})
+    ALFA_UNAVAILABLE = ("companion.alfa_unavailable", None, {"page": "omitted"})
+    AI_NOT_ON_THIS_COMPUTER = ("companion.local_ai_disabled", None, {"reason": "loopback_required"})
+    AI_SOCKET_MISSING = ("companion.local_ai_disabled", None, {"reason": "socket_unavailable"})
+
+    def __init__(
+        self,
+        event_type: str,
+        status: ProtectedScanStatus | None,
+        details: dict[str, str] | None = None,
+    ) -> None:
+        self.event_type = event_type
+        self.status = status
+        self.details = details or {}
+
+    @property
+    def reason(self) -> str | None:
+        return self.details.get("reason")
+
+
+class ProtectedLeftOut(BaseModel):
+    """What a hosted sign-in scan could not check: counts and fixed reasons only.
+
+    The report, its redacted download and the companion's last message say it, in
+    the words of ``audit.labels.left_out_lines``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    #: Pages that could not be checked, for each reason that an event can give.
+    pages: dict[str, int]
+    #: Pages that were checked, but not by Alfa.
+    pages_without_alfa: int
+    #: Pages whose images were checked without AI help, and why.
+    pages_without_ai: int
+    ai_off_reason: str | None
+    #: Pages with an image about which the AI service gave no usable answer.
+    pages_ai_unanswered: int
+
+    @classmethod
+    def in_one_run(
+        cls, sent: Counter[CompanionEvent], *, ai_unanswered: int = 0
+    ) -> ProtectedLeftOut:
+        """Counted from how often the companion sent each event in one run.
+
+        ``ai_unanswered`` counts the page records that say so.
+        """
+        ai_off = next((e for e in sent if e.event_type == "companion.local_ai_disabled"), None)
+        return cls(
+            pages={
+                str(event.reason): sent[event]
+                for event in CompanionEvent
+                if event.event_type == "companion.page_skipped"
+            },
+            pages_without_alfa=sent[CompanionEvent.ALFA_UNAVAILABLE],
+            pages_without_ai=sent[CompanionEvent.PAGE_INDEXED] if ai_off else 0,
+            ai_off_reason=ai_off.reason if ai_off else None,
+            pages_ai_unanswered=ai_unanswered,
+        )
+
+
 class ProtectedIndexPipeline(StrEnum):
     """A source layer safe to retain in a protected report's minimal index."""
 
@@ -526,14 +639,14 @@ class ProtectedIndexFinding(BaseModel):
     @field_validator("wcag_sc")
     @classmethod
     def validate_primary_sc(cls, value: str | None) -> str | None:
-        if value is not None and not _WCAG_SC.fullmatch(value):
+        if value is not None and not WCAG_SC.fullmatch(value):
             raise ValueError("protected WCAG criterion is invalid")
         return value
 
     @field_validator("wcag_scs")
     @classmethod
     def validate_all_scs(cls, values: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not _WCAG_SC.fullmatch(value) for value in values):
+        if any(not WCAG_SC.fullmatch(value) for value in values):
             raise ValueError("protected WCAG criteria are invalid")
         return values
 
@@ -571,6 +684,8 @@ class ProtectedPageIndex(BaseModel):
     alfa_evaluated: bool = False
     alfa_failed_total: int = Field(default=0, ge=0, le=100_000)
     alfa_cant_tell_total: int = Field(default=0, ge=0, le=100_000)
+    #: The AI service was asked about an image, and gave no usable answer.
+    ai_unanswered: bool = False
     findings: tuple[ProtectedIndexFinding, ...] = Field(default=(), max_length=250)
 
     @field_validator("page_key")

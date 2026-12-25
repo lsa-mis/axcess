@@ -8,17 +8,16 @@ per-request draft acknowledgement and receive unmistakable draft labeling.
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit import evaluation
+from audit.exports.csv_export import add_column
+from audit.exports.pictures import open_workbook, save_workbook
 from audit.web import issues
 
 _DRAFT_TITLE = "DRAFT, INCOMPLETE ACCESSIBILITY EVALUATION"
@@ -199,29 +198,14 @@ def label_draft_export(
     if export_format in {"csv", "jira"}:
         if not isinstance(rendered, str):
             raise TypeError("CSV exports must be text")
-        return _label_draft_csv(rendered)
+        return add_column(rendered, "Axcess export state", "DRAFT")
     return rendered
-
-
-def _label_draft_csv(rendered: str) -> str:
-    """Add an explicit draft-state column while preserving valid CSV shape."""
-
-    source = io.StringIO(rendered, newline="")
-    rows = list(csv.reader(source))
-    if not rows:
-        return "Axcess export state\nDRAFT\n"
-    output = io.StringIO(newline="")
-    writer = csv.writer(output, lineterminator="\n")
-    writer.writerow([*rows[0], "Axcess export state"])
-    for row in rows[1:]:
-        writer.writerow([*row, "DRAFT"])
-    return output.getvalue()
 
 
 def _label_draft_workbook(rendered: bytes, *, status_label: str) -> bytes:
     """Prepend a visible notice sheet without disturbing operational tables."""
 
-    workbook = load_workbook(io.BytesIO(rendered))
+    workbook = open_workbook(rendered)
     notice = workbook.create_sheet("DRAFT NOTICE", 0)
     notice.sheet_view.showGridLines = False
     notice.sheet_properties.tabColor = "C00000"
@@ -244,7 +228,5 @@ def _label_draft_workbook(rendered: bytes, *, status_label: str) -> bytes:
     for column in ("C", "D", "E", "F"):
         notice.column_dimensions[column].width = 14
     workbook.active = 0
-
-    output = io.BytesIO()
-    workbook.save(output)
-    return output.getvalue()
+    # Not ``workbook.save``, which drops the links of the pictures it read.
+    return save_workbook(workbook)

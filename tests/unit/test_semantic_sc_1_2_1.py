@@ -49,6 +49,12 @@ def test_extract_media_captures_kind_src_and_nearby_links() -> None:
     assert any("transcript" in link.lower() for link in m.nearby_links)
 
 
+def test_extract_media_treats_a_class_of_only_spaces_as_no_class() -> None:
+    # It raised IndexError, so none of the page's players were reviewed.
+    html = b'<audio class="player big" src="a.mp3"></audio><audio class=" " src="b.mp3"></audio>'
+    assert [m.selector for m in extract_media(html)] == ["audio.player[ord=0]", "audio[ord=1]"]
+
+
 def test_extract_media_handles_source_child_and_video() -> None:
     html = b"<video><source src='v.webm'></video><audio><source src='a.ogg'></audio>"
     media = extract_media(html)
@@ -64,6 +70,21 @@ def test_format_media_lists_audio_with_cues() -> None:
     assert "---- AUDIO 0 ----" in rendered
     assert "src: 'ep13.mp3'" in rendered
     assert "nearby_links" in rendered
+
+
+def test_format_media_has_no_secret_from_an_address() -> None:
+    html = b"<audio src='https://media.example.com/ep1.mp3?signature=abc123&amp;t=5'></audio>"
+    rendered = _format_media(extract_media(html))
+    assert "src: 'https://media.example.com/ep1.mp3?signature=%3Credacted%3E&t=5'" in rendered
+
+
+def test_format_media_cuts_an_address_after_its_password_is_hidden() -> None:
+    """Only the "@" behind it tells that it is a password, and that can come late."""
+    html = f"<audio src='/ep1.mp3?from=https://jane:abc{'x' * 200}@localhost/me&amp;t=5'></audio>"
+    rendered = _format_media(extract_media(html.encode()))
+    assert "src: '/ep1.mp3?from=%3Credacted%3E&t=5'" in rendered
+    long = _format_media(extract_media(f"<audio src='/{'x' * 300}.mp3'></audio>".encode()))
+    assert f"src: '/{'x' * 199}'" in long
 
 
 # ---- analyze (stubbed provider) ------------------------------------------

@@ -1,0 +1,22 @@
+-- 0054 — the address each page has for each of its images.
+--
+-- ``images`` keeps a file once for every report, by its content, with the
+-- address the first scan that saw the file found it at (src_url_canonical). A
+-- file another site also has was then shown with that site's address: of 41,159
+-- places counted on 2026-12-23, 6,167 had an address on another host, and 2,372
+-- another address on the same one. So each place an image has on a page keeps
+-- the address that page has for it:
+--
+--   an address  The page's own, without any user:password@. A drawing in the
+--               page's code has no address and gets a marker,
+--               inline-svg://<page>#<number of the drawing>.
+--   ''          The page's saved code does not have the image there. No address
+--               is shown: the one in ``images`` can be another site's.
+--   NULL        Not known. The scan is from before this migration, and it did
+--               not keep the page's code. The address in ``images`` is shown.
+--
+-- A scan saves it with the image (audit/extractor/pipeline.py). In older
+-- reports it is worked out from each page's saved code once the server has
+-- started (audit/image_addresses.py), not here: a large database has more code
+-- to read than the desktop app waits for the server to start (60 seconds).
+ALTER TABLE page_images ADD COLUMN src_url TEXT;

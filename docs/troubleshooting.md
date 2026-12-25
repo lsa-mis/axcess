@@ -14,8 +14,9 @@ and the page title.
   opens pages in a real browser by default, but a heavier bot check can still
   block it. Under **Speed and browser window**, set **Scanning browser
   window** to **Shown** and scan again: the scan then waits for you to pass
-  the check in that window. Some checks cannot be passed this way. If you turned on **Fast crawl without a browser** (or used
-  `--static-only`), Axcess opens only some pages in the browser: those that
+  the check in that window. Some checks cannot be passed this way. If you
+  turned on **Fast crawl without a browser** (or used
+  `--fast`), Axcess opens only some pages in the browser: those that
   look like a bot check, or like an app that shows its content only through
   scripts. Turn fast crawl off and scan again.
 - **403 with the title "Access Denied"**: a firewall that refuses automated
@@ -53,12 +54,12 @@ and the page title.
   it already collected.
 - **The site is struggling.** Lower **Requests per second** or **Parallel
   workers** under Advanced settings, **Speed and debugging**, then scan again.
-  On the command line, lower `--rps`.
+  On the command line, lower `--requests-per-second`.
 - **Text recognition is slow.** [OCR](./glossary.md#ocr) reads as many
   images at once as the scan has **Parallel workers**, like every check
   except the local AI ones. Raise that number if the site can take it. If you
   only need the other checks, turn off **Read text inside images (OCR)**, or
-  pass `--skip-ocr`.
+  add `--no-image-text-check`.
 - **Local AI is slow.** The optional AI checks add time to every page, which
   is why the app leaves them off by default. The vision model reviews one
   image at a time (`AUDIT_VLM_CONCURRENCY`, default 1), and raising that can
@@ -99,9 +100,9 @@ server, you run Ollama or a llama.cpp server yourself.
   model with `ollama pull <model>`. `AUDIT_VLM_MODEL` picks a different image
   model.
 - **Want the AI checks off?** Leave the switches off. They are off by default
-  on the command line too; `--check-vlm --check-semantic --check-visual` turns
-  them on. Image findings are still created from OCR text and the alt text
-  comparison.
+  on the command line too. There, `axcess scan start` turns them on with
+  `--ai-image-check`, `--ai-review` and `--motion-check`. Image findings are
+  still created from OCR text and the alt text comparison.
 
 If the AI service can't be reached when a scan starts, Axcess logs a warning
 and continues without those checks.
@@ -262,12 +263,15 @@ Handy queries:
 SELECT id, seed_url, status, page_count, finding_count, started_at
 FROM scans ORDER BY id DESC LIMIT 5;
 
--- Image findings for one scan, highest priority first
-SELECT f.severity, f.priority_score, f.status,
-       substr(i.src_url_canonical, 1, 60) AS image,
+-- Image findings for one scan, highest priority first. An image that the scan's
+-- pages have at two addresses has a row for each.
+SELECT DISTINCT f.severity, f.priority_score, f.status,
+       substr(COALESCE(pi.src_url, i.src_url_canonical), 1, 60) AS image,
        substr(a.ocr_text, 1, 40) AS ocr
 FROM findings f
 JOIN images i ON i.id = f.image_id
+JOIN page_images pi ON pi.image_id = i.id
+JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
 LEFT JOIN analyses a ON a.image_id = i.id
 WHERE f.scan_id = <id>
 ORDER BY f.priority_score DESC

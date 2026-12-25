@@ -17,8 +17,8 @@ from pathlib import Path
 
 from kit import (
     AI, AI_BG, BG, GREEN, GREEN_BG, INK, LINE, LINE_SOFT, MAIZE, MAIZE_EDGE, MAIZE_SOFT,
-    MONO, MUTED, NAVY, PAPER, SLATE_BG, SOFT2, TEXT2, arrow_h, arrow_v, badge, bullet_item,
-    div, header, icon, icon_item, mono, page, path_arrow, pill, span, svg,
+    MONO, MUTED, NAVY, PAPER, SLATE_BG, SOFT2, TEAL, TEXT2, arrow_h, arrow_v, badge,
+    bullet_item, div, header, icon, icon_item, mono, page, path_arrow, pill, span, svg,
 )
 
 PROJECT = Path(__file__).resolve().parent.parent / "project"
@@ -212,11 +212,11 @@ def board_groups() -> str:
 
     def column(name, icon_name, band_bg, band_fg, meaning, items, todo, note=""):
         band = div(
-            div(icon(icon_name, 34, band_fg) + span(name, font_size=31, font_weight=800,
+            div(icon(icon_name, 32, band_fg) + span(name, font_size=29, font_weight=800,
                                                      line_height=1.1),
-                display="flex", align_items="center", gap=12)
-            + div(meaning, font_size=20, margin_top=6, line_height=1.35, font_weight=600),
-            background=band_bg, color=band_fg, padding="16px 24px",
+                display="flex", align_items="center", gap=10)
+            + div(meaning, font_size=19, margin_top=6, line_height=1.35, font_weight=600),
+            background=band_bg, color=band_fg, padding="16px 20px", min_height=90,
         )
         note_html = div(note, font_size=18, color=TEXT2, line_height=1.4, margin_bottom=12,
                         padding_bottom=10, border_bottom=f"2px solid {LINE_SOFT}") if note else ""
@@ -231,49 +231,57 @@ def board_groups() -> str:
                         line_height=1.35),
                   margin_top="auto", background=SOFT2, border_left=f"6px solid {NAVY}",
                   border_radius=10, padding="10px 16px"),
-            padding="14px 24px 20px", display="flex", flex_direction="column", flex="1 1 auto",
+            padding="14px 20px 20px", display="flex", flex_direction="column", flex="1 1 auto",
         )
         return card(band + body, overflow="hidden", display="flex", flex_direction="column",
-                    height=632)
+                    height=644)
 
     barrier = column(
-        "Mostly sure", "octagon", NAVY, "#FFFFFF", "A fixed rule failed, or a form error was clear.",
-        ["axe-core rule failures",
-         "axe-core failures found after clicking menus, tabs, and dialogs, or after a "
+        "Mostly sure", "octagon", NAVY, "#FFFFFF", "A fixed rule failed, or the page shows it clearly.",
+        ["axe-core rule failures, also after clicking menus, tabs, and dialogs, or after a "
          "configured search",
          "Siteimprove Alfa rules that failed",
-         "Clear form errors: marked in error, with no text that says what is wrong"],
+         "Clear form errors: marked in error, with no text that says what is wrong",
+         "Fields named only by their placeholder text, and labels tied to no field"],
         "Confirm on the page, fix, then rescan.",
+    )
+    measured = column(
+        "Measured", "ruler", TEAL, "#FFFFFF", "The browser measured it. No AI was used.",
+        ["Keyboard trap check",
+         "Reflow: sideways scrolling at phone width",
+         "A changed Tab order",
+         "Motion checks: video, moving text, and sound with no way to stop them"],
+        "Check it on the page before you report it.",
     )
     review = column(
         "Not sure", "search", MAIZE, NAVY, "A possible problem a person must confirm.",
-        ["Browser checks: reflow, zoom, text spacing, focus",
-         "Keyboard trap check",
-         "Form errors that are unclear",
-         "Motion checks",
+        ["Text cut off when zoomed or spaced out, and focus hidden behind a bar",
+         "Form errors and pause buttons that are unclear",
          "Text in images whose alt text is missing or does not match",
-         "AI checks: reading order, link purpose, headings, labels, transcripts",
-         "Siteimprove Alfa “cannot tell” results"],
+         "Text that looks like a heading",
+         "AI checks: reading order, links, headings, labels, transcripts",
+         "axe-core and Siteimprove Alfa “cannot tell” results"],
         "Test on the page and record a decision.",
     )
     info = column(
-        "For information", "info", SLATE_BG, NAVY, "No problem was found.",
+        "For information", "info", SLATE_BG, NAVY, "Kept as a record. Nothing to fix.",
         ["Images whose alt text already matches the text in them",
+         "Titles that repeat the visible text",
          "Older records kept for history"],
         "Nothing required.",
     )
-    cols = div(barrier + review + info, display="grid",
-               grid_template_columns="repeat(3, 1fr)", gap=28, margin_top=26)
+    cols = div(barrier + measured + review + info, display="grid",
+               grid_template_columns="repeat(4, 1fr)", gap=20, margin_top=26)
     footer = div(
         icon("user", 28, MAIZE)
-        + span("Only rule-engine failures and clear form errors are marked Mostly sure. "
+        + span("Only failed rules and clear facts on the page are marked Mostly sure. "
                "Anything that needs judgment waits for a person."),
         display="flex", align_items="center", gap=14, background=NAVY, color="#FFFFFF",
-        font_size=22, font_weight=700, border_radius=14, padding="14px 26px", margin_top=18,
+        font_size=22, font_weight=700, border_radius=14, padding="14px 26px", margin_top=16,
     )
     content = header(
         "Where each result goes",
-        "Every issue gets one of three labels, shown in the How sure column of the "
+        "Every issue gets one of four labels, shown in the How sure column of the "
         "Issues table.",
     ) + cols + footer
     return page("Report groups", w, h, content)
@@ -601,7 +609,7 @@ def board_code() -> str:
             padding="14px 18px", grid_column="span 2",
         ),
         area("exports/", "Workbook, audit report, CSV, JSON, and more",
-             files(["xlsx_export.py", "audit_report.py"])),
+             files(["lsa_report.py", "audit_report.py"])),
         area("protected/", "Login sessions and protected scans",
              files(["session.py", "egress.py", "companion.py"])),
         area("rules/", "YAML: fix text, coverage, AI models",

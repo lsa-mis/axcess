@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import type { ElementPlace } from "../api/types";
+import { copyText } from "../lib/clipboard";
 import { cn } from "../lib/cn";
 import { readableLocator, type ElementDescription, type Target } from "../lib/highlightTargets";
 import { Button, StatusMessage } from "./ui";
@@ -192,8 +193,10 @@ function ElementFact({ term, stack = false, children }: { term: string; stack?: 
  * The copy button's words never change; the result is said in a status
  * under the controls (SC 4.1.3 Status Messages, Level AA). Each copy gets a
  * new key, so a second "Copied" is announced like the first. When the
- * browser blocks copying (plain http on a network address), the whole
- * locator is shown and selected, so Ctrl+C or Command+C copies it.
+ * browser refuses both ways to copy (lib/clipboard.ts), the whole locator is
+ * shown and selected, so Ctrl+C or Command+C copies it. "Copied" and "Your
+ * browser did not allow copying" are what the alt text's copy button says
+ * too (SC 3.2.4 Consistent Identification, Level AA).
  */
 function LocatorValue({
   id,
@@ -247,16 +250,13 @@ function LocatorValue({
   const copy = async () => {
     attempts.current += 1;
     const attempt = attempts.current;
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied({ attempt, ok: true });
-    } catch {
-      setCopied({ attempt, ok: false });
-      if (open) selectLocator();
-      else {
-        selectWhenOpen.current = true;
-        onOpenChange(true);
-      }
+    const ok = await copyText(value);
+    setCopied({ attempt, ok });
+    if (ok) return;
+    if (open) selectLocator();
+    else {
+      selectWhenOpen.current = true;
+      onOpenChange(true);
     }
   };
 
@@ -328,7 +328,7 @@ function LocatorValue({
             </span>
           ) : (
             <span key={copied.attempt}>
-              Not copied. Your browser did not allow it. The element locator is now shown in full and selected.
+              Your browser did not allow copying. The element locator is now shown in full and selected.
               Press Ctrl+C, or Command+C on a Mac, to copy it.
             </span>
           ))}

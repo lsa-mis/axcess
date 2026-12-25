@@ -20,15 +20,52 @@ of the contract.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from functools import lru_cache
+from operator import itemgetter
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 
 # Impact ordering, for sorting "worst first", axe doesn't always set
 # impact (best-practice rules and a few WCAG rules leave it None), so
 # None ranks last.
 _IMPACT_RANK = {"critical": 0, "serious": 1, "moderate": 2, "minor": 3, None: 4}
+
+#: The suffix on an axe issue key whose occurrences axe could not decide
+#: ("needs review", axe's ``incomplete``): ``axe:color-contrast:cant_tell``.
+#: An axe failure keeps the bare ``axe:<rule>`` key it always had.
+AXE_CANT_TELL_SUFFIX = ":cant_tell"
+
+
+def outcome_group(pipeline: str, engine_outcome: str) -> str | None:
+    """Which of its rule's groups an occurrence is in: most rules have one.
+
+    Non-Alfa pipelines keep their established per-rule grouping. Alfa's two
+    outcome types have materially different evidentiary meaning and therefore
+    may never share a group or a list of bulk-action ids. The same holds for
+    axe's "needs review" (cant_tell) rows; an axe failure keeps ``None`` so its
+    group, and its ``axe:<rule>`` issue key, are what they were.
+    """
+    if pipeline == "alfa":
+        return engine_outcome
+    return "cant_tell" if engine_outcome == "cant_tell" else None
+
+
+def issue_key(pipeline: str, rule_id: str, outcome: str | None) -> str:
+    """The Issues key of a result's issue type.
+
+    ``outcome`` is the engine's, or that of its group (:func:`outcome_group`).
+    """
+    if pipeline == "semantic":
+        return f"semantic:{rule_id.removeprefix('semantic:')}"
+    if pipeline == "alfa":
+        return f"alfa:{rule_id}:{outcome or 'failed'}"
+    if pipeline == "axe" and outcome == "cant_tell":
+        return f"axe:{rule_id}{AXE_CANT_TELL_SUFFIX}"
+    return f"{pipeline}:{rule_id}"
 
 
 def coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
@@ -236,6 +273,43 @@ _STATUSES: frozenset[str] = frozenset(
 )
 
 
+def findings_by_id(
+    conn: sqlite3.Connection, scan_id: int, ids: tuple[int, ...]
+) -> list[dict[str, Any]]:
+    """The occurrences of this report that ``ids`` names, in that order.
+
+    One page of a rule's table: :func:`grouped_by_rule` gave the ids. An id
+    that is not of this report is passed over.
+    """
+    rows = conn.execute(
+        """
+        SELECT a.id, a.pipeline, a.engine_outcome, a.target_selector, a.failure_summary,
+               a.html_snippet, a.engine_evidence_json, a.status,
+               p.id AS page_id, p.url_normalized AS page_url, p.title AS page_title
+          FROM json_each(?) asked
+          JOIN page_a11y_findings a ON a.id = asked.value AND a.scan_id = ?
+          JOIN pages p ON p.id = a.page_id
+         ORDER BY asked.key
+        """,
+        (json.dumps(ids), scan_id),
+    ).fetchall()
+    return [normalize_finding(dict(r)) for r in rows]
+
+
+#: The order of one criterion's list, as SQL. ``pipeline`` and ``id`` settle the
+#: ties, which SQLite leaves to the index it happens to read: a list that is read
+#: a page at a time must have each row exactly once.
+_WORST_FIRST = """
+            CASE a.impact
+              WHEN 'critical' THEN 0
+              WHEN 'serious' THEN 1
+              WHEN 'moderate' THEN 2
+              WHEN 'minor' THEN 3
+              ELSE 4
+            END,
+            p.url_normalized, a.pipeline, a.id"""
+
+
 def findings_for_sc(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -245,7 +319,7 @@ def findings_for_sc(
     limit: int = 200,
     offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """Drill-down list of individual violations for a single SC.
+    """Drill-down list of individual violations for a single SC, a page at a time.
 
     Used by the detail view when the operator clicks into an SC heading.
     Joined to ``pages`` so each row carries the page URL.
@@ -257,51 +331,84 @@ def findings_for_sc(
     """
     # Both `page_a11y_findings` and `pages` carry a `scan_id` column —
     # qualify the alias so the SQL doesn't go ambiguous after the JOIN.
-    clauses: list[str] = ["a.scan_id = ?"]
-    params: list[Any] = [scan_id]
-    if wcag_sc is None:
-        clauses.append("a.wcag_sc IS NULL")
-    else:
-        clauses.append("a.wcag_sc = ?")
-        params.append(wcag_sc)
+    clauses: list[str] = ["a.scan_id = ?", _sc_clause(wcag_sc)]
+    params: list[Any] = [scan_id, *([] if wcag_sc is None else [wcag_sc])]
     if status is not None and status in _STATUSES:
         clauses.append("a.status = ?")
         params.append(status)
     where = " AND ".join(clauses)
     params.extend([limit, offset])
-    # The f-string only interpolates `where`, which is itself built from
-    # a fixed set of string literals defined above, never from caller
-    # input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
+    # The f-string only interpolates `where` and the clicks' subquery, which
+    # are themselves built from a fixed set of string literals, never from
+    # caller input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
     # `limit`, `offset`) all flow through parameter binding.
     sql = f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.impact, a.help, a.help_url,
                a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json,
                a.status, a.wcag_sc, a.wcag_level, a.revealed_by,
+               {click_paths.saved_sql(conn)} AS click_path,
                p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
-         WHERE {where}
-         ORDER BY
-            CASE a.impact
-              WHEN 'critical' THEN 0
-              WHEN 'serious' THEN 1
-              WHEN 'moderate' THEN 2
-              WHEN 'minor' THEN 3
-              ELSE 4
-            END,
-            p.url_normalized
-         LIMIT ? OFFSET ?
+         WHERE a.id IN (
+               -- The ids first, then their rows. Sorting whole rows, page code
+               -- included, took 0.57 seconds for the last of 36,127, not 0.07.
+               SELECT a.id
+                 FROM page_a11y_findings a
+                 JOIN pages p ON p.id = a.page_id
+                WHERE {where}
+                ORDER BY {_WORST_FIRST}
+                LIMIT ? OFFSET ?
+               )
+         ORDER BY {_WORST_FIRST}
         """  # noqa: S608
-    rows = conn.execute(sql, tuple(params)).fetchall()
-    return [normalize_finding(dict(r)) for r in rows]
+    findings = [normalize_finding(dict(r)) for r in conn.execute(sql, tuple(params))]
+    for finding in findings:
+        finding["click_path"] = click_paths.read(finding["click_path"])
+    return findings
+
+
+@lru_cache(maxsize=256)
+def _read_alfa(
+    outcome: str, summary: str | None, target: str, evidence: str | None
+) -> dict[str, Any]:
+    """What :func:`normalize_finding` makes of an Alfa occurrence, kept for repeats.
+
+    Alfa stores the same evidence for a shared header or menu on every page,
+    and reading it took a third of an issue list's time. In a report with
+    55,439 Alfa occurrences, 33,350 repeat one of the 256 before them.
+    """
+    return normalize_finding(
+        {
+            "pipeline": "alfa",
+            "engine_outcome": outcome,
+            "failure_summary": summary,
+            "target_selector": target,
+            "engine_evidence_json": evidence,
+        }
+    )
+
+
+def _normalized(finding: dict[str, Any]) -> dict[str, Any]:
+    """:func:`normalize_finding`, reading Alfa evidence that repeats only once."""
+    if finding["pipeline"] != "alfa":
+        return finding
+    return finding | _read_alfa(
+        finding["engine_outcome"],
+        finding["failure_summary"],
+        finding["target_selector"],
+        finding["engine_evidence_json"],
+    )
 
 
 def grouped_by_rule(
     conn: sqlite3.Connection,
     scan_id: int,
     *,
+    ids_only: bool = False,
     status: str | None = None,
+    rule: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Per-rule rollup, the actionable WCAG cut.
 
@@ -324,57 +431,61 @@ def grouped_by_rule(
     * ``violation_count``, ``page_count``
     * ``status_breakdown`` (one bucket per triage status)
     * ``findings``, every individual violation row, page-joined,
-      ready for bulk-status
+      ready for bulk-status; or, with ``ids_only``, ``finding_ids``, the
+      ids alone in the same order
+
+    The rules view asks for ``ids_only`` and reads the rows it shows with
+    :func:`findings_by_id`. With every row, a report of 145,258 occurrences
+    was 193 MB and took the server 2.7 seconds (measured 2026-12-24).
 
     Ordered worst-impact-first, then largest page_count (most spread →
     biggest payoff for the fix).
+
+    ``rule``, a pipeline and its rule id, reads that rule's rows only.
     """
     extra_clause = ""
     params: list[Any] = [scan_id]
     if status and status in _STATUSES:
         extra_clause = " AND a.status = ?"
         params.append(status)
+    if rule is not None:
+        extra_clause += " AND a.pipeline = ? AND a.rule_id = ?"
+        params.extend(rule)
 
+    # What only a row needs, which is nearly all there is to read. A fixed string too.
+    row_columns = (
+        ""
+        if ids_only
+        else "a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json, "
+        "a.revealed_by, a.screenshot_hash, a.target_hash, p.title AS page_title,"
+    )
     rows = conn.execute(
         f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.wcag_sc, a.wcag_scs, a.wcag_level,
-               a.impact, a.help, a.help_url, a.target_selector,
-               a.failure_summary, a.html_snippet, a.engine_evidence_json, a.status,
-               a.revealed_by, a.screenshot_hash, a.target_hash,
-               p.id AS page_id, p.url_normalized AS page_url,
-               p.title AS page_title
+               a.impact, a.help, a.help_url, a.status, {row_columns}
+               p.id AS page_id, p.url_normalized AS page_url
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
          WHERE a.scan_id = ?{extra_clause}
-         ORDER BY a.pipeline, a.rule_id, p.url_normalized
-        """,  # noqa: S608, extra_clause is one of two fixed strings
+        """,  # noqa: S608, extra_clause is built from fixed strings
         tuple(params),
     ).fetchall()
+    # Not in the SQL: to sort, SQLite copies every row, evidence included.
+    rows.sort(key=itemgetter("pipeline", "rule_id", "page_url", "id"))
 
     groups: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for r in rows:
         rule_id = str(r["rule_id"])
         pipeline = str(r["pipeline"])
         raw_outcome = str(r["engine_outcome"] or "failed")
-        # Non-Alfa pipelines keep their established per-rule grouping. Alfa's
-        # two outcome types have materially different evidentiary meaning and
-        # therefore may never share a group or a list of bulk-action ids. The
-        # same holds for axe's "needs review" (cant_tell) rows; an axe failure
-        # keeps ``None`` so its group, and its ``axe:<rule>`` issue key, are
-        # what they were.
-        if pipeline == "alfa":
-            outcome_group: str | None = raw_outcome
-        elif raw_outcome == "cant_tell":
-            outcome_group = "cant_tell"
-        else:
-            outcome_group = None
-        key = (pipeline, rule_id, outcome_group)
+        group = outcome_group(pipeline, raw_outcome)
+        key = (pipeline, rule_id, group)
         entry = groups.setdefault(
             key,
             {
                 "rule_id": rule_id,
                 "pipeline": pipeline,
-                "outcome_group": outcome_group,
+                "outcome_group": group,
                 "impact": r["impact"],
                 "help": str(r["help"] or ""),
                 "help_url": str(r["help_url"] or ""),
@@ -385,7 +496,7 @@ def grouped_by_rule(
                 "page_count_set": set(),
                 "status_breakdown": dict.fromkeys(_STATUSES, 0),
                 "engine_outcomes": {"failed": 0, "cant_tell": 0},
-                "findings": [],
+                "finding_ids" if ids_only else "findings": [],
             },
         )
         entry["violation_count"] += 1
@@ -396,8 +507,11 @@ def grouped_by_rule(
         outcome = raw_outcome
         if outcome in entry["engine_outcomes"]:
             entry["engine_outcomes"][outcome] += 1
+        if ids_only:
+            entry["finding_ids"].append(int(r["id"]))
+            continue
         entry["findings"].append(
-            normalize_finding(
+            _normalized(
                 {
                     "id": int(r["id"]),
                     "pipeline": pipeline,
@@ -443,17 +557,44 @@ def grouped_by_rule(
     )
 
 
-def by_status(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
-    """Violation counts grouped by triage status, for the filter bar."""
+def _sc_clause(wcag_sc: str | None) -> str:
+    """The one criterion's rows: ``None`` is best practice (no criterion).
+
+    Shared by the drill-down list and its status counts, so the two always
+    count the same rows. Its one parameter, when there is one, is ``wcag_sc``.
+    """
+    return "a.wcag_sc IS NULL" if wcag_sc is None else "a.wcag_sc = ?"
+
+
+def by_status(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    one_sc: bool = False,
+    wcag_sc: str | None = None,
+) -> dict[str, int]:
+    """Violation counts grouped by triage status, for the filter bar.
+
+    With ``one_sc``, only the rows of one criterion (``wcag_sc``, or best
+    practice when it is ``None``), as ``findings_for_sc`` lists them. The
+    status filter on one criterion showed the whole report's counts until
+    2026-12-09: "Reviewing 30" led to 8 occurrences.
+    """
     out: dict[str, int] = dict.fromkeys(_STATUSES, 0)
+    where = "a.scan_id = ?"
+    params: list[Any] = [scan_id]
+    if one_sc:
+        where += " AND " + _sc_clause(wcag_sc)
+        params += [] if wcag_sc is None else [wcag_sc]
+    # Only `where`, built from the fixed strings above, is put in the SQL.
     rows = conn.execute(
-        """
-        SELECT status, COUNT(*) AS n
-          FROM page_a11y_findings
-         WHERE scan_id = ?
-         GROUP BY status
-        """,
-        (scan_id,),
+        f"""
+        SELECT a.status, COUNT(*) AS n
+          FROM page_a11y_findings a
+         WHERE {where}
+         GROUP BY a.status
+        """,  # noqa: S608
+        tuple(params),
     ).fetchall()
     for row in rows:
         out[row["status"]] = int(row["n"])

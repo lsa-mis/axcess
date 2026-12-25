@@ -57,7 +57,8 @@ import {
   protectedQueryKey,
   useProtectedIdentityContext,
 } from "../hooks/useProtectedIdentityContext";
-import { CHECK_LABEL, REVIEW_TYPE_LABEL } from "../lib/terms";
+import { leftOutLines } from "../lib/labels";
+import { CHECK_LABEL, LEFT_OUT_TITLE, REVIEW_TYPE_LABEL } from "../lib/terms";
 import type {
   ProtectedAgentEnrollmentResponse,
   ProtectedScanStatus,
@@ -475,6 +476,7 @@ export default function ProtectedCompanionRoute() {
     scan.protection_status === "completed" && scan.is_evidence_available;
   const mayReviewIndex = scan.protection_status === "completed" || scan.protection_status === "running";
   const claimedCompanion = pairedCompanion.data?.companion ?? null;
+  const leftOut = leftOutLines(scan.left_out);
   const journeyStage: ProtectedScanStage =
     scan.protection_status === "completed"
       ? "report"
@@ -562,6 +564,28 @@ export default function ProtectedCompanionRoute() {
           <p className="mt-3 text-xs text-fg-muted">
             The keyboard, focus, and zoom and layout checks found {scan.progress.probe_occurrences.toLocaleString()} more occurrence{scan.progress.probe_occurrences === 1 ? "" : "s"}.
           </p>
+        )}
+        {/* What the scan could not check, right under the numbers that it
+            limits: "2 pages checked" alone reads as the whole site. Before
+            2026-12-24 a page that was left out was named nowhere. It is there
+            only when there is something to say, so a scan that checked every
+            page adds nothing to read. A heading and a list, so that a reader
+            can jump to it and hear how many things it holds (SC 1.3.1 Info and
+            Relationships, Level A). In full ink and not in a box or a badge:
+            it is a limit of the report (AGENTS.md, Interface language rule 4),
+            and nothing here can be pressed.
+            Rejected: a box "Pages not checked" beside "Pages checked", which
+            has no room for the reason; and a line under "Limits on sign-in
+            scan data" further down, away from the numbers. */}
+        {leftOut.length > 0 && (
+          <div className="mt-4 border-t border-border pt-4 text-sm text-fg">
+            <h3 className="font-semibold">{LEFT_OUT_TITLE}</h3>
+            <ul className="mt-1 max-w-prose list-disc space-y-1 pl-5">
+              {leftOut.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
         )}
       </Card>
 

@@ -37,6 +37,7 @@ src/audit/
     html_images.py            extract_image_refs(body, base_url)
     svg_text.py               find_inline_svg_text(body)
     downloader.py             ImageDownloader and DownloadedImage
+    once.py                   OncePerScan: each image's work done once, not once a page
     pipeline.py               process_page: per-page image glue
 
   analyzer/
@@ -75,11 +76,14 @@ src/audit/
     json_export.py
     jira_export.py
     markdown_report.py        evidence inventory
-    xlsx_export.py            remediation workbook
+    outcome.py                how sure Axcess is and how to fix it, in words (Jira, evidence inventory)
+    lsa_report.py             LSA audit report (format xlsx): the College of LSA's form, filled in
+                              (its formulas: tests/support/sheet_calc.py)
+    pictures.py               small copies of saved images, for a row of an Excel export
     its_review.py             U-M ITS Technical Review template, filled in
     templates/                the ITS template, kept as the team supplied it
     audit_report.py           audit report (Markdown)
-    interaction_coverage.py   click-through coverage text (workbook, audit report, Jira)
+    interaction_coverage.py   click-through coverage text (LSA audit report, audit report, Jira)
     webhook.py                env-gated webhook; nothing calls it yet
 
   web/
@@ -110,6 +114,8 @@ src/audit/
   rules/
     wcag_coverage.yaml        per-criterion coverage matrix (WCAG 2.2 A and AA)
     audit_report.yaml         issue cards: titles, why it matters, fix steps
+    lsa_report.yaml           the same cards in a few words, for the LSA audit report
+    best_practices.yaml       the page to cite where there is no WCAG criterion (ARIA, W3C)
     remediation.yaml          image hints keyed on (classification, adequacy)
     analyzer_models.yaml      model picks for the AI checks
 
@@ -279,7 +285,8 @@ this folder's settings (`make run` has the same), which stops by itself after
 | `axcess image picture 12 5`, `occurrence screenshot 12 5 40`, `document picture 12 3` | Save a picture as a file (`--to`). An agent sees it in the answer |
 | `axcess image statuses 12`, `image show-text 3` | The images with text, by the number their status has |
 | `axcess page list 12`, `page show 12 5`, `page states 12 5`, `page code 12 5 --find "<button"` | The pages; one with its occurrences and images; how it looked after a click; a part of its saved code |
-| `axcess page review 12 5 problem --occurrence 40` | Record "Checked by a person", as the page inspector does |
+| `axcess page review 12 5 problem --occurrence 40 --title "Grey links"` | Record "Checked by a person", as the page inspector does. The answer gives each problem's number |
+| `axcess page review 12 5 repeat --repeat-of 7 --occurrence 41` | Mark a repeat of problem 7. `issue show` lists the confirmed problems of an issue type |
 | `axcess document list 12`, `document show 12 3`, `document links 12 3 5`, `document hidden-links 12 3 5`, `document link-states 12 3 5` | The documents pages link to; one with its checks and pages; where and how one page shows it |
 | `axcess suggestion status`, `suggestion start 12 40`, `suggestion show 12 1`, `suggestion latest 12 40`, `suggestion stop 12 1`, `suggestion rate 12 1 helpful` | Ask the AI model on this computer for a fix. The answer comes later |
 | `axcess manual-check list 12`, `manual-check show 12 1.4.3`, `manual-check set-result 12 1.4.3 pass --reason "…"`, `manual-check add-note 12 1.4.3 "…"` | What a person must test; record what they found |
@@ -310,7 +317,8 @@ finds reports through the `scans` table.
 To add an action, describe it in `src/audit/actions/catalogue.py` and write its
 plain lines in `plain.py`. The command's arguments, options and help come from
 its input model. Name every result field that holds text from scanned pages in
-`page_text`, and print such text only through `plain.text`.
+`page_text`, and print such text only through `plain.text`. Give the action an
+example in the table above: `tests/unit/test_actions.py` types each one.
 
 ## Common extension tasks
 
@@ -318,19 +326,23 @@ its input model. Name every result field that holds text from scanned pages in
 
 1. Write a renderer in `src/audit/exports/<fmt>_export.py`. The CSV, JSON,
    Jira, and Markdown renderers take the `ExportScan` from
-   `collector.collect_scan`; the workbook and audit report also need the live
-   connection.
+   `collector.collect_scan`; the LSA audit report, the ITS technical review,
+   the fix brief and the audit report also need the live connection.
 2. Register it in `audit.web.server`: `_EXPORT_RENDERERS`,
    `_EXPORT_MEDIA_TYPES`, and `_EXPORT_EXTENSIONS`.
 3. Teach `label_draft_export` in `audit.web.export_readiness` how to mark a
    draft in the new format. Otherwise drafts go out unlabeled.
-4. If the command line should offer it, add it to `_EXPORT_FORMATS`,
-   `_EXPORT_EXT`, and the renderer dispatch in `cli.py`.
+4. If `axcess report export` should offer it, add its word to `FileWord` and
+   `FILE_BY_WORD` in `src/audit/actions/catalogue.py`.
 5. Add it to `EXPORT_EXTENSIONS` in `tests/support/export_render.py`.
    `tests/unit/test_export_goldens.py` fails until the test harness renders
    every route format.
-6. If the app should offer it, add it to `FORMATS` in
-   `src/audit/web/frontend/src/components/ExportMenu.tsx`.
+6. If the app should offer it, add it to `PANEL_FORMATS` in
+   `audit.web.export_options`, `ExportFormat` in `api/types.ts`, its name and
+   hint in `lib/terms.ts`, and `FORMATS` in `components/ExportMenu.tsx`. The
+   panel offers only files that hold nothing but the problems a person
+   confirmed (the developer's decision, 2026-12-21): use
+   `audit_report.reviewed_locations`.
 7. Record the golden files with `AUDIT_UPDATE_GOLDEN=1` (see
    [Testing](#testing)), review the diff, then run the tests again without it.
 
@@ -422,21 +434,29 @@ covers those.
 
 ### Add a migration
 
-The newest migration is `0029`, so the next one is `0030`. Every migration is
-a pair of files, as [AGENTS.md](../../AGENTS.md) requires:
+A change to the tables is a pair of SQL files, as
+[AGENTS.md](../../AGENTS.md) requires:
 
 ```text
-src/audit/db/migrations/0030_<description>.sql
-src/audit/db/migrations/0030_<description>.rollback.sql
+src/audit/db/migrations/<number>_<description>.sql
+src/audit/db/migrations/<number>_<description>.rollback.sql
 ```
 
-Write standard SQLite in both. If you need to widen the
-`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in
-`0012_protected_image_pipeline.sql`, which lists every current value, because
-SQLite cannot alter a CHECK in place. Drop and recreate both indexes on
-`pipeline` around it (`idx_a11y_pipeline` and `idx_a11y_rule_lookup`), or the
-rebuild fails. [Adding a check](adding-a-check.md#checklist-a-new-browser-probe)
-has the full recipe.
+Take the number after the newest one in that folder. Look at the open pull
+requests too, because they may already use it.
+
+A few migrations are one Python file that holds both steps, such as
+`0052_strip_start_address_passwords.py`. Use Python only for a repair that
+SQL alone cannot do.
+
+Write standard SQLite in both SQL files. If you need to widen the
+`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in the
+newest migration that did so, today `0038_markup_pipeline.sql`. It lists every
+current value, because SQLite cannot alter a CHECK in place. Drop and recreate
+both indexes on `pipeline` around it (`idx_a11y_pipeline` and
+`idx_a11y_rule_lookup`), or the rebuild fails.
+[Adding a check](adding-a-check.md#checklist-a-new-browser-probe) has the full
+recipe.
 
 Apply it with `make migrate`. The Makefile describes `make migrate-rollback`
 as rolling back the last migration, so try it on a scratch database rather
@@ -447,8 +467,10 @@ make migrate DB=data/scratch.db
 make migrate-rollback DB=data/scratch.db
 ```
 
-The test fixtures pick up new migrations automatically. Each test session runs
-every forward `.sql` file, in filename order, into a template database once.
+The test fixtures pick up new `.sql` migrations automatically. Each test
+session runs every forward `.sql` file, in filename order, into a template
+database once. They skip the Python ones, so a Python migration needs a test of
+its own.
 `tmp_db` copies that template into each test's database with SQLite's backup
 API, and tests that open their own connection get the same copy from
 `migrate_db`.
@@ -487,7 +509,7 @@ The review app is the React app; there are no server-rendered pages.
   `tests/integration/test_semantic_pipeline.py`. Both are skipped by default.
 - **Golden files.** Exports and the API contract are pinned under
   `tests/unit/golden/` and `tests/ui/golden/`, including the draft export
-  diffs and a fingerprint of the workbook. `AUDIT_UPDATE_GOLDEN=1` rewrites
+  diffs and a fingerprint of each workbook. `AUDIT_UPDATE_GOLDEN=1` rewrites
   them after an intentional change. `tests/unit/test_export_goldens.py` and
   the API contract tests then fail on purpose, so review `git diff`, and run
   the tests again without the variable. Both refuse to rewrite anything when

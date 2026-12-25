@@ -35,21 +35,25 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
-from typing import Any, Literal
+from threading import Lock
+from typing import Any, Literal, NamedTuple
 
 import yaml
 
 from audit.analyzer.alfa_evidence import humanize_target
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
+from audit.analyzer.visual import base as visual_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
+from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
+from audit.web.a11y_queries import AXE_CANT_TELL_SUFFIX
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 
 log = get_logger(__name__)
@@ -104,8 +108,9 @@ _MEASURED_RULES: frozenset[tuple[str, str]] = frozenset(
         ("keyboard", "keyboard-trap-stuck"),
         ("responsive", "responsive-reflow-overflow"),
         ("focus", "focus-order-positive-tabindex"),
-        ("visual", "visual-motion-no-pause"),
-        ("visual", "visual-autoplay-audio-no-control"),
+        # Not their "unclear" twins: there, a person must press a button first.
+        ("visual", visual_base.RULE_MOTION_NO_PAUSE),
+        ("visual", visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL),
     }
 )
 
@@ -176,14 +181,10 @@ class IssuePage:
     # so the report says so beside them.
     screenshots_focused: bool = False
     # How many of ``occurrence_count`` a person has checked in the page
-    # inspector: decided "a problem to report" or "a repeat of one already
-    # reported" (``audit.occurrence_reviews``). Counted over the same
+    # inspector: they answered "Is this a real problem?", with any answer
+    # (``audit.occurrence_reviews``). Counted over the same
     # occurrences as ``occurrence_count``, so "3 of 19 checked" adds up.
     checked_count: int = 0
-    # Of those, how many a person decided are "a problem to report". The
-    # inspector offers "Mark … as repeats" only once an issue has one: a
-    # repeat is a repeat of one already reported.
-    reported_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -365,6 +366,7 @@ def list_issues(
     finding_type: str | Sequence[str] | None = None,
     sort: str = "priority_desc",
     open_locations_first: bool = False,
+    rule: tuple[str, str] | None = None,
 ) -> list[IssueRow]:
     """Build the unified issues list with optional filters.
 
@@ -400,6 +402,12 @@ def list_issues(
     Reviewing, In progress) come before closed ones. The fix brief asks for
     it, so a coding agent is never shown only places that are already fixed.
     The Issues view keeps the default, the first places found.
+
+    ``rule``, a pipeline and its rule id, builds that rule's rows only, from
+    its own occurrences. What shows one issue type asks for this: a report can
+    have over 100,000 occurrences, and reading them all takes seconds.
+    ``image`` gives every image row, whatever the id: they are read together,
+    and there are few.
     """
     rules = _load_rules()
 
@@ -411,9 +419,13 @@ def list_issues(
             rules,
             wcag_version=_scan_wcag_version(conn, scan_id),
             open_locations_first=open_locations_first,
+            rule=rule,
         )
     )
-    rows.extend(_image_issue_rows(conn, scan_id, rules, open_locations_first=open_locations_first))
+    if rule is None or rule[0] == "image":
+        rows.extend(
+            _image_issue_rows(conn, scan_id, rules, open_locations_first=open_locations_first)
+        )
 
     return filter_and_sort(
         rows,
@@ -459,6 +471,10 @@ def filter_and_sort(
     scan-wide facet counts can build the projection once and filter twice,
     rather than running the scan-wide grouping queries for each.
 
+    The Issues page has every row and filters them itself by the same rules
+    (``filterRows`` in ``routes/Issues.tsx``), so change the two together;
+    ``tests/ui/test_issue_filter_menu.py`` compares them.
+
     Pure: ``rows`` is not mutated, and each step returns a new list.
     """
     if conformance:
@@ -484,11 +500,6 @@ def filter_and_sort(
 
     return _sort_rows(rows, sort)
 
-
-#: The suffix on an axe issue key whose occurrences axe could not decide
-#: ("needs review", axe's ``incomplete``): ``axe:color-contrast:cant_tell``.
-#: An axe failure keeps the bare ``axe:<rule>`` key it always had.
-AXE_CANT_TELL_SUFFIX = ":cant_tell"
 
 #: The words a "could not decide" title ends with, the same as an Alfa
 #: cantTell issue's, so one idea has one phrase in the report.
@@ -551,14 +562,26 @@ def get_issue_detail(
       * ``url``                      , alphabetical by URL
       * ``status``                   , pages with un-triaged findings first
 
-    Builds the scan's issue list to resolve ``issue_key``. A caller that
-    already holds that list -- an export walking every issue, the API
-    answering a list and a detail together -- must pass it to
-    :func:`detail_for_row` instead, or the projection is rebuilt once per
-    issue and the walk becomes quadratic.
+    Builds the rows of the rule that ``issue_key`` names. A caller that
+    already holds the scan's issue list -- an export walking every issue, the
+    API answering a list and a detail together -- must pass it to
+    :func:`detail_for_row` instead, or every occurrence is read twice.
     """
-    rows = list_issues(conn, scan_id)
+    rows = list_issues(conn, scan_id, rule=_rule_of_key(issue_key))
     return detail_for_row(conn, scan_id, rows, issue_key, sort=sort)
+
+
+def _rule_of_key(issue_key: str) -> tuple[str, str]:
+    """The pipeline and the stored rule id that an issue key names."""
+    pipeline, _, rule_id = issue_key.partition(":")
+    if pipeline == "axe":
+        rule_id = axe_rule_id(issue_key)
+    elif pipeline == "alfa":
+        rule_id, _outcome = _alfa_rule_and_outcome(issue_key)
+    elif pipeline == "semantic":
+        # The one pipeline whose stored rule id is the whole key.
+        rule_id = issue_key
+    return pipeline, rule_id
 
 
 def detail_for_row(
@@ -571,10 +594,10 @@ def detail_for_row(
 ) -> IssueDetail | None:
     """Build the detail view for ``issue_key`` from an already-built issue list.
 
-    Same result as :func:`get_issue_detail`, without re-running the scan-wide
-    grouping queries. ``rows`` must be the unfiltered list for ``scan_id``:
-    a filtered list can hide the row that ``issue_key`` names and turn a
-    valid detail request into a 404.
+    Same result as :func:`get_issue_detail`, without re-running the grouping
+    queries. ``rows`` must be the unfiltered list for ``scan_id``, or all the
+    rows of the rule that ``issue_key`` names: a filtered list can hide that
+    row and turn a valid detail request into a 404.
     """
     row = next((r for r in rows if r.issue_key == issue_key), None)
     if row is None:
@@ -604,15 +627,8 @@ def detail_for_row(
 
     # Help URL preference: YAML card → the row itself (the list builder
     # already resolved the per-finding URL, dequeuniversity for axe,
-    # the WCAG Understanding pages for the dynamic probes) → for axe,
-    # one last look at the grouped data.
+    # the WCAG Understanding pages for the dynamic probes).
     help_url: str | None = meta.get("help_url") or row.help_url
-    if row.pipeline == "axe" and not help_url:
-        rule_id = axe_rule_id(row.issue_key)
-        groups = a11y_queries.grouped_by_rule(conn, scan_id)
-        match = next((g for g in groups if g["rule_id"] == rule_id), None)
-        if match:
-            help_url = match.get("help_url") or None
 
     # The card first; else what the row itself carries (an Alfa rule or an
     # older observation with no card has its own description and steps).
@@ -697,6 +713,61 @@ def rule_meta_for(row: IssueRow, rules: dict[str, Any]) -> dict[str, Any]:
     image_key = row.issue_key.removeprefix("image:")
     meta = rules.get("image_findings", {}).get(image_key, {})
     return dict(meta) if isinstance(meta, dict) else {}
+
+
+def what_to_fix(row: IssueRow) -> tuple[str, ...]:
+    """The fix in one to three short steps, as plain text. () where none is written."""
+    return tuple(rule_meta_for(row, _short_texts()).get("fix") or ())
+
+
+@dataclass(frozen=True)
+class IssueType:
+    """What Issues says of an issue type, whichever of its occurrences you look at."""
+
+    review_lane: ReviewLane = "expert_review"
+    #: :func:`what_to_fix`, or () for a record that is not a problem to fix.
+    how_to_fix: tuple[str, ...] = ()
+
+
+def page_check_types(
+    conn: sqlite3.Connection, scan_id: int, findings: Iterable[sqlite3.Row]
+) -> dict[tuple[str, str, str], IssueType]:
+    """The issue type of these occurrences, by pipeline, rule id and engine outcome.
+
+    For the exports, which write every occurrence and must say of it what
+    Issues says. That follows from the rule, so each row is built from one
+    occurrence: a report can have over 100,000. Only the keyboard and visual
+    checks give all theirs, which are few: the words of any one can show that
+    the page was measured.
+    """
+    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for finding in findings:
+        key = (finding["pipeline"], finding["rule_id"], finding["engine_outcome"])
+        if key not in groups:
+            groups[key] = {**finding, "outcome_group": key[2], "findings": [dict(finding)]}
+        elif key[0] in ("keyboard", "visual"):
+            groups[key]["findings"].append(dict(finding))
+    rows = _axe_issue_rows(
+        conn,
+        scan_id,
+        _load_rules(),
+        wcag_version=_scan_wcag_version(conn, scan_id),
+        groups=groups.values(),
+    )
+    return {key: _issue_type(row) for key, row in zip(groups, rows, strict=True)}
+
+
+def image_types(conn: sqlite3.Connection, scan_id: int) -> dict[int, IssueType]:
+    """The issue type of each image the image text check found, by finding id."""
+    types: dict[int, IssueType] = {}
+    for row in _image_issue_rows(conn, scan_id, _load_rules()):
+        types.update(dict.fromkeys(row.finding_ids, _issue_type(row)))
+    return types
+
+
+def _issue_type(row: IssueRow) -> IssueType:
+    steps = () if row.review_lane == "informational" else what_to_fix(row)
+    return IssueType(row.review_lane, steps)
 
 
 def _markup_card(rules: dict[str, Any], rule_id: str) -> dict[str, Any]:
@@ -829,18 +900,14 @@ def _pages_for_issue(
                 screenshot_hashes=shots,
                 before_screenshot_hashes=befores,
                 screenshots_focused=focused and bool(shots),
-                checked_count=checked.get(int(r["page_id"]), (0, 0))[0],
-                reported_count=checked.get(int(r["page_id"]), (0, 0))[1],
+                checked_count=checked.get(int(r["page_id"]), 0),
             )
         )
     return out
 
 
-def _checked_counts(
-    conn: sqlite3.Connection, scan_id: int, row: IssueRow
-) -> dict[int, tuple[int, int]]:
-    """Per page, how many of this issue's occurrences a person has checked,
-    and how many of those they reported: ``page_id -> (checked, reported)``.
+def _checked_counts(conn: sqlite3.Connection, scan_id: int, row: IssueRow) -> dict[int, int]:
+    """Per page, how many of this issue's occurrences a person has checked.
 
     The occurrences are the ones ``_pages_for_issue`` counts: the row's
     finding ids for a DOM pipeline, and each placement of the row's images
@@ -853,7 +920,7 @@ def _checked_counts(
     ids = json.dumps(list(row.finding_ids))
     if row.pipeline == "image":
         sql = """
-            SELECT pi.page_id, COUNT(*), SUM(r.decision = 'report')
+            SELECT pi.page_id, COUNT(*)
               FROM occurrence_reviews r
               JOIN page_images pi ON pi.id = r.page_image_id
               JOIN findings f ON f.image_id = pi.image_id AND f.scan_id = r.scan_id
@@ -863,7 +930,7 @@ def _checked_counts(
         """
     else:
         sql = """
-            SELECT a.page_id, COUNT(*), SUM(r.decision = 'report')
+            SELECT a.page_id, COUNT(*)
               FROM occurrence_reviews r
               JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
              WHERE r.scan_id = ? AND r.decision IS NOT NULL
@@ -871,10 +938,7 @@ def _checked_counts(
              GROUP BY a.page_id
         """
     try:
-        return {
-            int(page_id): (int(checked), int(reported or 0))
-            for page_id, checked, reported in conn.execute(sql, (scan_id, ids))
-        }
+        return {int(page_id): int(n) for page_id, n in conn.execute(sql, (scan_id, ids))}
     except sqlite3.OperationalError as exc:
         log.warning("issues.checked_counts_unreadable", error=str(exc))
         return {}
@@ -952,7 +1016,7 @@ def review_lane_breakdown(rows: list[IssueRow]) -> dict[str, int]:
     return out
 
 
-def default_view_counts(rows: list[IssueRow]) -> dict[str, int]:
+def default_view_counts(rows: Sequence[IssueRow | IssueCount]) -> dict[str, int]:
     """What the Issues page shows when it opens, and what it leaves hidden.
 
     ``rows`` is the whole report.  Shown are the levels in
@@ -970,6 +1034,187 @@ def default_view_counts(rows: list[IssueRow]) -> dict[str, int]:
         "hidden_occurrences": sum(row.occurrence_count for row in rows)
         - sum(row.occurrence_count for row in shown),
     }
+
+
+class IssueCount(NamedTuple):
+    """What a count needs of one row of :func:`list_issues`."""
+
+    pipeline: str
+    issue_key: str
+    review_lane: ReviewLane
+    occurrence_count: int
+
+
+# Each report's counts, by database file (report ids start at 1 in every one)
+# and report id, with the evidence they were counted from. The report counted
+# longest ago is dropped first. Keep the limit well above the number of sites a
+# person has: the Reports list asks for one report of each site, every few
+# seconds while a scan runs, and would count them all again each time.
+_MAX_COUNTED_REPORTS = 1000
+_counted_reports: dict[tuple[str, int], tuple[int, tuple[IssueCount, ...]]] = {}
+_counted_reports_lock = Lock()
+
+
+def issue_counts(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ...]:
+    """The report's issue types and their occurrences, kept until its evidence changes.
+
+    For the numbers beside a report: the Reports list and a site's history ask
+    for many reports at once, and the whole issue list of a large one takes
+    seconds. Every such number comes from here, so no two of them can differ.
+    """
+    key = (str(conn.execute("PRAGMA database_list").fetchone()[2]), scan_id)
+    # Asked before the evidence is read: what a running scan adds meanwhile is
+    # then counted the next time.
+    evidence = _evidence_version(conn, scan_id)
+    with _counted_reports_lock:
+        counted = _counted_reports.get(key)
+    if counted is not None and counted[0] == evidence:
+        return counted[1]
+    counts = _count_issues(conn, scan_id)
+    with _counted_reports_lock:
+        _counted_reports.pop(key, None)
+        _counted_reports[key] = (evidence, counts)
+        if len(_counted_reports) > _MAX_COUNTED_REPORTS:
+            del _counted_reports[next(iter(_counted_reports))]
+    return counts
+
+
+def _count_issues(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ...]:
+    """Count the rows of :func:`list_issues` without making them. The order differs.
+
+    Most of a large list's time goes to each occurrence's page, place and
+    texts, and no count needs them. What makes a row there makes one here: the
+    group an occurrence is in, the group's key and level, and which
+    occurrences are one element.
+    """
+    groups: dict[tuple[str, str, str | None], tuple[set[object], set[str | None]]] = {}
+    for row in conn.execute(
+        "SELECT id, pipeline, rule_id, engine_outcome, failure_summary, target_hash, "
+        "target_selector, html_snippet FROM page_a11y_findings WHERE scan_id = ?",
+        (scan_id,),
+    ):
+        outcome = a11y_queries.outcome_group(row["pipeline"], row["engine_outcome"])
+        elements, summaries = groups.setdefault(
+            (row["pipeline"], row["rule_id"], outcome), (set(), set())
+        )
+        # An occurrence that must not merge counts by itself.
+        elements.add(_element_identity(dict(row)) or row["id"])
+        summaries.add(row["failure_summary"])
+    return (
+        *(
+            IssueCount(
+                group[0],
+                a11y_queries.issue_key(*group),
+                _review_lane(*group, summaries),
+                len(elements),
+            )
+            for group, (elements, summaries) in groups.items()
+        ),
+        # Images are few. The rules, left out here, give a row its texts, not its count.
+        *(
+            IssueCount(row.pipeline, row.issue_key, row.review_lane, row.occurrence_count)
+            for row in _image_issue_rows(conn, scan_id, {})
+        ),
+    )
+
+
+def _evidence_version(conn: sqlite3.Connection, scan_id: int) -> int:
+    """A number that is another one once the evidence behind the counts has changed.
+
+    A new occurrence has a new id, and a scan writes its end time last. What
+    Axcess knows of an image is kept once for every report that has it, so a
+    later scan can move the image to another issue type in this report too. An
+    image counts at every place it is shown, so its places count here too. A
+    status changes no count, so it is not looked at.
+    """
+    occurrences = conn.execute(
+        "SELECT COUNT(*), MAX(id), (SELECT CAST(finished_at AS TEXT) FROM scans WHERE id = ?) "
+        "FROM page_a11y_findings WHERE scan_id = ?",
+        (scan_id, scan_id),
+    ).fetchone()
+    images = conn.execute(
+        "SELECT f.id, i.has_svg_text, a.id, CAST(a.analyzed_at AS TEXT), "
+        "a.vlm_classification, a.ocr_text "
+        "FROM findings f JOIN images i ON i.id = f.image_id "
+        "LEFT JOIN analyses a ON a.image_id = i.id WHERE f.scan_id = ? ORDER BY f.id, a.id",
+        (scan_id,),
+    )
+    places = conn.execute(
+        "SELECT COUNT(*), MAX(pi.id) "
+        "FROM page_images pi JOIN pages p ON p.id = pi.page_id WHERE p.scan_id = ?",
+        (scan_id,),
+    ).fetchone()
+    return hash((tuple(occurrences), tuple(places), *map(tuple, images)))
+
+
+def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) -> dict[str, int]:
+    """What a person has decided about the report's occurrences so far.
+
+    ``rows`` is the whole report. The decision is the answer to the page
+    inspector's "Is this a real problem?" (:mod:`audit.occurrence_reviews`).
+    ``to_report`` is what the Export panel's files list, so the panel can say
+    how many there are before anyone downloads one. ``to_report`` and
+    ``repeats`` count every review, those of an element's later pages
+    included (``repeat_finding_ids``), as the files do. Two of the same element
+    on one page count once (``ScanReviews.doubles``). ``not_checked``
+    counts an element once (:func:`elements_not_checked`), and an image at
+    each place it is in. Those marked "not a problem" are checked, and have
+    no count of their own: the files do not mention them, so neither does
+    the panel.
+    """
+    reviews = reviews_for_scan(conn, scan_id)
+    decisions = [
+        review.decision
+        for review in (*reviews.findings.values(), *reviews.images.values())
+        if review.id not in reviews.doubles
+    ]
+    elements = sum(
+        elements_not_checked(conn, row, reviews.findings) for row in rows if row.pipeline != "image"
+    )
+    images = sum(row.occurrence_count for row in rows if row.pipeline == "image") - sum(
+        review.decision is not None for review in reviews.images.values()
+    )
+    return {
+        "to_report": decisions.count("report"),
+        "repeats": decisions.count("repeat"),
+        "not_checked": elements + max(0, images),
+    }
+
+
+def elements_not_checked(
+    conn: sqlite3.Connection, row: IssueRow, reviews: Mapping[int, OccurrenceReview]
+) -> int:
+    """How many of an issue type's elements nobody has checked yet.
+
+    An element counts once, on the first page it was found, as in the table.
+    Marked "not a problem" there, it is still to check on the next page it is
+    on: the answer is about one page, and the element can look different on
+    another.
+    """
+    decided = {finding_id: review.decision for finding_id, review in reviews.items()}
+    not_checked = sum(decided.get(finding_id) is None for finding_id in row.finding_ids)
+    rejected = {
+        finding_id for finding_id in row.finding_ids if decided.get(finding_id) == "not_a_problem"
+    }
+    if not rejected or not row.repeat_finding_ids:
+        return not_checked
+    same_element: dict[tuple[str, str, str] | None, list[int]] = {}
+    for found in conn.execute(
+        "SELECT id, target_hash, target_selector, html_snippet FROM page_a11y_findings "
+        "WHERE id IN (SELECT value FROM json_each(?)) ORDER BY page_id, id",
+        (json.dumps([*rejected, *row.repeat_finding_ids]),),
+    ):
+        finding = {
+            "target_hash": found[1],
+            "target_selector": found[2],
+            "html_snippet": found[3],
+        }
+        same_element.setdefault(_element_identity(finding), []).append(int(found[0]))
+    for first, *later in same_element.values():
+        if first in rejected:
+            left = [decided.get(other) for other in later if decided.get(other) != "not_a_problem"]
+            not_checked += bool(left) and left[0] is None
+    return not_checked
 
 
 def finding_type_breakdown(rows: list[IssueRow]) -> dict[str, int]:
@@ -1030,8 +1275,42 @@ def _is_wcag21_best_practice(row: IssueRow) -> bool:
     return row.wcag_sc == _WCAG22_ONLY_FOCUS_SC and row.conformance == "BP"
 
 
+def wcag21_note(row: IssueRow) -> str:
+    """Why this row is best practice although it names a WCAG criterion, or ""."""
+    return _WCAG21_FOCUS_NOTE if _is_wcag21_best_practice(row) else ""
+
+
+def wcag21_short_note(row: IssueRow) -> str:
+    """:func:`wcag21_note` in a few words, for a row of an Excel file, or "".
+
+    The row names the criterion and can say Critical, so without the reason
+    it reads as a failure of the version the scan checked.
+    """
+    if not _is_wcag21_best_practice(row):
+        return ""
+    return f"Best practice: WCAG 2.1 does not require {row.wcag_sc}"
+
+
 def _with_wcag21_note(text: str | None) -> str:
     return f"{text} {_WCAG21_FOCUS_NOTE}" if text else _WCAG21_FOCUS_NOTE
+
+
+def nothing_to_fix(conn: sqlite3.Connection, scan_id: int, pipeline: str, rule_id: str) -> bool:
+    """Whether a rule's row in this report is only a record (``informational``).
+
+    The page inspector asks this for every rule on a page, so it must not read
+    the occurrences of a rule that has thousands. Three pipelines can have such
+    a row: the page code check, whose rules say so themselves, and the keyboard
+    and motion checks, for what they recorded before they could measure the
+    problem. Those two have few occurrences, so their row is built and asked.
+    """
+    if pipeline == "markup":
+        markup_rule = markup_base.rule_for(rule_id)
+        return markup_rule is not None and markup_rule.review_lane == "informational"
+    return pipeline in {"keyboard", "visual"} and any(
+        row.review_lane == "informational"
+        for row in list_issues(conn, scan_id, rule=(pipeline, rule_id))
+    )
 
 
 def _axe_issue_rows(
@@ -1040,15 +1319,22 @@ def _axe_issue_rows(
     rules: dict[str, Any],
     *,
     wcag_version: WcagVersion,
+    groups: Iterable[dict[str, Any]] | None = None,
     open_locations_first: bool = False,
+    rule: tuple[str, str] | None = None,
 ) -> list[IssueRow]:
     """One row per ``rule_id`` group from the page_a11y_findings table.
 
     ``pipeline`` is part of the group identity. This matters for a combined
     axe+Alfa run: similar rules remain separate evidence groups rather than
     becoming an unsupported claim that two engines saw one same result.
+
+    ``groups`` is for a caller that has read the occurrences already. A check
+    whose rows depend on the words of its occurrences needs all of them there:
+    :func:`page_check_types` names those checks.
     """
-    groups = a11y_queries.grouped_by_rule(conn, scan_id)
+    if groups is None:
+        groups = a11y_queries.grouped_by_rule(conn, scan_id, rule=rule)
     out: list[IssueRow] = []
     axe_rules_meta = rules.get("axe_rules", {})
     semantic_meta = rules.get("semantic_criteria", {})
@@ -1063,24 +1349,14 @@ def _axe_issue_rows(
         for finding in reported:
             status = str(finding["status"])
             reported_statuses[status] = reported_statuses.get(status, 0) + 1
-        legacy_keyboard_observation = pipeline == "keyboard" and (
-            raw_rule_id in {"keyboard-trap-modal-no-escape", "keyboard-trap-iframe"}
-            or (
-                raw_rule_id == "keyboard-trap-stuck"
-                and not any(
-                    "Shift+Tab attempts" in str(finding.get("failure_summary") or "")
-                    for finding in finding_rows
-                )
-            )
+        outcome_group = g.get("outcome_group")
+        issue_key = a11y_queries.issue_key(pipeline, raw_rule_id, outcome_group)
+        review_lane = _review_lane(
+            pipeline, raw_rule_id, outcome_group, (f.get("failure_summary") for f in finding_rows)
         )
-        legacy_visual_motion_observation = (
-            pipeline == "visual"
-            and raw_rule_id == "visual-motion-no-pause"
-            and not any(
-                "Runtime playback measurement:" in str(finding.get("failure_summary") or "")
-                for finding in finding_rows
-            )
-        )
+        # The only rows of these two checks that are kept as a record.
+        legacy_keyboard_observation = pipeline == "keyboard" and review_lane == "informational"
+        legacy_visual_motion_observation = pipeline == "visual" and review_lane == "informational"
         if pipeline == "semantic":
             sc = raw_rule_id.removeprefix("semantic:")
             meta = semantic_meta.get(sc, {})
@@ -1128,7 +1404,6 @@ def _axe_issue_rows(
         alfa_description: str | None = None
         alfa_why_matters: str | None = None
         alfa_fix_steps: tuple[str, ...] = ()
-        review_lane: ReviewLane = "expert_review"
         evidence_confidence: EvidenceConfidence = "medium"
         evidence_summary = "A check found this, but a person must confirm it on the page."
         # A title that wins over the guidance card's, which is chosen by WCAG
@@ -1137,14 +1412,12 @@ def _axe_issue_rows(
         high_confidence_occurrences = 0
         if pipeline == "semantic":
             sc = raw_rule_id.removeprefix("semantic:")
-            issue_key = f"semantic:{sc}"
             default_title = f"WCAG SC {sc} (LLM-detected)"
             evidence_summary = (
                 "The AI review (a language model on this computer) judged this. "
                 "Check it on the page before you report it."
             )
         elif pipeline == "protected_image":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = "Protected image-of-text review lead"
             alfa_description = (
                 "The helper app found text in an image on a signed-in page. It read the "
@@ -1168,10 +1441,8 @@ def _axe_issue_rows(
                 "Axcess made no WCAG decision about it."
             )
         elif pipeline == "keyboard":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             if legacy_keyboard_observation:
                 default_title = "Legacy keyboard observation, not a confirmed trap"
-                review_lane = "informational"
                 evidence_confidence = "low"
                 evidence_summary = (
                     "An older keyboard check used a test that cannot show a keyboard trap "
@@ -1202,21 +1473,18 @@ def _axe_issue_rows(
                     "Check by hand whether another key, such as Escape, moves focus out."
                 )
         elif pipeline == "responsive":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = f"Responsive failure: {raw_rule_id}"
             evidence_summary = (
                 "Found by measuring the page's layout in a browser. Check it by hand at "
                 "320 pixels wide, at 200% zoom, and with wider text spacing."
             )
         elif pipeline == "focus":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = f"Focus not visible: {raw_rule_id}"
             evidence_summary = (
                 "Found by moving keyboard focus through the page in a browser. Check it "
                 "by hand, including after you open menus and dialogs."
             )
         elif pipeline == "forms":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             default_title = forms_base.TITLE_NOT_DESCRIBED
             evidence_summary = (
                 "Found by pressing the form's submit button once, with nothing typed, while "
@@ -1228,7 +1496,6 @@ def _axe_issue_rows(
             # one with an undecided sign Not sure. The old rule, from reports made
             # before the split, keeps Not sure, so an old report reads as it did.
             if raw_rule_id == forms_base.RULE_CLEAR:
-                review_lane = "likely_barrier"
                 evidence_confidence = "high"
                 high_confidence_occurrences = len(reported)
                 evidence_summary = (
@@ -1245,7 +1512,6 @@ def _axe_issue_rows(
                     "get. A person checks it."
                 )
         elif pipeline == "markup":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             # How sure, and what the evidence is, come from the rule itself
             # (``audit.analyzer.markup.base.RULES``), so each rule decides its
             # own lane in one place. A rule this version does not know keeps
@@ -1257,16 +1523,13 @@ def _axe_issue_rows(
                 "Check it on the page."
             )
             if markup_rule is not None:
-                review_lane = markup_rule.review_lane
                 evidence_confidence = markup_rule.evidence_confidence
                 evidence_summary = markup_rule.evidence_summary
                 if review_lane == "likely_barrier":
                     high_confidence_occurrences = len(reported)
         elif pipeline == "visual":
-            issue_key = f"{pipeline}:{raw_rule_id}"
             if legacy_visual_motion_observation:
                 default_title = "Legacy autoplay markup observation, playback not verified"
-                review_lane = "informational"
                 evidence_confidence = "low"
                 evidence_summary = (
                     "An older motion check saw code that starts media on its own, but did not "
@@ -1287,13 +1550,20 @@ def _axe_issue_rows(
                     "Check by hand that the media starts on its own and keeps playing.",
                     "Scan again with Check motion and animation turned on to measure playback.",
                 )
-            elif raw_rule_id == "visual-autoplay-audio-no-control":
+            elif raw_rule_id in visual_base.UNCLEAR_TITLES:
+                own_title = visual_base.UNCLEAR_TITLES[raw_rule_id]
+                evidence_summary = (
+                    "It was measured playing. Axcess could not tell whether a control on the "
+                    "page stops it, or whether it starts when nobody asks for it. Each "
+                    "occurrence says which, and what a person does to find out."
+                )
+            elif raw_rule_id == visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL:
                 default_title = "Automatically playing audio may lack a usable control"
                 evidence_summary = (
                     "Sound played on its own, and Axcess found no control to pause or stop it. "
                     "Check by hand for a control Axcess could not see."
                 )
-            elif raw_rule_id == "visual-motion-no-pause":
+            elif raw_rule_id == visual_base.RULE_MOTION_NO_PAUSE:
                 default_title = "Moving content may lack pause, stop, or hide controls"
                 evidence_summary = (
                     "Content was measured moving on its own. A person must check how long it "
@@ -1306,8 +1576,6 @@ def _axe_issue_rows(
                     "code (DOM). Check the reading order by hand."
                 )
         elif pipeline == "alfa":
-            outcome_group = str(g.get("outcome_group") or "failed")
-            issue_key = f"alfa:{raw_rule_id}:{outcome_group}"
             criterion_name = _alfa_criterion_name(g.get("help"))
             diagnostics = _alfa_diagnostics(finding_rows)
             diagnostic_text = "; ".join(diagnostics)
@@ -1327,7 +1595,6 @@ def _axe_issue_rows(
                     f"{criterion_name or 'Rule check (Alfa)'}, {diagnostic_title} "
                     f"(Alfa {raw_rule_id})"
                 )
-                review_lane = "likely_barrier"
                 evidence_confidence = "high"
                 high_confidence_occurrences = alfa_failed
                 evidence_summary = (
@@ -1372,11 +1639,10 @@ def _axe_issue_rows(
                     "ACT outcome is resolved."
                 ),
             )
-        elif g.get("outcome_group") == "cant_tell":
+        elif outcome_group == "cant_tell":
             # axe's "needs review" (incomplete): axe could not decide, so the
             # row stays Not sure at medium confidence, like an Alfa cantTell,
             # and never shares a key, count or bulk action with a failure.
-            issue_key = f"axe:{raw_rule_id}{AXE_CANT_TELL_SUFFIX}"
             meta = _axe_cant_tell_card(meta, g.get("help"))
             default_title = str(meta["title"])
             evidence_summary = (
@@ -1385,17 +1651,10 @@ def _axe_issue_rows(
                 "Check the element on the page."
             )
         else:
-            issue_key = f"axe:{raw_rule_id}"
             default_title = f"axe rule: {raw_rule_id}"
-            review_lane = "likely_barrier"
             evidence_confidence = "high"
             high_confidence_occurrences = len(reported)
             evidence_summary = "The rule check (axe) found the page code breaks this rule."
-        # A browser measurement, with no model: shown by default, one level
-        # under the rule checks.  Never raises a legacy record, which the
-        # branches above already set to ``informational``.
-        if review_lane == "expert_review" and (pipeline, raw_rule_id) in _MEASURED_RULES:
-            review_lane = "measured"
         description = meta.get("what_happening") or alfa_description
         # ``revealed_by`` names the control Click-Through had to operate;
         # NULL means the element was there when the page loaded.
@@ -1483,6 +1742,42 @@ def _axe_issue_rows(
             )
         )
     return out
+
+
+def _review_lane(
+    pipeline: str, rule_id: str, outcome_group: str | None, summaries: Iterable[str | None]
+) -> ReviewLane:
+    """How sure Axcess is of one of a rule's groups.
+
+    ``summaries`` is what the check wrote of each of its occurrences. The
+    keyboard and motion checks' older records are known by it: what they wrote
+    before they measured the page is kept as a record.
+    """
+
+    def wrote(words: str) -> bool:
+        return any(words in (summary or "") for summary in summaries)
+
+    if pipeline in {"axe", "alfa"}:
+        return "expert_review" if outcome_group == "cant_tell" else "likely_barrier"
+    if pipeline == "markup":
+        rule = markup_base.rule_for(rule_id)
+        return rule.review_lane if rule is not None else "expert_review"
+    if pipeline == "forms" and rule_id == forms_base.RULE_CLEAR:
+        return "likely_barrier"
+    if pipeline == "keyboard" and (
+        rule_id in {"keyboard-trap-modal-no-escape", "keyboard-trap-iframe"}
+        or (rule_id == "keyboard-trap-stuck" and not wrote("Shift+Tab attempts"))
+    ):
+        return "informational"
+    if (
+        pipeline == "visual"
+        and rule_id == visual_base.RULE_MOTION_NO_PAUSE
+        and not wrote("Runtime playback measurement:")
+    ):
+        return "informational"
+    # A browser measurement, with no model: shown by default, one level under
+    # the rule checks.
+    return "measured" if (pipeline, rule_id) in _MEASURED_RULES else "expert_review"
 
 
 # Targets that name the document rather than an element. A page-level result
@@ -1575,12 +1870,13 @@ def _image_issue_rows(
         cls = g.get("classification") or "unclassified"
         adequacy = g.get("alt_adequacy") or "unknown"
         key = f"{cls}_{adequacy}"
+        issue_key = image_findings_queries.image_issue_key(cls, adequacy)
         meta = image_meta.get(key, {})
         # An unclassified image does not support a criterion-level claim. An
         # apparently adequate alternative is evidence of a checked image, not
         # an accessibility failure. Preserve both as visible evidence without
         # assigning an invented WCAG 1.4.5 failure.
-        is_informational = adequacy == "adequate"
+        is_informational = image_findings_queries.alt_text_matches(issue_key)
         is_unclassified = cls == "unclassified"
         wcag_sc = meta.get("wcag_sc") if (not is_informational and not is_unclassified) else None
         wcag_level = meta.get("wcag_level") if wcag_sc else None
@@ -1617,7 +1913,7 @@ def _image_issue_rows(
         out.append(
             IssueRow(
                 pipeline="image",
-                issue_key=image_findings_queries.image_issue_key(cls, adequacy),
+                issue_key=issue_key,
                 title=meta.get("title") or _humanize_image_title(cls, adequacy),
                 conformance=conformance,
                 wcag_sc=wcag_sc,
@@ -1747,7 +2043,7 @@ def _image_location_samples(
                     target=f"Image occurrence {position + 1} ({placement})",
                     context=" · ".join(context_parts)[:300] or None,
                     evidence_url=f"/scans/{scan_id}/pages/{page_id}",
-                    image_url=str(finding["image_url"]) if finding.get("image_url") else None,
+                    image_url=str(occurrence.get("image_url") or "") or None,
                 )
             )
             if len(samples) >= limit:
@@ -1866,20 +2162,32 @@ def _load_rules() -> dict[str, Any]:
     The Issues view degrades cleanly without metadata, every row
     still gets a sensible default title and 'dev' as the owner.
 
-    Cached because the file is authored copy, not scan data: it is ~59 KB
-    of YAML that took ~17 ms to parse, and an export that renders 200
-    issues used to re-read it once per issue. Every caller therefore
-    shares one dict and must treat it as read-only; the per-row lookups
-    in :func:`rule_meta_for` already copy the block they return.
+    Cached because the file is authored copy, not scan data: an export that
+    renders 200 issues used to re-read it once per issue. Every caller
+    therefore shares one dict and must treat it as read-only; the per-row
+    lookups in :func:`rule_meta_for` already copy the block they return.
+
+    The first screen that shows issues after a start waits for its ~680 KB of
+    YAML: ~200 ms with PyYAML's own reader, ~16 ms with the C one that its
+    wheels include.
     """
     try:
         text = (resources.files(_RULES_PACKAGE) / _RULES_FILE).read_text(encoding="utf-8")
-        data = yaml.safe_load(text) or {}
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        data = yaml.load(text, Loader=loader) or {}  # noqa: S506, both are safe loaders
         if not isinstance(data, dict):
             return {}
         return data
     except (FileNotFoundError, yaml.YAMLError):
         return {}
+
+
+@lru_cache(maxsize=1)
+def _short_texts() -> dict[str, Any]:
+    """Each rule's fix, check and impact in a few words, grouped as the cards are."""
+    text = (resources.files(_RULES_PACKAGE) / "lsa_report.yaml").read_text(encoding="utf-8")
+    texts: dict[str, Any] = yaml.safe_load(text)
+    return texts
 
 
 # Re-export.
@@ -1888,6 +2196,7 @@ __all__ = [
     "IssueDetail",
     "IssuePage",
     "IssueRow",
+    "IssueType",
     "WcagRef",
     "abilities_breakdown",
     "axe_rule_id",
@@ -1895,8 +2204,11 @@ __all__ = [
     "detail_for_row",
     "filter_and_sort",
     "get_issue_detail",
+    "image_types",
     "list_issues",
+    "page_check_types",
     "responsibility_breakdown",
+    "what_to_fix",
 ]
 
 

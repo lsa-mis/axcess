@@ -127,6 +127,10 @@ def test_each_measured_rule_lands_in_measured(
     [
         ("semantic", "semantic:2.4.4", "failed"),
         ("visual", "visual-meaningful-sequence", "failed"),
+        # Measured playing, beside a control that only a press can judge, or
+        # started, maybe, by the scan's own keys.
+        ("visual", visual_base.RULE_MOTION_UNCLEAR, "failed"),
+        ("visual", visual_base.RULE_AUTOPLAY_AUDIO_UNCLEAR, "failed"),
         ("protected_image", "protected-image-of-text", "failed"),
         ("alfa", "sia-r1", "cant_tell"),
         # Browser rules taken back out after a live check found them false.
@@ -149,6 +153,31 @@ def test_model_judged_and_unlisted_results_are_not_sure(
 
     (row,) = issues_mod.list_issues(tmp_db, scan_id)
     assert row.review_lane == "expert_review"
+
+
+@pytest.mark.parametrize(
+    ("clear", "unclear"),
+    [
+        (visual_base.RULE_MOTION_NO_PAUSE, visual_base.RULE_MOTION_UNCLEAR),
+        (visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL, visual_base.RULE_AUTOPLAY_AUDIO_UNCLEAR),
+    ],
+)
+def test_no_button_and_an_unclear_button_are_two_issues(
+    tmp_db: sqlite3.Connection, clear: str, unclear: str
+) -> None:
+    """Two rows with names of their own, and one guidance card."""
+    scan_id, page_id = _scan(tmp_db)
+    for rule_id in (clear, unclear):
+        _finding(tmp_db, scan_id, page_id, pipeline="visual", rule_id=rule_id)
+
+    rows = {row.issue_key: row for row in issues_mod.list_issues(tmp_db, scan_id)}
+    sure, not_sure = rows[f"visual:{clear}"], rows[f"visual:{unclear}"]
+    assert not_sure.title == visual_base.UNCLEAR_TITLES[unclear] != sure.title
+    # Both reasons for it, and that a person settles them.
+    assert "whether a control on the page stops it" in not_sure.evidence_summary
+    assert "whether it starts when nobody asks for it" in not_sure.evidence_summary
+    assert "what a person does to find out" in not_sure.evidence_summary
+    assert not_sure.fix_steps == sure.fix_steps
 
 
 def test_legacy_keyboard_record_is_not_raised_to_measured(tmp_db: sqlite3.Connection) -> None:

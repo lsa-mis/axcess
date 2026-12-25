@@ -32,6 +32,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import tldextract
 
+from audit.linked_files.formats import classify_url
+
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
 _extract = tldextract.TLDExtract(suffix_list_urls=())
@@ -152,6 +154,17 @@ def _spa_route_fragment(fragment: str) -> str:
     if fragment.startswith("/") or fragment.startswith("!/"):
         return fragment
     return ""
+
+
+def without_anchor(url: str) -> str:
+    """``url`` without the part that names a place on the page (``#contact``).
+
+    A route of a single-page application (``#/projects``) stays, because it is a
+    page of its own. Nothing else in the address changes, unlike in ``normalize``.
+    """
+    address, _, fragment = url.partition("#")
+    route = _spa_route_fragment(fragment).partition("#")[0]
+    return f"{address}#{route}" if route else address
 
 
 SubdomainRule = Literal["start_host", "registrable_domain"]
@@ -380,6 +393,35 @@ def is_in_scope(url: str, scope: HostScope, *, allow_subdomains: bool = False) -
     # ``/bicentennial/`` prefix, letting the server's redirect settle it.
     bare = scope.path_prefix.rstrip("/")
     return path == bare or path.startswith(scope.path_prefix)
+
+
+def link_refusal(
+    url: str,
+    scope: HostScope,
+    *,
+    allow_subdomains: bool = False,
+    blocked_patterns: Iterable[str] = DEFAULT_BLOCKED_URL_PATTERNS,
+    excluded_scopes: Iterable[str] = (),
+) -> Literal["document", "out_of_scope", "blocklist"] | None:
+    """Why a scan does not open this link, or None when it may.
+
+    The one rule for the app's own scans (``orchestrator._consider_url``) and
+    for the companion of a hosted sign-in scan. The companion had a copy that
+    knew only the scope. So it opened sign-out, delete and remove links as the
+    person who had signed in, and a link to a Word file ended its scan (until
+    2026-12-24).
+
+    ``document`` is an address that names a file, such as a .pdf or .docx: it is
+    no page. A link that changes something under a word that is not in
+    ``blocked_patterns`` is still opened.
+    """
+    if classify_url(url) is not None:
+        return "document"
+    if not is_in_scope(url, scope, allow_subdomains=allow_subdomains):
+        return "out_of_scope"
+    if is_blocked(url, blocked_patterns) or is_excluded(url, excluded_scopes):
+        return "blocklist"
+    return None
 
 
 # --------------------------------------------------------------------------

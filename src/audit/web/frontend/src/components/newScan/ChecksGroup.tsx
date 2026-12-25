@@ -12,7 +12,6 @@ import {
   SWITCHES,
   WCAG_VERSION,
 } from "./copy";
-import { CHECK_LABEL } from "../../lib/terms";
 import type { GroupProps } from "./groupProps";
 import NumberField from "./NumberField";
 import PillGroup from "./PillGroup";
@@ -74,9 +73,7 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
   const login = policy.mode === "login";
   const documentsOn = !isFixed(policy, "skip_documents") && switchOn(settings, "documents");
   const alfaOff = capabilities.alfa?.available === false;
-  const alfaReason = alfaOff
-    ? `${CHECK_LABEL.alfa} is not available: ${capabilities.alfa?.reason ?? "not installed"}.`
-    : undefined;
+  const alfaReason = alfaOff ? ENGINE.alfa.unavailable(capabilities.alfa?.reason) : undefined;
   const clickThroughOn = !settings.static_only && switchOn(settings, "click_through");
   const clickThroughBlocked = settings.static_only ? CLICK_THROUGH_COPY.unavailableStatic : null;
 

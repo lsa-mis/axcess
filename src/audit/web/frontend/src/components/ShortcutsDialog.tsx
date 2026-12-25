@@ -2,7 +2,8 @@ import { X } from "lucide-react";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { Button } from "./ui";
 
-/** The global shortcuts, in the order the Settings page lists them. */
+/** Every shortcut that Settings > Keyboard shortcuts turns off, in the order
+ *  that page lists them. */
 export const SHORTCUTS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: "⌘/Ctrl + K", action: "Search everything" },
   { keys: "⌘/Ctrl + B", action: "Show or hide the sidebar" },
@@ -10,6 +11,7 @@ export const SHORTCUTS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: "Alt + 2", action: "Go to About" },
   { keys: "Alt + 3", action: "Go to Settings" },
   { keys: "?", action: "Show this list" },
+  { keys: "0 to 5", action: "Change the status, on an image’s page" },
 ];
 
 /**
@@ -38,7 +40,7 @@ export default function ShortcutsDialog({ open, onClose }: { open: boolean; onCl
         {SHORTCUTS.map((shortcut) => (
           <div key={shortcut.keys} className="flex items-center justify-between gap-4 py-2.5">
             <dt>{shortcut.action}</dt>
-            <dd>
+            <dd className="whitespace-nowrap">
               <kbd className="rounded-2xs border border-border-strong bg-surface-muted px-2 py-0.5 font-mono text-xs">
                 {shortcut.keys}
               </kbd>

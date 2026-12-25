@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from audit.db.schema import connect
 from audit.occurrence_reviews import save_review
 
 from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
@@ -92,7 +93,7 @@ async def test_pages_table_shows_and_sorts_what_was_checked(
             out.append((await rows.nth(i).locator("td").last.inner_text()).strip())
         return out
 
-    # Both kinds of checked count: two of the first page's three.
+    # Any answer counts as checked: two of the first page's three.
     assert sorted(await chips()) == ["2 of 3 checked", "Not checked yet"]
 
     # Sorting: the first press puts the most checked first, the second the least.
@@ -120,9 +121,10 @@ async def test_pages_table_shows_and_sorts_what_was_checked(
 async def test_all_checked_reads_as_finished(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
+    """The last one is not a problem, which is an answer like the others."""
     base, scan_id = live_server
     _seed(seeded_db[0], scan_id)
-    conn = sqlite3.connect(seeded_db[0])
+    conn = connect(seeded_db[0])
     try:
         (finding,) = conn.execute(
             "SELECT id, page_id FROM page_a11y_findings WHERE target_selector = '#c'"
@@ -133,10 +135,9 @@ async def test_all_checked_reads_as_finished(
             page_id=int(finding[1]),
             a11y_finding_ids=[int(finding[0])],
             page_image_ids=[],
-            decision="report",
+            decision="not_a_problem",
             notes="",
         )
-        conn.commit()
     finally:
         conn.close()
 

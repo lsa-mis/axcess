@@ -75,11 +75,14 @@ schedule, and manual dispatch.
 | `frontend` | `npm run lint` and `npm run build` (the build is also the TypeScript check) |
 | `desktop-node` | `npm test` in `desktop/` |
 | `desktop-release-dry-run` | The release's version pick, `package.json` stamp, and installer-name check, with the scripts `desktop-release.yml` uses |
-| `accessibility` | `pytest tests/ui -m browser`: every Playwright UI test, with every axe-core check |
+| `accessibility-parts` | `pytest tests/ui -m browser --part 1/4`, and parts 2, 3 and 4 beside it: every Playwright UI test, with every axe-core check |
+| `accessibility` | No tests of its own: it passes only when all four parts did |
 | `browser-suites` | `pytest tests/integration` |
 
-The `accessibility` job runs on every pull request and push to `main`. It
-holds the axe-core checks of the review app (every screen, both themes, at
+The browser tests run on every pull request and push to `main`, in four parts
+side by side (about 10 minutes). `--part` deals out the test files, and a new
+file needs no entry anywhere (`tests/support/parts.py`). The tests
+hold the axe-core checks of the review app (every screen, both themes, at
 1280 and 320 px), of the desktop app's loading and error screens and of the
 public site, all against WCAG 2.2 Level A and AA, plus the sentence-case
 check of control labels. A failure there blocks the merge. A pass means axe
@@ -104,6 +107,9 @@ Other workflows:
 - CI runs Python 3.13, and ruff and mypy target 3.11 (the minimum version).
 - `pages.yml` publishes the public site, and [Releases](docs/internal/releases.md)
   covers the desktop build.
+- `security-review-reminder.yml` opens an issue on the 1st of each month, to
+  update the packages Axcess uses and run the
+  [security review](docs/internal/security-review.md).
 - The desktop app has two workflows. See
   [Desktop builds and releases](#desktop-builds-and-releases).
 
