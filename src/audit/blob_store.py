@@ -57,6 +57,20 @@ class BlobStore:
     def path_for(self, rel_path: str) -> Path:
         return self.root / rel_path
 
+    def read(self, rel_path: str) -> bytes | None:
+        """The blob saved at ``rel_path``, or None when it is missing.
+
+        None too for a path that leads out of the store, so a wrong path in a
+        database can never put another file of this computer into an export.
+        """
+        full = self.path_for(rel_path).resolve()
+        if not full.is_relative_to(self.root.resolve()):
+            return None
+        try:
+            return full.read_bytes()
+        except OSError:
+            return None
+
     def path_of(self, content_hash: str, mime: str | None) -> Path:
         """Where a blob stored with ``mime`` lives (it may not exist)."""
         return self.root / self._rel_path(content_hash, ext_from_mime(mime))

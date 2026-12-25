@@ -57,6 +57,19 @@ def test_app_shell_redirect_when_bundle_missing(client: TestClient) -> None:
     assert resp.status_code in (200, 503)
 
 
+def test_a_browser_asks_for_the_app_page_each_time(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """It names the app's files, so an old copy opens the version before an update."""
+    from audit.web import server
+
+    (tmp_path / "index.html").write_text("<!doctype html>")
+    monkeypatch.setattr(server, "_FRONTEND_DIST", tmp_path)
+    for path in ("/app/", "/app/scans/new"):
+        page = client.get(path)
+        assert (page.status_code, page.headers["cache-control"]) == (200, "no-cache")
+
+
 def test_health_returns_version(client: TestClient) -> None:
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -1787,7 +1800,18 @@ def test_export_xlsx_route(client: TestClient, seeded_db: tuple[object, object, 
     assert "spreadsheetml.sheet" in resp.headers["content-type"]
     assert f'filename="scan_{scan_id}.xlsx"' in resp.headers["content-disposition"]
     assert resp.content[:2] == b"PK"  # a real .xlsx (zip) body
-    assert load_workbook(BytesIO(resp.content)).sheetnames[0] == "Summary"
+    # The LSA audit report: the team's cover first, a final has no notice.
+    # Nobody has reviewed the seeded report, so no issue type has a sheet.
+    assert load_workbook(BytesIO(resp.content)).sheetnames == [
+        "Cover Sheet",
+        "Summary",
+        "Issues Overview",
+        "Criterion details",
+        "Criterion lists",
+        "Reference",
+        "AI agent data",
+        "About this file",
+    ]
 
 
 def test_export_its_route(client: TestClient, seeded_db: tuple[object, object, int]) -> None:
@@ -2027,16 +2051,6 @@ def test_export_fix_brief_of_a_deleted_or_unknown_scan_returns_404(
     assert client.delete(f"/api/scans/{scan_id}").status_code == 200
     assert client.get(f"/api/scans/{scan_id}/export/brief").status_code == 404
     assert client.get("/api/scans/99999/export/brief").status_code == 404
-
-
-def test_export_options_list_the_fix_brief_as_redacted(
-    client: TestClient, seeded_db: tuple[object, object, int]
-) -> None:
-    _, _, scan_id = seeded_db
-    options = client.get(f"/api/scans/{scan_id}/exports").json()
-    brief = next(entry for entry in options["formats"] if entry["format"] == "brief")
-    assert brief["filename"] == f"scan_{scan_id}_DRAFT_REDACTED.fix-brief.md"
-    assert brief["size_bytes"] > 0
 
 
 def test_legacy_jinja_export_alias_is_gone(client: TestClient) -> None:

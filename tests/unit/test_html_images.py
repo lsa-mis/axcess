@@ -121,6 +121,17 @@ def test_relative_urls_resolved_against_base() -> None:
     assert ref.url == "https://example.com/blog/img/a.png"
 
 
+def test_positions_count_every_img_before_any_picture_source() -> None:
+    # Stored reports hold these positions, so the order must not change.
+    html = _doc('<picture><source srcset="/w.png"><img src="/a.png"></picture><img src="/b.png">')
+    refs = extract_image_refs(html, "https://example.com/")
+    assert [(r.position, r.url) for r in refs] == [
+        (0, "https://example.com/a.png"),
+        (1, "https://example.com/b.png"),
+        (2, "https://example.com/w.png"),
+    ]
+
+
 def test_position_increments_in_document_order() -> None:
     html = _doc('<img src="/a.png"><img src="/b.png"><img src="/c.png">')
     refs = extract_image_refs(html, "https://example.com/")

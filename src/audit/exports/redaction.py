@@ -49,8 +49,6 @@ viewer and disappear, hiding the fact that anything was removed.
 
 from __future__ import annotations
 
-import csv
-import html
 import io
 import json
 import re
@@ -63,7 +61,9 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from audit.protected.redaction import is_sensitive_key
+from audit.exports.csv_export import add_column
+from audit.protected.redaction import EMAIL, is_sensitive_key
+from audit.secrets_in_links import MARKER, SecretsInLinks, each_attribute
 
 REDACTED = "[redacted]"
 REDACTED_EMAIL = "[redacted email]"
@@ -105,9 +105,10 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 # --- Text patterns ---------------------------------------------------------
 
 # A URL ends at whitespace, a quote, an angle bracket, or the brackets that
-# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")".
-_URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
-_EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". It goes on
+# after a marker, which stands where a user name was. A bracket or a quote can be
+# a part of a URL too: :mod:`audit.secrets_in_links` reads on.
+_URL = re.compile(rf"https?://(?:{MARKER}|[^\s\"'<>()\[\]])+(?<!,)", re.IGNORECASE)
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
     r"(?<![\d.-])(?:\+?1[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d|[.-]\d)"
@@ -132,52 +133,13 @@ _ALNUM_RUN = re.compile(r"[A-Za-z0-9]+")
 
 # --- Element code (HTML) patterns --------------------------------------------
 
-# One attribute with a value. The value may be double-quoted, single-quoted,
-# quoted with escaped quotes (HTML inside a JSON string), or bare. The
-# closing quote must match the opening one.
-_ATTRIBUTE = re.compile(
-    r"(?P<name>(?<![\w:-])[A-Za-z_:][\w:.-]*)(?P<eq>\s*=\s*)"
-    r"(?:(?P<q>\\?[\"'])(?P<val>.*?)(?P=q)"
-    # Element code cut short inside a value: the quote never closes, so the
-    # value is everything that is left. The alternative above has already
-    # taken every value whose quote does close, so this one may hold the
-    # other kind of quote (value="Jane's note) without ending early.
-    r"|(?P<oq>\\?[\"'])(?P<open>.*)\Z"
-    r"|(?P<bare>[^\s>\"'\\`]+))",
-    re.DOTALL,
-)
-# An opening tag. A ">" inside a quoted value does not end it
-# (title="a > b"). Element code in a report is often cut short, so a tag may
-# end at the end of the text instead of at ">", and a quote that never closes
-# runs to the end of the text too. The "+" after each repeat (possessive)
-# means the pattern never gives characters back to try again: each piece is
-# one maximal run, so a long text with many "<" is still read once.
-_TAG = re.compile(r"<[A-Za-z](?:\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z)|[^<>\"']++)*+(?:>|\Z)")
 # A text box's typed text. Element code is often cut short, so a text box
 # whose closing tag was cut off runs to the end of the text, and all of it is
 # replaced: without the closing tag there is no telling where the typed text
 # stops, and keeping it would leak it.
 _TEXTAREA = re.compile(r"(?is)(<textarea\b[^>]*>)(.*?)(</textarea\s*>|\Z)")
-# Attributes whose value is a link: keep the link, redact its secrets.
-_URL_ATTRIBUTES = frozenset({"href", "src", "action", "formaction", "poster", "cite", "data"})
 # Attributes that are filled-in or secret by nature.
 _VALUE_ATTRIBUTES = frozenset({"value", "data-value", "nonce", "integrity"})
-# The same attribute written as a locator-shaped label, as Alfa's structured
-# target is shown: [value="..."], or [@value="..."] in an XPath. A locator the
-# scan recorded is held back before this runs, so what is left is evidence,
-# not a locator.
-_BRACKET_ATTRIBUTE = re.compile(
-    r"\[(?P<at>@?)(?P<name>[A-Za-z_:][\w:.-]*)(?P<op>[~|^$*]?=)"
-    r"(?P<q>\\?[\"'])(?P<val>.*?)(?P=q)(?P<end>\s*[iIsS]?\])"
-)
-# An attribute inside structured evidence that is still JSON text: one that
-# was cut short and no longer parses, or one quoted in a sentence. Parsed
-# JSON is handled with its structure in :meth:`_Redactor.json_value`.
-_JSON_ATTRIBUTE = re.compile(
-    r"(?P<q>\\?\")name(?P=q)\s*:\s*(?P=q)(?P<name>[^\"\\]{1,80})(?P=q)\s*,\s*"
-    r"(?P=q)value(?P=q)\s*:\s*(?P=q)(?P<val>(?:(?!(?P=q))\\.|(?!(?P=q)).)*)(?P<end>(?P=q)|\Z)",
-    re.DOTALL,
-)
 # Where one piece of scanned content stops inside a longer text.
 _FENCE = re.compile(r"^ {0,3}(?:> ?)*(?P<fence>`{3,}|~{3,})")
 # A string in a spreadsheet formula. A quote inside it is written twice.
@@ -196,7 +158,7 @@ _HOLD = re.compile(f"{_HOLD_OPEN}(.){_HOLD_CLOSE}", re.DOTALL)
 # too little would let a locator be redacted, and
 # ``test_a_locator_quoting_any_kind_of_private_value_is_kept`` fails then.
 _MAY_CHANGE = re.compile(
-    r"[@=<]|://|eyJ|[0-9A-Fa-f]{8}-|\d{3}-\d{2}-\d{4}|\d{3}[ .-]\d{4}|(?:\d[ -]?){13}"
+    r"[@=<%]|://|eyJ|[0-9A-Fa-f]{8}-|\d{3}-\d{2}-\d{4}|\d{3}[ .-]\d{4}|(?:\d[ -]?){13}"
     r"|[A-Za-z0-9_+/-]{32}|(?i:bearer|basic)\s"
 )
 
@@ -247,7 +209,7 @@ def _redact_patterns(text: str) -> str:
     result = _BEARER.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
     result = _HEADER.sub(lambda m: f"{m.group(1)}{REDACTED}", result)
     result = _JWT.sub(REDACTED, result)
-    result = _EMAIL.sub(REDACTED_EMAIL, result)
+    result = EMAIL.sub(rf"\1{REDACTED_EMAIL}", result)
     result = _UUID.sub(REDACTED_ID, result)
     result = _SSN.sub(REDACTED_ID_NUMBER, result)
     result = _CARD_CANDIDATE.sub(_redact_card, result)
@@ -280,15 +242,8 @@ def _redact_query(query: str) -> str:
     return "&".join(parts)
 
 
-def redact_url(url: str) -> str:
-    """Keep a link usable for finding the page, without its secrets.
-
-    The scheme, host and path stay, so the developer can open the page
-    template. Removed: a user name or password before the host, secret or
-    identifying query values, a fragment that carries values (a sign-in
-    callback's ``#access_token=``), and identifiers inside the path, such as
-    an email address or a record's UUID (``/orders/[redacted ID]/edit``).
-    """
+def _redact_url_values(url: str) -> str:
+    """This redactor's own steps for one link: the host, and each value by itself."""
 
     match = re.match(r"(?i)^(https?://)([^/?#]*)(.*)$", url)
     if match is None:
@@ -305,39 +260,42 @@ def redact_url(url: str) -> str:
         query = _redact_query(query)
     if hash_sep:
         fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
+        # "#/me?token=..." is an address too, on a site that keeps its pages
+        # there, so each side of the "?" is read again by itself. Second,
+        # because a "?" can also be a part of a secret, which is gone by now.
+        fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
 
 
-def _redact_attribute(match: re.Match[str]) -> str:
-    name = match.group("name")
-    lowered = name.lower()
-    quote = match.group("q")
-    if match.group("oq") is not None:
-        raw = match.group("open")
-    else:
-        raw = match.group("val") if quote is not None else match.group("bare")
-    if not raw:
-        return match.group(0)
-    if lowered in _VALUE_ATTRIBUTES or is_sensitive_key(lowered):
-        replacement = REDACTED
-    elif lowered in _URL_ATTRIBUTES:
-        # Element code writes "&" as "&amp;". Read the link as the browser
-        # would, so "?tab=2&amp;session_id=..." is seen as two parts, and
-        # write it back escaped. A link with nothing to redact keeps its
-        # exact characters.
-        decoded = html.unescape(raw)
-        replacement = redact_url(decoded)
-        if replacement == decoded:
-            return match.group(0)
-        if decoded != raw:
-            replacement = html.escape(replacement, quote=True)
-    else:
-        return match.group(0)
-    if match.group("oq") is not None:
-        return f"{name}{match.group('eq')}{match.group('oq')}{replacement}"
-    if quote is None:
-        return f'{name}{match.group("eq")}"{replacement}"'
-    return f"{name}{match.group('eq')}{quote}{replacement}{quote}"
+#: What a link holds inside it: the rule that the AI model's redaction has too.
+_LINKS = SecretsInLinks(marker=REDACTED, is_secret=is_sensitive_key, hide_patterns=_redact_patterns)
+
+
+def redact_url(url: str) -> str:
+    """Keep a link usable for finding the page, without its secrets.
+
+    The scheme, host and path stay, so the developer can open the page
+    template. Removed: a user name or password before the host, secret or
+    identifying query values, a fragment that carries values (a sign-in
+    callback's ``#access_token=``), and identifiers inside the path, such as
+    an email address or a record's UUID (``/orders/[redacted ID]/edit``).
+
+    Then the same inside a part of the link (:mod:`audit.secrets_in_links`): a
+    secret with a name in the path (``;jsessionid=``) or after a second "#", and
+    what a link has that is a value of this one
+    (``?next=%2Fme%3Ftoken%3Dabc``).
+    """
+
+    return _LINKS.in_url(url, _redact_url_values)
+
+
+def _redact_plain(text: str) -> str:
+    """Redact links, then identifiers and secrets, in text that is not code."""
+
+    def own_steps(text: str) -> str:
+        return _redact_patterns(_URL.sub(lambda url: _redact_url_values(url[0]), text))
+
+    return _LINKS.in_text(text, own_steps)
 
 
 def _attribute_value(name: str, value: str) -> str | None:
@@ -348,31 +306,9 @@ def _attribute_value(name: str, value: str) -> str | None:
     """
 
     lowered = name.strip().lower()
-    if not value.strip():
-        return value
     if lowered in _VALUE_ATTRIBUTES or is_sensitive_key(lowered):
         return REDACTED
-    if lowered in _URL_ATTRIBUTES:
-        return redact_url(value)
-    return None
-
-
-def _redact_bracket_attribute(match: re.Match[str]) -> str:
-    replacement = _attribute_value(match.group("name"), match.group("val"))
-    if replacement is None:
-        return match.group(0)
-    quote = match.group("q")
-    head = f"[{match.group('at')}{match.group('name')}{match.group('op')}"
-    return f"{head}{quote}{replacement}{quote}{match.group('end')}"
-
-
-def _redact_json_attribute(match: re.Match[str]) -> str:
-    replacement = _attribute_value(match.group("name"), match.group("val"))
-    if replacement is None or replacement == match.group("val"):
-        return match.group(0)
-    return (
-        f"{match.group(0)[: match.start('val') - match.start()]}{replacement}{match.group('end')}"
-    )
+    return _LINKS.in_attribute(lowered, value, _redact_url_values)
 
 
 def _redact_textareas(text: str) -> str:
@@ -397,17 +333,7 @@ def redact_text(text: str) -> str:
 
     if not text:
         return text
-    result = _redact_textareas(text)
-    if "<" in result and "=" in result:
-        # Attributes only inside a tag: "?value=x" in a sentence's link is a
-        # query, handled by the link pass, not an attribute.
-        result = _TAG.sub(lambda m: _ATTRIBUTE.sub(_redact_attribute, m.group(0)), result)
-    if "[" in result and "=" in result:
-        result = _BRACKET_ATTRIBUTE.sub(_redact_bracket_attribute, result)
-    if '"name' in result and '"value' in result:
-        result = _JSON_ATTRIBUTE.sub(_redact_json_attribute, result)
-    result = _URL.sub(lambda m: redact_url(m.group(0)), result)
-    return _redact_patterns(result)
+    return _redact_plain(each_attribute(_redact_textareas(text), _attribute_value, _redact_plain))
 
 
 def _is_structured(value: str) -> bool:
@@ -422,10 +348,10 @@ def _is_structured(value: str) -> bool:
     return isinstance(parsed, (dict, list))
 
 
-def scan_locators(findings: Iterable[Any]) -> frozenset[str]:
+def scan_locators(targets: Iterable[str]) -> frozenset[str]:
     """The element locators a scan recorded, for :func:`redact_export` to keep.
 
-    A locator is the ``target_selector`` a check saved as text (a CSS
+    A locator is a target (``target_selector``) a check saved as text (a CSS
     selector or an XPath). Structured targets (the JSON a rule check such as
     Alfa saves) are evidence, not locators: their values are redacted, and
     the label made from them is too. ``target_display`` counts only when it
@@ -433,12 +359,7 @@ def scan_locators(findings: Iterable[Any]) -> frozenset[str]:
     evidence.
     """
 
-    locators: set[str] = set()
-    for finding in findings:
-        selector = str(getattr(finding, "target_selector", "") or "")
-        if selector and not _is_structured(selector):
-            locators.add(selector)
-    return frozenset(locators)
+    return frozenset(target for target in targets if target and not _is_structured(target))
 
 
 @lru_cache(maxsize=65536)
@@ -662,7 +583,9 @@ def redact_evidence(finding: dict[str, Any]) -> dict[str, Any]:
     turns ``<textarea>My loan was declined</textarea>`` into "text area
     containing ...", and once that is a sentence nothing marks the words as
     a form value, so the pass over the finished file cannot find them. Here
-    the element code and the structured evidence still have their context.
+    the element code and the structured evidence still have their context. The
+    names of the controls to click get backslashes there, for Markdown, and
+    one inside an address hides the start of the address from that pass.
 
     The stored row is not changed; a new dict is returned. An element locator
     (a ``target_selector`` that is text, not JSON) is left as it is, because a
@@ -671,7 +594,7 @@ def redact_evidence(finding: dict[str, Any]) -> dict[str, Any]:
     """
 
     copy = dict(finding)
-    for key in ("html_snippet", "engine_evidence_json"):
+    for key in ("html_snippet", "engine_evidence_json", "revealed_by", "click_path"):
         if copy.get(key):
             copy[key] = redact_field(str(copy[key]))
     selector = str(copy.get("target_selector") or "")
@@ -704,23 +627,9 @@ def _redact_json(rendered: str, redactor: _Redactor) -> str:
 
 
 def _redact_csv(rendered: str, redactor: _Redactor) -> str:
-    """Redact every cell and add one column that says the file is redacted.
+    """Redact every cell and add one column that says the file is redacted."""
 
-    A new column, like the draft column, keeps the file rectangular and
-    valid for importers, which can map or ignore it.
-    """
-
-    rows = list(csv.reader(io.StringIO(rendered, newline="")))
-    output = io.StringIO(newline="")
-    writer = csv.writer(output, lineterminator="\n")
-    if not rows:
-        writer.writerow([REDACTION_CSV_COLUMN])
-        writer.writerow([REDACTION_CSV_VALUE])
-        return output.getvalue()
-    writer.writerow([*rows[0], REDACTION_CSV_COLUMN])
-    for row in rows[1:]:
-        writer.writerow([*(redactor.field(cell) for cell in row), REDACTION_CSV_VALUE])
-    return output.getvalue()
+    return add_column(rendered, REDACTION_CSV_COLUMN, REDACTION_CSV_VALUE, cell=redactor.field)
 
 
 def _redact_formula(formula: str, redactor: _Redactor) -> str:
@@ -734,26 +643,23 @@ def _redact_formula(formula: str, redactor: _Redactor) -> str:
     nothing a working formula holds.
     """
 
-    def outside(part: str) -> str:
-        return _redact_patterns(_URL.sub(lambda m: redact_url(m.group(0)), part))
-
     out: list[str] = []
     position = 0
     for match in _FORMULA_STRING.finditer(formula):
-        out.append(outside(formula[position : match.start()]))
+        out.append(_redact_plain(formula[position : match.start()]))
         literal = redactor.text(match.group(1).replace('""', '"'))
         out.append('"' + literal.replace('"', '""') + '"')
         position = match.end()
-    out.append(outside(formula[position:]))
+    out.append(_redact_plain(formula[position:]))
     return "".join(out)
 
 
 def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
     """Redact every text cell and link, remove pictures, add a notice sheet.
 
-    Pictures are screenshots of the page as the scanner saw it, and text in
-    an image cannot be redacted, so they are removed rather than shipped.
-    The route also renders a redacted workbook without them; this removal
+    A picture shows what the site showed, and text in an image cannot be
+    redacted, so pictures are removed rather than shipped. The LSA audit
+    report is also rendered without them for a redacted copy; this removal
     is the second line of defence.
     """
 
@@ -765,10 +671,19 @@ def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
         sheet._images = []
         for row in sheet.iter_rows():
             for cell in row:
-                if isinstance(cell.value, str) and not cell.value.startswith("="):
-                    cell.value = redactor.field(cell.value)
-                elif isinstance(cell.value, str):
+                # What the renderer wrote decides, not how the text starts:
+                # "f" is a formula, anything else is text. A renderer stores
+                # scanned text that starts with "=" (a page titled
+                # "=HYPERLINK(...)") as text so a spreadsheet program does
+                # not run it. Setting a cell's value makes openpyxl decide
+                # the type again from the first character, which would turn
+                # that text into a live formula, so the type is put back.
+                kind = cell.data_type
+                if isinstance(cell.value, str) and kind == "f":
                     cell.value = _redact_formula(cell.value, redactor)
+                elif isinstance(cell.value, str):
+                    cell.value = redactor.field(cell.value)
+                    cell.data_type = kind
                 elif isinstance(cell.value, CellRichText):
                     cell.value = CellRichText(
                         [
@@ -830,10 +745,10 @@ def redact_export(
     """
 
     redactor = _Redactor(locators)
-    # Both workbooks: the issue workbook, and the U-M ITS technical review
-    # (its = the ITS team's template, filled in). The pass is the same for
-    # any workbook: every text cell and link, pictures removed, a notice
-    # sheet first.
+    # Both workbooks: the LSA audit report (format key ``xlsx``) and the U-M
+    # ITS technical review (its = the ITS team's template, filled in). The
+    # pass is the same for any workbook: every text cell and link, pictures
+    # removed, a notice sheet first.
     if export_format in ("xlsx", "its"):
         if not isinstance(rendered, bytes):
             raise TypeError("XLSX exports must be bytes")

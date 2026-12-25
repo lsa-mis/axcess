@@ -55,3 +55,21 @@ export function useModalDialog(open: boolean, onDismiss: () => void): RefObject<
   }, [open]);
   return ref;
 }
+
+/**
+ * Whether a dialog covers the page. Every keyboard shortcut asks first, and
+ * does nothing if so. What is behind a modal dialog is out of reach (WAI-ARIA
+ * APG Dialog (Modal) pattern, paraphrased,
+ * https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/), but a shortcut is
+ * heard by the whole window, so it got there anyway. Until 2026-12-23 Ctrl+K
+ * opened Search under the dialog: when the dialog closed, Search was left
+ * there with focus on nothing, and Escape did not close it. On an image's
+ * page a number key saved a status from behind Search. Search is a ``<div>``
+ * that says it is modal, not a ``<dialog>``, so both are looked for.
+ *
+ * Rejected: each dialog stopping the keys pressed in it. The next dialog
+ * would forget to, and a key pressed with focus on nothing would get past.
+ */
+export function dialogIsOpen(): boolean {
+  return document.querySelector('dialog[open], [aria-modal="true"]') !== null;
+}

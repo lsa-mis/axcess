@@ -42,6 +42,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -221,6 +222,12 @@ def bundled_axe_version(path: Path = DEFAULT_AXE_BUNDLE) -> str | None:
     return match.group(1) if match else None
 
 
+#: Set on the copy of axe-core this analyzer adds to a page, so the next run on
+#: that page knows it from an axe the page has of its own. The name is new each
+#: time Axcess starts, so a page cannot carry it before Axcess puts it there.
+_OUR_COPY = f"axcessCopy{secrets.token_hex(8)}"
+
+
 #: What axe decided about one node. ``failed`` is a violation; ``cant_tell``
 #: is axe's "incomplete" result ("needs review"), where axe could not decide,
 #: for example a text colour over a background image. The word matches the
@@ -351,17 +358,18 @@ class AxeAnalyzer:
         # target's own script-src, which is the restriction the evaluation
         # channel exists to avoid.
         #
-        # It asks for the API this analyzer calls, not merely for the name.
-        # `window.axe` is an ordinary global that a target page is free to
-        # define for its own purposes; treating any truthy value as "axe is
-        # loaded" would skip the injection and then fail on `axe.run`, and
-        # the failure mode is a page reporting zero violations rather than
-        # an error. Under-reporting an accessibility scan is the one
-        # outcome worth an extra round trip to avoid.
-        already_loaded = "() => typeof window.axe?.run === 'function'"
+        # It asks for the copy this analyzer added, not for any axe. A page is
+        # free to have a `window.axe` of its own: a site that tests itself
+        # loads axe-core, in whatever version and with whatever rules it
+        # chose, and a stand-in can have a `run` that finds nothing. Taking
+        # one of those for ours would check the page with other rules, and the
+        # failure mode is a page reporting fewer violations rather than an
+        # error. Under-reporting an accessibility scan is the one outcome
+        # worth an extra round trip to avoid.
+        already_loaded = f"() => window.axe?.{_OUR_COPY} === true"
         try:
             if not await page.evaluate(already_loaded):
-                await page.evaluate(self.axe_source)
+                await page.evaluate(f"{self.axe_source}\n;window.axe.{_OUR_COPY} = true;")
         except Exception as exc:
             raise AxeError(
                 check_log.failure(

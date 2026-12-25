@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import base64
 import json
-from importlib import metadata
 from typing import Any
 
 import anyio
@@ -42,6 +41,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
+from audit import __version__
 from audit.actions.background import start_in_background
 from audit.actions.catalogue import ACTIONS, Action, ActionInput
 from audit.actions.client import (
@@ -190,11 +190,16 @@ def _text(words: str) -> types.TextContent:
 
 
 def _shown(picture: Picture) -> types.ImageContent:
-    # Here, not at the top: it is slow to load, and few calls need it.
+    # Here, not at the top: they are slow to load, and few calls need them.
+    from PIL import Image
+
     from audit.ai.model_image import fit_for_model
 
     for side in PICTURE_SIDES:
-        data, kind = fit_for_model(picture.data, side)
+        try:
+            data, kind = fit_for_model(picture.data, side)
+        except Image.DecompressionBombError:
+            break
         if kind is None:
             raise ActionError(
                 Problem.OTHER,
@@ -249,7 +254,9 @@ def build_server(server_address: str | None = None) -> Server[Any]:
     return Server(
         "axcess",
         title="Axcess",
-        version=metadata.version("audit"),
+        # The number the server gives too. Not the installed package's record:
+        # the desktop app and a checkout that was never installed have none.
+        version=__version__,
         instructions=INSTRUCTIONS,
         on_list_tools=list_tools,
         on_call_tool=call_tool,

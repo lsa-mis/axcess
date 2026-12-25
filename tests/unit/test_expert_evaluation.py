@@ -11,8 +11,19 @@ from audit import evaluation
 from audit.db import repo
 from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import collect_scan
-from audit.exports.xlsx_export import render_xlsx
+from audit.exports.lsa_report import render_lsa_report
+from audit.labels import LSA_SHEET_ABOUT
 from audit.mcp_server import get_finding_evidence, get_report_summary, list_report_issues
+
+
+def _about_facts(data: bytes) -> dict[str, str]:
+    """The LSA audit report's "About this file" sheet: each label in A, its text in B."""
+    about = load_workbook(BytesIO(data))[LSA_SHEET_ABOUT]
+    return {
+        str(row[0]): str(row[1])
+        for row in about.iter_rows(min_col=1, max_col=2, values_only=True)
+        if row[0] is not None and row[1] is not None
+    }
 
 
 def _scan(conn: sqlite3.Connection, *, url: str = "https://example.test/") -> int:
@@ -165,7 +176,7 @@ def test_manual_evidence_rejects_page_from_another_report(tmp_db: sqlite3.Connec
         raise AssertionError("cross-report evidence must be rejected")
 
 
-def test_expert_record_is_rendered_in_report_and_tracking_sheet(tmp_db: sqlite3.Connection) -> None:
+def test_expert_record_is_rendered_in_report_and_lsa_report(tmp_db: sqlite3.Connection) -> None:
     scan_id = _scan(tmp_db)
     evaluation.upsert_evaluation(
         tmp_db,
@@ -186,20 +197,26 @@ def test_expert_record_is_rendered_in_report_and_tracking_sheet(tmp_db: sqlite3.
     assert "No authenticated flows" in markdown
     assert "| 1.1.1 | pass |" in markdown
 
-    book = load_workbook(BytesIO(render_xlsx(scan, conn=tmp_db)))
-    tracking = book["Test Tracking"]
-    first_row = next(
-        row
-        for row in tracking.iter_rows(min_row=5, values_only=True)
-        if str(row[0]).startswith("1.1.1")
-    )
-    assert first_row[2] == "Pass"
+    # The LSA audit report carries the record, and says where the decisions
+    # are: its Pass/Fail checklist was left out (the developer's choice,
+    # 2026-12-21), so they are in the written report above.
+    facts = _about_facts(render_lsa_report(scan, conn=tmp_db))
+    assert facts["Expert review: reviewer"] == "A. Expert"
+    assert facts["Expert review: limits"] == "No authenticated flows were reviewed."
+    rest = facts["Where the rest is"]
+    assert "The expert review's decision for each WCAG criterion is in the written report." in rest
+    assert rest.endswith(f"/api/scans/{scan_id}/export/audit?draft=acknowledged")
+    assert "/app/api/" not in rest
 
 
-def test_xlsx_tracking_preserves_non_pass_manual_outcomes(
+def test_handoff_preserves_non_pass_manual_outcomes(
     tmp_db: sqlite3.Connection,
 ) -> None:
-    """Handoff must not flatten honest uncertainty into an empty workbook cell."""
+    """Handoff must not flatten honest uncertainty into an empty cell.
+
+    The workbook's Test Tracking sheet carried these until the LSA audit
+    report replaced it (2026-12-21); the written report carries them now.
+    """
     scan_id = _scan(tmp_db)
     evaluation.update_manual_check(
         tmp_db,
@@ -217,21 +234,21 @@ def test_xlsx_tracking_preserves_non_pass_manual_outcomes(
     )
 
     scan = collect_scan(tmp_db, scan_id)
-    book = load_workbook(BytesIO(render_xlsx(scan, conn=tmp_db)))
-    tracking = book["Test Tracking"]
-    outcomes = {
-        str(row[0]).split(" ", 1)[0]: row[2]
-        for row in tracking.iter_rows(min_row=5, values_only=True)
-    }
+    markdown = render_audit_report(scan, conn=tmp_db)
 
-    assert outcomes["2.1.1"] == "Not tested"
-    assert outcomes["1.4.10"] == "Needs follow-up"
+    assert "| 2.1.1 | not tested | Keyboard session has not happened. |" in markdown
+    assert "| 1.4.10 | needs follow up | Reflow needs a second viewport review. |" in markdown
 
 
-def test_xlsx_handoff_keeps_scope_and_manual_evidence_linked(
+def test_handoff_keeps_scope_and_manual_evidence_linked(
     tmp_db: sqlite3.Connection,
 ) -> None:
-    """Excel contains the same human context and evidence as the audit report."""
+    """The LSA audit report keeps the human context; the evidence stays linked.
+
+    The scope and limits are on the LSA audit report's "About this file"
+    sheet. The evidence, which its Manual Review Evidence sheet held until
+    2026-12-21, is in the written report, with its link.
+    """
     scan_id = _scan(tmp_db)
     page_id = repo.upsert_page(
         tmp_db,
@@ -267,32 +284,17 @@ def test_xlsx_handoff_keeps_scope_and_manual_evidence_linked(
         note="Keyboard session recording.",
     )
 
-    book = load_workbook(BytesIO(render_xlsx(collect_scan(tmp_db, scan_id), conn=tmp_db)))
-    summary = book["Summary"]
-    summary_values = {
-        str(summary.cell(row=row, column=1).value or ""): summary.cell(row=row, column=2).value
-        for row in range(1, summary.max_row + 1)
-    }
-    assert summary_values["Included scope"] == "Public pages"
-    assert summary_values["Limitations"] == "Authenticated paths excluded."
+    scan = collect_scan(tmp_db, scan_id)
+    facts = _about_facts(render_lsa_report(scan, conn=tmp_db))
+    assert facts["Expert review: what it covers"] == "Public pages"
+    assert facts["Expert review: limits"] == "Authenticated paths excluded."
 
-    evidence = book["Manual Review Evidence"]
-    assert tuple(evidence.cell(row=4, column=column).value for column in range(1, 8)) == (
-        "SC",
-        "Criterion",
-        "Outcome",
-        "Rationale",
-        "Page reference",
-        "External reference",
-        "Expert note",
-    )
-    row = next(row for row in evidence.iter_rows(min_row=5) if row[0].value == "2.1.1")
-    assert row[2].value == "Fail"
-    assert row[3].value == "The menu cannot be completed by keyboard."
-    assert row[4].value == "https://example.test/"
-    assert row[5].hyperlink is not None
-    assert row[5].hyperlink.target == "https://tracker.example/A11Y-42"
-    assert row[6].value == "Keyboard session recording."
+    markdown = render_audit_report(scan, conn=tmp_db)
+    assert "| 2.1.1 | fail | The menu cannot be completed by keyboard. |" in markdown
+    assert (
+        "| 2.1.1 | https://example.test/ | https://tracker.example/A11Y-42 | "
+        "Keyboard session recording. |"
+    ) in markdown
 
 
 def test_read_only_report_tools_reject_cross_report_finding(tmp_db: sqlite3.Connection) -> None:

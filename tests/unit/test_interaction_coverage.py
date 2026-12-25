@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from audit.db import repo
-from audit.web.server import _methods_used, _scan_method_coverage
+from audit.web.server import _methods_used, _scan_method_coverage, _scan_progress
 
 
 @pytest.mark.parametrize(
@@ -225,6 +225,40 @@ def test_interaction_ledger_is_scan_scoped_and_replaces_a_reprobed_page(
     tmp_db.executescript(migration.with_suffix(".rollback.sql").read_text())
     tmp_db.executescript(migration.with_suffix(".sql").read_text())
     assert tmp_db.execute("SELECT COUNT(*) FROM scan_interaction_runs").fetchone()[0] == 0
+
+
+def test_a_page_that_did_not_load_is_not_rendered(tmp_db: sqlite3.Connection) -> None:
+    """A sign-in scan has only its browser, so it saves such a page as 'js' too."""
+    config = json.dumps({"js_eager": True, "axe_enabled": True})
+    scan_id = tmp_db.execute(
+        "INSERT INTO scans (seed_url, status, page_count, config_json, axe_pages_scanned) "
+        "VALUES ('https://example.test/', 'completed', 2, ?, 1)",
+        (config,),
+    ).lastrowid
+    assert scan_id is not None
+    for address, status in {"": 200, "too-slow": None}.items():
+        repo.upsert_page(
+            tmp_db,
+            scan_id=scan_id,
+            url_normalized=f"https://example.test/{address}",
+            status_code=status,
+            title=None,
+            render_mode="js",
+            html_hash=None,
+        )
+    scan = dict(
+        tmp_db.execute(
+            "SELECT status, page_count, config_json, axe_pages_scanned FROM scans WHERE id = ?",
+            (scan_id,),
+        ).fetchone()
+    )
+    methods = _methods_used(scan, _scan_method_coverage(tmp_db, scan_id))
+    said = {method["key"]: method["result"] for method in methods}
+    assert said["rendered"] == "1 of 2 pages rendered"
+    # The check ran on every page there was to check.
+    assert said["axe"] == "1 page checked"
+    # The scan's own page, while it runs.
+    assert _scan_progress(tmp_db, scan_id)["rendered_pages"] == 1
 
 
 def _forms_row(**scan: object) -> dict[str, object]:

@@ -15,8 +15,8 @@ from audit.analyzer.interaction.base import StateCapture
 from audit.crawler.frame_snapshot import SavedFrame
 from audit.crawler.search import SearchOutcome
 from audit.crawler.style_snapshot import SheetRef, StoredStyles
-from audit.db.schema import write_batch
-from audit.protected.redaction import redact_text
+from audit.db.schema import has_column, write_batch
+from audit.protected.redaction import redact_note
 
 
 def record_search_run(
@@ -365,7 +365,19 @@ def upsert_page(
     ``rendered_html`` is the gzip-compressed rendered document captured during
     the crawl (NULL when unavailable or too large). The inspector loads it
     straight from storage instead of re-rendering the live page.
+
+    What an earlier reading found on the page is dated before this one, even in the same
+    second, until it is found again. ``audit.typed_text`` tells by these times which
+    reading an element's code is from, and they are whole seconds (2026-12-24).
     """
+    conn.execute(
+        """
+        UPDATE page_a11y_findings SET created_at = datetime('now', '-1 second')
+         WHERE created_at >= CURRENT_TIMESTAMP
+           AND page_id = (SELECT id FROM pages WHERE scan_id = ? AND url_normalized = ?)
+        """,
+        (scan_id, url_normalized),
+    )
     cur = conn.execute(
         """
         INSERT INTO pages (
@@ -575,7 +587,7 @@ def normalize_status_rationale(status: str, rationale: str | None) -> str | None
     normalized = rationale.strip() if rationale is not None else ""
     if len(normalized) > MAX_STATUS_RATIONALE_LENGTH:
         raise ValueError(f"rationale must be at most {MAX_STATUS_RATIONALE_LENGTH} characters")
-    safe = redact_text(normalized) if normalized else ""
+    safe = redact_note(normalized) if normalized else ""
     if len(safe) > MAX_STATUS_RATIONALE_LENGTH:
         safe = safe[:MAX_STATUS_RATIONALE_LENGTH].rstrip()
     if status in _DECISIVE_STATUSES and not safe:
@@ -611,51 +623,9 @@ def bulk_set_findings_status(
     later diff or rollback can reason about transitions correctly even
     when many rows had different starting states.
     """
-    note = normalize_status_rationale(status, rationale)
-    _validate_history_actor(actor)
-    if not finding_ids:
-        return 0
-    # Pull current status for each id so finding_history is accurate
-    # (the bulk UPDATE later loses the prior value).
-    placeholders = ",".join("?" for _ in finding_ids)
-    select_sql = (
-        "SELECT id, scan_id, status FROM findings "  # noqa: S608, placeholders only
-        f"WHERE id IN ({placeholders}) AND status <> ?"
+    return _bulk_set_status(
+        conn, "findings", "finding_history", finding_ids, status, actor, rationale
     )
-    with write_batch(conn, immediate=True):
-        rows = conn.execute(select_sql, (*finding_ids, status)).fetchall()
-        if not rows:
-            return 0
-        history = [
-            (
-                int(row["id"]),
-                int(row["scan_id"]),
-                str(row["status"]),
-                status,
-                actor,
-                note,
-            )
-            for row in rows
-        ]
-        conn.executemany(
-            """
-            INSERT INTO finding_history
-                (finding_id, scan_id, change_type, from_status, to_status, actor, note)
-            VALUES (?, ?, 'status_change', ?, ?, ?, ?)
-            """,
-            history,
-        )
-        changed_ids = [int(row["id"]) for row in rows]
-        changed_placeholders = ",".join("?" for _ in changed_ids)
-        cur = conn.execute(
-            f"""
-            UPDATE findings
-               SET status = ?, updated_at = CURRENT_TIMESTAMP
-             WHERE id IN ({changed_placeholders})
-            """,  # noqa: S608, fixed-shape IN list
-            (status, *changed_ids),
-        )
-        return int(cur.rowcount or 0)
 
 
 def bulk_set_a11y_findings_status(
@@ -672,49 +642,44 @@ def bulk_set_a11y_findings_status(
     pipeline and writes one ``a11y_finding_history`` row per changed finding.
     The status enum is validated; empty input is a no-op.
     """
+    return _bulk_set_status(
+        conn, "page_a11y_findings", "a11y_finding_history", finding_ids, status, actor, rationale
+    )
+
+
+def _bulk_set_status(
+    conn: sqlite3.Connection,
+    table: Literal["findings", "page_a11y_findings"],
+    history: Literal["finding_history", "a11y_finding_history"],
+    finding_ids: list[int],
+    status: str,
+    actor: str,
+    rationale: str | None,
+) -> int:
     note = normalize_status_rationale(status, rationale)
     _validate_history_actor(actor)
     if not finding_ids:
         return 0
-    placeholders = ",".join("?" for _ in finding_ids)
-    select_sql = (
-        "SELECT id, scan_id, status FROM page_a11y_findings "  # noqa: S608, placeholders only
-        f"WHERE id IN ({placeholders}) AND status <> ?"
-    )
+    # One JSON list, not a "?" for each: SQLite takes at most 32,766 of those,
+    # and one rule of a large report can have more occurrences than that.
+    ids = json.dumps(finding_ids)
+    to_change = "id IN (SELECT value FROM json_each(?)) AND status <> ?"
     with write_batch(conn, immediate=True):
-        rows = conn.execute(select_sql, (*finding_ids, status)).fetchall()
-        if not rows:
-            return 0
-        history = [
-            (
-                int(row["id"]),
-                int(row["scan_id"]),
-                str(row["status"]),
-                status,
-                actor,
-                note,
-            )
-            for row in rows
-        ]
-        conn.executemany(
-            """
-            INSERT INTO a11y_finding_history
-                (finding_id, scan_id, change_type, from_status, to_status, actor, note)
-            VALUES (?, ?, 'status_change', ?, ?, ?, ?)
-            """,
-            history,
-        )
-        changed_ids = [int(row["id"]) for row in rows]
-        changed_placeholders = ",".join("?" for _ in changed_ids)
-        cur = conn.execute(
+        # The history first: it reads the status that the UPDATE replaces.
+        conn.execute(
             f"""
-            UPDATE page_a11y_findings
-               SET status = ?, updated_at = CURRENT_TIMESTAMP
-             WHERE id IN ({changed_placeholders})
-            """,  # noqa: S608, fixed-shape IN list
-            (status, *changed_ids),
+            INSERT INTO {history}
+                (finding_id, scan_id, change_type, from_status, to_status, actor, note)
+            SELECT id, scan_id, 'status_change', status, ?, ?, ? FROM {table} WHERE {to_change}
+            """,  # noqa: S608, fixed table names
+            (status, actor, note, ids, status),
         )
-        return int(cur.rowcount or 0)
+        return conn.execute(
+            f"""
+            UPDATE {table} SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE {to_change}
+            """,  # noqa: S608, fixed table names
+            (status, ids, status),
+        ).rowcount
 
 
 def upsert_axe_violation(
@@ -770,6 +735,7 @@ def upsert_axe_violation(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             screenshot_hash = excluded.screenshot_hash,
             -- revealed_by is deliberately NOT updated. The load-state
             -- pass runs first, so a finding visible without any
@@ -870,6 +836,7 @@ def upsert_keyboard_finding(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             criterion_sc = excluded.criterion_sc,
             screenshot_hash = excluded.screenshot_hash,
             before_screenshot_hash = excluded.before_screenshot_hash,
@@ -1150,6 +1117,7 @@ def upsert_semantic_finding(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             criterion_sc = excluded.criterion_sc,
             updated_at = CURRENT_TIMESTAMP
         """,
@@ -1260,7 +1228,9 @@ def increment_scan_method_coverage(
     conn: sqlite3.Connection,
     *,
     scan_id: int,
-    method: Literal["semantic", "keyboard", "responsive", "markup"],
+    method: Literal[
+        "semantic", "keyboard", "responsive", "markup", "focus", "motion", "reading_order"
+    ],
     pages_delta: int = 1,
 ) -> None:
     """Record pages actually evaluated by a non-engine scan method.
@@ -1279,6 +1249,11 @@ def increment_scan_method_coverage(
         "responsive": "responsive_pages_probed",
         # Migration 0038: pages the page code check ran on.
         "markup": "markup_pages_checked",
+        # Migration 0058: pages each of these gave an answer on. The last two
+        # are the two parts of the Motion and reading-order check.
+        "focus": "focus_pages_checked",
+        "motion": "motion_pages_checked",
+        "reading_order": "reading_order_pages_checked",
     }
     column = columns[method]
     conn.execute(
@@ -1369,6 +1344,7 @@ def upsert_alfa_finding(
             target_selector = excluded.target_selector,
             failure_summary = excluded.failure_summary,
             html_snippet = excluded.html_snippet,
+            created_at = excluded.created_at,  -- of this code (upsert_page)
             criterion_sc = excluded.criterion_sc,
             engine_outcome = excluded.engine_outcome,
             engine_evidence_json = excluded.engine_evidence_json,
@@ -1414,30 +1390,32 @@ def upsert_page_image(
     position: int,
     bbox: dict[str, float] | None = None,
     above_fold: bool = False,
+    src_url: str | None = None,
 ) -> None:
-    """Idempotent upsert on (page_id, image_id, position)."""
+    """Idempotent upsert on (page_id, image_id, position).
+
+    ``src_url`` is the address this page has for the image, as
+    :mod:`audit.image_addresses` writes it. None when it is not known.
+    """
+    place = {"page_id": page_id, "image_id": image_id, "position": position}
+    details: dict[str, str | int | None] = {
+        "alt_text": alt_text,
+        "role": role,
+        "context_snippet": context_snippet,
+        "bbox_json": json.dumps(bbox, sort_keys=True) if bbox else None,
+        "above_fold": 1 if above_fold else 0,
+    }
+    # A scan can run before migration 0054 has. It then saves what it did before
+    # the migration, and the address comes later, from the page's saved code.
+    if has_column(conn, "page_images", "src_url"):
+        details["src_url"] = src_url
+    row = {**place, **details}
     conn.execute(
-        """
-        INSERT INTO page_images (
-            page_id, image_id, alt_text, role, context_snippet,
-            position, bbox_json, above_fold
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        f"""
+        INSERT INTO page_images ({", ".join(row)})
+        VALUES ({", ".join("?" * len(row))})
         ON CONFLICT(page_id, image_id, position) DO UPDATE SET
-            alt_text = excluded.alt_text,
-            role = excluded.role,
-            context_snippet = excluded.context_snippet,
-            bbox_json = excluded.bbox_json,
-            above_fold = excluded.above_fold
-        """,
-        (
-            page_id,
-            image_id,
-            alt_text,
-            role,
-            context_snippet,
-            position,
-            json.dumps(bbox, sort_keys=True) if bbox else None,
-            1 if above_fold else 0,
-        ),
+            {", ".join(f"{name} = excluded.{name}" for name in details)}
+        """,  # noqa: S608, the names above
+        tuple(row.values()),
     )

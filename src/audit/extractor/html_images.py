@@ -14,9 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
-from selectolax.parser import HTMLParser, Node
-
-from audit.extractor.places import Place, Places
+from audit.extractor.places import Place, Places, in_editor
+from audit.html_tree import HTMLParser, Node, css_in_turn
 
 
 @dataclass(frozen=True)
@@ -42,17 +41,19 @@ class ImageElement:
     ``tag`` is ``img`` or ``source``. ``place`` counts that kind of element
     (``img``, or ``picture > source``) through the body, as :mod:`places`
     explains; None for an element no browser count includes. ``candidate`` is
-    the URL exactly as the attribute wrote it, before it was resolved.
+    the URL exactly as the attribute wrote it, and ``url`` the resolved one.
     """
 
     tag: str
     place: Place | None
     candidate: str
+    url: str
     alt: str | None
+    in_editor: bool
 
 
 def extract_image_refs(body: bytes, base_url: str) -> list[ImageRef]:
-    """Return every image reference on the page, in document order."""
+    """Return every image reference on the page, every ``img`` before any picture source."""
     return [
         ImageRef(
             url=resolved,
@@ -82,13 +83,15 @@ def locate_image_refs(body: bytes, base_url: str) -> dict[int, ImageElement]:
         return {}
     places = Places(tree, root=tree.body)
     out: dict[int, ImageElement] = {}
-    for position, node, candidate, _, _ in _walk_refs(tree, base_url):
+    for position, node, candidate, resolved, _ in _walk_refs(tree, base_url):
         is_img = node.tag == "img"
         out[position] = ImageElement(
             tag="img" if is_img else "source",
             place=places.of(node, "img" if is_img else "picture > source"),
             candidate=candidate,
+            url=resolved,
             alt=_alt_text(node),
+            in_editor=in_editor(node),
         )
     return out
 
@@ -130,12 +133,13 @@ def _walk_refs(tree: HTMLParser, base_url: str) -> Iterator[tuple[int, Node, str
 
 
 def _ordered_image_sources(tree: HTMLParser) -> list[Node]:
-    """Walk ``img`` + ``source`` (inside picture) elements in document order."""
+    """Every ``img``, then every ``source`` inside a ``picture``.
+
+    Each in document order. ``page_images.position`` counts in this order, so
+    a change to it would give the images of stored reports another element.
+    """
     body = tree.body
-    if body is None:
-        return []
-    nodes = body.css("img, picture > source")
-    return list(nodes)
+    return css_in_turn(body, "img", "picture > source") if body is not None else []
 
 
 def _urls_from_node(node: Node) -> list[tuple[str, bool]]:
@@ -179,9 +183,10 @@ def _alt_text(node: Node) -> str | None:
     # <source> elements have no alt; only <img> does.
     if node.tag != "img":
         return None
-    # selectolax maps alt="" to a None value, while a missing attribute is
-    # absent from the dict entirely. That distinction matters for WCAG:
-    # missing alt is a failure, alt="" is a decorative image declaration.
+    # A bare ``alt`` has the value None, and means the same as alt="". A
+    # missing attribute is absent from the dict entirely. That distinction
+    # matters for WCAG: missing alt is a failure, alt="" is a decorative
+    # image declaration.
     if "alt" not in node.attributes:
         return None
     value = node.attributes.get("alt")

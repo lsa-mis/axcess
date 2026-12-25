@@ -2,13 +2,17 @@
 
 Returns every completed HTTP response as a :class:`FetchResult`, 4xx/5xx are
 not raised, since the caller wants to persist the status. Only genuine network
-failures (DNS, timeout, connection reset) raise :class:`FetchError`.
+failures (DNS, timeout, connection reset), and an address no request can be
+made to, raise :class:`FetchError`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+import asyncio
+import contextlib
+import hashlib
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field, replace
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urljoin
@@ -16,6 +20,7 @@ from urllib.parse import urljoin
 import httpx
 
 from audit.crawler.render_detect import BotCheckService, bot_check_from_headers
+from audit.html_tree import as_utf_8
 
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext
@@ -38,7 +43,8 @@ _HTML_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
 
 class FetchError(Exception):
-    """Raised when a URL cannot be fetched at all (timeout, DNS, connection error)."""
+    """Raised when a URL cannot be fetched at all: timeout, DNS, connection
+    error, or an address no request can be made to."""
 
 
 class AddressRefusedError(httpx.RequestError):
@@ -50,6 +56,38 @@ class AddressRefusedError(httpx.RequestError):
     Here and not in ``egress.py`` because ``linked_files.fetch`` needs it, and
     the ``audit.protected`` package imports that module.
     """
+
+
+#: What a request can raise when it fails, for each part of the crawl that
+#: asks with httpx for an address the site gave: pages, documents, robots.txt
+#: and sitemaps. ``httpx.HTTPError`` is not all of it. For an address no
+#: request can be made to (a control character in it, a host name that cannot
+#: be written, a redirect to ``mailto:``) httpx raises an ``InvalidURL`` or a
+#: ``ValueError``, neither of them its ``HTTPError``. Until 2026-12-24 such a
+#: link was asked for three times and was in no list, and such a sitemap lost
+#: every other one. Not ``Exception``, nor ``ExceptionGroup``, which can hold
+#: anything: an error in Axcess itself must not read as a broken link.
+REQUEST_FAILED = (httpx.HTTPError, httpx.InvalidURL, ValueError)
+
+#: The longest one whole answer may take to arrive.
+ANSWER_LIMIT_S = 120.0
+
+
+@contextlib.asynccontextmanager
+async def whole_answer_in_time() -> AsyncIterator[None]:
+    """Raise ``httpx.ReadTimeout`` when the block's request takes too long.
+
+    httpx's own limit is for the wait between two pieces of an answer. A site
+    that sent a few letters now and then, and never ended, held the scan for as
+    long as it liked (2026-12-25).
+    """
+    try:
+        async with asyncio.timeout(ANSWER_LIMIT_S):
+            yield
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(
+            f"The answer was not complete after {ANSWER_LIMIT_S:.0f} seconds."
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -68,6 +106,8 @@ class FetchResult:
     content_type: str
     body: bytes
     retry_after: float | None
+    # Set by ``in_utf_8``: the page's bytes as the server sent them.
+    sent: bytes | None = None
     axe_violations: tuple[AxeViolation, ...] = field(default=())
     # The service whose bot check this answer is, by the header it sets on
     # its check (``render_detect.bot_check_from_headers``); None when no
@@ -88,15 +128,21 @@ class FetchResult:
     responsive_findings: tuple[ResponsiveFinding, ...] = field(default=())
     # SC 2.4.11 Focus Not Obscured, live-page focus probe results. Same
     # population rules: JsFetcher only, default on, ``--skip-focus`` disables.
+    # ``ran`` says the check gave an answer on this page (``FocusResult``), so
+    # a page with nothing found counts and a page where it failed does not.
     focus_findings: tuple[FocusFinding, ...] = field(default=())
+    focus_check_ran: bool = False
     # Page code check results (``pipeline='markup'``). JsFetcher only, run
     # right after axe; default on, ``--skip-markup`` disables. ``ran`` says
     # the check ran on this page, so a page with nothing found still counts.
     markup_findings: tuple[MarkupFinding, ...] = field(default=())
     markup_check_ran: bool = False
     # SC 1.3.2 Meaningful Sequence, visual (VLM) probe. JsFetcher only;
-    # no-op without a vision model. ``--skip-visual`` disables.
+    # no-op without a vision model. ``--skip-visual`` disables. Its two parts
+    # say apart whether they gave an answer here (``VisualResult``).
     visual_findings: tuple[VisualFinding, ...] = field(default=())
+    motion_check_ran: bool = False
+    reading_order_check_ran: bool = False
     # Violations reachable only by operating a control (opening a menu,
     # expanding a form). Same population rules as the probes above;
     # opt-in via ``--interaction``. Each carries the accessible name of
@@ -176,6 +222,33 @@ class FetchResult:
     def is_ok(self) -> bool:
         return 200 <= self.status_code < 300
 
+    @property
+    def html_hash(self) -> str:
+        """The same for two addresses that gave the same page.
+
+        Of what the server sent, not of a ``body`` put into UTF-8: a scan can be
+        continued that an older version began, and that one stored this hash. And
+        two servers of one site can name different encodings for the same file,
+        which is still one page.
+        """
+        return hashlib.sha256(self.sent or self.body).hexdigest()
+
+    def in_utf_8(self) -> FetchResult:
+        """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives.
+
+        For a static fetcher's answer, where the scan is going to read it. The
+        fetcher does not do it itself: a default scan opens the page in the
+        browser too, and never reads the server's copy. A second time changes
+        nothing.
+
+        It can be longer than ``max_body_bytes``, which counts what the server
+        sent: a letter of one byte there can take three here. It is not cut a
+        second time, or a long page would lose its end.
+        """
+        if not self.is_html or self.sent is not None:
+            return self
+        return replace(self, body=as_utf_8(self.body, self.content_type), sent=self.body)
+
 
 class StaticFetcher:
     """Thin wrapper around ``httpx.AsyncClient`` with a uniform result type."""
@@ -192,11 +265,19 @@ class StaticFetcher:
     async def fetch(self, url: str) -> FetchResult:
         """Fetch ``url``. Raises :class:`FetchError` on network failure."""
         try:
-            resp = await self._client.get(url, follow_redirects=True)
-        except httpx.HTTPError as exc:
+            async with (
+                whole_answer_in_time(),
+                self._client.stream("GET", url, follow_redirects=True) as resp,
+            ):
+                read = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    read.extend(chunk)
+                    if len(read) >= self._max_body_bytes:
+                        break
+        except REQUEST_FAILED as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
-        body = resp.content[: self._max_body_bytes]
+        body = bytes(read[: self._max_body_bytes])
         return FetchResult(
             url=str(resp.url),
             status_code=resp.status_code,

@@ -51,6 +51,8 @@ class _Limiter:
     async def throttle(self, _url: str) -> Any:
         yield
 
+    async def pace(self, _url: str) -> None: ...
+
 
 class _Js:
     """Stands in for the authenticated browser fetcher."""
@@ -64,7 +66,7 @@ class _Js:
     async def get(self) -> Any:
         return self
 
-    async def fetch(self, _url: str) -> Any:
+    async def fetch(self, _url: str, *, pace: Any) -> Any:
         raise self._error
 
 

@@ -1,14 +1,33 @@
 ---
 /**
- * Starlight's theme provider plus one line that marks <html> with `ax-js`
- * once scripts run. Starlight always writes data-theme="dark" into the HTML,
- * so that attribute can't tell us whether scripts ran; this class can.
- * theme.css uses its absence to follow the system light or dark setting and
- * to swap controls that need scripts for plain links. Inline and first, so
- * there is no flash of the wrong state.
+ * Starlight's theme provider plus two marks on <html> that say whether the
+ * page's scripts work. theme.css uses them to swap controls that need scripts
+ * for plain links.
+ *
+ * - `ax-js`: scripts run. Starlight always writes data-theme="dark" into the
+ *   HTML, so that attribute can't tell us whether scripts ran; this class
+ *   can. Without it, theme.css follows the system light or dark setting.
+ * - `ax-script-failed`: scripts run, but a script file did not load, because
+ *   it was blocked or the connection dropped. Rejected: a mark for each
+ *   control, set once its script has started. Every visit would then show
+ *   the "All pages" link first and swap it for search a moment later.
+ *
+ * Inline and first, so there is no flash of the wrong state, and it listens
+ * before any file can fail.
  */
 import Default from "@astrojs/starlight/components/ThemeProvider.astro";
 ---
 
-<script is:inline>document.documentElement.classList.add("ax-js");</script>
+<script is:inline>
+  {
+    const marks = document.documentElement.classList;
+    const failed = () => marks.add("ax-script-failed");
+    marks.add("ax-js");
+    // A file the page names. This event does not bubble, so it is caught on
+    // its way down to the <script> (the last argument).
+    addEventListener("error", (event) => event.target.localName === "script" && failed(), true);
+    // A file another script asks for. The build tool (Vite) reports it so.
+    addEventListener("vite:preloadError", failed);
+  }
+</script>
 <Default {...Astro.props} />

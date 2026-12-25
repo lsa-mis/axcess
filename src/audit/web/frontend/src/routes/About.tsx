@@ -121,11 +121,26 @@ export default function AboutRoute() {
         className="flex items-start gap-3 rounded-xs border border-edge bg-umich-blue/10 px-5 py-4 text-sm leading-6 text-fg"
       >
         <Info className="mt-1 h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
-        <p className="max-w-measure">
-          <strong>Evidence, not a verdict.</strong> Automated and AI-assisted results do not
-          prove WCAG conformance, legal compliance, or the accessibility of a whole website.
-          They are evidence for an expert to review.
-        </p>
+        {/* Its three ideas side by side, so the note fills its box: the
+            developer's request (2026-12-23), because at the reading width
+            (``max-w-measure``) one paragraph filled only the left half.
+            Rejected: that paragraph across the whole box. Its lines were 133
+            characters long, and SC 1.4.8 Visual Presentation (Level AAA) has
+            at most 80, a rule this app keeps on every screen
+            (tests/ui/test_wcag_aaa.py). Side by side, no line is over 80, and
+            each idea is a chunk of its own, as W3C COGA's "Making Content
+            Usable" asks (https://www.w3.org/TR/coga-usable/, paraphrased). In
+            a narrower window they go under each other, in the same order. */}
+        <div className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-8 gap-y-1">
+          <p>
+            <strong>Evidence, not a verdict.</strong>
+          </p>
+          <p className="max-w-measure flex-[1_1_28em]">
+            Automated and AI-assisted results do not prove WCAG conformance, legal compliance, or
+            the accessibility of a whole website.
+          </p>
+          <p className="max-w-max flex-[1_1_12em]">They are evidence for an expert to review.</p>
+        </div>
       </div>
 
       <section aria-labelledby="about-learn-more">

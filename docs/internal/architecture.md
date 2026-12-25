@@ -30,7 +30,7 @@ has the file-by-file tree.
 | Stage | Package | Main entry point |
 | --- | --- | --- |
 | Crawl and render | `audit.crawler` | `orchestrator.run_crawl`, `js_fetcher.JsFetcher.fetch` |
-| Checks in the browser | `audit.analyzer` (`axe.py`, `keyboard/`, `focus/`, `visual/`, `interaction/`, `responsive/`) | `AxeAnalyzer.run` and each probe's `run` |
+| Checks in the browser | `audit.analyzer` (`axe.py`, `markup/`, `keyboard/`, `focus/`, `visual/`, `interaction/`, `responsive/`, `forms/`) | `AxeAnalyzer.run` and each probe's `run` |
 | Second rule engine (optional) | `audit.analyzer.alfa_worker` and the Node worker in `src/audit/alfa_runner/worker.mjs` | `AlfaWorker.submit` |
 | Image extraction | `audit.extractor` | `pipeline.process_page` |
 | OCR and vision model | `audit.analyzer.ocr`, `audit.analyzer.vlm` | `ocr.pool.OcrPool`, `vlm.ollama.OllamaProvider` |
@@ -39,7 +39,7 @@ has the file-by-file tree.
 | Storage | `audit.db`, `audit.blob_store` | `repo`, `queue`, `BlobStore` |
 | Issue grouping | `audit.web.issues` | `list_issues`, `get_issue_detail` |
 | Web server | `audit.web.server` | `create_app` |
-| Exports | `audit.exports` | `csv_export`, `json_export`, `jira_export`, `markdown_report`, `xlsx_export`, `its_review`, `audit_report` |
+| Exports | `audit.exports` | `csv_export`, `json_export`, `jira_export`, `markdown_report`, `lsa_report`, `its_review`, `audit_report`, `fix_brief` |
 | Login and protected scans | `audit.protected` | `session.ManualAuthenticationSession` |
 
 `src/audit/mcp_server.py` holds read-only, report-scoped tool functions for a
@@ -74,9 +74,11 @@ it accepts requests.
 3. Reclaims expired job leases, drops queued jobs that fall outside the scope,
    and seeds the queue with the start page, plus the search page when a search
    journey is configured.
-4. Builds each analyzer once for the whole crawl: axe-core, Alfa, the
-   keyboard, responsive, focus, visual, and click-through probes, the lazy
-   Chromium holder, and the AI language checks.
+4. Builds each check once for the whole crawl. `build_page_checks` makes the
+   ones that run in the browser, for public and sign-in scans alike: axe-core,
+   Alfa, and the page code, keyboard, responsive, focus, form error, visual,
+   and click-through checks. Then come the lazy Chromium holder and the AI
+   language checks.
 5. Starts `config.workers` asyncio workers. Each one leases jobs from the
    SQLite queue with a 120 second lease and runs `_process_job`.
 6. After the workers finish, runs `synthesize_findings` if the scan completed,
@@ -91,18 +93,21 @@ it accepts requests.
 1. **Gatekeeping.** Scope, the blocklist and exclusions, and robots.txt are
    checked again. Skipped pages are counted in memory and logged, not stored.
 2. **Fetch.** A plain HTTP fetch, then a render in Chromium. By default
-   (`js_eager=True`) every HTML page is rendered. With `--static-only`, only
+   (`js_eager=True`) every HTML page is rendered. With Fast scan, only
    pages that look like a script-only shell or a bot challenge are rendered.
    `skip_static_when_rendering` (off by default) skips the plain fetch. A
    login scan is browser-only, except when it loads pages without running
    scripts: then the plain fetch goes through the signed-in browser's own
    request client (`AuthenticatedStaticFetcher`), never an anonymous one.
+   Where the plain copy is the one used, it is first put into UTF-8
+   (`FetchResult.in_utf_8`).
    A page that fails to load is not recorded yet: the connection watch
    (`src/audit/crawler/connection.py`) first checks that the site still
    answers. If it does not, the page goes back to the queue without using a
    try and the workers wait (see "When the connection is lost" below).
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
+   For a page put into UTF-8, the bytes that its server sent count.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
    the vision model.
 5. **Rule engines.** axe-core results are persisted, then Alfa's. On a page
@@ -118,8 +123,9 @@ it accepts requests.
    (`AlfaAnalyzer`, `alfa_runner/runner.mjs`) was removed the same day: the
    sign-in companion and the desktop start-up check snapshot their own tab
    too, so Alfa runs one way everywhere.
-6. **Browser checks.** Keyboard, responsive, focus, visual, and click-through
-   results are persisted. These exist only for rendered pages.
+6. **Browser checks.** Keyboard, responsive, focus, page code, form error,
+   visual, and click-through results are persisted. These exist only for
+   rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
    when the page was rendered. They get no screenshots.
 8. **Follow links.** In-scope links from `<a href>`, plus URLs that the
@@ -131,21 +137,24 @@ it accepts requests.
 The browser checks run inside `JsFetcher.fetch` (`src/audit/crawler/js_fetcher.py`)
 while the page is still open, in a fixed order:
 
-1. axe-core, first, because it needs a quiet DOM.
-2. The keyboard check, which presses Tab and Shift+Tab.
-3. The focus check.
-4. The visual check, which may take a screenshot for the vision model.
-5. The click-through check, which operates controls and runs axe-core again on
-   each new state. The load-state results are its baseline, so nothing is
-   reported twice.
-6. The responsive check, last, because it resizes the viewport and injects
-   CSS.
-7. Outlined element screenshots for the findings, up to 100 per page.
-8. The configured search journey, only on its entry page.
+1. axe-core, first, because it needs a quiet DOM. Alfa takes its snapshot
+   right after.
+2. The page code check, which only reads.
+3. The keyboard check, which presses Tab and Shift+Tab.
+4. The focus check.
+5. The visual check, which may take a screenshot for the vision model.
+6. The click-through check, which operates controls and runs axe-core and Alfa
+   again on each new state. The load-state results are its baseline, so
+   nothing is reported twice.
+7. The responsive check, after the checks that read the page, because it
+   resizes the viewport and injects CSS.
+8. Outlined element screenshots for the findings, up to 100 per page.
+9. The configured search journey, only on its entry page.
+10. The form error check, last, because it loads the page again.
 
 Results travel back on `FetchResult` fields (`src/audit/crawler/fetcher.py`).
-Only axe-core runs again in revealed states. The keyboard, focus, responsive,
-and visual checks run once, on the page as it loaded.
+Only axe-core and Alfa run again in revealed states. The other checks run
+once, on the page as it loaded.
 
 ## The image-of-text pipeline in detail
 
@@ -167,6 +176,9 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
     finding look new.
   - `is_blocked` and `is_excluded` apply the sign-out and delete blocklist and
     the operator's exclusions.
+  - `link_refusal(url, scope)` puts these checks together, and leaves out
+    documents too. The app's own scans and the companion of a hosted sign-in
+    scan both ask it before they open a link.
 - **`robots`** caches robots.txt per origin for an hour. A network error or a
   4xx allows everything, and a 5xx disallows everything. `Crawl-delay` is
   parsed, but nothing calls `crawl_delay()`.
@@ -176,7 +188,8 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   crawl and gives each page a fresh `BrowserContext` at 1440 by 900. Login
   scans and the protected companion reuse the signed-in context instead, and
   login scans also reuse a fixed pool of tabs. It waits for `load`, then up to
-  2.5 seconds for network quiet by default.
+  2.5 seconds for network quiet by default. A page that crashes, or does not
+  answer for 10 minutes, is given up (`stuck_page`), so none holds the scan.
 - **`render_detect`**: `is_js_only(body)` spots script-only shells, and
   `is_challenge_response(status, body)` spots bot challenges, which need a
   403, 429, or 503 status and a known marker.
@@ -200,6 +213,13 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   content hash), upsert rows, and start OCR. While OCR runs, it records the
   inline SVG text. Then it waits for OCR and runs the vision model on the text
   candidates.
+- **`once.OncePerScan`** does that work once for each image in a run of a scan,
+  not once for each page that has it. It keeps downloads by address, OCR
+  readings by file, and the vision model's answers by file and the text around
+  the image. A page that asks while another page is doing the work waits for
+  it. A failure is not kept, so the next page tries again. Every page still
+  writes its own rows. A page that is stopped or fails ends the reads and
+  questions it started, and a page that waited for one does it itself.
 
 ### Analyze layer (`audit.analyzer.ocr` and `audit.analyzer.vlm`)
 
@@ -257,8 +277,8 @@ Exports and the review app are views of them.
 
 `audit.db.schema.connect` opens every connection in WAL mode with foreign keys
 on and a 5 second busy timeout. The schema lives in
-`src/audit/db/migrations/` as 29 numbered forward migrations (`0001` to
-`0029`), each paired with a `.rollback.sql` file.
+`src/audit/db/migrations/` as numbered forward migrations. Each `.sql` one is
+paired with a `.rollback.sql` file; the few written in Python hold both steps.
 
 - `make migrate` applies them with yoyo for a source install.
 - The desktop sidecar applies them at startup, under a file lock.
@@ -276,11 +296,24 @@ on and a 5 second busy timeout. The schema lives in
 | `0025` | `scan_search_runs` | The outcome of each configured search journey |
 | `0026` | `scan_interaction_runs` | A per-page ledger of the click-through check |
 | `0028` | `page_dom_states` | Markup of click-revealed states that held a new finding |
+| `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0053`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other. A repeat names the confirmed problem it is the same as (`repeat_of`), a confirmed problem can have a `title`, each answer has an ID (`answer_id`), and notes say whether they were last saved with an answer (`notes_with_answer`), so that "Undo answer" never takes back anything newer (all four `0056`). `src/audit/repeat_groups.py` says which occurrences are of one kind, and `src/audit/element_words.py` what an element is called without a title, which is never what somebody typed (`src/audit/typed_text.py`). The page inspector, the LSA audit report and `axcess` all use those |
 
 Later migrations also add columns. For example, `scans` gained
 `axe_pages_scanned` and `axe_violations_total` (`0002`), per-method coverage
 counters (`0020`), and `failure_reason` (`0021`), and `pages` gained
 `final_url` (`0023`) and `rendered_html` (`0027`).
+
+`images` keeps a file once for every report, by its content. Its
+`src_url_canonical` is the address the first scan that saw the file found it
+at, which can be on another site. The address to show is the page's own,
+`page_images.src_url` (`0054`). Read it through `audit/image_addresses.py`,
+which also says what is shown when it is not known.
+
+`page_dom_states.path_labels` names every control clicked to reach a page
+state, in order. `page_a11y_findings.revealed_by` holds only the last one.
+After two clicks or more, that control is not on the page when it loads. Read
+the clicks through `audit/click_paths.py`, which also says what is shown when
+the scan did not save the page state.
 
 `scans.config_json` snapshots the crawl settings, including which checks were
 on. It does not record model names, the vision prompt, OCR thresholds, or the
@@ -289,18 +322,20 @@ AI language criteria.
 ### The pipeline discriminator
 
 `page_a11y_findings.pipeline` says which check wrote a row. Its CHECK
-constraint (last widened in `0012`) allows exactly these values:
+constraint (last widened in `0038`) allows exactly these values:
 
 | Value | Written by | Added in |
 | --- | --- | --- |
-| `axe` | axe-core, plus click-through and search results, which carry `revealed_by` | `0003` (the column default) |
+| `axe` | axe-core, plus its click-through and search results, which carry `revealed_by` | `0003` (the column default) |
 | `semantic` | The AI language checks, with `rule_id` set to `semantic:<criterion>` | `0003` |
 | `keyboard` | The keyboard trap check | `0004` |
 | `responsive` | The reflow, zoom, and text spacing checks | `0005` |
 | `focus` | The focus not obscured and positive tabindex checks | `0006` |
 | `visual` | The motion, autoplay audio, and meaningful sequence checks | `0007` |
-| `alfa` | Siteimprove Alfa | `0010` |
+| `alfa` | Siteimprove Alfa, plus its click-through and search results | `0010` |
 | `protected_image` | Image-of-text leads from the protected companion | `0012` |
+| `forms` | The form error check | `0034` |
+| `markup` | The page code check | `0038` |
 
 Two things trip people up:
 
@@ -311,10 +346,10 @@ Two things trip people up:
   the focus check prefixes its IDs.
 
 SQLite cannot change a CHECK constraint in place, so adding a value means
-rebuilding the column. `0012_protected_image_pipeline.sql` is the latest
-rebuild. A new one must also drop and recreate the index
-`idx_a11y_rule_lookup` from `0029_hot_path_indexes.sql`, or SQLite refuses to
-drop the column. [Adding a check](adding-a-check.md) has the full recipe.
+rebuilding the column. `0038_markup_pipeline.sql` is the latest rebuild. It
+also drops and recreates the two indexes that name `pipeline`, or SQLite
+refuses to drop the column. [Adding a check](adding-a-check.md) has the full
+recipe.
 
 ### Content-addressed blobs
 
@@ -399,27 +434,28 @@ Nothing is grouped at write time. `issues.list_issues` in
 `src/audit/web/issues.py` builds issue groups at read time from two sources:
 
 - `_axe_issue_rows` groups `page_a11y_findings` by `(pipeline, rule_id)`
-  through `a11y_queries.grouped_by_rule`. Alfa groups are also split by
-  outcome, so "failed" and "cannot tell" never share a group.
+  through `a11y_queries.grouped_by_rule`. Results a rule engine could not
+  decide ("cannot tell") get their own group, never shared with failures.
 - `_image_issue_rows` groups image findings by `(classification,
   alt_adequacy)` through `image_findings_queries.grouped_by_remediation`.
 
 | Issue key | Source |
 | --- | --- |
-| `axe:<rule_id>` | axe-core, including click-through and search results |
+| `axe:<rule_id>`, `axe:<rule_id>:cant_tell` | axe-core, including click-through and search results |
 | `alfa:<rule_id>:<failed or cant_tell>` | Siteimprove Alfa |
 | `semantic:<criterion>` | AI language checks |
-| `<pipeline>:<rule_id>` | The keyboard, responsive, focus, visual, and protected image checks |
+| `<pipeline>:<rule_id>` | The page code, keyboard, responsive, focus, form error, visual, and protected image checks |
 | `image:<classification>_<adequacy>` | Image-of-text findings |
 
-Each row gets a `review_lane` of `likely_barrier`, `expert_review`, or
-`informational`, which the Issues table shows as
-[Mostly sure](../glossary.md#mostly-sure), [Not sure](../glossary.md#not-sure),
-and [For information](../glossary.md#for-information). By default, rows sort by
+Each row gets a `review_lane` of `likely_barrier`, `measured`,
+`expert_review`, or `informational`, which the Issues table shows as
+[Mostly sure](../glossary.md#mostly-sure), [Measured](../glossary.md#measured),
+[Not sure](../glossary.md#not-sure), and
+[For information](../glossary.md#for-information). By default, rows sort by
 group first, then by priority within a group. [Detection pipelines](detection-pipelines.md)
 explains which checks land in which group and where to change it.
 
-The API, the workbook, and the audit report all read this one projection. The
+The API, the LSA audit report, and the audit report all read this one projection. The
 [rescan comparison](../glossary.md#rescan-comparison) in
 `src/audit/web/comparison.py` compares it between two reports, sorting results
 into new, still detected, changed, no longer detected, and cannot compare.
@@ -454,13 +490,22 @@ identity; the [hosting guide](../hosting.md) covers shared use.
 Exports read the database when you ask for one, through
 `GET /api/scans/{id}/export/{fmt}`, which `axcess report export` also asks.
 
+The app's menu offers only the two Excel forms, which list only the
+occurrences a person confirmed as problems
+(`src/audit/occurrence_reviews.py`), and mention nothing marked not a problem.
+The other formats also hold results
+nobody has checked, so they left the menu on 2026-12-21. The route still
+serves them to scripts and to the skill that reads the fix brief, and
+`axcess report export` saves them all but `markdown`.
+
 | Format | Built from | In the app's Export menu | On the command line |
 | --- | --- | --- | --- |
-| `xlsx` (remediation workbook) | `issues.list_issues` on a live connection | Yes | `issue-types` |
-| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | `its-review` |
-| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | Yes | `written-report` |
-| `csv` (one row per finding) | `collector.collect_scan` | Yes | `occurrence-list` |
-| `json` (full evidence payload) | `collector.collect_scan` | Yes | `all-data` |
+| `xlsx` (LSA audit report: the College of LSA's form, filled in) | `issues.list_issues` and the reviews, on a live connection; the Reference sheet from `exports/templates/its_technical_review.xlsx`; small copies of the images with a confirmed problem, from the blob store (none in a redacted copy) | Yes | `lsa-report` |
+| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` and the reviews, on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | `its-review` |
+| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | No | `written-report` |
+| `brief` (fix brief for a coding agent, Markdown) | `issues.list_issues` on a live connection; always redacted | No | `fix-brief` |
+| `csv` (one row per finding) | `collector.collect_scan` | No | `occurrence-list` |
+| `json` (full evidence payload) | `collector.collect_scan` | No | `all-data` |
 | `jira` (Jira CSV) | `collector.collect_scan` | No | `jira` |
 | `markdown` (evidence inventory) | `collector.collect_scan` | No | No |
 
@@ -559,22 +604,29 @@ How it works:
    scan, with a window, waits there for a person to pass a bot check
    (`src/audit/crawler/bot_check_pause.py`). In every kind of scan, a tab
    that crashed or stopped answering is closed, so that no check waits on it
-   for ever (`src/audit/crawler/tab_watch.py`).
+   for ever (`src/audit/crawler/stuck_page.py`).
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by
    every tab; sessionStorage belongs to one tab, so each tab after the first
    is seeded with an in-memory copy of the first tab's. A copy can go stale
    when the site issues a new token, and its pages then load as the sign-in
-   page. So a sign-in page in a copied tab is loaded again in the first tab
-   before any check runs (`audit.crawler.tab_pool`): if the first tab shows
-   the real page, the scan closes the other tabs, finishes in the first tab
-   alone, and writes a note on the report ("How this scan ran",
-   `scans.scan_note`); if it shows a sign-in page too, the page is recorded
-   as one, as before. If the site ends the whole sign-in, every tab is
-   signed out and the scan reports its sign-in pages as it always did.
-6. The crawl starts where sign-in landed, and the scope still comes from the
-   URL you typed.
+   page. Any tab can be the stale one, the first too. So a sign-in page is
+   loaded again in every other tab, one after another, before any check runs
+   (`audit.crawler.tab_pool`): if one shows the real page, the scan closes
+   the other tabs, finishes in that one alone, and writes a note on the
+   report ("How this scan ran", `scans.scan_note`); if all show a sign-in
+   page, it is recorded as one. A tab that answers with an error proves
+   nothing, so the next one is asked. Each of these loads waits for the
+   scan's page requests per second (`HostLimiter.pace`). If the site ends
+   the whole sign-in, every tab is signed out and the scan reports its
+   sign-in pages as it always did.
+   A tab is lost when its page crashes or runs a script that never ends. It
+   is closed, no new one takes its place, and the scan goes on with the tabs
+   that are left. Without the last one the scan ends early, as if its browser
+   had closed, and a note on the report says why.
+6. The crawl starts where sign-in landed, without a ticket or a token that the
+   sign-in left in the address. The scope still comes from the URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
    temporary profile.
 
@@ -584,15 +636,36 @@ Rules that are fixed for login scans:
 - The start URL must use HTTPS and a DNS name, not an IP address,
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
-- robots.txt is ignored, the crawl is browser-only, the AI language and visual
-  checks are off, the focus check is on, and the scan cannot be resumed.
-- The vision model, if used, must be Ollama on a literal loopback address.
+- The scan itself opens no address with a parameter that can hold a secret, such
+  as `token`, `state` or `key`: before or after a `#`, or inside another address, as
+  in `?next=/confirm?token=1`. A token in an address can change something. The
+  report counts a link to one as blocked, and the form does not take one as the
+  search page. If a page puts one in its own address bar, its forms are not checked,
+  because that check opens the page again.
+- The start URL may have one inside another address, as in `/login?next=...`,
+  because you chose it. The sign-in window opens it as you typed it. The scan starts
+  without that part.
+- A page may load such an address by itself, as in any browser. That ends when
+  Axcess first uses the page: presses a key, moves the focus, scrolls or clicks
+  (`mark_operated` in `analyzer/interaction/safety.py`). It begins again when
+  Axcess opens the next page (`open_page`), and not sooner, because what a click
+  sets off can come much later, or on the page that the click led to. One gap is
+  left: Chromium does not always ask Axcess about a request that a page sends while
+  the browser leaves it.
+- The scan cannot be resumed.
+- The AI checks, when chosen, run only on a model service on this computer
+  (`_local_login_model_endpoint` in `src/audit/web/server.py`).
+
+The checks, robots.txt, and Fast scan are choices, as in a public scan. Only
+some defaults differ, such as ignoring robots.txt. The `sign_in` part of
+`src/audit/rules/scan_defaults.json` lists them.
 
 A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By
 default it stores rendered HTML and element screenshots of signed-in pages in
 the normal, unencrypted database and blob folder; "Don't store rendered pages"
-turns both off. The server log records each page's URL and title.
+turns both off. The server log records each page's title and URL. In a URL it
+shows `[redacted]` in place of what can be a secret.
 
 ### Protected companion (off by default)
 
@@ -664,3 +737,7 @@ These downloads happen once, at setup:
 Nothing else is installed at scan time. axe-core 4.10.2 is bundled at
 `src/audit/web/static/axe.min.js`, the public suffix list comes from
 tldextract's bundled snapshot, and the Alfa runner fetches no packages.
+
+The review app asks its server even while the browser says that the computer is
+offline, because that server is on the same computer. `networkMode` in
+`src/audit/web/frontend/src/main.tsx` says why a hosted Axcess is the exception.

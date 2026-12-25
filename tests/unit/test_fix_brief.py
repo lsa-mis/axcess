@@ -11,14 +11,23 @@ and redaction there.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+import sys
+from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
+from io import BytesIO, TextIOWrapper
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from markdown_it import MarkdownIt
 from support.rich_scan import dom_finding
 
+from audit.crawler import js_fetcher
+from audit.crawler.orchestrator import CrawlConfig
 from audit.db import repo
 from audit.exports import axcess_check, fix_brief
 from audit.exports.collector import collect_scan
@@ -38,11 +47,12 @@ def _scan(conn: sqlite3.Connection, seed: str = "https://shop.example/") -> int:
     return int(cur.lastrowid or 0)
 
 
-def _page(conn: sqlite3.Connection, scan_id: int, url: str) -> int:
+def _page(conn: sqlite3.Connection, scan_id: int, url: str, *, final_url: str | None = None) -> int:
     return repo.upsert_page(
         conn,
         scan_id=scan_id,
         url_normalized=url,
+        final_url=final_url,
         status_code=200,
         title="Page",
         render_mode="js",
@@ -154,13 +164,32 @@ def test_issue_type_cap_adds_a_cut_short_notice(
     assert f"/app/scans/{scan_id}/issues) by impact" in brief
 
 
+def test_the_cut_short_notice_offers_no_other_file(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A coding agent would open it, and only the brief is made for one.
+
+    The JSON keeps element locators whole, so it can hold a private value that
+    the brief takes out. It does not mark scanned text as data either.
+    """
+    monkeypatch.setattr(fix_brief, "MAX_ISSUE_TYPES", 1)
+    scan_id = _scan(tmp_db)
+    page = _page(tmp_db, scan_id, "https://shop.example/")
+    for rule in ("rule-one", "rule-two"):
+        _finding(tmp_db, scan_id, page, rule, target='input[data-owner="owner@example.org"]')
+
+    brief = _brief(tmp_db, scan_id)
+
+    assert "**Cut short:** this brief shows 1 of 2 open issue types." in brief
+    assert "owner@example.org" not in brief
+    assert "/export/" not in brief and "report export" not in brief
+
+
 def test_total_size_cap_stops_adding_issue_types(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The fixed part (header and the check script) is about 15,000 characters
-    # since the script checks element identity, HTTP status and axe-core's
-    # incomplete results; the cap leaves room for a few issue types on top.
-    cap = 19_000
+    # Room for the fixed part, which holds the script, and a few issue types.
+    cap = len(fix_brief.CHECK_SCRIPT) + 6_300
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     page = _page(tmp_db, scan_id, "https://shop.example/")
@@ -690,11 +719,68 @@ def test_checks_data_is_redacted_and_cut_like_other_scanned_values(
     assert "Its element locator was cut short or redacted" in brief
 
 
+def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """PR #58 review: the script must know a page's own redirect from a new one."""
+    scan_id = _scan(tmp_db)
+    moved = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/",
+        final_url="https://www.shop.example/en/",
+    )
+    private = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/cart",
+        final_url="https://shop.example/sign-in?token=abc123secretvalue",
+    )
+    stayed = _page(
+        tmp_db,
+        scan_id,
+        "http://shop.example/about",
+        final_url="https://shop.example/about/",
+    )
+    placed = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/help",
+        final_url="https://shop.example/help#main",
+    )
+    _finding(tmp_db, scan_id, moved, "label", impact="critical")
+    _finding(tmp_db, scan_id, private, "image-alt", impact="serious")
+    _finding(tmp_db, scan_id, stayed, "link-name", impact="moderate")
+    _finding(tmp_db, scan_id, placed, "region", impact="minor")
+
+    brief = _brief(tmp_db, scan_id)
+
+    places = axcess_check.load_checks(brief)["places"]
+    # The problem was found where the page ended, so that is what gets checked.
+    assert places["1.1"]["page"] == "https://www.shop.example/en/"
+    assert places["1.1"]["page_exact"] is True
+    # Where it ended is redacted. The first address could show another page by
+    # now, so the script does not check that one in its place (PR #99 review).
+    assert places["2.1"]["page_exact"] is False
+    assert "abc123secretvalue" not in brief
+    # The same page, so the brief has no word on it. Its address is exact too.
+    assert places["3.1"]["page"] == "https://shop.example/about/"
+    assert places["3.1"]["page_exact"] is True
+    # On some sites the part after the "#" is the page, so it is kept.
+    assert places["4.1"]["page"] == "https://shop.example/help#main"
+    assert brief.count("the page sent the scan to another address") == 2
+
+
+def test_the_check_takes_no_room_from_the_issue_types() -> None:
+    """The brief of a large report held fewer of them once the check had grown."""
+    assert fix_brief.MAX_BRIEF_CHARS - len(fix_brief.CHECK_SCRIPT) >= 107_000
+
+
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Room for the fixed part (about 15,000 characters) and a few issue types.
-    cap = 19_000
+    # Room for the fixed part, which holds the script, and a few issue types.
+    cap = len(fix_brief.CHECK_SCRIPT) + 13_100
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     for number in range(30):
@@ -753,11 +839,85 @@ def test_the_script_helpers_match_how_axcess_saved_locators() -> None:
     assert axcess_check.target_text([]) == "(unknown)"
     assert (
         axcess_check.with_origin("https://shop.example/a/b?x=1#top", "http://127.0.0.1:8000")
-        == "http://127.0.0.1:8000/a/b?x=1"
+        == "http://127.0.0.1:8000/a/b?x=1#top"
     )
     assert axcess_check.with_origin("https://shop.example/a", None) == "https://shop.example/a"
     with pytest.raises(KeyError):
         axcess_check.pick({"places": {"1.1": {}}}, "2")
+
+
+@pytest.mark.parametrize(
+    ("scanned", "on_the_copy"),
+    [
+        ("https://shop.example/#/checkout", "http://127.0.0.1:8000/#/checkout"),
+        ("https://shop.example/app#!/cart?step=2", "http://127.0.0.1:8000/app#!/cart?step=2"),
+        # Where a sign-in ended. A scan keeps no other part of this form.
+        ("https://shop.example/#my-courses", "http://127.0.0.1:8000/#my-courses"),
+    ],
+)
+def test_the_part_after_the_hash_is_kept_on_another_origin(scanned: str, on_the_copy: str) -> None:
+    """PR #58 and #99 reviews: on such a site that part is the page."""
+    assert axcess_check.with_origin(scanned, "http://127.0.0.1:8000") == on_the_copy
+
+
+@pytest.mark.parametrize(
+    ("opened", "wanted"),
+    [
+        ("https://shop.example/a", "http://shop.example/a"),
+        ("https://shop.example/a/", "https://shop.example/a"),
+        ("https://shop.example/", "https://shop.example"),
+        ("https://shop.example/caf%C3%A9", "https://shop.example/café"),
+        ("https://shop.example/%7Ean%e9", "https://shop.example/~an%E9"),
+        ("https://shop.example/a?y=2&x=1", "https://shop.example/a?x=1&y=2"),
+        ("https://shop.example:443/a", "http://shop.example:80/a"),
+        ("https://shop.example/#/", "https://shop.example/"),
+        ("http://127.0.0.1:8000/#/cart/", "http://127.0.0.1:8000/#/cart"),
+        ("https://shop.example/#my-courses", "https://shop.example/#my-courses"),
+    ],
+)
+def test_one_page_written_two_ways_is_the_same_page(opened: str, wanted: str) -> None:
+    assert axcess_check.same_page(opened, wanted)
+    assert axcess_check.same_page(wanted, opened)
+
+
+@pytest.mark.parametrize(
+    ("opened", "wanted"),
+    [
+        ("https://shop.example/sign-in", "https://shop.example/account"),
+        ("https://sign-in.example/account", "https://shop.example/account"),
+        ("https://shop.example/account", "http://127.0.0.1:8000/account"),
+        ("http://127.0.0.1:8001/account", "http://127.0.0.1:8000/account"),
+        ("https://shop.example/index.php?page=sign-in", "https://shop.example/index.php"),
+        ("https://shop.example/index.php?page=sign-in", "https://shop.example/index.php?page=me"),
+        ("https://shop.example/#/sign-in", "https://shop.example/#/account"),
+        ("https://shop.example/#/sign-in", "https://shop.example/"),
+        ("https://shop.example/#sign-in", "https://shop.example/#my-courses"),
+        ("https://shop.example/#sign-in", "https://shop.example/"),
+        # Bytes that are no UTF-8 text, as on an older site.
+        ("https://shop.example/caf%F1", "https://shop.example/caf%E9"),
+        ("https://shop.example/?name=%F1", "https://shop.example/?name=%E9"),
+        ("https://shop.example/a/b", "https://shop.example/a%2Fb"),
+        ("http://shop.example:443/a", "http://shop.example/a"),
+        ("https://shop.example/a?tag=2&tag=1", "https://shop.example/a?tag=1&tag=2"),
+    ],
+)
+def test_a_page_the_browser_was_sent_to_is_another_page(opened: str, wanted: str) -> None:
+    """PR #58 and #99 reviews: only the page that was asked for is ever judged."""
+    assert not axcess_check.same_page(opened, wanted)
+    assert not axcess_check.same_page(wanted, opened)
+
+
+@pytest.mark.parametrize(
+    ("address", "printed"),
+    [
+        ("https://shop.example/sign-in?code=4711&next=%2Fme", "https://shop.example"),
+        ("https://shop.example/records/550e8400-e29b-41d4-a716", "https://shop.example"),
+        ("https://sam:secret@sign-in.example:8443/#/me", "https://sign-in.example:8443"),
+    ],
+)
+def test_only_the_site_the_browser_was_sent_to_is_printed(address: str, printed: str) -> None:
+    """PR #99 review: the rest is private text the brief itself would redact."""
+    assert axcess_check.site_of(address) == printed
 
 
 # --- The check script's verdicts (PR #60 review) ------------------------------
@@ -808,13 +968,128 @@ def test_axe_incomplete_results_are_not_checked_never_passed() -> None:
 
 
 def test_an_error_response_is_not_checked() -> None:
+    """The first answer, or a later one if the page has reloaded itself."""
+
     class Response:
         def __init__(self, status: int) -> None:
             self.status = status
 
-    assert axcess_check.response_problem(Response(200)) is None
-    assert axcess_check.response_problem(Response(204)) is None
+    # None: an old browser does not say how the page that is open was answered.
+    assert axcess_check.response_problem(Response(200), None) is None
+    assert axcess_check.response_problem(Response(204), None) is None
+    assert axcess_check.response_problem(Response(503), 200) is None
     for status in (404, 500, 301, 403):
-        problem = axcess_check.response_problem(Response(status))
-        assert problem is not None and str(status) in problem
-    assert axcess_check.response_problem(None) is not None
+        for first, now in ((status, None), (200, status)):
+            problem = axcess_check.response_problem(Response(first), now)
+            assert problem is not None and str(status) in problem
+    assert axcess_check.response_problem(None, None) is not None
+
+
+def test_the_check_waits_for_a_page_as_the_scan_does() -> None:
+    """The script in the brief has to work alone, so it holds copies of these."""
+    assert axcess_check._SETTLE_JS == js_fetcher._SETTLE_JS
+    assert axcess_check._SETTLE_QUIET_MS == js_fetcher._SETTLE_QUIET_MS
+    assert axcess_check._SETTLE_MAX_MS == js_fetcher._SETTLE_MAX_MS
+    scan = CrawlConfig(seed_url="https://shop.example/")
+    assert scan.js_idle_timeout_ms == axcess_check._NETWORK_MAX_MS
+
+
+# An error that Python shows by itself ends in exit code 1, which means "failed".
+
+
+def _check_with(
+    launch: AsyncMock, conn: sqlite3.Connection, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> int:
+    """The exit code of a check of two places, with ``launch`` to start the browser."""
+    scan_id = _scan(conn)
+    for path in ("", "about"):
+        page = _page(conn, scan_id, f"https://shop.example/{path}")
+        _finding(conn, scan_id, page, "image-alt", target="img")
+    brief, axe = folder / "fix-brief.md", folder / "axe.min.js"
+    brief.write_text(_brief(conn, scan_id), encoding="utf-8")
+    axe.write_text("", encoding="utf-8")
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: nullcontext(playwright))
+    return axcess_check.main([str(brief), "1", "--axe", str(axe)])
+
+
+def test_a_browser_that_has_ended_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    browser = AsyncMock()
+    browser.new_page.side_effect = RuntimeError("Target page, context or browser has been closed")
+
+    code = _check_with(AsyncMock(return_value=browser), tmp_db, tmp_path, monkeypatch)
+
+    assert code == axcess_check.NOT_CHECKED
+    printed = capsys.readouterr().out
+    assert "NOT CHECKED check 1.1 (image-alt)" in printed
+    assert "NOT CHECKED check 1.2 (image-alt)" in printed
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (
+            "BrowserType.launch: Executable doesn't exist at /none",
+            "is not installed. With the same Python, run `python -m playwright install chromium`.",
+        ),
+        (
+            "BrowserType.launch: Host system is missing dependencies",
+            "could not start. BrowserType.launch: Host system is missing dependencies",
+        ),
+    ],
+)
+def test_a_check_without_a_browser_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: str,
+    said: str,
+) -> None:
+    launch = AsyncMock(side_effect=RuntimeError(error))
+
+    assert _check_with(launch, tmp_db, tmp_path, monkeypatch) == axcess_check.NOT_CHECKED
+    assert capsys.readouterr().out == f"NOT CHECKED: Playwright's browser (Chromium) {said}\n"
+
+
+def test_a_check_without_playwright_is_not_a_failed_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "playwright.async_api", None)
+
+    assert axcess_check.main(["fix-brief.md", "1"]) == axcess_check.NOT_CHECKED
+    printed = capsys.readouterr().out
+    assert printed.startswith("NOT CHECKED: Playwright is not installed.")
+    # The commands of the brief's own list.
+    section = "\n".join(fix_brief._how_to_check_section())
+    for command in (axcess_check.GET_PLAYWRIGHT, axcess_check.GET_BROWSER):
+        assert f"`{command}`" in printed
+        assert f"`{command}`" in section
+
+
+def test_checks_that_were_changed_are_not_a_failed_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checks = {"format": axcess_check.FORMAT, "places": [{"id": "1.1"}]}
+    brief = tmp_path / "fix-brief.md"
+    brief.write_text(f"```untrusted-data\n{json.dumps(checks)}\n```\n", encoding="utf-8")
+
+    assert axcess_check.main([str(brief), "1"]) == axcess_check.NOT_CHECKED
+    assert capsys.readouterr().out.startswith("NOT CHECKED: ")
+
+
+def test_a_character_the_output_lacks_is_not_a_failed_check() -> None:
+    """On Windows, a program that reads the output gets it in cp1252."""
+    output = TextIOWrapper(BytesIO(), encoding="cp1252")
+
+    with redirect_stdout(output):
+        code = axcess_check.main(["\u9996.md", "1"])
+
+    assert code == axcess_check.NOT_CHECKED
+    output.seek(0)
+    assert "\\u9996.md" in output.read()

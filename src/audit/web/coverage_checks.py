@@ -180,8 +180,9 @@ PLAIN: dict[str, tuple[str, str]] = {
     # forms to count (AGENTS.md, "Building a check: real pages first"), so
     # the criterion stays "You check" and says what the check does.
     "3.3.1": (
-        "A trial check sends each form empty and flags fields marked in error"
-        " with no words saying what is wrong. Not yet proven, so it does not count.",
+        "A trial check presses each form's submit button with nothing typed. It flags"
+        " fields marked in error with no words saying what is wrong. Not yet proven, so it"
+        " does not count.",
         "Form errors are described in words.",
     ),
     "3.3.2": (

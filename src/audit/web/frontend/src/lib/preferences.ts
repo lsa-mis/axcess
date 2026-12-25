@@ -28,6 +28,8 @@ export type MessageTiming = "standard" | "extended" | "never";
 export type Motion = "system" | "on" | "off";
 export type RowsPerPage = "10" | "25" | "50";
 export type SidebarState = "open" | "collapsed";
+/** One of the page inspector's drawers, by its key there, or the last one used. */
+export type InspectorDrawer = "last" | "guidance" | "evidence" | "review" | "element";
 
 export interface Preferences {
   theme: Theme;
@@ -50,6 +52,8 @@ export interface Preferences {
   motion: Motion;
   rowsPerPage: RowsPerPage;
   sidebar: SidebarState;
+  /** What is open above the page when it opens in the page inspector (routes/Inspector.tsx). */
+  inspectorDrawer: InspectorDrawer;
   /**
    * The message on the Images tab and an image's page that says the local AI
    * check is off and links to Settings > AI features. "off" after "Don’t
@@ -84,6 +88,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   motion: "system",
   rowsPerPage: "10",
   sidebar: "open",
+  inspectorDrawer: "last",
   aiOffNotice: "on",
 };
 
@@ -109,6 +114,7 @@ const ALLOWED: { [K in keyof Preferences]: ReadonlyArray<Preferences[K]> } = {
   motion: ["system", "on", "off"],
   rowsPerPage: ["10", "25", "50"],
   sidebar: ["open", "collapsed"],
+  inspectorDrawer: ["last", "guidance", "evidence", "review", "element"],
   aiOffNotice: ["on", "off"],
 };
 

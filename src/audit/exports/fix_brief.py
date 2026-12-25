@@ -25,7 +25,7 @@ Rules it keeps, as decided on the task board (Asana 1220313732698508):
   stays outside, so the agent can tell instructions from data. That
   includes headings: an Alfa issue type's title in the app quotes what the
   check reported about a page, so the brief's heading is made from the
-  rule's name and id alone (:func:`_heading`), and a description that
+  rule's name and id alone (:func:`issue_heading`), and a description that
   Axcess did not write is fenced (PR #58 review).
 * **Always redacted.** It reuses PR #58's :mod:`audit.exports.redaction`
   rather than a second redactor: every scanned value goes through
@@ -61,6 +61,10 @@ Rules it keeps, as decided on the task board (Asana 1220313732698508):
   other scanned value, and the script reads them from there. Scanned text
   therefore never reaches a shell command. Added at Regan's request on the
   task board (rework round 1, Asana 1220313732698508).
+  For a page that sent the scan's browser on, the block gives the address it
+  ended at, where the problem was found. The script opens the address it is
+  given and answers "not checked" when the browser ends at another one, so a
+  sign-in page is never judged in the page's place (PR #58 review).
 """
 
 from __future__ import annotations
@@ -68,7 +72,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -103,8 +107,10 @@ MAX_REPORTED_CHARS = 600
 #: Fix steps shown for one issue type.
 MAX_FIX_STEPS = 8
 #: The brief stops adding issue types once it is about this long, so a report
-#: with very long element code still fits an agent's context.
-MAX_BRIEF_CHARS = 120_000
+#: with very long element code still fits an agent's context. The check that
+#: comes with each brief (``axcess_check.py``) counts too: when it grows, this
+#: must, or a large report's brief holds fewer issue types.
+MAX_BRIEF_CHARS = 126_000
 
 #: The label on every fenced block that holds scanned content.
 DATA_FENCE_LABEL = "untrusted-data"
@@ -117,7 +123,8 @@ _STATUS_LABELS = {
     "reviewing": "Reviewing",
     "in_progress": "In progress",
 }
-_CUT_MARK = " [cut short]"
+#: Ends a scanned value that was cut to size, so a reader can tell.
+CUT_MARK = " [cut short]"
 
 #: The name the brief tells the agent to save the check script under.
 CHECK_SCRIPT_NAME = "axcess_check.py"
@@ -169,13 +176,16 @@ def render_fix_brief(
         else:
             open_rows.append(row)
 
+    landed = _landed_addresses(conn, open_rows[:MAX_ISSUE_TYPES])
     head = _header(scan, when)
     how_to_check = _how_to_check_section()
     sections: list[list[str]] = []
     places: dict[str, dict[str, Any]] = {}
     used = sum(len(line) + 1 for line in [*head, *how_to_check])
     for index, row in enumerate(open_rows[:MAX_ISSUE_TYPES], start=1):
-        section, section_places = _issue_section(index, row, rules, app_base=app_base)
+        section, section_places = _issue_section(
+            index, row, rules, app_base=app_base, landed=landed
+        )
         # The place's entry in the checks data block counts toward the cap too.
         size = sum(len(line) + 1 for line in section) + len(
             json.dumps(section_places, indent=2, ensure_ascii=True)
@@ -276,11 +286,12 @@ def _issue_section(
     rules: dict[str, Any],
     *,
     app_base: str,
+    landed: Mapping[int, str],
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The issue type's Markdown, and its places for the checks data block."""
 
     meta = issues_mod.rule_meta_for(row, rules)
-    lines = [f"### {index}. {_heading(row)}", ""]
+    lines = [f"### {index}. {issue_heading(row)}", ""]
 
     facts = [f"How sure: {REVIEW_LANE_LABELS.get(row.review_lane, row.review_lane)}"]
     if row.impact:
@@ -369,7 +380,7 @@ def _issue_section(
     lines.extend(checks)
     lines.append("")
 
-    script_lines, places = _script_check(index, row)
+    script_lines, places = _script_check(index, row, landed)
     lines.extend(script_lines)
     return lines, places
 
@@ -379,7 +390,7 @@ def _issue_section(
 _ALFA_RULE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$")
 
 
-def _heading(row: issues_mod.IssueRow) -> str:
+def issue_heading(row: issues_mod.IssueRow) -> str:
     """The issue type's heading, written from the rule's identity only.
 
     A heading sits outside every fence, where the agent reads text as
@@ -413,8 +424,22 @@ def _axe_rule(row: issues_mod.IssueRow) -> str | None:
     return rule if _AXE_RULE_ID.match(rule) else None
 
 
+def _landed_addresses(
+    conn: sqlite3.Connection, rows: Iterable[issues_mod.IssueRow]
+) -> dict[int, str]:
+    """Where the scan's browser ended up, for each listed page that sent it on."""
+
+    pages = sorted({location.page_id for row in rows for location in row.locations})
+    marks = ",".join("?" for _ in pages)
+    found = conn.execute(
+        f"SELECT id, final_url FROM pages WHERE final_url IS NOT NULL AND id IN ({marks})",  # noqa: S608, placeholders only
+        pages,
+    )
+    return {int(page_id): str(ended_at) for page_id, ended_at in found}
+
+
 def _script_check(
-    index: int, row: issues_mod.IssueRow
+    index: int, row: issues_mod.IssueRow, landed: Mapping[int, str]
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The "Check it with the script" part of one issue type."""
 
@@ -445,19 +470,24 @@ def _script_check(
     lines.append(f"- Every place shown: `{command} {index}`")
     for number, location in enumerate(row.locations, start=1):
         check_id = f"{index}.{number}"
-        page = _scanned(location.page_url, MAX_VALUE_CHARS, url=True)
+        # Where the problem was found: the page the scan's browser ended at.
+        asked_for = str(location.page_url or "")
+        address = landed.get(location.page_id, asked_for)
+        page = _scanned(address, MAX_VALUE_CHARS, url=True)
         locator = _scanned(location.target, MAX_LOCATOR_CHARS)
         place = {
             "id": check_id,
             "rule": rule,
             "page": page,
-            "page_exact": page == str(location.page_url or ""),
+            "page_exact": page == address,
             "locator": locator,
             "locator_exact": _locator_is_exact(locator, location.target),
             "after_click": bool(location.revealed_by),
         }
         places[check_id] = place
         line = f"- Place {number}: `{command} {check_id}`"
+        if place["page_exact"] and not axcess_check.same_page(address, asked_for):
+            line += " (the page sent the scan to another address, and the script opens that one)"
         if place["after_click"]:
             line += (
                 ". This place appears only after a click, and the script checks the "
@@ -504,7 +534,8 @@ def _how_to_check_section() -> list[str]:
         "",
         "For an issue type that the rule check (axe) found, a script can check your "
         "fix instead of you checking by eye. It opens the page in Chromium with "
-        f"Playwright, adds axe-core {version}, and runs "
+        "Playwright, waits until the page has filled itself in, adds axe-core "
+        f"{version}, and runs "
         "only that issue type's rule. The exit code is the result, and it is the same "
         "every time for the same page code:",
         "",
@@ -515,7 +546,8 @@ def _how_to_check_section() -> list[str]:
         "locators that still fail.",
         "- `2`, not checked: for example the element is gone, its element locator now "
         "matches more than one element, the place appears only after a click, the page "
-        "did not load or answered with an error (such as 404 Not Found), axe-core could "
+        "did not load or answered with an error (such as 404 Not Found), the page sent "
+        "the browser to another address (such as a sign-in page), axe-core could "
         f"not decide (an incomplete result), or the axe-core version is not {version}. "
         "Check it by hand, or scan again in Axcess.",
         "",
@@ -530,7 +562,7 @@ def _how_to_check_section() -> list[str]:
         f"1. Save this brief as `{BRIEF_FILE_NAME}`.",
         f"2. Save the script below as `{CHECK_SCRIPT_NAME}`, exactly as it is, in the same folder.",
         "3. Install Playwright for Python and its Chromium: "
-        "`python -m pip install playwright`, then `python -m playwright install chromium`.",
+        f"`{axcess_check.GET_PLAYWRIGHT}`, then `{axcess_check.GET_BROWSER}`.",
         f"4. Get axe-core {version} as `axe.min.js` in the same folder: "
         f"`npm install axe-core@{version}` and copy "
         "`node_modules/axe-core/axe.min.js`, or download "
@@ -634,6 +666,11 @@ def _check_lines(row: issues_mod.IssueRow, meta: dict[str, Any]) -> list[str]:
 
 def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str) -> list[str]:
     left = open_total - shown
+    # The JSON with every detail (``axcess report export N all-data``) is not
+    # offered here. A coding agent would open it, and it has none of this brief's
+    # protection: it keeps element locators whole, private values included, and
+    # does not mark scanned text as data. For a report this long it is also too
+    # big to read (10 million characters for one real report).
     return [
         "## Not in this brief",
         "",
@@ -647,7 +684,6 @@ def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str)
         "leave the next brief, so the next ones move up.",
         f"2. Or filter the Issues table in Axcess ({app_base}/scans/{scan_id}/issues) "
         "by impact, how sure, or WCAG criterion, and open each issue type there.",
-        '3. Or export "All report data (JSON)" for a tool that reads every detail.',
         "",
     ]
 
@@ -717,7 +753,7 @@ def _scanned(value: str | None, limit: int, *, url: bool = False) -> str:
     text = redact_url(text) if url else redact_text(text)
     text = " ".join(text.split())
     if len(text) > limit:
-        text = text[: limit - len(_CUT_MARK)].rstrip() + _CUT_MARK
+        text = text[: limit - len(CUT_MARK)].rstrip() + CUT_MARK
     return text
 
 
@@ -770,11 +806,13 @@ __all__ = [
     "BRIEF_FILE_NAME",
     "CHECK_SCRIPT",
     "CHECK_SCRIPT_NAME",
+    "CUT_MARK",
     "DATA_FENCE_LABEL",
     "MAX_BRIEF_CHARS",
     "MAX_ISSUE_TYPES",
     "MAX_SNIPPET_CHARS",
     "OPEN_STATUSES",
     "axe_version",
+    "issue_heading",
     "render_fix_brief",
 ]

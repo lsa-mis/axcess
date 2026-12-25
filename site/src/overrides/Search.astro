@@ -4,11 +4,11 @@
  *
  * Search runs on Pagefind, which needs JavaScript; without it Starlight shows
  * a disabled button that does nothing. theme.css hides that button when
- * scripts have not run and shows this "All pages" link in its place, so every
- * page can still be found (SC 2.4.5 Multiple Ways, Level AA). A <noscript>
- * block was rejected because it misses the case where scripts are allowed
- * but fail to load; the ax-js class (overrides/ThemeProvider.astro) catches
- * both.
+ * scripts have not run, or when a file did not load and the search box was
+ * never drawn, and this "All pages" link shows in its place, so every page
+ * can still be found (SC 2.4.5 Multiple Ways, Level AA). A <noscript> block
+ * was rejected because it misses the second case. The marks that
+ * overrides/ThemeProvider.astro puts on <html> tell the two apart.
  *
  * The search box gets a visible label, "Search this site", above it.
  * Pagefind draws the box with only a placeholder and a title, both "Search",
@@ -74,7 +74,8 @@ import { url } from "../lib/site";
     font-weight: 600;
     white-space: nowrap;
   }
-  :root:not(.ax-js) .all-pages {
+  :root:not(.ax-js) .all-pages,
+  :global(.ax-script-failed site-search:not(:has(.pagefind-ui))) ~ .all-pages {
     display: inline-flex;
   }
 </style>

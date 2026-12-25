@@ -15,7 +15,8 @@ import { useTablePageSize } from "../hooks/usePreferences";
 
 /**
  * The rows of `rows` on the current page, and the page state for
- * `TablePagination`.
+ * `TablePagination`. For a table whose rows the server sends a page at a time:
+ * `usePagedQuery` (hooks/usePagedQuery.ts).
  *
  * The page lives in the URL (`?page=`, or `param` when a view has more than
  * one table), so back, reload and a trail link that returns to the list all

@@ -11,10 +11,12 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 import pytest
 from fastapi.routing import APIRoute
 from starlette.routing import Route
+from support.app_routes import every_route
 
 from audit.actions.catalogue import ACTIONS, Action
 from audit.actions.other_routes import LEFT_OUT
@@ -31,7 +33,7 @@ def routes(
     app = server.create_app(db_path=tmp_path / "audit.db", blob_dir=tmp_path / "blobs")
     return {
         f"{method} {route.path}": route
-        for route in app.routes
+        for route in every_route(app)
         if isinstance(route, Route | APIRoute)
         for method in route.methods or ()
         if method != "HEAD"
@@ -79,5 +81,17 @@ def test_an_action_sends_names_its_route_takes(
     assert sent - in_path <= taken
 
 
+def test_a_list_read_first_is_asked_with_names_its_route_takes(routes: dict[str, Route]) -> None:
+    for action in ACTIONS:
+        path, _, query = (action.fill[0] if action.fill else "").partition("?")
+        if query:
+            route = routes[f"GET {path}"]
+            assert isinstance(route, APIRoute)
+            taken = {parameter.alias for parameter in route.dependant.query_params}
+            assert set(parse_qs(query)) <= taken, action.name
+
+
 def test_a_list_read_first_is_an_action_too() -> None:
-    assert {f"GET {action.fill[0]}" for action in ACTIONS if action.fill} <= _called()
+    first = {f"GET {action.fill[0].partition('?')[0]}" for action in ACTIONS if action.fill}
+    # ``issue show`` has all of this one in its result.
+    assert first - _called() == {"GET /api/scans/{scan_id:int}/confirmed-problems"}

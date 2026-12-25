@@ -99,6 +99,14 @@ export default tseslint.config(
           ],
         },
       ],
+      // The desktop app refuses navigator.clipboard, and a page opened over
+      // plain http has none. Until 2026-12-23 the page inspector's "Copy
+      // element locator" called it, so in both it never copied. No object is
+      // named here, so that window.navigator.clipboard counts too.
+      "no-restricted-properties": [
+        "error",
+        { property: "clipboard", message: "the desktop app refuses it, and plain http has none: use copyText from lib/clipboard.ts" },
+      ],
       // A raw role="status" puts its text straight in the status, which
       // Orca with Firefox skips (see StatusMessage in components/ui.tsx).
       "no-restricted-syntax": [
@@ -108,12 +116,30 @@ export default tseslint.config(
           message: "use StatusMessage from components/ui.tsx: Orca with Firefox skips text put straight into role=\"status\"",
         },
       ],
+      // The desktop app is Electron, which has no prompt(): the call throws.
+      // Until 2026-12-23 four screens asked for a reason with it, so there
+      // the statuses that need one were never saved, and nothing said so.
+      // alert() and confirm() do work in Electron.
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: [
+            { name: "prompt", message: "the desktop app (Electron) has no prompt(): ask in a <dialog>, as components/StatusReasonDialog.tsx does" },
+          ],
+          checkGlobalObject: true,
+        },
+      ],
     },
   },
   // The shared components are where the raw elements live.
   {
     files: ["src/components/ui.tsx", "src/components/table/**"],
     rules: { "react/forbid-elements": "off", "no-restricted-syntax": "off" },
+  },
+  // copyText is where the clipboard is used.
+  {
+    files: ["src/lib/clipboard.ts"],
+    rules: { "no-restricted-properties": "off" },
   },
   // Test files have looser rules — they often need raw DOM access patterns
   // that look like a11y violations (e.g. clicking on non-interactive

@@ -31,9 +31,6 @@ datas = [
     (str(audit_source / "ai" / "catalog.json"), "audit/ai"),
 ]
 datas += copy_metadata("yoyo-migrations")
-# The MCP server tells an agent this package's version
-# (audit.actions.mcp_tools), read from its installed metadata.
-datas += copy_metadata("audit")
 # tldextract loads its bundled public-suffix snapshot through importlib
 # resources during URL scope construction. PyInstaller's normal analysis sees
 # the Python package but not this extensionless data file, so a packaged scan

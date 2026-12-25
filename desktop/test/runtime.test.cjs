@@ -165,6 +165,20 @@ test("the output tail keeps the backend's last lines across chunk boundaries", (
   assert.equal(tail.text(), "second\nthird\nfourth\nTraceback (most recent");
 });
 
+test("the output tail keeps only the end of a line that is too long", () => {
+  const tail = new OutputTail(2, 10);
+  tail.push("a line of its own\n");
+  assert.equal(tail.text(), "…f its own");
+  // One line that never ends, in many pieces.
+  for (let piece = 0; piece < 1_000; piece += 1) tail.push("0123456789");
+  tail.push("the reason");
+  assert.equal(tail.text(), "…f its own\n…he reason");
+  // The app's own limits: what the failure page can be given.
+  const full = new OutputTail();
+  full.push(`${"x".repeat(9_000)}\n`.repeat(60) + "y".repeat(9_000));
+  assert.equal(full.text().length, 41 * 2_000 + 40);
+});
+
 test("a startup failure reports the launcher's reason and the backend's output", () => {
   const details = startupFailureDetails({
     error: new Error("Axcess backend stopped unexpectedly."),

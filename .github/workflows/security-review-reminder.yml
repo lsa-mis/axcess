@@ -1,0 +1,58 @@
+name: Monthly security review reminder
+
+# Opens an issue on the 1st of each month: update the packages Axcess uses,
+# and run the security review in docs/internal/security-review.md. GitHub has
+# no repeating issues, so this opens each one. Monthly, not weekly: Dependabot
+# proposes package upgrades every week and CI checks for known problems every
+# night, so the review is for what those cannot see, such as the Chromium that
+# scans run in.
+#
+# While the last reminder is still open, it gets a comment instead of a
+# second issue.
+#
+# GitHub runs a schedule only from the default branch. In a public repository
+# it turns the schedule off after 60 days without any activity.
+
+on:
+  schedule:
+    - cron: "17 14 1 * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  remind:
+    name: Open this month's reminder
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Monthly security review
+      # Who GitHub notifies. Change it when someone else takes over the review.
+      ASSIGNEE: rayraycodes
+    steps:
+      - name: Open the issue, or comment on the one still open
+        run: |
+          set -euo pipefail
+          # GitHub looks for the title among all open issues. A list has a limit,
+          # and a reminder older than that many issues would be missed.
+          open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+            --jq "map(select(.title | startswith(\"$TITLE\"))) | .[0].number // empty")
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "A new month has started, and this review is still open."
+            exit 0
+          fi
+          cat > body.md <<'BODY'
+          Update the packages and programs Axcess uses, and run the security review.
+
+          The steps are in `docs/internal/security-review.md`, under "Each month".
+
+          - [ ] See what is behind, and what has a known security problem.
+          - [ ] Check what no tool watches: Chromium, Electron's support date, Tesseract, llama.cpp and axe-core.
+          - [ ] Take the upgrades, run the checks and merge.
+          - [ ] Update the date, the open items, the tables and the log in the file.
+          - [ ] Publish a desktop release, so the upgrades reach people.
+          BODY
+          gh issue create --title "$TITLE: $(date -u +'%B %Y')" --assignee "$ASSIGNEE" --body-file body.md

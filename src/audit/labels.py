@@ -184,7 +184,7 @@ CHECK_LABEL: dict[str, str] = {
 
 
 # --------------------------------------------------------------------------
-# Statuses, for the ``axcess`` command's plain output.
+# Statuses, for the ``axcess`` command's plain output and the LSA audit report.
 # --------------------------------------------------------------------------
 
 #: An occurrence's review status. Mirrors ``STATUS_LABEL`` in
@@ -229,6 +229,131 @@ SCAN_END_LABEL: dict[str, str] = {
 }
 
 
+def _pages(count: int) -> str:
+    return f"{count:,} {'page' if count == 1 else 'pages'}"
+
+
+def scan_end_text(ended: str, page_limit: int | None) -> str:
+    """How the scan ended, with the page limit's number when it stopped there.
+
+    "Stopped at its page limit of 10 pages". Mirrors ``endText`` in
+    frontend/src/components/ReportSummary.tsx.
+    """
+    words = SCAN_END_LABEL.get(ended, ended)
+    if ended == "page_limit" and page_limit is not None:
+        return f"{words} of {_pages(page_limit)}"
+    return words
+
+
+def unvisited_pages_text(
+    *, page_limit: int, depth_limit: int, blocked: int, stopped: int
+) -> str | None:
+    """Pages a scan found but did not visit, by reason; None when there are none.
+
+    Mirrors ``unvisitedPagesText`` in frontend/src/lib/labels.ts, which
+    records why the reasons are named and ordered as they are. The caller
+    says "Not recorded" for a report from before these pages were counted: a
+    missing count is a limitation, never zero.
+    """
+    total = page_limit + depth_limit + blocked + stopped
+    if total == 0:
+        return None
+    reasons = [
+        f"{page_limit:,} over the page limit" if page_limit > 0 else None,
+        f"{depth_limit:,} beyond the link depth" if depth_limit > 0 else None,
+        (
+            f"{blocked:,} blocked by robots.txt or by links a scan never follows, such as Sign out"
+            if blocked > 0
+            else None
+        ),
+        f"{stopped:,} not reached before the scan ended" if stopped > 0 else None,
+    ]
+    named = [reason for reason in reasons if reason is not None]
+    # One reason already carries the total.
+    if len(named) == 1:
+        return named[0]
+    return f"{_pages(total)}: {', '.join(named)}"
+
+
+# --------------------------------------------------------------------------
+# A hosted sign-in scan: what it could not check.
+# --------------------------------------------------------------------------
+
+LEFT_OUT_TITLE = "What this scan could not check"
+
+#: Why a page could not be checked, for each reason of a ``page_skipped`` event
+#: (``audit.protected.models.CompanionEvent``). Each reads the same after a
+#: count and on its own, for one page and for many.
+PAGE_LEFT_OUT_REASON: dict[str, str] = {
+    "rendered_content_too_large": "too large",
+    "page_stopped_answering": "crashed or stopped answering",
+    "error_status": "answered with an error",
+    "not_html": "opened a file instead of a web page",
+}
+
+#: Why there was no AI help, for each reason of a ``local_ai_disabled`` event.
+AI_OFF_REASON: dict[str, str] = {
+    "socket_unavailable": "the helper app found no private AI service on its computer",
+    "loopback_required": "the helper app uses only an AI service on its own computer",
+}
+
+
+def left_out_lines(
+    *,
+    pages: Mapping[str, int],
+    pages_without_alfa: int,
+    pages_without_ai: int,
+    ai_off_reason: str | None,
+    pages_ai_unanswered: int,
+) -> list[str]:
+    """What a hosted sign-in scan could not check, in a sentence for each thing.
+
+    For the download and the helper app's last message. Mirrors ``leftOutLines``
+    in frontend/src/lib/labels.ts, which records why they say what they say.
+    """
+    lines = []
+    named = [(pages[why], words) for why, words in PAGE_LEFT_OUT_REASON.items() if pages[why]]
+    if named:
+        total = sum(count for count, _ in named)
+        counted = ", ".join(f"{count:,} {words}" for count, words in named)
+        # One reason already carries the total.
+        reasons = counted if len(named) > 1 else named[0][1]
+        lines.append(f"{_pages(total)} could not be checked: {reasons}.")
+    if pages_without_alfa:
+        lines.append(f"{CHECK_LABEL['alfa']} could not run on {_pages(pages_without_alfa)}.")
+    if pages_without_ai and ai_off_reason:
+        lines.append(
+            f"{CHECK_LABEL['protected_image']} had no AI help on {_pages(pages_without_ai)}: "
+            f"{AI_OFF_REASON[ai_off_reason]}."
+        )
+    if pages_ai_unanswered:
+        lines.append(
+            f"{CHECK_LABEL['protected_image']} had no AI help for some images on "
+            f"{_pages(pages_ai_unanswered)}: "
+            "the helper app got no usable answer from its AI service."
+        )
+    return lines
+
+
+# --------------------------------------------------------------------------
+# The LSA audit report: the Excel download, and the sheets it holds.
+# --------------------------------------------------------------------------
+
+# The download's name in the Export panel. Mirrors EXPORT_FORMAT_LABEL.xlsx
+# in frontend/src/lib/terms.ts. The sheet names live here, not in the
+# renderer, so another export (the Written report) can point a reader at a
+# sheet without importing the code that builds it.
+LSA_REPORT = "LSA audit report (Excel)"
+LSA_SHEET_COVER = "Cover Sheet"
+LSA_SHEET_SUMMARY = "Summary"
+LSA_SHEET_ISSUES = "Issues Overview"
+LSA_SHEET_REFERENCE = "Reference"
+LSA_SHEET_AGENT = "AI agent data"
+LSA_SHEET_ABOUT = "About this file"
+LSA_SHEET_CRITERIA = "Criterion details"
+LSA_SHEET_CRITERION_LISTS = "Criterion lists"
+
+
 # --------------------------------------------------------------------------
 # Files and comparisons, for the ``axcess`` command's plain output.
 # --------------------------------------------------------------------------
@@ -236,12 +361,8 @@ SCAN_END_LABEL: dict[str, str] = {
 #: The files the Export panel offers. Mirrors ``EXPORT_FORMAT_LABEL`` in
 #: ``web/frontend/src/lib/terms.ts``.
 EXPORT_FORMAT_LABEL: dict[str, str] = {
-    "xlsx": "Issue types with fixes (Excel)",
+    "xlsx": LSA_REPORT,
     "its": "ITS technical review (Excel)",
-    "audit": "Written report (Markdown)",
-    "brief": "Fix brief for a coding agent (Markdown)",
-    "csv": "Occurrence list (CSV)",
-    "json": "All report data (JSON)",
 }
 
 #: What happened to an issue type between two reports, in the order What
@@ -290,11 +411,14 @@ IMPACT_LABEL: dict[str, str] = {
     "minor": "Minor",
 }
 
-#: What a person decided about an occurrence in the page inspector.
+#: What a person answered to "Is this a real problem?" about an occurrence in
+#: the page inspector. The words after "Checked:" are ``REVIEW_SAVED_AS`` in
+#: ``terms.ts``, where the inspector says "Saved element 3 as confirmed."
 REVIEW_DECISION_LABEL: dict[str, str] = {
     "none": "Not checked yet",
-    "report": "Checked: a problem to report",
-    "repeat": "Checked: a repeat of one already reported",
+    "report": "Checked: confirmed",
+    "repeat": "Checked: a repeat",
+    "not_a_problem": "Checked: not a problem",
 }
 
 #: The answers to "Accessibility problems?" for a document.

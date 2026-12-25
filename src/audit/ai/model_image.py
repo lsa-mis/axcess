@@ -23,6 +23,11 @@ Two ways in:
 * :func:`as_jpeg_or_png` keeps the image's own size. For a scan's own image
   check, which has always sent the whole image: a JPEG or PNG image is sent
   with the same bytes as before, so its answers do not change.
+
+Both raise ``Image.DecompressionBombError`` for a picture with more pixels than
+Axcess reads (``open_web_image``). Its bytes were once handed back, like those
+of a file that is no image, and so went to the model service, which would then
+unpack what Axcess had refused to (PR #92 review).
 """
 
 from __future__ import annotations
@@ -81,5 +86,7 @@ def _jpeg_or_png(data: bytes, max_side: int | None) -> tuple[bytes, str | None]:
                 return out.getvalue(), "image/png"
             im.convert("RGB").save(out, format="JPEG", quality=90)
             return out.getvalue(), "image/jpeg"
+    except Image.DecompressionBombError:
+        raise
     except IMAGE_DECODE_ERRORS:
         return data, None

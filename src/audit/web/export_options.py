@@ -1,10 +1,9 @@
 """What the report's Export panel knows before anything is downloaded.
 
-The panel offers five files, and choosing one used to be a guess. Nothing
-said how large a file would be: a 1,718-page scan's raw findings run to
-about 24 MB while its workbook stays under 1 MB. Nothing said that every
-file would arrive labeled DRAFT because expert review was unfinished, either:
-the panel acknowledged the draft on the reader's behalf and never told them.
+Choosing a file used to be a guess. Nothing said how large it would be, and
+nothing said that it would arrive labeled DRAFT because expert review was
+unfinished: the panel acknowledged the draft on the reader's behalf and
+never told them.
 
 This module answers both from the same bytes the download route serves. The
 caller passes the route's own renderer, so each format is rendered and
@@ -19,20 +18,23 @@ and of the database, so it can be tested with a stub.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel
 
 from audit.web.export_readiness import PublicExportReadiness, public_export_filename
 
-PanelFormat = Literal["xlsx", "its", "audit", "brief", "csv", "json"]
+PanelFormat = Literal["xlsx", "its"]
 
-#: The files the Export panel offers, in the panel's order. The route also
-#: serves ``markdown`` and ``jira``; the panel does not list them, so they
-#: are not rendered here. ``its`` is the U-M ITS technical review and
-#: ``brief`` the coding-agent fix brief.
-PANEL_FORMATS: tuple[PanelFormat, ...] = ("xlsx", "its", "audit", "brief", "csv", "json")
+#: The files the Export panel offers, in the panel's order: the LSA audit
+#: report and the U-M ITS technical review. Both list only the problems a
+#: person confirmed. The written report, the fix brief, the CSV and the JSON
+#: hold unreviewed results too, so they left the panel on 2026-12-21 at the
+#: developer's request. The route still serves them, and ``markdown`` and
+#: ``jira``, to scripts and to the skill that reads the brief; none of them
+#: is rendered here.
+PANEL_FORMATS: tuple[PanelFormat, ...] = ("xlsx", "its")
 
 
 class ExportFormatOption(BaseModel):
@@ -74,18 +76,13 @@ def build_export_options(
     extensions: Mapping[str, str],
     render: Callable[[PanelFormat], str | bytes],
     redacted: bool = False,
-    always_redacted: Collection[str] = (),
-    unavailable: Collection[str] = (),
 ) -> ExportOptions:
     """Describe each panel format by rendering it the way the route would.
 
     ``readiness`` must be the draft-acknowledged disposition the panel's
     downloads request, and ``render`` must return the labeled export for
     that disposition (redacted when ``redacted`` is set), so the filename
-    and the size describe the same file. A format in ``always_redacted`` is
-    named as redacted whatever ``redacted`` says (the fix brief), and a
-    format in ``unavailable`` is left out, because the route would refuse it
-    (a fix brief of a report that is not complete).
+    and the size describe the same file.
     """
 
     return ExportOptions(
@@ -97,14 +94,10 @@ def build_export_options(
             ExportFormatOption(
                 format=export_format,
                 filename=public_export_filename(
-                    scan_id,
-                    extensions[export_format],
-                    readiness,
-                    redacted=redacted or export_format in always_redacted,
+                    scan_id, extensions[export_format], readiness, redacted=redacted
                 ),
                 size_bytes=encoded_size(render(export_format)),
             )
             for export_format in PANEL_FORMATS
-            if export_format not in unavailable
         ],
     )

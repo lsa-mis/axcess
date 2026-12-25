@@ -10,6 +10,7 @@ protected report.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -17,14 +18,24 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from audit.actions.catalogue import ACTIONS
+from audit.actions.client import ActionError, Server, run_action
 from audit.config import Settings
+from audit.db import repo
+from audit.db.schema import connect
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
+from audit.protected.models import COMPANION_VERSION, COMPANION_VERSION_HEADER
+
+from .conftest import through
 
 pytestmark = pytest.mark.ui
 
@@ -380,6 +391,38 @@ def test_protected_identity_context_is_opaque_stable_and_subject_partitioned(
     assert owner_fingerprint != other.json()["subject_fingerprint"]
     assert _OWNER_SUBJECT not in owner.text
     assert other_subject not in other.text
+
+
+def test_two_copies_of_a_signed_request_at_the_same_moment_are_not_both_accepted(
+    protected_client: tuple[TestClient, Settings, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some routes run in threads, where both copies can be checked together."""
+    from fastapi import HTTPException, Request
+
+    from audit.web import protected_auth
+
+    class LooksSlowly(dict[str, float]):
+        def __contains__(self, key: object) -> bool:
+            found = super().__contains__(key)
+            time.sleep(0.2)  # time for the other copy to look too
+            return found
+
+    monkeypatch.setattr(protected_auth, "_seen_signatures", LooksSlowly())
+    _, settings, _, _ = protected_client
+    path = "/api/a11y-findings/bulk-status"
+    signed = _identity_headers(settings, method="POST", path=path)
+    headers = [(name.lower().encode(), value.encode()) for name, value in signed.items()]
+
+    def answer(_: int) -> int:
+        request = Request({"type": "http", "method": "POST", "path": path, "headers": headers})
+        try:
+            protected_auth.require_protected_identity(request, settings)
+        except HTTPException as refused:
+            return refused.status_code
+        return 200
+
+    with ThreadPoolExecutor(2) as threads:
+        assert sorted(threads.map(answer, range(2))) == [200, 403]
 
 
 def test_protected_draft_persists_approval_metadata_without_secrets(
@@ -767,7 +810,8 @@ def test_pairing_is_one_time_hashed_and_mtls_is_bound_to_the_exact_scan(
             method="GET",
             path=work_path_a,
             fingerprint=fingerprint_a,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert granted_work.status_code == 200
     assert granted_work.json()["scan_id"] == scan_a
@@ -930,7 +974,8 @@ def test_agent_proxy_attestation_is_single_use_and_binds_exact_body(
             method="GET",
             path=work_path,
             fingerprint=fingerprint,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert work.status_code == 200, work.text
     heartbeat_path = f"/api/agents/{enrollment['enrollment_id']}/heartbeat"
@@ -1291,6 +1336,75 @@ def test_protected_reports_are_hidden_from_public_legacy_routes_and_exports(
     assert diff.status_code == 403
 
 
+def test_only_its_owner_is_shown_an_issue_type_of_a_protected_report(
+    protected_client: tuple[TestClient, Settings, Path, int],
+) -> None:
+    """``axcess issue show`` reads the confirmed problems before the details. A protected
+    report keeps no reviews, so it has none. They were refused, and with them the
+    details that its owner may see (2026-12-24)."""
+    client, settings, db_path, _ = protected_client
+    scan_id = _create_protected_draft(client, settings)
+    with contextlib.closing(connect(db_path)) as conn:
+        page_id = repo.upsert_page(
+            conn,
+            scan_id=scan_id,
+            url_normalized="protected-page:1",
+            status_code=200,
+            title=None,
+            render_mode="js",
+            html_hash="1",
+        )
+        finding_id = repo.upsert_axe_violation(
+            conn,
+            page_id=page_id,
+            scan_id=scan_id,
+            rule_id="label",
+            wcag_sc="4.1.2",
+            wcag_scs="4.1.2",
+            wcag_level="A",
+            impact="serious",
+            help="Form elements must have labels",
+            help_url="https://dequeuniversity.com/rules/axe/4.10/label",
+            target_selector="protected-element:1",
+            failure_summary="",
+            html_snippet="",
+            target_hash="a" * 64,
+        )
+        conn.commit()
+    show = next(action for action in ACTIONS if action.name == "issue show")
+
+    def shown_to(subject: str) -> Any:
+        def proxy(request: httpx.Request) -> httpx.Response:
+            signed = _identity_headers(
+                settings, method=request.method, path=request.url.path, subject=subject
+            )
+            request.headers.update(signed)
+            return through(client).handle_request(request)
+
+        return run_action(
+            show,
+            show.input(report=scan_id, issue="axe:label"),
+            Server(settings.protected_public_origin, ""),
+            client="command-line",
+            transport=httpx.MockTransport(proxy),
+        )
+
+    issue = shown_to(_OWNER_SUBJECT)
+    assert issue["row"]["issue_key"] == "axe:label"
+    assert (issue["confirmed"], issue["total_confirmed"]) == ([], 0)
+    with pytest.raises(ActionError, match="permission required"):
+        shown_to("wolverineid:other-protected-auditor")
+
+    # No answer is saved or read, not even its owner's.
+    page = f"/api/scans/{scan_id}/pages/{page_id}"
+    answer = {"a11y_finding_ids": [finding_id], "decision": "report"}
+    for method, path, body in (("PUT", f"{page}/review", answer), ("GET", f"{page}/reviews", None)):
+        signed = _identity_headers(settings, method=method, path=path)
+        refused = client.request(method, path, headers=signed, json=body)
+        assert refused.status_code == 403
+        assert refused.json()["detail"] == "Reviews are not kept for protected reports."
+
+
 def test_noncanonical_legacy_ids_cannot_bypass_protected_read_or_write_guards(
     protected_client: tuple[TestClient, Settings, Path, int],
 ) -> None:
@@ -1581,7 +1695,8 @@ def test_companion_cannot_reopen_terminal_work_or_create_protected_exports(
             method="GET",
             path=work_path,
             fingerprint=fingerprint,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert work.status_code == 409
     assert "secure" not in work.text

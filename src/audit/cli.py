@@ -21,6 +21,7 @@ from rich.console import Console
 
 from audit.config import get_settings
 from audit.db.schema import connect
+from audit.labels import left_out_lines
 from audit.protected.companion import (
     CompanionCrawlStats,
     CompanionError,
@@ -175,6 +176,8 @@ def protected_companion_run(
         f"{stats.pages_indexed} page(s) indexed; {stats.issue_leads_indexed} issue lead(s); "
         f"{stats.images_checked} image(s) checked."
     )
+    for line in left_out_lines(**stats.left_out.model_dump()):
+        console.print(line)
 
 
 @app.command("protected-maintenance")

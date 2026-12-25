@@ -61,7 +61,7 @@ def _form_error_issue(conn: sqlite3.Connection) -> issues.IssueRow:
 
 def test_a_form_error_issue_lists_its_page_in_the_export(tmp_db: sqlite3.Connection) -> None:
     row = _form_error_issue(tmp_db)
-    locations, overflow = audit_report.issue_locations(tmp_db, row)
+    locations, overflow = audit_report._locations_for_row(tmp_db, row)
     assert overflow == 0
     assert [location.page_url for location in locations] == ["https://x.test/contact"]
     assert locations[0].selector == "#contact-form"

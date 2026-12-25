@@ -35,6 +35,7 @@ scan exists; this module returns an empty list for a scan with no pages.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import Literal
 
@@ -131,6 +132,46 @@ def load_result(status_code: int | None) -> LoadResult:
     return "loaded"
 
 
+def opened_in_browser(conn: sqlite3.Connection, scan_id: int) -> int:
+    """How many of the pages ``scan_id`` visited its browser opened.
+
+    "What was checked" and the two Excel files both say it. ``render_mode`` is
+    not enough: it is how the scan tried to read a page. A sign-in scan has only
+    its browser, so a page that did not load there is 'js' too.
+    """
+    (opened,) = conn.execute(
+        "SELECT COUNT(*) FROM pages "
+        "WHERE scan_id = ? AND render_mode = 'js' AND status_code IS NOT NULL",
+        (scan_id,),
+    ).fetchone()
+    return int(opened)
+
+
+def read_without_browser(conn: sqlite3.Connection, scan_id: int) -> int:
+    """How many pages ``scan_id`` read that its browser did not open.
+
+    A file the scan fetched, such as a PDF or a photo, is not a page. A scan
+    does not save which one it got. A missing title and saved code do not say
+    it: a page can have no title, and its code may not be kept. So a file is
+    known by its address, as in the crawl, or by the report's documents. What
+    neither knows counts as a page, because the Excel files must not claim a
+    browser for a page that had none.
+    """
+    # Here, because it loads the browser library, which nothing else here needs.
+    from audit.crawler.orchestrator import _is_document_url
+
+    files: set[str] = set()
+    with contextlib.suppress(sqlite3.OperationalError):  # A database before migration 0039.
+        listed = conn.execute("SELECT url FROM linked_files WHERE scan_id = ?", (scan_id,))
+        files = {str(url) for (url,) in listed}
+    read = conn.execute(
+        "SELECT url_normalized FROM pages "
+        "WHERE scan_id = ? AND render_mode = 'static' AND status_code IS NOT NULL",
+        (scan_id,),
+    )
+    return sum(_is_document_url(url) and url not in files for (url,) in read)
+
+
 def list_scan_pages(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -200,6 +241,12 @@ def _page_rows(
     # (idx_a11y_page, idx_page_images_page, the page_dom_states primary
     # key), and each repeats the scan_id bound: a child row is only counted
     # when it belongs to this scan as well as to this page.
+    #
+    # The "+" keeps SQLite from using an index on that scan_id. It would: such
+    # an index holds all that a count needs, so it looks cheaper than the one on
+    # page_id, and then every page reads the rows of the whole report. Sorting
+    # 2,520 pages by their 145,258 occurrences took 10 s, and takes 0.05 s. A
+    # "+" changes no value: https://www.sqlite.org/optoverview.html, 8.1.
     rows = conn.execute(
         f"""
         SELECT p.id AS page_id,
@@ -209,11 +256,11 @@ def _page_rows(
                p.load_problem AS load_problem,
                p.bot_check AS bot_check,
                (SELECT COUNT(*) FROM page_a11y_findings a
-                 WHERE a.page_id = p.id AND a.scan_id = p.scan_id) AS occurrence_count,
+                 WHERE a.page_id = p.id AND +a.scan_id = p.scan_id) AS occurrence_count,
                (SELECT COUNT(*) FROM page_images pi
                  WHERE pi.page_id = p.id) AS image_count,
                (SELECT COUNT(*) FROM page_dom_states d
-                 WHERE d.page_id = p.id AND d.scan_id = p.scan_id) AS page_state_count
+                 WHERE d.page_id = p.id AND +d.scan_id = p.scan_id) AS page_state_count
           FROM pages p
          WHERE p.scan_id = ?
          ORDER BY {order_by}, p.url_normalized COLLATE NOCASE ASC, p.id ASC

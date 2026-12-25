@@ -53,7 +53,7 @@ def _page(conn: sqlite3.Connection, scan_id: int, url: str) -> None:
         "VALUES (?, ?, 200, 'static')",
         (scan_id, url),
     )
-    crawl_coverage.set_outcome(conn, scan_id=scan_id, url=url, outcome="visited")
+    crawl_coverage.set_outcome(conn, scan_id=scan_id, url=url, outcome="visited", depth=0)
 
 
 def _known(

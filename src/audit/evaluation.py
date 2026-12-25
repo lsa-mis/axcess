@@ -11,17 +11,24 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+import zlib
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
+from functools import cached_property
 from typing import Any
 
-from audit import coverage_matrix, occurrence_reviews
+from audit import click_paths, coverage_matrix, occurrence_reviews
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
-from audit.extractor.html_images import locate_image_refs
-from audit.extractor.svg_text import locate_inline_svg_text
+from audit.db import repo
+from audit.db.schema import has_column
+from audit.extractor.html_images import ImageElement, locate_image_refs
+from audit.extractor.svg_text import SvgElement, locate_inline_svg_text
+from audit.image_addresses import address_sql
 from audit.labels import MANUAL_RESULT_LABEL
-from audit.web import image_findings_queries
+from audit.repeat_groups import load_facts
 
 OUTCOMES = frozenset({"not_started", "pass", "fail", "not_tested", "needs_follow_up"})
 EVALUATION_STATUSES = frozenset({"draft", "in_progress", "completed"})
@@ -461,7 +468,7 @@ def get_page_evidence(
     findings = [
         normalize_finding(dict(row))
         for row in conn.execute(
-            """
+            f"""
             SELECT id, pipeline, rule_id, criterion_sc, wcag_sc, wcag_level,
                    impact, help, target_selector, failure_summary, html_snippet,
                    status, screenshot_hash, before_screenshot_hash,
@@ -471,16 +478,19 @@ def get_page_evidence(
                    -- until something is clicked, alongside findings that are
                    -- present on load, with nothing to tell them apart.
                    revealed_by,
+                   -- Every control to operate, in order, ending with that one:
+                   -- the last is not on the page before the others are clicked.
+                   {click_paths.saved_sql(conn)} AS click_path,
                    -- Which captured state to open in the inspector. The label
                    -- above cannot decide that on its own: several controls on
                    -- a page can answer to the same name.
                    revealed_state_key
-              FROM page_a11y_findings
+              FROM page_a11y_findings a
              WHERE page_id = ? AND scan_id = ?
              ORDER BY CASE impact WHEN 'critical' THEN 0 WHEN 'serious' THEN 1
                                   WHEN 'moderate' THEN 2 WHEN 'minor' THEN 3 ELSE 4 END,
                       id
-            """,
+            """,  # noqa: S608, a fixed string
             (page_id, scan_id),
         ).fetchall()
     ]
@@ -488,33 +498,43 @@ def get_page_evidence(
     # page can say so beside it (alfa_states.screenshot_focused).
     config = _scan_config(conn, scan_id)
     for finding in findings:
+        finding["click_path"] = click_paths.read(finding["click_path"])
         finding["screenshot_focused"] = bool(finding.get("screenshot_hash")) and (
             screenshot_focused(config, str(finding["pipeline"]), str(finding["rule_id"]))
         )
     images = [
         dict(row)
         for row in conn.execute(
-            """
-            SELECT pi.id AS occurrence_id, pi.image_id, pi.alt_text, pi.context_snippet,
-                   pi.position, pi.above_fold, i.content_hash, i.src_url_canonical, i.mime,
+            f"""
+            SELECT pi.id AS occurrence_id, pi.alt_text, pi.context_snippet,
+                   pi.position, pi.above_fold, i.content_hash,
+                   {address_sql(conn)} AS src_url_canonical, i.mime,
                    a.ocr_text, a.vlm_classification, a.vlm_rationale
               FROM page_images pi
               JOIN images i ON i.id = pi.image_id
               LEFT JOIN analyses a ON a.image_id = i.id
              WHERE pi.page_id = ?
              ORDER BY pi.position, a.analyzed_at DESC
-            """,
+            """,  # noqa: S608, a fixed string
             (page_id,),
         ).fetchall()
     ]
-    # Which Images with text issue each image belongs to, so the inspector
-    # can outline the images of the issue it was opened from. An image the
-    # scan made no finding for has no key.
-    issue_keys = image_findings_queries.issue_keys_for_images(
-        conn, scan_id, sorted({int(image["image_id"]) for image in images})
+    # What each occurrence is: its issue type, so the inspector can outline the
+    # occurrences of the one it was opened from (an image the scan made no
+    # finding for has none), and what its review needs to know to find others
+    # of the same kind and to name one (``audit.repeat_groups``).
+    saved = SavedPage(conn, page_id)
+    finding_facts, image_facts = load_facts(
+        conn,
+        scan_id,
+        finding_ids=[int(finding["id"]) for finding in findings],
+        page_image_ids=[int(image["occurrence_id"]) for image in images],
+        page=saved,
     )
+    for finding in findings:
+        finding.update(asdict(finding_facts[int(finding["id"])]))
     for image in images:
-        image["issue_key"] = issue_keys.get(int(image.pop("image_id")))
+        image.update(asdict(image_facts[int(image["occurrence_id"])]))
     # Whether a fix suggestion can be asked for each occurrence, by the rule
     # the suggestion service applies, so a screen never offers a button that
     # is refused.
@@ -523,7 +543,7 @@ def get_page_evidence(
     finding_ok, image_ok = suggestable(
         conn,
         scan_id,
-        finding_ids=[int(f["id"]) for f in findings],
+        rules=[(str(f["pipeline"]), str(f["rule_id"])) for f in findings],
         image_issue_keys=[image["issue_key"] for image in images],
     )
     for finding, can in zip(findings, finding_ok, strict=True):
@@ -545,11 +565,9 @@ def get_page_evidence(
         and not f.get("revealed_state_key")
         and "[ord=" in (f.get("target_selector") or "")
     ]
-    if images or ordinal:
-        saved = saved_copy(conn, page_id)
-        if saved is not None:
-            _add_element_places(saved[0], ordinal)
-            _add_image_locators(saved[0], saved[1], images)
+    if (images or ordinal) and saved.copy is not None:
+        _add_element_places(saved.copy[0], ordinal)
+        _add_image_locators(saved, images)
     # A person's review of each occurrence (decision, issue notes), which
     # the inspector shows and edits beside the circled element. None when
     # there is no review, or the reviews cannot be read.
@@ -563,18 +581,48 @@ def get_page_evidence(
     return {"page": dict(page), "a11y_findings": findings, "image_occurrences": images}
 
 
-def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | None:
-    """The page as the scan read it, and the address it was read at; None if not kept."""
-    row = conn.execute(
-        "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
-    ).fetchone()
-    if row is None or row["rendered_html"] is None:
-        return None
+def saved_copy(
+    conn: sqlite3.Connection, page_id: int, state_key: str = ""
+) -> tuple[bytes, str] | None:
+    """The page as the scan read it, and the address it was read at.
+
+    With ``state_key``, as it was in that page state.
+
+    None if it was not kept, or is damaged.
+    """
+    if state_key:
+        row = conn.execute(
+            """
+            SELECT d.dom, p.final_url, p.url_normalized
+              FROM pages p
+              JOIN page_dom_states d ON d.page_id = p.id
+             WHERE p.id = ? AND d.state_key = ?
+            """,
+            (page_id, state_key),
+        ).fetchone()
+    else:
+        # On its own: a database from before the page states has the pages too.
+        row = conn.execute(
+            "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
+        ).fetchone()
+    body = _unpacked(row[0]) if row is not None else None
+    return None if body is None else (body, str(row[1] or row[2]))
+
+
+def saved_frames(conn: sqlite3.Connection, scan_id: int, page_id: int) -> list[bytes]:
+    """The code of each frame on the page as it loaded, without the damaged ones."""
+    if not has_column(conn, "page_frames", "html"):
+        return []
+    frames = repo.page_frames(conn, scan_id=scan_id, page_id=page_id)
+    return [body for frame in frames if (body := _unpacked(frame.html)) is not None]
+
+
+def _unpacked(saved: bytes | None) -> bytes | None:
+    """``gzip`` raises any of these three, by where the damage is."""
     try:
-        body = gzip.decompress(row["rendered_html"])
-    except (OSError, EOFError):
+        return None if saved is None else gzip.decompress(saved)
+    except (OSError, EOFError, zlib.error):
         return None
-    return body, str(row["final_url"] or row["url_normalized"])
 
 
 def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:
@@ -584,6 +632,8 @@ def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:
     checking the count. A finding the walk cannot confirm keeps no place and
     is located by its markup, as before.
     """
+    if not findings:
+        return
     places = locate_ordinals(
         body,
         [
@@ -604,52 +654,84 @@ def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:
             }
 
 
-def _add_image_locators(body: bytes, base_url: str, images: list[dict[str, Any]]) -> None:
-    """Say which element of the saved copy each image occurrence came from.
+class SavedPage:
+    """A page as the scan saved it. What is asked of its copy is read once.
 
-    Running the extractor's own walk over the saved copy again gives back
-    each stored position's element. The inspector finds that element by its
-    index among elements of its kind and checks the count and the attribute
-    before outlining it. An occurrence gets no locator when the copy and the
-    stored occurrence disagree; the inspector then says it could not find it
-    rather than guess.
+    The page inspector looks for each image on the copy twice: to outline it, and to
+    leave out of its title what somebody typed (:mod:`audit.typed_text`). Each time took
+    a reading of the whole copy (2026-12-24).
+    """
+
+    def __init__(self, conn: sqlite3.Connection, page_id: int) -> None:
+        self.id = page_id
+        self._conn = conn
+
+    @cached_property
+    def copy(self) -> tuple[bytes, str] | None:
+        """:func:`saved_copy` of the page as it loaded."""
+        return saved_copy(self._conn, self.id)
+
+    @cached_property
+    def _images(self) -> tuple[dict[int, ImageElement], dict[int, SvgElement]]:
+        if self.copy is None:
+            return {}, {}
+        body, base_url = self.copy
+        return locate_image_refs(body, base_url), locate_inline_svg_text(body)
+
+    def elements_of(
+        self, images: Sequence[Mapping[str, Any]]
+    ) -> list[ImageElement | SvgElement | None]:
+        """The element of the copy that each of these image occurrences came from.
+
+        Running the extractor's own walk over the copy again gives back each
+        stored position's element. None when the copy and the stored occurrence
+        disagree, never a guess.
+        """
+        refs, svgs = self._images
+        found: list[ImageElement | SvgElement | None] = []
+        for image in images:
+            position = int(image["position"])
+            # The extractor stores inline SVG hits after every image reference.
+            if position < len(refs):
+                element = refs[position]
+                found.append(element if element.alt == image["alt_text"] else None)
+            else:
+                svg = svgs.get(position - len(refs))
+                same = svg is not None and svg.visible_text == image["context_snippet"]
+                found.append(svg if same else None)
+        return found
+
+
+def _add_image_locators(page: SavedPage, images: list[dict[str, Any]]) -> None:
+    """Say where in the saved copy each image occurrence is.
+
+    The inspector finds the element by its index among elements of its kind and
+    checks the count and the attribute before outlining it. One that the copy
+    does not have at its place gets no locator; the inspector then says it could
+    not find it rather than guess.
     """
     if not images:
         return
-    refs = locate_image_refs(body, base_url)
-    svgs = locate_inline_svg_text(body)
-    for image in images:
-        position = int(image["position"])
-        # The extractor stores inline SVG hits after every image reference.
-        if position < len(refs):
-            element = refs[position]
-            if element.alt != image["alt_text"]:
-                continue
-            if element.place is None:
-                # A <noscript> or <template> copy (in practice the no-script
-                # fallback of a lazy-loaded image): not in the copy shown.
-                image["hidden_in_copy"] = True
-            else:
-                image["locator"] = {
-                    "kind": element.tag,
-                    "index": element.place.index,
-                    "total": element.place.total,
-                    "candidate": element.candidate,
-                    "text": None,
-                }
-        elif (svg := svgs.get(position - len(refs))) is not None:
-            if svg.visible_text != image["context_snippet"]:
-                continue
-            if svg.place is None:
-                image["hidden_in_copy"] = True
-            else:
-                image["locator"] = {
-                    "kind": "svg",
-                    "index": svg.place.index,
-                    "total": svg.place.total,
-                    "candidate": None,
-                    "text": svg.visible_text,
-                }
+    for image, element in zip(images, page.elements_of(images), strict=True):
+        if element is None:
+            continue
+        if element.place is None:
+            # A <noscript> or <template> copy (in practice the no-script
+            # fallback of a lazy-loaded image): not in the copy shown.
+            image["hidden_in_copy"] = True
+            continue
+        kind, candidate, text = (
+            (element.tag, element.candidate, None)
+            if isinstance(element, ImageElement)
+            else ("svg", None, element.visible_text)
+        )
+        image["locator"] = {
+            "kind": kind,
+            "index": element.place.index,
+            "total": element.place.total,
+            "candidate": candidate,
+            "text": text,
+        }
 
 
 def _scan_config(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:

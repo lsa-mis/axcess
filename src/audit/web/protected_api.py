@@ -34,7 +34,11 @@ from audit.protected.crypto import ProtectedVault
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.export import ProtectedExportError, render_redacted_protected_report
 from audit.protected.models import (
+    COMPANION_VERSION,
+    COMPANION_VERSION_HEADER,
+    WCAG_SC,
     AgentEnrollmentCreate,
+    CompanionEvent,
     ProtectedPageIndex,
     ProtectedScanCreate,
     ProtectedScanStatus,
@@ -53,6 +57,7 @@ from audit.protected.repository import (
     create_protected_scan,
     find_active_protected_scan_by_seed_locator,
     get_claimed_agent_enrollment,
+    get_protected_left_out,
     get_protected_scan,
     get_protected_scan_for_owner,
     get_protected_work_spec,
@@ -149,42 +154,16 @@ class AgentEventRequest(BaseModel):
     details: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
     page_index: ProtectedPageIndex | None = None
 
-    @field_validator("event_type")
-    @classmethod
-    def validate_event_type(cls, value: str) -> str:
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", value):
-            raise ValueError("event_type must be a lowercase dotted identifier")
-        return value
-
-    @field_validator("details")
-    @classmethod
-    def validate_safe_event_details(
-        cls, values: dict[str, str | int | float | bool | None]
-    ) -> dict[str, str | int | float | bool | None]:
-        # Generic agent-provided diagnostics become a plaintext side channel
-        # for target URLs, selectors, OCR, and user data. Keep the companion
-        # audit vocabulary closed: only two fixed operational limitations may
-        # carry a bounded enum marker.
-        if len(values) > 1:
-            raise ValueError("agent event details are not allowed")
-        return values
-
     @model_validator(mode="after")
-    def keep_index_events_dedicated(self) -> AgentEventRequest:
-        if self.page_index is not None and (
-            self.event_type != "companion.page_indexed" or self.status is not None
-        ):
-            raise ValueError("a protected page index requires its dedicated event type")
-        if self.status is not None:
-            expected_event = _STATUS_EVENT_TYPES[self.status]
-            if self.event_type != expected_event:
-                raise ValueError("protected status requires its dedicated companion event")
-        allowed_details: dict[str, dict[str, str]] = {
-            "companion.alfa_unavailable": {"page": "omitted"},
-            "companion.local_ai_disabled": {"reason": "loopback_required"},
-        }
-        if self.details != allowed_details.get(self.event_type, {}):
-            raise ValueError("agent event details are not allowed for this event")
+    def accept_only_listed_events(self) -> AgentEventRequest:
+        # The list that the companion sends from. Its note says why it is closed:
+        # a name, a status or a detail that is not in it is refused.
+        sent = (self.event_type, self.status, self.details)
+        if not any(sent == (item.event_type, item.status, item.details) for item in CompanionEvent):
+            raise ValueError("the companion can send only the events in the list")
+        is_index = self.event_type == CompanionEvent.PAGE_INDEXED.event_type
+        if is_index != (self.page_index is not None):
+            raise ValueError("a page index and its event go together")
         return self
 
 
@@ -210,16 +189,6 @@ class ProtectedManualCheckUpdate(BaseModel):
     outcome: Literal["not_started", "pass", "fail", "not_tested", "needs_follow_up"]
 
 
-_STATUS_EVENT_TYPES: dict[ProtectedScanStatus, str] = {
-    ProtectedScanStatus.AWAITING_AUTHENTICATION: "companion.manual_authentication_started",
-    ProtectedScanStatus.RUNNING: "companion.authenticated_crawl_started",
-    ProtectedScanStatus.AUTHENTICATION_REQUIRED: "companion.authentication_required",
-    ProtectedScanStatus.COMPLETED: "companion.completed",
-    ProtectedScanStatus.FAILED: "companion.failed",
-    ProtectedScanStatus.INTERRUPTED: "companion.interrupted",
-}
-
-
 def build_protected_router(
     *,
     get_conn: Callable[[], sqlite3.Connection],
@@ -242,7 +211,7 @@ def build_protected_router(
     is that a slow write blocks the loop, which is the trade this codebase
     already makes elsewhere for the same reason.
     """
-    router = APIRouter()
+    router = APIRouter(prefix="/api")
 
     @router.post("/protected-scans", status_code=201)
     async def create_scan(request: Request, body: ProtectedScanRequest) -> dict[str, Any]:
@@ -443,11 +412,13 @@ def build_protected_router(
                 """,
                 (scan_id,),
             ).fetchone()
+            left_out = get_protected_left_out(conn, scan_id=scan_id)
         if record is None:
             raise HTTPException(status_code=403, detail="Protected-report permission required.")
         _browser_report_identity(request, settings, record=record, identity=identity)
         payload = _record_payload(record)
         payload["progress"] = _protected_progress_payload(progress_row)
+        payload["left_out"] = left_out.model_dump()
         return payload
 
     @router.get("/protected-scans/{scan_id:int}/issue-index")
@@ -810,6 +781,12 @@ def build_protected_router(
         active_vault = _require_vault(vault)
         with get_conn() as conn:
             enrollment = await _require_agent(conn, request, settings, enrollment_id)
+            # Before the lease, which holds up every hosted scan until it runs out.
+            if request.headers.get(COMPANION_VERSION_HEADER) != str(COMPANION_VERSION):
+                raise HTTPException(
+                    status_code=412,
+                    detail="Use the same version of Axcess for the service and the helper app.",
+                )
             # Expired heartbeats are an interruption, not a reason to keep a
             # browser session or let its late events mutate this report.
             recover_stale_protected_run_leases(conn)
@@ -881,7 +858,10 @@ def build_protected_router(
             "index_hmac_key": work_spec.index_hmac_key,
             "config": work_spec.config,
             "run_lease_id": run_lease_id,
-            "protection": _record_payload(record),
+            # The record alone. ``_record_payload`` adds a field for the browser,
+            # and the companion refuses a field that the record does not have
+            # (``CompanionWork``): until 2026-12-24 no hosted scan could start.
+            "protection": jsonable_encoder(record),
         }
 
     @router.post("/agents/{enrollment_id}/heartbeat")
@@ -1193,7 +1173,7 @@ def _protected_issue_group_payload(row: sqlite3.Row) -> dict[str, Any]:
         "rule_id": (
             rule_id if re.fullmatch(r"[a-z0-9][a-z0-9_.:-]{0,127}", rule_id) else "unavailable"
         ),
-        "wcag_sc": wcag_sc if re.fullmatch(r"\d\.\d\.\d", wcag_sc) else None,
+        "wcag_sc": wcag_sc if WCAG_SC.fullmatch(wcag_sc) else None,
         "wcag_level": level if level in {"A", "AA", "AAA"} else None,
         "impact": impact if impact in {"critical", "serious", "moderate", "minor"} else None,
         "engine_outcome": outcome if outcome in {"failed", "cant_tell"} else None,

@@ -1681,6 +1681,88 @@
         }
       }
     },
+    "/api/scans/{scan_id}/pages/{page_id}/reviews": {
+      "get": {
+        "summary": "Api Page Reviews",
+        "description": "This page's reviews alone, which the page inspector asks for again while it is open.",
+        "operationId": "api_page_reviews_api_scans__scan_id__pages__page_id__reviews_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "page_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Page Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PageReviewsResponse"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scans/{scan_id}/confirmed-problems": {
+      "get": {
+        "summary": "Api Confirmed Problems",
+        "description": "One issue type's confirmed problems, for the page inspector each time it lists them.\n\nOldest first. For ``page_id``, the likeliest to be repeated there come first\n(``likeliest_first``), because the inspector asks for one part of the list only.\n\nThey are not in the issue type's details. Those take up to 3 seconds on a\nlarge report, and the screens that show them have no use for this list.\n\nA protected report keeps no reviews, so it has none. It is not refused:\n`axcess issue show` reads this first, and shows the details for its owner.",
+        "operationId": "api_confirmed_problems_api_scans__scan_id__confirmed_problems_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "issue_key",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "title": "Issue Key"}
+          },
+          {
+            "name": "page_id",
+            "in": "query",
+            "required": false,
+            "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Id"}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "maximum": 500, "minimum": 1, "default": 500, "title": "Limit"}
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 0, "default": 0, "title": "Offset"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ConfirmedProblemsResponse"}}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/pages/{page_id}/review": {
       "put": {
         "summary": "Api Save Occurrence Review",
@@ -1710,6 +1792,35 @@
             "content": {
               "application/json": {"schema": {"$ref": "#/components/schemas/OccurrenceReviewResponse"}}
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scans/{scan_id}/reviews/undo": {
+      "post": {
+        "summary": "Api Undo Occurrence Review",
+        "description": "Put back all that one saved review changed, but for what is newer.",
+        "operationId": "api_undo_occurrence_review_api_scans__scan_id__reviews_undo_post",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UndoReviewRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UndoReviewResponse"}}}
           },
           "422": {
             "description": "Validation Error",
@@ -1903,7 +2014,7 @@
     "/api/scans/{scan_id}/pages/{page_id}/inspect": {
       "get": {
         "summary": "Api Page Inspect",
-        "description": "Rendered page + DOM for the Page/DOM inspector.\n\nScan-scoped and read-only on the report: refuses running / failed /\ninterrupted scans, login-protected reports, and any target outside the\nscan's recorded scope. Serves the rendered document persisted at scan\ntime when present; otherwise (a predating scan, an over-bound page, or\na scan configured not to store rendered pages) it loads that single\npage once in a throwaway headless Chromium and returns its rendered\nDOM. Nothing is stored by this route, the issue highlight is applied\nclient-side as a CSS outline. The only live fetch is of a URL the scan\nalready recorded, and this route sits behind the existing\naccess-token gate.\n\n``?state=`` asks for one of the DOM states the interaction probe\ncaptured rather than the page as it loaded. It is bounded to the\nprobe's own label cap, since anything longer cannot be a key it wrote.",
+        "description": "Rendered page + DOM for the Page/DOM inspector.\n\nScan-scoped and read-only on the report: refuses running / failed /\ninterrupted scans, login-protected reports, and any target outside the\nscan's recorded scope. Serves the rendered document persisted at scan\ntime when present; otherwise (a predating scan, an over-bound page, or\na scan configured not to store rendered pages) it loads that single\npage once in a throwaway headless Chromium and returns its rendered\nDOM. Nothing is stored by this route, the issue highlight is applied\nclient-side as a CSS outline. The only live fetch is of a URL the scan\nalready recorded, and this route sits behind the existing\naccess-token gate.\n\n``?state=`` asks for one of the DOM states the interaction probe\ncaptured rather than the page as it loaded. The key is compared whole:\nit holds the page's address, the control's element locator and its\nlabel, so it has no fixed length. Cut at 700 characters, as it was, a\nlonger one matched nothing, and the inspector said the report had no\ncopy of a page state it had (4 of 1,848 in real reports, 2026-12-23).",
         "operationId": "api_page_inspect_api_scans__scan_id__pages__page_id__inspect_get",
         "parameters": [
           {
@@ -2163,6 +2274,40 @@
         }
       }
     },
+    "/api/scans/{scan_id}/a11y/by-rule/findings": {
+      "get": {
+        "summary": "Api Scan A11Y By Rule Findings",
+        "description": "One page of a rule's table: the occurrences ``ids`` names, in that order.\n\nThe per-rule rollup has every id of a rule and no rows: with them, a\nlarge report was 193 MB.",
+        "operationId": "api_scan_a11y_by_rule_findings_api_scans__scan_id__a11y_by_rule_findings_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {"type": "integer"},
+              "maxItems": 200,
+              "default": [],
+              "title": "Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/a11y": {
       "get": {
         "summary": "Api Scan A11Y",
@@ -2188,7 +2333,7 @@
     "/api/scans/{scan_id}/a11y/findings": {
       "get": {
         "summary": "Api Scan A11Y Findings",
-        "description": "Drill-down list for a single WCAG SC (or null = best-practice).\n\nOptional ``status`` filter mirrors the Jinja side, pass a\nstatus name to hide already-handled findings; omit (or pass\nempty) for all rows.",
+        "description": "Drill-down list for a single WCAG SC (or null = best-practice).\n\nOptional ``status`` filter mirrors the Jinja side, pass a\nstatus name to hide already-handled findings; omit (or pass\nempty) for all rows.\n\n``total`` is how many rows there are in all, whatever the limit:\nthe list ended at the 200th, and nothing said so.",
         "operationId": "api_scan_a11y_findings_api_scans__scan_id__a11y_findings_get",
         "parameters": [
           {
@@ -2803,7 +2948,7 @@
     "/api/scans/{scan_id}/exports": {
       "get": {
         "summary": "Export Options",
-        "description": "Name, size and draft state of each file the Export panel offers.\n\nEach file is rendered exactly as the download route renders it, with\nthe draft acknowledged as the panel's links acknowledge it, and then\nmeasured. That costs a full render per format (about 1.5 s in total\nfor a 1,718-page scan), which is why the panel asks only when opened.",
+        "description": "Name, size and draft state of each file the Export panel offers.\n\nEach file is rendered exactly as the download route renders it, with\nthe draft acknowledged as the panel's links acknowledge it, and then\nmeasured. That costs a full render per format, which is why the panel\nasks only when opened.",
         "operationId": "export_options_api_scans__scan_id__exports_get",
         "parameters": [
           {
@@ -3177,6 +3322,63 @@
         ],
         "title": "ComparisonRow"
       },
+      "ConfirmedProblem": {
+        "properties": {
+          "review_id": {"type": "integer", "title": "Review Id"},
+          "review_ids": {"items": {"type": "integer"}, "type": "array", "title": "Review Ids"},
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "page_url": {"type": "string", "title": "Page Url"},
+          "page_title": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Page Title"},
+          "title": {"type": "string", "title": "Title"},
+          "words": {"type": "string", "title": "Words"},
+          "kind": {"type": "string", "title": "Kind"},
+          "colors": {
+            "anyOf": [
+              {
+                "prefixItems": [{"type": "string"}, {"type": "string"}],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {"type": "null"}
+            ],
+            "title": "Colors"
+          },
+          "a11y_finding_ids": {"items": {"type": "integer"}, "type": "array", "title": "A11Y Finding Ids"},
+          "page_image_ids": {"items": {"type": "integer"}, "type": "array", "title": "Page Image Ids"},
+          "repeats": {"additionalProperties": {"type": "integer"}, "type": "object", "title": "Repeats"}
+        },
+        "type": "object",
+        "required": [
+          "review_id",
+          "review_ids",
+          "page_id",
+          "page_url",
+          "page_title",
+          "title",
+          "words",
+          "kind",
+          "colors",
+          "a11y_finding_ids",
+          "page_image_ids"
+        ],
+        "title": "ConfirmedProblem",
+        "description": "One element a person confirmed, and how many repeats it has."
+      },
+      "ConfirmedProblemsResponse": {
+        "properties": {
+          "confirmed": {
+            "items": {"$ref": "#/components/schemas/ConfirmedProblem"},
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "total_confirmed": {"type": "integer", "title": "Total Confirmed"}
+        },
+        "type": "object",
+        "required": ["confirmed", "total_confirmed"],
+        "title": "ConfirmedProblemsResponse",
+        "description": "What the occurrences of one issue type can be repeats of, on every page."
+      },
       "ContinueScanRequest": {
         "properties": {
           "user_name": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "User Name"},
@@ -3443,6 +3645,26 @@
         "title": "ElementPlaceModel",
         "description": "The ``index``th of ``total`` elements a plain tag selector matches.\n\nThe inspector's ``ElementPlace``: it outlines that element only when its\nown count of ``selector`` is ``total``."
       },
+      "ElementToInclude": {
+        "properties": {
+          "a11y_finding_ids": {
+            "items": {"type": "integer"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "A11Y Finding Ids"
+          },
+          "page_image_ids": {
+            "items": {"type": "integer"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "Page Image Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ElementToInclude",
+        "description": "The occurrences on one more element of the page, which a \"yes\" includes."
+      },
       "EstimateShare": {
         "properties": {
           "available": {"type": "boolean", "title": "Available"},
@@ -3523,11 +3745,7 @@
       },
       "ExportFormatOption": {
         "properties": {
-          "format": {
-            "type": "string",
-            "enum": ["xlsx", "its", "audit", "brief", "csv", "json"],
-            "title": "Format"
-          },
+          "format": {"type": "string", "enum": ["xlsx", "its"], "title": "Format"},
           "filename": {"type": "string", "title": "Filename"},
           "size_bytes": {"type": "integer", "title": "Size Bytes"}
         },
@@ -4044,6 +4262,20 @@
         "required": ["state", "checked", "total"],
         "title": "MethodCoverage"
       },
+      "MovedRepeats": {
+        "properties": {
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "elements": {"type": "integer", "title": "Elements"}
+        },
+        "type": "object",
+        "required": ["decision", "repeat_of", "elements"],
+        "title": "MovedRepeats",
+        "description": "Repeats of a problem that a save took back, and what they say now."
+      },
       "OccurrenceReviewRequest": {
         "properties": {
           "a11y_finding_ids": {
@@ -4054,30 +4286,78 @@
           },
           "page_image_ids": {"items": {"type": "integer"}, "type": "array", "maxItems": 50, "title": "Page Image Ids"},
           "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat"]}, {"type": "null"}],
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
-          "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"}
+          "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"},
+          "title": {"anyOf": [{"type": "string", "maxLength": 60}, {"type": "null"}], "title": "Title"},
+          "repeat_of": {
+            "anyOf": [
+              {"type": "integer"},
+              {"items": {"type": "integer"}, "type": "array", "maxItems": 500},
+              {"type": "null"}
+            ],
+            "title": "Repeat Of"
+          },
+          "repeat_elements": {
+            "items": {"$ref": "#/components/schemas/ElementToInclude"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "Repeat Elements"
+          }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["decision"],
         "title": "OccurrenceReviewRequest",
         "description": "A person's review of the occurrences on one circled element."
       },
       "OccurrenceReviewResponse": {
         "properties": {
+          "id": {"type": "integer", "title": "Id"},
           "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat"]}, {"type": "null"}],
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
           "notes": {"type": "string", "title": "Notes"},
-          "updated_at": {"type": "string", "title": "Updated At"}
+          "title": {"type": "string", "title": "Title"},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "updated_at": {"type": "string", "title": "Updated At"},
+          "named": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Named"
+          },
+          "kept": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Kept"
+          },
+          "changed": {
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "type": "array",
+            "title": "Changed"
+          },
+          "moved": {
+            "items": {"$ref": "#/components/schemas/MovedRepeats"},
+            "type": "array",
+            "title": "Moved"
+          }
         },
         "type": "object",
-        "required": ["decision", "notes", "updated_at"],
+        "required": [
+          "id",
+          "decision",
+          "notes",
+          "title",
+          "repeat_of",
+          "updated_at",
+          "named",
+          "kept",
+          "changed",
+          "moved"
+        ],
         "title": "OccurrenceReviewResponse",
-        "description": "The review as stored: notes are trimmed and redacted."
+        "description": "The review as stored: notes and title are trimmed and redacted.\n\nThat of the first occurrence the save named. ``named`` has each one's."
       },
       "OpenLink": {
         "properties": {"path": {"type": "string", "title": "Path"}},
@@ -4102,6 +4382,19 @@
         "required": ["page_id", "links", "hidden"],
         "title": "PageHiddenLinksModel",
         "description": "How many of one page's links to the file its saved copy hides."
+      },
+      "PageReviewsResponse": {
+        "properties": {
+          "reviews": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Reviews"
+          }
+        },
+        "type": "object",
+        "required": ["reviews"],
+        "title": "PageReviewsResponse",
+        "description": "The reviews on one page, as they are stored now."
       },
       "PasteText": {
         "properties": {
@@ -4197,6 +4490,7 @@
             "title": "Alfa Cant Tell Total",
             "default": 0
           },
+          "ai_unanswered": {"type": "boolean", "title": "Ai Unanswered", "default": false},
           "findings": {
             "items": {"$ref": "#/components/schemas/ProtectedIndexFinding"},
             "type": "array",
@@ -4296,6 +4590,73 @@
         "type": "object",
         "required": ["id", "seed_url", "started_at"],
         "title": "ReportIdentity"
+      },
+      "ReviewChange": {
+        "properties": {
+          "review_id": {"type": "integer", "title": "Review Id"},
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
+          "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
+          "before": {"$ref": "#/components/schemas/ReviewState"},
+          "after": {"$ref": "#/components/schemas/ReviewState"},
+          "answer_id": {"type": "string", "title": "Answer Id"},
+          "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"}
+        },
+        "type": "object",
+        "required": [
+          "review_id",
+          "page_id",
+          "a11y_finding_id",
+          "page_image_id",
+          "before",
+          "after",
+          "answer_id",
+          "status_change_id"
+        ],
+        "title": "ReviewChange",
+        "description": "What one save did to one occurrence's review.\n\nWith its notes only when the save changed them. A problem that is taken back\nchanges each of its repeats, and never their notes. All of those were in the\nanswer, twice: 4 MB for 500 repeats (2026-12-24)."
+      },
+      "ReviewState": {
+        "properties": {
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "title": {"type": "string", "title": "Title", "default": ""},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "notes": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Notes", "default": ""}
+        },
+        "type": "object",
+        "title": "ReviewState",
+        "description": "What a review says."
+      },
+      "ReviewedOccurrence": {
+        "properties": {
+          "id": {"type": "integer", "title": "Id"},
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "notes": {"type": "string", "title": "Notes"},
+          "title": {"type": "string", "title": "Title"},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "updated_at": {"type": "string", "title": "Updated At"},
+          "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
+          "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"}
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "decision",
+          "notes",
+          "title",
+          "repeat_of",
+          "updated_at",
+          "a11y_finding_id",
+          "page_image_id"
+        ],
+        "title": "ReviewedOccurrence",
+        "description": "The review of one occurrence as it is stored now, and which occurrence that is."
       },
       "RuleCount": {
         "properties": {
@@ -4880,6 +5241,52 @@
         "required": ["added"],
         "title": "TerminalCommandChange",
         "description": "The person's choice in Settings."
+      },
+      "ToPutBack": {
+        "properties": {
+          "review_id": {"type": "integer", "title": "Review Id"},
+          "answer_id": {"type": "string", "title": "Answer Id"},
+          "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"},
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "notes": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Notes"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["review_id", "answer_id", "status_change_id", "decision", "repeat_of", "notes"],
+        "title": "ToPutBack",
+        "description": "What :func:`undo_save` takes for one review that a save changed.\n\nNo more than it needs of a :class:`ReviewChange`: a browser sends one for each of\nthem, and one answer can change thousands. With every note from before and after,\n500 repeats came to 2 MB, and a proxy in front of Axcess can refuse that. nginx takes\n1 MB unless it is told otherwise (2026-12-24)."
+      },
+      "UndoReviewRequest": {
+        "properties": {
+          "changed": {"items": {"$ref": "#/components/schemas/ToPutBack"}, "type": "array", "title": "Changed"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["changed"],
+        "title": "UndoReviewRequest",
+        "description": "What to put back: each review that a save changed, and what it said before."
+      },
+      "UndoReviewResponse": {
+        "properties": {
+          "changed": {
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "type": "array",
+            "title": "Changed"
+          },
+          "kept": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Kept"
+          }
+        },
+        "type": "object",
+        "required": ["changed", "kept"],
+        "title": "UndoReviewResponse",
+        "description": "What the undo did."
       },
       "ValidationError": {
         "properties": {

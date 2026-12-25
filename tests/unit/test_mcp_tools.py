@@ -181,6 +181,13 @@ async def test_a_picture_that_cannot_be_shown_is_said(
     axcess.answer = Picture(b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml", "")
     failed, text = await _call("image_picture", report=2, image_id=5)
     assert (failed, "drawn with code (SVG)" in text) == (True, True)
+    # A small file with more pixels than Axcess reads (audit.image_decode).
+    huge = io.BytesIO()
+    Image.new("1", (12_000, 12_000)).save(huge, "PNG")
+    axcess.answer = Picture(huge.getvalue(), "image/png", "")
+    with pytest.warns(Image.DecompressionBombWarning):
+        failed, text = await _call("image_picture", report=2, image_id=5)
+    assert (failed, "too large" in text) == (True, True)
     monkeypatch.setattr(mcp_tools, "MAX_PICTURE_BYTES", 1000)
     axcess.answer = Picture(_picture((200, 200), "PNG", noise=True), "image/png", "")
     failed, text = await _call("image_picture", report=2, image_id=5)

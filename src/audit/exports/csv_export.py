@@ -21,8 +21,16 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Callable
 
-from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
+from audit import click_paths
+from audit.exports.collector import (
+    ExportA11yFinding,
+    ExportFinding,
+    ExportScan,
+    numbered,
+)
+from audit.labels import REVIEW_LANE_LABELS
 
 CSV_COLUMNS = (
     "finding_kind",
@@ -61,6 +69,15 @@ CSV_COLUMNS = (
     # for other checks and for reports made before Axcess recorded it.
     # Appended last, like revealed_by, so column positions stay stable.
     "axe_core_version",
+    # Every control to operate, in order, ending with revealed_by:
+    # “Menu” → “Help”. Without the ones before it, revealed_by is not on the
+    # page yet. Blank when the scan did not save them. Appended last too.
+    "click_path",
+    # What Issues says of the row's issue type: how sure Axcess is, in the
+    # table's own words ("Mostly sure"), because people filter this file, and
+    # the fix in short steps. Blank steps: nothing to fix, or none written.
+    "how_sure",
+    "how_to_fix",
 )
 
 
@@ -78,7 +95,15 @@ def render_csv(scan: ExportScan) -> str:
 
     for finding in scan.findings:
         if not finding.occurrences:
-            writer.writerow(_image_row(finding, page_url="", alt_text=None, above_fold=False))
+            writer.writerow(
+                _image_row(
+                    finding,
+                    page_url="",
+                    alt_text=None,
+                    above_fold=False,
+                    image_url=finding.image_url,
+                )
+            )
             continue
         for occ in finding.occurrences:
             writer.writerow(
@@ -87,14 +112,45 @@ def render_csv(scan: ExportScan) -> str:
                     page_url=occ.page_url,
                     alt_text=occ.alt_text,
                     above_fold=occ.above_fold,
+                    image_url=occ.image_url,
                 )
             )
 
     for af in scan.a11y_findings:
         writer.writerow(
-            [*_axe_row(af), (scan.axe_core_version or "") if af.pipeline == "axe" else ""]
+            [
+                *_axe_row(af),
+                (scan.axe_core_version or "") if af.pipeline == "axe" else "",
+                click_paths.chain(af.click_path or (), limit=None),
+                *_from_issues(af),
+            ]
         )
 
+    return buf.getvalue()
+
+
+def add_column(
+    rendered: str, header: str, value: str, *, cell: Callable[[str], str] | None = None
+) -> str:
+    """A rendered CSV file with one more column, the same ``value`` in each row.
+
+    For what the whole file has to say: that it is a draft, or redacted. A new
+    column keeps the file rectangular and valid for importers, which can map
+    or ignore it. ``cell`` rewrites every other cell below the headers.
+    """
+    # Python stops at a field over 131,072 characters, a guard for files from
+    # elsewhere. Axcess reads no CSV but the one it has just written, and a Jira
+    # ticket lists every page an image is on: 373,612 characters in one report.
+    # This is the highest limit that Python takes on every system. It stays set:
+    # it holds for every thread, and another export may be reading at this moment.
+    csv.field_size_limit(2**31 - 1)
+    # An empty file gets a header and one row as well.
+    rows = list(csv.reader(io.StringIO(rendered, newline=""))) or [[], []]
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow([*rows[0], header])
+    for row in rows[1:]:
+        writer.writerow([*(map(cell, row) if cell else row), value])
     return buf.getvalue()
 
 
@@ -104,6 +160,7 @@ def _image_row(
     page_url: str,
     alt_text: str | None,
     above_fold: bool,
+    image_url: str,
 ) -> list[str]:
     return [
         "image_of_text",
@@ -119,7 +176,7 @@ def _image_row(
         finding.alt_adequacy,
         "" if alt_text is None else alt_text,
         "true" if above_fold else "false",
-        finding.image_url,
+        image_url,
         finding.content_hash,
         _one_line(finding.ocr_text),
         "" if finding.ocr_confidence is None else f"{finding.ocr_confidence:.2f}",
@@ -133,6 +190,8 @@ def _image_row(
         "",
         "",
         "",  # axe_core_version
+        "",  # click_path
+        *_from_issues(finding),
     ]
 
 
@@ -169,6 +228,11 @@ def _axe_row(af: ExportA11yFinding) -> list[str]:
         af.help_url,
         af.revealed_by or "",
     ]
+
+
+def _from_issues(finding: ExportFinding | ExportA11yFinding) -> list[str]:
+    """The ``how_sure`` and ``how_to_fix`` cells."""
+    return [REVIEW_LANE_LABELS[finding.review_lane], " ".join(numbered(finding.how_to_fix))]
 
 
 def _one_line(value: str | None) -> str:

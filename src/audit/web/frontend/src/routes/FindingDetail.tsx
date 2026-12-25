@@ -24,10 +24,12 @@ import {
   TableHead,
   TableRegion,
 } from "../components/table/Table";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
+import { dialogIsOpen } from "../hooks/useModalDialog";
 import { usePreferences } from "../hooks/usePreferences";
 import { messageDuration } from "../lib/preferences";
 import { STATUS_HELP, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
+import { isTyping } from "../lib/typing";
 
 const STATUSES: FindingStatus[] = [
   "new",
@@ -38,7 +40,10 @@ const STATUSES: FindingStatus[] = [
   "false_positive",
 ];
 
-// 0-5 shortcuts on the detail page for one-key status changes.
+// 0-5 shortcuts on the detail page for one-key status changes. They work, and
+// the page names them, only while Settings > Keyboard shortcuts is On: a
+// shortcut of one character must be possible to turn off (SC 2.1.4 Character
+// Key Shortcuts, Level A).
 const STATUS_KEY_MAP: Record<string, FindingStatus> = {
   "0": "new",
   "1": "reviewing",
@@ -60,9 +65,11 @@ export default function FindingDetailRoute() {
   });
   const [status, setStatus] = useState<FindingStatus | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const prefs = usePreferences();
+  const shortcutsOn = prefs.shortcuts === "on";
   // Settings > Session and message timing: 1.8s, five times that, or until
   // the reader dismisses it.
-  const toastMs = messageDuration(usePreferences().messageTiming, 1800);
+  const toastMs = messageDuration(prefs.messageTiming, 1800);
   const showToast = useCallback(
     (message: string) => {
       setToast(message);
@@ -79,8 +86,7 @@ export default function FindingDetailRoute() {
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.setStatus(id, next, rationale || undefined),
     onSuccess: (_, { next }) => {
-      qc.invalidateQueries({ queryKey: ["finding", id] });
-      qc.invalidateQueries({ queryKey: ["findings"] });
+      decisionsChanged(qc);
       showToast(`Status changed to ${STATUS_LABEL[next]}`);
     },
     onError: () => {
@@ -89,8 +95,9 @@ export default function FindingDetailRoute() {
     },
   });
 
-  const attemptSave = useCallback((next: FindingStatus) => {
-    const rationale = requestStatusRationale(next, `image #${id}`);
+  const attemptSave = useCallback(async (next: FindingStatus) => {
+    setToast(null);
+    const rationale = await requestStatusRationale(next, `image #${id}`, [id]);
     if (rationale === null) {
       setStatus(data?.status ?? null);
       showToast("Status not changed");
@@ -101,25 +108,22 @@ export default function FindingDetailRoute() {
   }, [data?.status, id, save, showToast]);
 
   useEffect(() => {
+    if (!shortcutsOn) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-      const target = ev.target as HTMLElement | null;
-      if (
-        target &&
-        (/^(input|textarea|select)$/i.test(target.tagName) ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      // Not from behind a dialog: 0 and 1 need no reason, so they would save.
+      if (dialogIsOpen()) return;
+      if (isTyping(ev.target)) return;
       const mapped = STATUS_KEY_MAP[ev.key];
       if (mapped) {
         ev.preventDefault();
-        attemptSave(mapped);
+        // Held down, a key saves once, not again and again.
+        if (!ev.repeat) attemptSave(mapped);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [attemptSave]);
+  }, [attemptSave, shortcutsOn]);
   const occurrences = useMemo(() => data?.occurrences ?? [], [data]);
   const resetKey = useMemo(
     () => occurrences.map((o) => `${o.page_id}:${o.page_url}`).join(","),
@@ -289,11 +293,18 @@ export default function FindingDetailRoute() {
                 onChange={(next) => setStatus(next as FindingStatus)}
                 options={STATUSES.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
               />
+              {/* `busy`, not `disabled`, also with nothing new to save. A saved
+                  status makes the button unavailable at once, so it lost focus
+                  each time it did its work, and "Status not changed" after a
+                  cancelled reason was never said (heard with Orca,
+                  2026-12-08). It looks as it did, and Tab now stops on it,
+                  where it says it is not available (SC 2.4.3 Focus Order,
+                  Level A). */}
               <Button
                 variant="primary"
                 size="lg"
                 onClick={() => status && attemptSave(status)}
-                disabled={save.isPending || status === data.status}
+                busy={save.isPending || status === data.status}
               >
                 Save status
               </Button>
@@ -304,16 +315,18 @@ export default function FindingDetailRoute() {
               <span className="font-semibold text-fg">{STATUS_OPTION_LABEL[status ?? data.status]}:</span>{" "}
               {STATUS_HELP[status ?? data.status]}
             </p>
-            <p className="mt-2 text-2xs text-fg-muted">
-              Or press a number key:{" "}
-              {Object.entries(STATUS_KEY_MAP).map(([key, value], index) => (
-                <span key={key}>
-                  {index > 0 && ", "}
-                  <kbd>{key}</kbd> {STATUS_OPTION_LABEL[value]}
-                </span>
-              ))}
-              .
-            </p>
+            {shortcutsOn && (
+              <p className="mt-2 text-2xs text-fg-muted">
+                Or press a number key:{" "}
+                {Object.entries(STATUS_KEY_MAP).map(([key, value], index) => (
+                  <span key={key}>
+                    {index > 0 && ", "}
+                    <kbd>{key}</kbd> {STATUS_OPTION_LABEL[value]}
+                  </span>
+                ))}
+                .
+              </p>
+            )}
           </Card>
         </div>
       </div>

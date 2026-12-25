@@ -15,7 +15,7 @@ The auditor's question is not "how many states." It is:
 * **Coverage**, of the controls this page exposes, which were operated, and
   what stopped the rest?  (``scan_interaction_runs``)
 * **Provenance**, for this finding, what had to be clicked to see it?
-  (``page_a11y_findings.revealed_by``)
+  (``page_a11y_findings.revealed_by``, and :mod:`audit.click_paths` for every click)
 * **Reproduction**, how does a developer get back to it?  (:func:`reproduction_step`)
 
 Three states are deliberately distinguishable and must never collapse into one
@@ -29,8 +29,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from audit import click_paths
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES, click_through_states
 
 # Bounds the probe reports in ``scan_interaction_runs.limits``, mapped to
@@ -117,6 +119,8 @@ class InteractionCoverage:
     controls_operated: int
     blocked_controls: int
     dialogs_stuck: int
+    #: Occurrences that show only after a click, without those a person marked
+    #: "not a problem": no report counts one (the developer's rule, 2026-12-23).
     findings_revealed: int
     pages: list[PageInteraction] = field(default_factory=list)
 
@@ -186,25 +190,33 @@ class InteractionCoverage:
             "cross-origin embeds, and states with no observable DOM change are outside "
             f"what {CLICK_THROUGH} can reach and still require manual testing."
         )
-        # Stated wherever Click-Through numbers appear: the rescan comparison comes
-        # from the image pipeline only, so a click-revealed barrier missing from
-        # a later scan is not evidence that anyone fixed it.
+        # Stated wherever Click-Through numbers appear: a later scan can stop
+        # before the same click, so a click-revealed barrier missing from it is
+        # not evidence that anyone fixed it.
         out.append(
-            f"{CLICK_THROUGH} findings are not yet compared across scans. If one is absent "
-            "from a later report, confirm the fix directly, absence is not proof of repair."
+            "If a problem behind a click is absent from a later report, confirm the fix "
+            "directly, absence is not proof of repair."
         )
         return out
 
 
-def reproduction_step(revealed_by: str | None) -> str:
+def reproduction_step(revealed_by: str | None, click_path: Sequence[str] | None = None) -> str:
     """How a developer gets back to this finding, in one imperative sentence."""
-    if not revealed_by:
+    clicks = click_paths.known(click_path, revealed_by)
+    if not clicks:
         return "Load the page."
-    return f'Load the page, then activate "{revealed_by}".'
+    return f"Load the page, then activate {click_paths.in_a_sentence(clicks)}."
 
 
-def load(conn: sqlite3.Connection, scan_id: int) -> InteractionCoverage:
-    """Project one scan's click-through coverage from the stored evidence."""
+def load(
+    conn: sqlite3.Connection, scan_id: int, *, without_not_a_problem: bool = False
+) -> InteractionCoverage:
+    """Project one scan's click-through coverage from the stored evidence.
+
+    ``without_not_a_problem`` leaves what a person marked "Not a problem" out
+    of ``findings_revealed``, for a file that does not mention it (the LSA
+    audit report). The written report does, in its Appendix A, so it counts it.
+    """
     scan = conn.execute(
         "SELECT config_json, interaction_pages_probed, interaction_states_total "
         "FROM scans WHERE id = ?",
@@ -226,8 +238,9 @@ def load(conn: sqlite3.Connection, scan_id: int) -> InteractionCoverage:
     findings_revealed = int(
         conn.execute(
             "SELECT COUNT(*) FROM page_a11y_findings "
-            "WHERE scan_id = ? AND revealed_by IS NOT NULL AND revealed_by != ''",
-            (scan_id,),
+            "WHERE scan_id = ? AND revealed_by IS NOT NULL AND revealed_by != '' "
+            "AND NOT (? AND status = 'false_positive')",
+            (scan_id, without_not_a_problem),
         ).fetchone()[0]
         or 0
     )

@@ -11,13 +11,19 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from collections import Counter
+from typing import Any
 
+import pytest
+
+from audit import evaluation
 from audit.analyzer.semantic.extractor import extract_headings, extract_links, locate_ordinals
 from audit.db import repo
-from audit.evaluation import get_page_evidence
+from audit.evaluation import get_page_evidence, saved_copy
 from audit.extractor.html_images import extract_image_refs, locate_image_refs
 from audit.extractor.places import Place
 from audit.extractor.svg_text import find_inline_svg_text, locate_inline_svg_text
+from audit.image_addresses import fill_report
 from audit.web import image_findings_queries, issues
 
 BASE = "https://example.com/page"
@@ -37,7 +43,7 @@ def test_image_places_follow_the_extractor_positions_in_document_order() -> None
     places = locate_image_refs(body, BASE)
     assert sorted(places) == [ref.position for ref in refs]
     by_candidate = {(p.tag, p.candidate): p for p in places.values()}
-    # selectolax lists every img before any picture source; the places are
+    # The walk lists every img before any picture source; the places are
     # the browser's document order all the same.
     assert by_candidate[("img", "/a.png")].place == Place("img", 0, 3)
     assert by_candidate[("source", "/a.webp")].place == Place("picture > source", 0, 1)
@@ -83,7 +89,7 @@ def test_ai_review_ordinals_name_the_analyzed_element() -> None:
         ("9.9.9", links[1].selector, links[1].snippet),
         ("2.4.4", "a#top", links[1].snippet),
     ]
-    # selectolax lists h1 before h2, so the h2 that comes first is ord 1.
+    # The walk lists every h1 before any h2, so the h2 that comes first is ord 1.
     assert headings["Second level first"].selector == "h2[ord=1]"
     assert locate_ordinals(body, findings) == [
         Place("h2", 0, 1),
@@ -210,6 +216,43 @@ def test_page_evidence_names_each_image_and_ai_review_element(tmp_db: sqlite3.Co
     assert semantic["element_place"] == {"selector": "a", "index": 1, "total": 2}
 
 
+@pytest.mark.parametrize("results", [1, 0], ids=["an AI result", "none"])
+def test_page_evidence_reads_the_saved_copy_once(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, results: int
+) -> None:
+    """The titles, the images' places and those of the AI review's results all need it.
+    Each read it again, the last one for no result too (2026-12-24)."""
+    scan_id, page_id = _seed_page(tmp_db)
+    # The images are looked up for their titles when their addresses are known.
+    assert fill_report(tmp_db, scan_id) == 4
+    if not results:
+        tmp_db.execute("DELETE FROM page_a11y_findings")
+    read: Counter[str] = Counter()
+
+    def count(name: str) -> None:
+        real = getattr(evaluation, name)
+
+        def counted(*args: Any) -> Any:
+            read[name] += 1
+            return real(*args)
+
+        monkeypatch.setattr(evaluation, name, counted)
+
+    for name in ("saved_copy", "locate_image_refs", "locate_inline_svg_text", "locate_ordinals"):
+        count(name)
+    evidence = get_page_evidence(tmp_db, scan_id=scan_id, page_id=page_id)
+    assert evidence is not None
+    assert [image["words"] for image in evidence["image_occurrences"]] == [
+        "Sale ends Friday",
+        "Example",
+        "Sale ends Friday",
+        "Sale ends Friday",
+    ]
+    assert read == Counter(
+        saved_copy=1, locate_image_refs=1, locate_inline_svg_text=1, locate_ordinals=results
+    )
+
+
 def test_page_evidence_without_a_saved_copy_names_nothing(tmp_db: sqlite3.Connection) -> None:
     scan_id, page_id = _seed_page(tmp_db)
     tmp_db.execute("UPDATE pages SET rendered_html = NULL WHERE id = ?", (page_id,))
@@ -218,6 +261,16 @@ def test_page_evidence_without_a_saved_copy_names_nothing(tmp_db: sqlite3.Connec
     assert {i["locator"] for i in evidence["image_occurrences"]} == {None}
     assert {i["hidden_in_copy"] for i in evidence["image_occurrences"]} == {False}
     assert [f["element_place"] for f in evidence["a11y_findings"]] == [None]
+
+
+def test_a_database_from_before_the_page_states_has_the_copy_of_the_page(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """New code can run before the migrations are applied. 0028 adds both of these."""
+    _scan_id, page_id = _seed_page(tmp_db)
+    tmp_db.execute("ALTER TABLE page_a11y_findings DROP COLUMN revealed_state_key")
+    tmp_db.execute("DROP TABLE page_dom_states")
+    assert saved_copy(tmp_db, page_id) == (CAPTURE, BASE)
 
 
 def test_image_issue_key_matches_the_issue_rows() -> None:

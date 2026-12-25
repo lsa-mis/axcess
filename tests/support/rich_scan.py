@@ -6,8 +6,11 @@
 downloads it through the real export route. It lives under ``tests/support``
 so those modules share one seed instead of importing it from each other.
 
-The scan reaches the paths the small image-pipeline fixture does not: more
-issues than the workbook has tabs for, non-card issues on several pages, an
+The scan reaches the paths the small image-pipeline fixture does not. Some
+were made for the issue workbook the LSA audit report replaced in December
+2026 (its tabs, its Page References sheet and its screenshots); they stay
+because the other exports still read the same data: more
+issues than the workbook had tabs for, non-card issues on several pages, an
 inline SVG compared against its text snippet, an axe rule with no
 documentation link, a CSV field holding a bare carriage return, an expert
 evaluation with manual evidence (with and without references), a
@@ -137,6 +140,33 @@ def dom_finding(
             screenshot_hash,
         ),
     )
+
+
+def second_result(
+    conn: sqlite3.Connection, finding_id: int, *, failure_summary: str | None = None
+) -> int:
+    """Record the same element once more, and give the new result's number.
+
+    As the Alfa check can, deep in a page: it cuts a long path, so two elements
+    have the same locator and code, and only their results' keys differ.
+    """
+    conn.execute(
+        """
+        INSERT INTO page_a11y_findings
+            (page_id, scan_id, pipeline, criterion_sc, rule_id, wcag_sc, wcag_scs,
+             wcag_level, impact, help, help_url, target_selector, failure_summary,
+             html_snippet, target_hash, status, engine_outcome, revealed_by,
+             revealed_state_key, screenshot_hash)
+        SELECT page_id, scan_id, pipeline, criterion_sc, rule_id, wcag_sc, wcag_scs,
+               wcag_level, impact, help, help_url, target_selector,
+               coalesce(?, failure_summary), html_snippet, target_hash || ' again',
+               status, engine_outcome, revealed_by, revealed_state_key, screenshot_hash
+          FROM page_a11y_findings
+         WHERE id = ?
+        """,
+        (failure_summary, finding_id),
+    )
+    return int(conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0])
 
 
 def seed_rich_scan(conn: sqlite3.Connection) -> int:
@@ -535,39 +565,45 @@ def seed_rich_scan(conn: sqlite3.Connection) -> int:
 
 
 def seed_rich_reviews(conn: sqlite3.Connection, scan_id: int) -> None:
-    """A person's reviews on the rich scan, so the ITS technical review has rows.
+    """A person's reviews on the rich scan, so both Excel files have rows.
 
-    Reported, with notes; reported without notes (the workbook then uses the
-    issue's title); a repeat (left out of the workbook); and a reported
-    image. Separate from :func:`seed_rich_scan`, which many tests use with
-    no reviews at all.
+    Confirmed, with notes and a title; confirmed without them (the ITS
+    technical review then uses the issue's title); a repeat of the first one,
+    which both files leave out and the LSA audit report counts with it; "not a
+    problem", as that occurrence's status already says, which neither file
+    mentions; and a confirmed image. Separate from :func:`seed_rich_scan`,
+    which many tests use with no reviews at all.
     """
     from audit.occurrence_reviews import save_review
 
-    def finding(target: str) -> tuple[int, int]:
-        row = conn.execute(
+    def review(target: str, decision: str, notes: str, **more: Any) -> int:
+        """Review the occurrence with this locator, and give the review's number."""
+        finding_id, page_id = conn.execute(
             "SELECT id, page_id FROM page_a11y_findings WHERE scan_id = ? AND target_selector = ? "
             "ORDER BY id LIMIT 1",
             (scan_id, target),
         ).fetchone()
-        return int(row[0]), int(row[1])
-
-    for target, decision, notes in (
-        ("p > span.muted", "report", "Muted grey text on white fails contrast."),
-        ("footer small", "report", ""),
-        (".details p", "repeat", "Same muted text as the home page."),
-        ("nav > a:nth-child(1)", "report", "The first menu link has no name."),
-    ):
-        finding_id, page_id = finding(target)
-        save_review(
+        return save_review(
             conn,
             scan_id=scan_id,
-            page_id=page_id,
-            a11y_finding_ids=[finding_id],
+            page_id=int(page_id),
+            a11y_finding_ids=[int(finding_id)],
             page_image_ids=[],
             decision=decision,  # type: ignore[arg-type]
             notes=notes,
-        )
+            **more,
+        ).id
+
+    muted = review(
+        "p > span.muted",
+        "report",
+        "Muted grey text on white fails contrast.",
+        title="Muted grey text",
+    )
+    review("footer small", "report", "")
+    review(".details p", "repeat", "Same muted text as the home page.", repeat_of=muted)
+    review("label.hint", "not_a_problem", "Hint text for a turned off field.")
+    review("nav > a:nth-child(1)", "report", "The first menu link has no name.")
     image = conn.execute(
         "SELECT pi.id, pi.page_id FROM page_images pi JOIN pages p ON p.id = pi.page_id "
         "JOIN findings f ON f.image_id = pi.image_id AND f.scan_id = p.scan_id "

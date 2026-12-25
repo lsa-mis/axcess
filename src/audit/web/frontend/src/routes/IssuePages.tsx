@@ -1,10 +1,10 @@
 import { Link, useLocation, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../api/client";
 import ConformanceBadge from "../components/ConformanceBadge";
 import IssuePagesTable from "../components/IssuePagesTable";
 import ReportHeader from "../components/ReportHeader";
 import { Card, EmptyState, LinkButton, StatusMessage } from "../components/ui";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { useScanQuery } from "../hooks/useScanQuery";
 
 export { ISSUE_PAGES_VIEW, issueInspectorPath } from "../components/IssuePagesTable";
@@ -28,8 +28,7 @@ export default function IssuePagesRoute() {
 
   const scanQuery = useScanQuery(id);
   const detailQuery = useQuery({
-    queryKey: ["issue-detail", id, key],
-    queryFn: () => api.getIssueDetail(id, key),
+    ...issueDetailQuery(id, key),
     enabled: Number.isFinite(id) && !!key,
   });
 

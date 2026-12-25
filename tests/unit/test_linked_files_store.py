@@ -224,6 +224,37 @@ async def test_errors_are_reported_not_raised() -> None:
         assert (await fetch_file(client, "https://a.test/x.pdf")).outcome == "timed_out"
 
 
+def test_a_link_with_a_class_of_only_spaces_keeps_the_pages_files(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """It raised IndexError into the crawl, which then listed none of the
+    page's files and followed none of its links."""
+    from audit.crawler.url_policy import build_scope
+    from audit.linked_files.tracker import LinkedFileTracker
+
+    scan_id, page_id = _scan_and_page(tmp_db, "site.test")
+    tracker = LinkedFileTracker(
+        tmp_db,
+        scan_id=scan_id,
+        scope=build_scope("https://site.test/"),
+        allow_subdomains=False,
+    )
+    tracker.record_page(
+        page_id=page_id,
+        base_url="https://site.test/",
+        body=b'<a href="/fees.pdf">Fees</a><a class=" " href="/dates.pdf">Dates</a>',
+    )
+    rows = tmp_db.execute(
+        "SELECT f.url, r.link_text FROM linked_file_refs r "
+        "JOIN linked_files f ON f.id = r.file_id WHERE r.page_id = ? ORDER BY f.url",
+        (page_id,),
+    )
+    assert [tuple(row) for row in rows] == [
+        ("https://site.test/dates.pdf", "Dates"),
+        ("https://site.test/fees.pdf", "Fees"),
+    ]
+
+
 async def test_a_page_does_not_wait_for_its_pdfs(tmp_db: sqlite3.Connection) -> None:
     """queue_page returns at once; the download runs in the background and
     calls back when done, so the crawl's worker goes on to the next page."""

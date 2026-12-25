@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverDate } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,15 +17,17 @@ import {
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
-import ElementReview, { type ReviewDraft } from "../components/ElementReview";
+import HighlightKey from "../components/HighlightKey";
+import ElementReview, { type Draft, type DraftChange, type ShownProblem } from "../components/ElementReview";
 import ElementInformation, { HIDDEN_NOTE_CLASS } from "../components/ElementInformation";
 import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import { IssueGuidance } from "../components/IssueEvidence";
-import { ApiError, api } from "../api/client";
+import { api } from "../api/client";
 import type {
-  OccurrenceReview,
+  ConfirmedProblems,
   PageEvidence,
   PageInspection,
+  ReviewsSaved,
   SavedFrame,
   SavedStyles,
   SuggestionAvailability,
@@ -42,7 +44,9 @@ import {
   LinkButton,
   pageEvidencePath,
   Select, StatusMessage } from "../components/ui";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { useAiRemoved } from "../hooks/useAiSetup";
+import { usePreferences } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { cn } from "../lib/cn";
 import { suggestIssueNotes } from "../lib/suggestedNotes";
@@ -57,7 +61,6 @@ import {
   drawsNoBox,
   findTargetElement,
   focusInCopy,
-  HIGHLIGHT_CLASS,
   markCurrent,
   noteCurrent,
   normalizeWhitespace,
@@ -66,12 +69,34 @@ import {
   spotlight,
   type ElementDescription,
   type HighlightResult,
+  type HighlightStep,
   type Target,
   type Unreachable,
 } from "../lib/highlightTargets";
+import { counted } from "../lib/counted";
+import { flaggedIn, letPress, showLooks } from "../lib/markLayer";
+import type { MarkLook } from "../lib/markLook";
+import type { InspectorDrawer } from "../lib/preferences";
+import {
+  belongsTo,
+  confirmedProblems,
+  elementReview,
+  includedAtOnce,
+  occurrenceById,
+  occurrenceKey,
+  occurrencesOf,
+  pageOccurrences,
+  problemName,
+  problemOf,
+  type Elsewhere,
+  type ReviewedOccurrence,
+  type ReviewElement,
+  type StoredReview,
+} from "../lib/repeatGroups";
 import { checkFingerprint, looksDifferent } from "../lib/styleFingerprint";
 import { withSavedFrames } from "../lib/savedFrames";
-import { OPENS_NEW_WINDOW } from "../lib/terms";
+import { INSPECTOR_DRAWER_LABEL, OPENS_NEW_WINDOW } from "../lib/terms";
+import { decisionsChanged } from "../statusDecision";
 
 type TabId = "page" | "dom";
 
@@ -112,6 +137,10 @@ export default function InspectorRoute() {
   const layout = checkLayout && asChecked ? checkLayout : null;
   const directSelector = params.get("selector");
   const directSnippet = params.get("snippet");
+  // The occurrence that such a link is for, or 0: its element can have others,
+  // and other elements can have the same code. For an image, its place on this page
+  // (``axcess issue show`` gives such links).
+  const directOccurrence = Number(params.get("occurrence"));
   // Opened from a Documents row: mark the links on this page to that file
   // (the report's Documents tab), not an issue's occurrences.
   const fileParam = params.get("file");
@@ -162,7 +191,12 @@ export default function InspectorRoute() {
   // The findings that belong to the issue being reviewed on this page. For the
   // ?issue= path this is every finding of the issue (an issue can have several
   // occurrences on one page); for a direct selector/snippet it is that one
-  // finding. Only these are highlighted, not other issues on the page.
+  // finding, and those of its issue type with the same selector or code. Only
+  // these are highlighted, not other issues on the page: when several rules failed
+  // on the element, the one of the row that was opened, or the first where an older
+  // link does not say which row. The review was for all of them and listed the
+  // first one's problems, so a repeat of one was saved for the others too, of no
+  // problem at all (2026-12-23).
   const currentFindings = useMemo(() => {
     if (!pageEvidence) return [];
     if (issueKey) {
@@ -170,12 +204,20 @@ export default function InspectorRoute() {
         (f) => findingInIssue(f, issueKey) && (f.target_selector || f.html_snippet),
       );
     }
-    return pageEvidence.a11y_findings.filter(
+    const found = pageEvidence.a11y_findings.filter(
       (f) =>
         (directSelector && f.target_selector === directSelector) ||
         (directSnippet && f.html_snippet === directSnippet),
     );
-  }, [pageEvidence, issueKey, directSelector, directSnippet]);
+    const meant = found.find(({ id }) => id === directOccurrence) ?? found[0];
+    return found.filter((f) => f.issue_key === meant.issue_key);
+  }, [pageEvidence, issueKey, directSelector, directSnippet, directOccurrence]);
+  // The one that the link is for, by its name ("opens in the page inspector,
+  // occurrence 1234"). The inspector opens on its page state and its element, and
+  // Previous and Next go to the others. Until 2026-12-24 it opened on the first of
+  // them: from the row of the third of three equal buttons, the answer was saved
+  // for the first.
+  const directFinding = currentFindings.find(({ id }) => id === directOccurrence);
 
   // The images to outline on this page, which carry no selector: an Images
   // with text issue's occurrences, or every place one image (``?image=``)
@@ -359,47 +401,54 @@ export default function InspectorRoute() {
   const [checked, setChecked] = useState<{
     versions: string;
     missing: ReadonlyMap<string, MissingCount>;
-  }>(() => ({ versions: "", missing: new Map() }));
+    /** Page states with the issue that have no copy to look in: the scan saved
+     *  none, or it did not load. Nothing steps to what they hold. */
+    uncounted: number;
+  }>(() => ({ versions: "", missing: new Map(), uncounted: 0 }));
   const missingByState = checked.missing;
-  // How many flagged elements each page state's saved copy holds, by state
-  // key ("" for page load), for the stepper that goes through all of them.
-  // From the checks below for the page states not on screen, and from the
-  // highlight for the one on screen. Kept with the page and issue they are
-  // for (``openingScope``), and only added to, so a count once known stays.
-  const [stepCounts, setStepCounts] = useState<{ scope: string; counts: ReadonlyMap<string, number> }>(() => ({
+  // The flagged elements each page state's saved copy holds, by state key
+  // ("" for page load): the stepper goes through all of them, and a person
+  // reviews each. From the checks below for the page states not on screen,
+  // and from the highlight for the one on screen. Kept with the page and
+  // issue they are for (``openingScope``), and only added to, so a page state
+  // once known stays.
+  const [stepElements, setStepElements] = useState<{ scope: string; byState: ElementsByState }>(() => ({
     scope: "",
-    counts: new Map(),
+    byState: new Map(),
   }));
-  const recordElements = useCallback((scope: string, entries: [string, number][]) => {
-    setStepCounts((previous) => {
-      const base = previous.scope === scope ? previous.counts : new Map<string, number>();
-      if (previous.scope === scope && entries.every(([key, count]) => base.get(key) === count)) return previous;
-      const next = new Map(base);
-      for (const [key, count] of entries) next.set(key, count);
-      return { scope, counts: next };
+  const recordElements = useCallback((scope: string, entries: [string, ReviewElement[]][]) => {
+    setStepElements((previous) => {
+      const base: ElementsByState = previous.scope === scope ? previous.byState : new Map();
+      if (previous.scope === scope && entries.every(([key, elements]) => sameElements(base.get(key), elements))) {
+        return previous;
+      }
+      return { scope, byState: new Map([...base, ...entries]) };
     });
   }, []);
-  // Where to open when the URL does not say. An issue present at page load
-  // opens there. One found only after clicks opens on the first state (in
-  // the order the probe reached them) whose capture actually holds its
-  // element, so the reviewer lands on the defect highlighted rather than on
-  // a document that cannot contain it; if none does, on the first state
-  // that holds the issue at all. Undefined while that is still being worked
-  // out, and decided once per page and issue so the view never jumps.
+  // Where to open when the URL does not say. A link to one occurrence opens
+  // where that one is. An issue present at page load opens there. One found
+  // only after clicks opens on the first state (in the order the probe reached
+  // them) whose capture actually holds its element, so the reviewer lands on
+  // the defect highlighted rather than on a document that cannot contain it; if
+  // none does, on the first state that holds the issue at all. Undefined while
+  // that is still being worked out, and decided once per page and issue so the
+  // view never jumps.
   const settled =
     stateCaptures.every((query) => query.isSuccess || query.isError) &&
     checked.versions === captureVersions;
   const autoState: string | null | undefined = !evidenceReady
     ? undefined
-    : !issueOnlyAfterClicks
-      ? null
-      : settled
-        ? (checkedStates.find((key) => {
-            const count = missingByState.get(key);
-            return count != null && count.missing < count.total;
-          }) ?? checkedStates[0])
-        : undefined;
-  const openingScope = [scan, page, issueKey, directSelector, directSnippet, imageHash].join("\n");
+    : directFinding
+      ? directFinding.revealed_state_key || null
+      : !issueOnlyAfterClicks
+        ? null
+        : settled
+          ? (checkedStates.find((key) => {
+              const count = missingByState.get(key);
+              return count != null && count.missing < count.total;
+            }) ?? checkedStates[0])
+          : undefined;
+  const openingScope = [scan, page, issueKey, directSelector, directSnippet, directOccurrence, imageHash].join("\n");
   const [opening, setOpening] = useState<{ scope: string; state: string | null } | null>(null);
   useEffect(() => {
     if (autoState !== undefined && opening?.scope !== openingScope) {
@@ -456,7 +505,7 @@ export default function InspectorRoute() {
   // Each copy is read once for one set of targets: the checks run again as
   // every other page state's copy arrives, and parsing a big page takes a
   // moment, so 35 page states would otherwise be read hundreds of times.
-  const counted = useRef(
+  const countedCopies = useRef(
     new Map<string, { inspection: PageInspection; targets: Target[]; result: ReturnType<typeof countFound> }>(),
   );
   useEffect(() => {
@@ -472,16 +521,20 @@ export default function InspectorRoute() {
     scheduleIdle(() => {
       if (cancelled) return;
       const next = new Map<string, MissingCount>();
-      const elements: [string, number][] = [];
+      const elements: [string, ReviewElement[]][] = [];
+      let uncounted = 0;
       for (const [key, inspection, failed] of captures) {
         const stateTargets = targets.filter((target) => (target.stateKey ?? "") === key);
         // A state that was never captured has its own message; there is no
         // document to be missing anything from, and nothing to step to.
         if (!inspection?.render.ok || !inspection.render.dom_html || !stateTargets.length) {
-          if (inspection || failed) elements.push([key, 0]);
+          if (inspection || failed) {
+            elements.push([key, []]);
+            uncounted += 1;
+          }
           continue;
         }
-        const known = counted.current.get(key);
+        const known = countedCopies.current.get(key);
         const result =
           known?.inspection === inspection && known.targets === targets
             ? known.result
@@ -494,11 +547,11 @@ export default function InspectorRoute() {
                 ),
                 stateTargets,
               );
-        counted.current.set(key, { inspection, targets, result });
+        countedCopies.current.set(key, { inspection, targets, result });
         next.set(key, { missing: stateTargets.length - result.found, total: stateTargets.length });
-        elements.push([key, result.elements]);
+        elements.push([key, result.steps.map((step) => reviewElement(step, stateTargets))]);
       }
-      setChecked({ versions, missing: next });
+      setChecked({ versions, missing: next, uncounted });
       recordElements(scope, elements);
     });
     return () => {
@@ -630,6 +683,10 @@ export default function InspectorRoute() {
   );
   // What the status lines below are actually talking about.
   const hasScopedTarget = scopedTargets.length > 0;
+  // The occurrence that the link is for, in its own page state.
+  const directTarget = scopedTargets.find(({ findingIds, imageOccurrenceId }) =>
+    [...(findingIds ?? []), imageOccurrenceId].includes(directOccurrence),
+  );
 
   /**
    * Why a target is missing from this capture, or null when drift is still the
@@ -692,6 +749,8 @@ export default function InspectorRoute() {
   // the copy that had focus, or, failing that, the toolbar above the copy.
   const beforeCopyRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  // Empty until the answers in Manual review need it to stay in place.
+  const roomAboveRef = useRef<HTMLDivElement | null>(null);
   // Whether focus is in the saved copy, or was when the browser window
   // lost focus: only focus coming in from the app moves to the flagged
   // element, not focus coming back to the copy after switching apps.
@@ -706,6 +765,15 @@ export default function InspectorRoute() {
     };
     document.addEventListener("focusin", remember);
     return () => document.removeEventListener("focusin", remember);
+  }, []);
+  // Until when a press on an outline does nothing (``pressOutline``).
+  const quietUntil = useRef(0);
+  useEffect(() => {
+    const pressed = () => {
+      quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
+    };
+    document.addEventListener("pointerdown", pressed, true);
+    return () => document.removeEventListener("pointerdown", pressed, true);
   }, []);
 
   // The captured markup is shown via `srcDoc`, which gives the frame no
@@ -742,6 +810,9 @@ export default function InspectorRoute() {
   // the frame never waits forever.
   const [highlight, setHighlight] = useState<HighlightResult | null>(null);
   const highlightRequest = useRef(0);
+  // Which elements have an answer, for the outlines the copy opens with. Read
+  // when the copy is made: answers given later change its look, not the copy.
+  const answeredRef = useRef<(element: ReviewElement) => boolean>(() => false);
 
   useEffect(() => {
     highlightRequest.current += 1;
@@ -758,10 +829,12 @@ export default function InspectorRoute() {
     const scope = openingScope;
     scheduleIdle(() => {
       if (request !== highlightRequest.current) return; // superseded
-      const result = buildHighlightedHtml(html, scopedTargets);
+      const result = buildHighlightedHtml(html, scopedTargets, (step) =>
+        answeredRef.current(reviewElement(step, scopedTargets)),
+      );
       setHighlight(result);
-      // The page state on screen counts what its highlight found.
-      recordElements(scope, [[key, result.found]]);
+      // The page state on screen has what its highlight found.
+      recordElements(scope, [[key, result.steps.map((step) => reviewElement(step, scopedTargets))]]);
     });
     // The page state and scope change with the document and its targets.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -807,9 +880,15 @@ export default function InspectorRoute() {
   activeKeyRef.current = activeStateKey;
   // The page state whose copy the frame has opened on a flagged element.
   const landedRef = useRef<string | null>(null);
+  // How each flagged element in the copy looks, and what a press on its
+  // outline does, for the same reason.
+  const looksRef = useRef<MarkLook[]>([]);
+  const pressRef = useRef<((index: number) => void) | null>(null);
   // Where this page state's elements start among the page's, and how many
   // the page has: the box's number ("4 of 15") is the stepper's.
   const numberingRef = useRef({ before: 0, total: 0 });
+  // The flagged element the reader is on (``pageMark``).
+  const pageMarkRef = useRef(0);
 
   // Best-effort: if the sandbox permits contentDocument access, bring the
   // highlighted element into view. Never required, the outline is baked in.
@@ -820,15 +899,20 @@ export default function InspectorRoute() {
       try {
         const doc = frameRef.current?.contentDocument;
         if (doc) {
-          // The first outlined element in document order, so the view and
+          // The outlined element the stepper is on, so the view and
           // "Flagged element 1 of N" agree; the targets themselves when the
           // highlights are hidden. A page state the stepper came to opens on
           // the element it was going to: its last one after Previous.
           const landing = arrivalRef.current;
           const going = landing && !landing.done && landing.key === (activeKeyRef.current ?? "");
-          const marks = doc.querySelectorAll(`.${HIGHLIGHT_CLASS}`).length;
+          const marks = flaggedIn(doc).length;
           const index = going ? Math.max(0, Math.min(landing.index, marks - 1)) : 0;
-          if (showMark(doc, index)) {
+          // The copy can be read and stepped through while its pictures still
+          // load, and this runs after them. A reader who has gone on stays
+          // where they are. Until 2026-12-24 the box went back to the first
+          // element, while the count and Manual review stayed on the other:
+          // an answer was then saved for an element that was not shown.
+          if (showMark(doc, going ? index : pageMarkRef.current)) {
             landedRef.current = activeKeyRef.current ?? "";
             if (going) {
               setPageMark(index);
@@ -837,7 +921,7 @@ export default function InspectorRoute() {
             return;
           }
           let el: Element | null = null;
-          for (const t of scopedTargets) {
+          for (const t of directTarget ? [directTarget, ...scopedTargets] : scopedTargets) {
             if (el) break;
             el = findTargetElement(doc, t);
           }
@@ -853,7 +937,7 @@ export default function InspectorRoute() {
       if (attempt < 10) window.setTimeout(tryScroll, 60);
     };
     tryScroll();
-  }, [scopedTargets]);
+  }, [scopedTargets, directTarget]);
 
   // Whether the saved copy is a page drawn on a drawing area (canvas), which
   // it cannot keep: said under the frame, highlights or not, since no
@@ -934,6 +1018,7 @@ export default function InspectorRoute() {
       //   the whole page); the frame's name then does not promise it.
       // - The page's own tab order is not changed: the element gets
       //   tabindex="-1" only if it needs one to take focus (focusInCopy).
+      if (doc) letPress(doc, pressRef);
       inCopyRef.current = false;
       let pointer = false;
       const pressed = () => {
@@ -1004,7 +1089,9 @@ export default function InspectorRoute() {
   // developer's request, 2026-12-15; it said screen reader users gain most,
   // since every extra press costs them more). The first time, all are
   // closed, as the developer chose on 2026-11-27, so the page copy starts
-  // near the top.
+  // near the top. Settings can name one that is open on every page instead
+  // (2026-12-23, lib/settingsCatalog.ts); another one the reader opens then
+  // stays open until they inspect another page.
   // From 2026-12-01 to 2026-12-03 Element information opened by itself when
   // the page hid the element, because the reason sat only in that closed
   // section and under the copy. Since the "Where the highlight is" note
@@ -1019,7 +1106,11 @@ export default function InspectorRoute() {
   // as when the page hid it (the developer's request, 2026-12-03; see the
   // note's comment in the View bar).
   const noteStandsOut = elementHidden || drawsNoBox(currentElement?.where ?? null);
-  const [openDrawer, setOpenDrawer] = useState(() => readOpenDrawer());
+  const { inspectorDrawer } = usePreferences();
+  const [openDrawer, setOpenDrawer] = useState(() => drawerOpenFirst(inspectorDrawer));
+  // This component stays when the address changes to another page, and Search
+  // can change the setting from here.
+  useEffect(() => setOpenDrawer(drawerOpenFirst(inspectorDrawer)), [page, inspectorDrawer]);
   const chooseDrawer = (key: string) => {
     setOpenDrawer(key);
     try {
@@ -1035,7 +1126,7 @@ export default function InspectorRoute() {
    * the document has no outlined elements (highlights off, or none found).
    */
   function showMark(doc: Document, index: number, centre = true): boolean {
-    const marks = Array.from(doc.querySelectorAll<HTMLElement>(`.${HIGHLIGHT_CLASS}`));
+    const marks = flaggedIn(doc);
     if (marks.length === 0) {
       spotlight(null, "", doc);
       noteCurrent(doc, null, "");
@@ -1043,6 +1134,7 @@ export default function InspectorRoute() {
       return false;
     }
     marks.forEach((mark, i) => markCurrent(mark, i === index));
+    showLooks(doc, looksRef.current);
     const target = marks[index] ?? null;
     // Numbered as the stepper numbers it: across the page's page states, so
     // the box and the stepper never give one element two numbers.
@@ -1059,207 +1151,298 @@ export default function InspectorRoute() {
   }
 
   // Which outlined element the reader is on, for Previous / Next in the
-  // saved copy, as HTML view has. Back to the first whenever the
-  // frame's document changes.
+  // saved copy, as HTML view has.
   const [pageMark, setPageMark] = useState(0);
-  useEffect(() => setPageMark(0), [srcDoc]);
+  pageMarkRef.current = pageMark;
+
+  // One stepper for the whole page: Previous and Next go on into the next
+  // page state that holds the issue, in the Page state list's order, and
+  // the list then shows that page state (FlaggedStepper says why).
+  const activeKey = activeStateKey ?? "";
+  const arriving = arrival !== null && !arrival.done;
+  const elementsByState = stepElements.scope === openingScope ? stepElements.byState : NO_ELEMENTS;
+  const stateElements = elementsByState.get(activeKey) ?? [];
+  // Where this page state opens: on the occurrence that the link is for, else on
+  // the first. Back to it whenever the frame's document changes, and before that
+  // is painted: a press on Next could come first otherwise, and be undone.
+  const directAt = stateElements.findIndex(({ a11yIds, imageIds }) =>
+    [...a11yIds, ...imageIds].includes(directOccurrence),
+  );
+  const opensAt = Math.max(0, directAt);
+  useLayoutEffect(() => setPageMark(opensAt), [srcDoc, opensAt]);
+  const walkKeys = useMemo(
+    () =>
+      reviewing
+        ? [
+            ...(issueAtLoad ? [""] : []),
+            ...offeredStates.filter((state) => findingStateKeys.has(state.state_key)).map((state) => state.state_key),
+          ]
+        : [],
+    [reviewing, issueAtLoad, offeredStates, findingStateKeys],
+  );
+  // Page load without a saved copy is counted only once the reader has seen
+  // it: counting it would load the live site (``loadCheck``). Until then it is one
+  // of the page states that are not counted. Manual review said "All 2 checked"
+  // though nobody had looked at page load (2026-12-24).
+  const countable = (key: string) => key !== "" || key === activeKey || loadCheck;
+  const notRead = walkKeys.filter((key) => !elementsByState.has(key));
+  const counting = notRead.some(countable);
+  const uncounted = checked.uncounted + notRead.filter((key) => !countable(key)).length;
+  const groups = (walkKeys.length > 0 ? walkKeys : [activeKey])
+    .map((key) => ({ key, count: elementsByState.get(key)?.length ?? 0 }))
+    .filter((group) => group.count > 0 || group.key === activeKey);
+  const startOf = (key: string) => {
+    let start = 0;
+    for (const group of groups) {
+      if (group.key === key) return start;
+      start += group.count;
+    }
+    return start;
+  };
+  const pageTotal = groups.reduce((total, group) => total + group.count, 0);
+  const activeBefore = startOf(activeKey);
+  const activeCount = stateElements.length;
+  numberingRef.current = { before: activeBefore, total: pageTotal };
+  const stepIndex = arrival && !arrival.done ? startOf(arrival.key) + arrival.index : activeBefore + pageMark;
+  const acrossStates = walkKeys.length > 1;
 
   // A person's review of the element the reader is on: every occurrence of
   // the issue outlined there, in this page state, gets the same review.
   const queryClient = useQueryClient();
-  // Unsaved edits, by element, while this page is open: they outlast
-  // Previous / Next. Leaving the page discards them, after asking
-  // first (UnsavedReviewsGuard).
-  const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
-  // Reviews saved while this page is open, by element. Kept here rather than
-  // written into the page evidence: changing that data re-runs the
-  // highlighting, which rebuilds this panel (losing the "Saved." message)
-  // and moves the saved copy under the reader.
-  const [savedReviews, setSavedReviews] = useState<Record<string, OccurrenceReview>>({});
-  // Each outlined element the stepper steps through, as the occurrences it
-  // stands for: the unit a review is saved for.
-  const reviewElements = (highlight?.steps ?? []).map((step) => {
-    const targets = step.targets
-      .map((index) => scopedTargets[index])
-      .filter((target): target is Target => Boolean(target));
-    const a11yIds = [...new Set(targets.flatMap((target) => target.findingIds ?? []))];
-    const imageIds = [
-      ...new Set(
-        targets.flatMap((target) =>
-          target.imageOccurrenceId === undefined ? [] : [target.imageOccurrenceId],
+  // Issue notes as typed, by element, and titles, by the confirmed problem they
+  // name, until they are stored. They save by themselves a moment later
+  // (ElementReview), also after Previous or Next.
+  const [notesDrafts, setNotesDrafts] = useState<Record<string, Draft>>({});
+  const [titleDrafts, setTitleDrafts] = useState<Record<number, Draft>>({});
+  // Reviews saved while this page is open, by occurrence, over the ones it
+  // opened with. Kept here rather than written into the page evidence:
+  // changing that data re-runs the highlighting, which rebuilds this panel
+  // (losing the "Saved." message) and moves the saved copy under the reader.
+  const [savedReviews, setSavedReviews] = useState<Record<string, StoredReview>>({});
+  const openedReviews = useMemo(
+    () =>
+      Object.fromEntries<StoredReview | null>([
+        ...(pageEvidence?.a11y_findings ?? []).map((f) => [occurrenceKey("a11y", f.id), f.review] as const),
+        ...(pageEvidence?.image_occurrences ?? []).map(
+          (image) => [occurrenceKey("image", image.occurrence_id), image.review] as const,
         ),
-      ),
-    ];
-    return { key: `${a11yIds.join(",")}|${imageIds.join(",")}`, a11yIds, imageIds };
-  });
-  type ReviewElement = (typeof reviewElements)[number];
-  const storedReview = (element: ReviewElement): OccurrenceReview | null =>
-    savedReviews[element.key] ??
-    pageEvidence?.a11y_findings.find((f) => element.a11yIds.includes(f.id) && f.review)?.review ??
-    pageEvidence?.image_occurrences.find(
-      (image) => element.imageIds.includes(image.occurrence_id) && image.review,
-    )?.review ??
-    null;
-  const currentReviewElement = reviewElements[pageMark] ?? { key: "|", a11yIds: [], imageIds: [] };
-  const reviewFindingIds = currentReviewElement.a11yIds;
-  const reviewImageIds = currentReviewElement.imageIds;
-  const reviewKey = currentReviewElement.key;
-  const savedReview = storedReview(currentReviewElement);
-  const canReview = reviewing && reviewFindingIds.length + reviewImageIds.length > 0;
+      ]),
+    [pageEvidence],
+  );
+  // What the stepper goes through, in all page states. On its way to another
+  // one, it is already on that one's element.
+  const pageElements = groups.flatMap((group) => elementsByState.get(group.key) ?? []);
+  const reviewOf = (key: string): StoredReview | null => savedReviews[key] ?? openedReviews[key] ?? null;
+  const reviewedOccurrences = (element: ReviewElement): ReviewedOccurrence[] =>
+    occurrencesOf(element).map((occurrence) => ({ occurrence, review: reviewOf(occurrence.key) }));
+  const storedReview = (element: ReviewElement) => elementReview(reviewedOccurrences(element));
+  const answered = (element: ReviewElement) => Boolean(storedReview(element)?.decision);
+  const currentReviewElement = pageElements[stepIndex];
+  const canBeReviewed = (element: ReviewElement | undefined) =>
+    reviewing && element !== undefined && element.a11yIds.length + element.imageIds.length > 0;
+  const canReview = canBeReviewed(currentReviewElement);
   // The issue's plain-language title, for the suggested notes. The same
   // query, and so the same cache, as the issue page the reader came from.
   const { data: issueDetail } = useQuery({
-    queryKey: ["issue-detail", scan, issueKey, "occurrences_desc"],
-    queryFn: () => api.getIssueDetail(scan, issueKey ?? "", "occurrences_desc"),
+    ...issueDetailQuery(scan, issueKey ?? ""),
     // Not only while reviewing: the header's "Issue type:" line and the
     // Issue guidance caret use it too.
     enabled: Boolean(issueKey),
     staleTime: 60_000,
   });
+  // The confirmed problems of the issue type, which others can be repeats of.
+  // Opened for one element (``?selector=``), the issue type is that element's.
+  // An older link can name it in short ("alfa:sia-r111"), so its occurrences
+  // say what it is. They are asked for on their own, and again each time the list
+  // of them opens, since another window can have changed them. The issue type's
+  // details do not have them: those take up to 3 seconds on a large report, and a
+  // late answer would move the list under a press. When they cannot be loaded
+  // again, the list says so itself, beside the ones it had. So they are not among
+  // the queries that one notice speaks for (hooks/reportRefresh.ts).
+  const reviewedType = currentFindings[0]?.issue_key ?? issueKey ?? null;
+  const confirmedKey = ["confirmed-problems", scan, reviewedType];
+  const confirmed = useQuery({
+    // By page: a very long list starts with what this one repeats. Until it is here,
+    // the list is the one that another page has loaded. That also stays when this one
+    // cannot be loaded. As ``placeholderData`` it would go, and what a repeat is of.
+    queryKey: [...confirmedKey, page],
+    queryFn: () => api.getConfirmedProblems(scan, reviewedType ?? "", page),
+    initialData: () => queryClient.getQueriesData<ConfirmedProblems>({ queryKey: confirmedKey }).at(-1)?.[1],
+    initialDataUpdatedAt: 0,
+    enabled: reviewing && reviewedType !== null,
+    select: confirmedIn,
+  });
+  const otherPages: Elsewhere =
+    // First whether the last try failed: the list from before it is still here.
+    confirmed.isError
+      ? confirmed.isFetching
+        ? "loading"
+        : "failed"
+      : (confirmed.data?.which ?? (reviewedType === null ? "all" : "loading"));
+  const facts = useMemo(() => pageOccurrences(pageEvidence), [pageEvidence]);
+  /** The kinds of all the results on an element. It can have several: two pieces
+   *  of text in one paragraph, or the files of one image. */
+  const kindsOn = (element: ReviewElement) =>
+    [...new Set(occurrencesOf(element).map(({ key }) => facts.get(key)?.kind ?? key))].sort().join();
+  // What the scan recorded about the element the reader is on: its first result.
+  const currentFacts = currentReviewElement && facts.get(occurrencesOf(currentReviewElement)[0]?.key);
+  // Those of the same kind as this element first: it most likely repeats one.
+  const problems = confirmedProblems({
+    pageId: page,
+    occurrences: [...facts.values()].filter((one) => one.issue_key === reviewedType),
+    reviewOf,
+    elements: pageElements,
+    reported: confirmed.data?.problems ?? [],
+    elsewhere: otherPages,
+    seedUrl: scanData?.seed_url ?? "",
+    drafts: titleDrafts,
+  }).sort((a, b) => Number(b.kind === currentFacts?.kind) - Number(a.kind === currentFacts?.kind));
+  // The other elements of its kind with no answer yet, which a "yes" can
+  // include (ElementReview). Only in its own page state: the saved copy
+  // outlines them, so the reader sees what a "yes" would do. Only with the same
+  // kinds of results, no more and no fewer: one that this element lacks is no
+  // repeat of anything here, and needs a look of its own. Going by the first
+  // result alone hid the others from the report (2026-12-24). Nor one with an
+  // answer to a part of it, which a list can give: the rest was made a repeat
+  // beside a "no" (2026-12-24). Ticked or not is as they left it, for checks that
+  // failed apart from those that could not tell.
+  const [includes, setIncludes] = useState({ failed: true, cantTell: false });
+  const ofOutcome = currentFacts?.cant_tell ? "cantTell" : "failed";
+  const including = includes[ofOutcome];
+  // The confirmed problem whose elements are ringed, when it is not the one of
+  // the answer: pointed at in the list, or having its title changed.
+  const [shownProblem, setShownProblem] = useState<ShownProblem | null>(null);
+  // How many times the reader went to an element by pressing its outline.
+  const [came, setCame] = useState(0);
+  const kinds = currentReviewElement ? kindsOn(currentReviewElement) : "";
+  const like =
+    canReview && !answered(currentReviewElement)
+      ? includedAtOnce(
+          ((arriving ? elementsByState.get(arrival.key) : stateElements) ?? []).filter(
+            (one) =>
+              one.key !== currentReviewElement.key &&
+              reviewedOccurrences(one).every(({ review }) => !review?.decision) &&
+              kindsOn(one) === kinds,
+          ),
+        )
+      : [];
+  // How each flagged element in the copy looks (lib/markLook.ts). A ring shows
+  // what goes with the element the reader is on: the problem of its answer with
+  // all its repeats, or what a "yes" will include. While they point at a
+  // problem in the list it is that one, with what would join it, and while they
+  // change a title only the ones it is the title of. Only while Manual review is
+  // open, which is where all of that is said and chosen.
+  const ringed =
+    problems.find(({ ids }) => ids.includes(shownProblem?.id ?? -1)) ??
+    (currentReviewElement ? problemOf(storedReview(currentReviewElement), problems) : null);
+  const joining = new Set(including && shownProblem?.joining !== false ? like.map(({ key }) => key) : []);
+  const looks = stateElements.map((element): MarkLook => {
+    const on = reviewedOccurrences(element);
+    return {
+      checked: Boolean(elementReview(on)?.decision),
+      grouped:
+        openDrawer === "review" && (joining.has(element.key) || (ringed !== null && belongsTo(ringed, on))),
+    };
+  });
+  looksRef.current = looks;
+  answeredRef.current = answered;
+  const looksSaid = looks.map(({ checked: done, grouped }) => `${done}${grouped}`).join();
+  useEffect(() => {
+    try {
+      const doc = frameRef.current?.contentDocument;
+      // Before the copy has loaded, it does this itself (``showMark``).
+      if (doc && flaggedIn(doc).length === looksRef.current.length) showLooks(doc, looksRef.current);
+    } catch {
+      // Opaque document: the outlines stay as they were when it opened.
+    }
+  }, [looksSaid]);
   // Issue notes suggested from the scan: page state, element, problem.
   const activeState = data?.states.find((state) => state.state_key === activeStateKey) ?? null;
   const suggestedNotes =
-    canReview && currentElement && issueDetail
+    canReview && !arriving && currentElement && issueDetail
       ? suggestIssueNotes({
           clickChain: activeState ? clickChain(activeState) : null,
           kind: currentElement.kind,
           text: currentElement.text,
           title: issueDetail.row.title,
           details: currentFindings
-            .filter((f) => reviewFindingIds.includes(f.id))
+            .filter((f) => currentReviewElement.a11yIds.includes(f.id))
             .map((f) => f.failure_summary ?? ""),
         })
       : "";
-  const setReviewDraft = (next: ReviewDraft | undefined) =>
-    setReviewDrafts((drafts) => {
-      const rest = { ...drafts };
-      delete rest[reviewKey];
-      return next ? { ...rest, [reviewKey]: next } : rest;
+  const setNotesDraft = (key: string, change: DraftChange) =>
+    setNotesDrafts((drafts) => withDraft(drafts, key, change));
+  const setTitleDraft = (problem: number, change: DraftChange) =>
+    setTitleDrafts((drafts) => withDraft(drafts, problem, change));
+  const reviewsRead = useRef(0);
+  /** Show what a save or an undo did at once, all of it that is on this page. */
+  const reviewSaved = ({ changed, kept, named = [] }: ReviewsSaved, titled: boolean) => {
+    // A read that is still under way can be older than this.
+    reviewsRead.current += 1;
+    setSavedReviews((reviews) => {
+      const next = { ...reviews };
+      for (const change of changed) {
+        const { key } = occurrenceById(change);
+        // Another page reads its own when it opens.
+        if (!(key in openedReviews)) continue;
+        const was = next[key] ?? openedReviews[key] ?? NO_REVIEW;
+        next[key] = { ...was, ...change.after, notes: change.after.notes ?? was.notes, id: change.review_id };
+      }
+      for (const review of [...named, ...kept]) {
+        const { key } = occurrenceById(review);
+        if (key in openedReviews) next[key] = review;
+      }
+      return next;
     });
-  // The saved review is shown at once, from the server's answer. The page
-  // evidence is marked stale without refetching it now, so the next visit
-  // reads the stored review.
-  const reviewsChanged = () => {
-    void queryClient.invalidateQueries({
-      queryKey: ["page-evidence", scan, page],
-      refetchType: "none",
-    });
-    // The issue's counts (checked, reported) feed "Mark … as repeats".
-    void queryClient.invalidateQueries({ queryKey: ["issue-detail", scan, issueKey] });
+    // Notes and titles save as they are typed, and change no count and no
+    // status. What they show in is marked out of date without loading it now,
+    // so the next visit reads them.
+    void queryClient.invalidateQueries({ queryKey: ["page-evidence", scan], refetchType: "none" });
+    if (!titled) return;
+    // A title of a problem on another page is not among this page's reviews.
+    const titles = new Map(named.map(({ id, title }) => [id, title]));
+    queryClient.setQueriesData<ConfirmedProblems>({ queryKey: confirmedKey }, (was) =>
+      was && {
+        ...was,
+        confirmed: was.confirmed.map((one) => ({ ...one, title: titles.get(one.review_id) ?? one.title })),
+      },
+    );
+    // A list that is still on its way can be from before this title, and put the old one
+    // back on screen (2026-12-24). So it is asked for again.
+    void queryClient.invalidateQueries({ queryKey: confirmedKey, fetchStatus: "fetching" });
   };
-  const reviewSaved = (review: OccurrenceReview) => {
-    setSavedReviews((reviews) => ({ ...reviews, [reviewKey]: review }));
-    reviewsChanged();
+  /** Show what another window has answered on this page since it was opened.
+   *  When that cannot be read, the screen stays as it is until the next time. */
+  const readReviews = async () => {
+    reviewsRead.current += 1;
+    const read = reviewsRead.current;
+    const now = await api.getPageReviews(scan, page).catch(() => null);
+    if (now && read === reviewsRead.current) reviewSaved({ changed: [], kept: now.reviews }, false);
   };
-  // How many elements on this page have a review not saved yet, for the
-  // question before the page is left (UnsavedReviewsGuard). A draft is kept
-  // only while it differs from the saved review, except one whose suggested
-  // notes were emptied, which saving would not change: compared again here.
-  // The key holds the element's occurrence ids (see ``reviewElements``).
-  const unsavedReviews = Object.entries(reviewDrafts).filter(([key, draft]) => {
-    const [a11y, images] = key.split("|");
-    const stored = storedReview({
-      key,
-      a11yIds: a11y ? a11y.split(",").map(Number) : [],
-      imageIds: images ? images.split(",").map(Number) : [],
-    });
-    return draft.decision !== (stored?.decision ?? null) || draft.notes !== (stored?.notes ?? "");
-  }).length;
+  // The elements, by their number, whose issue notes are not stored yet, for
+  // the question before the page is left (UnsavedReviewsGuard). A box a
+  // person emptied keeps an empty draft, which is stored: compared here.
+  const unsavedNotes = pageElements.flatMap((element, place) => {
+    const draft = notesDrafts[element.key];
+    return draft && draft.text.trim() !== (storedReview(element)?.notes ?? "") ? [place + 1] : [];
+  });
+  // The same for titles, by what they say. Only a confirmed problem has one, so
+  // when it is not one any more its draft is not waiting to be saved. It stays
+  // for "Undo answer".
+  const unsavedTitles = problems.filter(({ typed, title, words }) => {
+    const text = typed?.trim();
+    return text !== undefined && text !== title && text !== (title || words);
+  });
+  const saveFailed =
+    Object.values(notesDrafts).some(({ failure }) => failure) || problems.some(({ id }) => titleDrafts[id]?.failure);
 
-  // "Mark … as repeats": every element the stepper steps through in this
-  // page state that has no decision yet and no unsaved edit. Offered only
-  // once a person has reported an element of this issue, anywhere in the
-  // report: a repeat is a repeat of one already reported, and marking
-  // everything before that would leave the issue out of the ITS export.
-  const notCheckedElements = reviewElements.filter(
-    (element) => !storedReview(element)?.decision && !reviewDrafts[element.key],
-  );
-  const reportedInIssue =
-    (issueDetail?.pages.reduce((total, p) => total + (p.reported_count ?? 0), 0) ?? 0) +
-    Object.values(savedReviews).filter((review) => review.decision === "report").length;
-  // The elements the last "Mark … as repeats" changed, with the review each
-  // had before, so it can be taken back exactly.
-  const [lastRepeats, setLastRepeats] = useState<
-    { element: ReviewElement; before: OccurrenceReview | null }[]
-  >([]);
-  // A bulk change's outcome, said in the review region's status line.
-  const [bulkMessage, setBulkMessage] = useState<{ text: string; error?: boolean } | null>(null);
-  useEffect(() => setBulkMessage(null), [reviewKey]);
-  // A new page or page state is a new set of elements; its undo goes too.
-  useEffect(() => setLastRepeats([]), [page, activeStateKey]);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  // The counts beside the question: every element of the page, as the stepper
+  // counts them.
+  const reviewCounts = {
+    checked: pageElements.filter((element) => storedReview(element)?.decision).length,
+    total: pageElements.length,
+  };
 
-  /** Save one decision for many elements, notes kept, in requests the server accepts. */
-  const saveDecision = async (elements: ReviewElement[], decision: "repeat" | null) => {
-    const a11y = elements.flatMap((element) => element.a11yIds);
-    const images = elements.flatMap((element) => element.imageIds);
-    for (let start = 0; start < a11y.length; start += REVIEW_BATCH) {
-      await api.saveOccurrenceReview(scan, page, {
-        a11y_finding_ids: a11y.slice(start, start + REVIEW_BATCH),
-        page_image_ids: [],
-        decision,
-        notes: null,
-      });
-    }
-    for (let start = 0; start < images.length; start += REVIEW_BATCH) {
-      await api.saveOccurrenceReview(scan, page, {
-        a11y_finding_ids: [],
-        page_image_ids: images.slice(start, start + REVIEW_BATCH),
-        decision,
-        notes: null,
-      });
-    }
-  };
-  const markRepeats = async () => {
-    if (bulkBusy || notCheckedElements.length === 0) return;
-    const elements = notCheckedElements;
-    const before = elements.map((element) => ({ element, before: storedReview(element) }));
-    setBulkBusy(true);
-    try {
-      await saveDecision(elements, "repeat");
-      const now = new Date().toISOString();
-      setSavedReviews((reviews) => ({
-        ...reviews,
-        ...Object.fromEntries(
-          before.map(({ element, before: was }) => [
-            element.key,
-            { decision: "repeat" as const, notes: was?.notes ?? "", updated_at: now },
-          ]),
-        ),
-      }));
-      setLastRepeats(before);
-      setBulkMessage({ text: `${plural(elements.length, "element")} marked as repeats.` });
-      reviewsChanged();
-    } catch (error) {
-      setBulkMessage({ text: `Axcess could not mark them as repeats. ${errorText(error)} Try again.`, error: true });
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-  const undoRepeats = async () => {
-    if (bulkBusy || lastRepeats.length === 0) return;
-    setBulkBusy(true);
-    try {
-      await saveDecision(lastRepeats.map(({ element }) => element), null);
-      const now = new Date().toISOString();
-      setSavedReviews((reviews) => ({
-        ...reviews,
-        ...Object.fromEntries(
-          lastRepeats.map(({ element, before: was }) => [
-            element.key,
-            { decision: null, notes: was?.notes ?? "", updated_at: now },
-          ]),
-        ),
-      }));
-      setBulkMessage({ text: `${plural(lastRepeats.length, "element")} set back to not checked yet.` });
-      setLastRepeats([]);
-      reviewsChanged();
-    } catch (error) {
-      setBulkMessage({ text: `Axcess could not take them back. ${errorText(error)} Try again.`, error: true });
-    } finally {
-      setBulkBusy(false);
-    }
-  };
   // The occurrence an AI suggestion is asked for: the first one on the
   // element the reader is on. Occurrences sharing an element are of the same
   // issue on the same markup, so one suggestion fixes them all.
@@ -1330,14 +1513,19 @@ export default function InspectorRoute() {
       currentOccurrence &&
       (suggestions?.enabled || suggestionsBlocked || hasSaved),
   );
-  const showReview = Boolean(showHighlights && highlightedCount > 0 && currentElement && canReview);
-  const goToPageMark = (index: number) => {
+  // The review stays while the stepper is on its way to another page state, so
+  // focus stays on the answer that was pressed (ElementReview, ``waiting``).
+  const showReview =
+    showHighlights && canReview && (arriving || (highlightedCount > 0 && currentElement !== null));
+  const goToPageMark = (index: number, hold = false) => {
     const bounded = Math.max(0, Math.min(highlightedCount - 1, index));
     setPageMark(bounded);
     try {
       const doc = frameRef.current?.contentDocument;
       if (!doc) return;
-      showMark(doc, bounded);
+      const held = hold && allInView(flaggedIn(doc)[bounded]);
+      if (held) stopCentering();
+      showMark(doc, bounded, !held);
     } catch {
       // Opaque document: the outlines are baked in, only the stepping is lost.
     }
@@ -1359,46 +1547,9 @@ export default function InspectorRoute() {
     [scopedTargets],
   );
 
-  // One stepper for the whole page: Previous and Next go on into the next
-  // page state that holds the issue, in the Page state list's order, and
-  // the list then shows that page state (FlaggedStepper says why).
-  const activeKey = activeStateKey ?? "";
-  const arriving = arrival !== null && !arrival.done;
-  const elementCounts = stepCounts.scope === openingScope ? stepCounts.counts : NO_COUNTS;
-  const walkKeys = useMemo(
-    () =>
-      reviewing
-        ? [
-            ...(issueAtLoad ? [""] : []),
-            ...offeredStates.filter((state) => findingStateKeys.has(state.state_key)).map((state) => state.state_key),
-          ]
-        : [],
-    [reviewing, issueAtLoad, offeredStates, findingStateKeys],
-  );
-  // Page load without a saved copy is counted only once the reader has seen
-  // it: counting it would load the live site (``loadCheck``).
-  const countable = (key: string) => key !== "" || key === activeKey || loadCheck;
-  const counting = walkKeys.some((key) => countable(key) && !elementCounts.has(key));
-  const groups = (walkKeys.length > 0 ? walkKeys : [activeKey])
-    .map((key) => ({ key, count: elementCounts.get(key) ?? 0 }))
-    .filter((group) => group.count > 0 || group.key === activeKey);
-  const startOf = (key: string) => {
-    let start = 0;
-    for (const group of groups) {
-      if (group.key === key) return start;
-      start += group.count;
-    }
-    return start;
-  };
-  const pageTotal = groups.reduce((total, group) => total + group.count, 0);
-  const activeBefore = startOf(activeKey);
-  const activeCount = elementCounts.get(activeKey) ?? 0;
-  numberingRef.current = { before: activeBefore, total: pageTotal };
-  const stepIndex = arrival && !arrival.done ? startOf(arrival.key) + arrival.index : activeBefore + pageMark;
-  const acrossStates = walkKeys.length > 1;
-
-  /** Go to element ``index`` of the page, counted across its page states. */
-  const goToElement = (index: number) => {
+  /** Go to element ``index`` of the page, counted across its page states.
+   *  ``hold``: leave the copy where it is when all of the element shows. */
+  const goToElement = (index: number, hold = false) => {
     let rest = index;
     for (const group of groups) {
       if (rest < group.count) {
@@ -1407,7 +1558,7 @@ export default function InspectorRoute() {
           // Pressed again before the copy opened: it opens there instead.
           if (going) {
             if (tab === "page") setArrival({ ...going, index: rest });
-          } else goToPageMark(rest);
+          } else goToPageMark(rest, hold);
         } else if (!(going && tab === "dom")) {
           setArrival({ key: group.key, index: rest, done: false });
           navigate(stateHref(group.key || null), { replace: true });
@@ -1417,6 +1568,47 @@ export default function InspectorRoute() {
       rest -= group.count;
     }
   };
+  /**
+   * The reader pressed the outline of flagged element ``index`` in the copy (or
+   * Enter on it): go to it, open Manual review, and put focus on its question
+   * (ElementReview, ``came``). The developer asked for it (2026-12-23), so that
+   * a reviewer who sees a problem on the page can go straight to it.
+   *
+   * Previous and Next go to flagged elements too, which "One control, one job"
+   * (AGENTS.md) warns about. The developer was told and chose to keep both: an
+   * outline goes straight to the element a person sees; the stepper goes through
+   * all of them in order, into the other page states too, and reaches one that is
+   * too small to press, or hidden. Rejected: a small button beside each outline,
+   * which would cover the page that is being judged.
+   *
+   * The copy stays where it is, so what was pressed stays under the pointer,
+   * and the next one is where the reader saw it. It is centred, as after Next,
+   * only when part of it is out of view, as when Manual review opened above the
+   * copy and pushed it down (the effect after this).
+   *
+   * A press right after another one is left out. The first can move the copy, and
+   * the list in Manual review can lie over it, so the second press of a double
+   * press would land on an outline that nobody aimed at.
+   */
+  const pressOutline = (index: number) => {
+    if (Date.now() < quietUntil.current) return;
+    quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
+    goToElement(activeBefore + index, true);
+    if (!canBeReviewed(stateElements[index])) return;
+    chooseDrawer("review");
+    setCame((times) => times + 1);
+  };
+  // Manual review opens above the copy and pushes it down, so the element it
+  // asks about could end up below the screen, whichever way it was opened: with
+  // its button, or by a press on the outline. The copy then scrolls to it, as
+  // after Next, and the page itself does not move (keepCentered says why).
+  useEffect(() => {
+    if (openDrawer === "review") goToPageMark(pageMark, true);
+    // Only as it opens: the reader may then scroll the copy away from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDrawer]);
+  // With one link to a document, there is nowhere to go.
+  pressRef.current = reviewing || highlightedCount > 1 ? pressOutline : null;
   // Arrived, but nothing to open on (highlights hidden, or none found in
   // this copy): the stepper stops waiting. In HTML view too the copy opens
   // on the element (``scrollToElement``), since it stays laid out there
@@ -1472,7 +1664,7 @@ export default function InspectorRoute() {
         ? pageMark
         : arrival?.key === activeKey
           ? arrival.index
-          : 0;
+          : opensAt;
 
   // The Page state list's words for each page state: the last click, "After
   // “Expand to full screen”", so the box stays short (the developer's choice,
@@ -1507,7 +1699,7 @@ export default function InspectorRoute() {
   const reached = (key: string) =>
     walking &&
     walkKeys.includes(key) &&
-    (elementCounts.get(key) ?? (countable(key) ? 1 : 0)) > 0;
+    (elementsByState.get(key)?.length ?? (countable(key) ? 1 : 0)) > 0;
   const unreached = elsewhere.filter((state) => !reached(state.key));
   const elsewhereCount = unreached.reduce((total, state) => total + state.count, 0);
   const elsewhereText =
@@ -1635,18 +1827,13 @@ export default function InspectorRoute() {
 
   // The Analysis bar's drawers, in order, each only when it has something to
   // show (the bar's comment, where it is drawn, says why).
-  const reviewDraft = reviewDrafts[reviewKey];
-  const reviewUnsaved =
-    reviewDraft !== undefined &&
-    (reviewDraft.decision !== (savedReview?.decision ?? null) ||
-      reviewDraft.notes !== (savedReview?.notes ?? ""));
   // The drawers about the element the reader is on (the AI suggestion, the
   // review, Element information) show in HTML view only while it is on the
   // same element as Page view (``domShared``); the others are about the
   // issue type or the page state, and show in both.
   const elementDrawers = tab === "page" || domShared;
   const drawers: Array<{
-    key: string;
+    key: keyof typeof INSPECTOR_DRAWER_LABEL;
     id: string;
     name: string;
     label: ReactNode;
@@ -1657,9 +1844,9 @@ export default function InspectorRoute() {
     drawers.push({
       key: "guidance",
       id: "inspect-guidance",
-      name: "Issue guidance",
+      name: INSPECTOR_DRAWER_LABEL.guidance,
       icon: Lightbulb,
-      label: "Issue guidance",
+      label: INSPECTOR_DRAWER_LABEL.guidance,
       content: <IssueGuidance detail={issueDetail} />,
     });
   }
@@ -1667,13 +1854,14 @@ export default function InspectorRoute() {
     drawers.push({
       key: "evidence",
       id: "inspect-evidence",
-      name: "Scan evidence",
+      name: INSPECTOR_DRAWER_LABEL.evidence,
       icon: ScanEye,
       // The count is part of the button's name ("Scan evidence 9
       // occurrences"), right after the words it counts.
       label: (
         <>
-          Scan evidence <span className="font-normal">{`${evidenceCount} occurrence${evidenceCount === 1 ? "" : "s"}`}</span>
+          {INSPECTOR_DRAWER_LABEL.evidence}{" "}
+          <span className="font-normal">{`${evidenceCount} occurrence${evidenceCount === 1 ? "" : "s"}`}</span>
         </>
       ),
       content: (
@@ -1694,9 +1882,9 @@ export default function InspectorRoute() {
     drawers.push({
       key: "ai",
       id: "inspect-ai",
-      name: "AI analysis assistant",
+      name: INSPECTOR_DRAWER_LABEL.ai,
       icon: Sparkles,
-      label: "AI analysis assistant",
+      label: INSPECTOR_DRAWER_LABEL.ai,
       content: (
         <>
           {suggestions && (
@@ -1717,19 +1905,18 @@ export default function InspectorRoute() {
       ),
     });
   }
-  // The review needs the element described, so it waits for the copy. The
-  // form stops at 36rem, a readable width for its notes and the widest
-  // button ("Mark 2 elements not checked yet as repeats").
-  if (elementDrawers && showReview && currentElement) {
+  // The review needs the element described, so it waits for the copy, except
+  // on the way from one page state to another (``showReview``).
+  if ((elementDrawers || arriving) && showReview) {
     drawers.push({
       key: "review",
       id: "inspect-review",
-      name: "Manual review",
+      name: INSPECTOR_DRAWER_LABEL.review,
       icon: ClipboardCheck,
       label: (
         <>
-          Manual review
-          {reviewUnsaved && (
+          {INSPECTOR_DRAWER_LABEL.review}
+          {saveFailed && (
             <>
               <span className="sr-only">, </span>
               <span className="rounded-2xs border border-current px-1.5 text-2xs font-semibold">Not saved yet</span>
@@ -1738,31 +1925,45 @@ export default function InspectorRoute() {
         </>
       ),
       content: (
-        <div role="group" aria-label="The flagged element you are on" className="max-w-[36rem]">
+        <div role="group" aria-label="The flagged element you are on">
           <ElementReview
             key={`${scan}:${page}`}
             scanId={scan}
             pageId={page}
-            elementKey={reviewKey}
-            elementName={[currentElement.kind, currentElement.text ? `“${currentElement.text}”` : null]
-              .filter(Boolean)
-              .join(", ")}
-            a11yFindingIds={reviewFindingIds}
-            pageImageIds={reviewImageIds}
+            elements={pageElements}
+            index={stepIndex}
+            onGo={goToElement}
+            waiting={arriving}
+            counting={counting}
+            uncounted={uncounted}
             suggestedNotes={suggestedNotes}
-            bulk={{
-              markCount: reportedInIssue > 0 ? notCheckedElements.length : 0,
-              needsReport: Boolean(issueDetail) && reportedInIssue === 0 && notCheckedElements.length > 1,
-              undoCount: lastRepeats.length,
-              busy: bulkBusy,
-              message: bulkMessage,
-              onMark: markRepeats,
-              onUndo: undoRepeats,
+            counts={reviewCounts}
+            saved={storedReview(currentReviewElement)}
+            occurrences={reviewedOccurrences(currentReviewElement)}
+            answered={answered}
+            facts={currentFacts}
+            problems={problems}
+            elsewhere={otherPages}
+            onListOpen={() => {
+              void readReviews();
+              void confirmed.refetch();
             }}
-            saved={savedReview}
-            draft={reviewDraft}
-            onDraftChange={setReviewDraft}
+            like={like}
+            inPageState={acrossStates}
+            including={including}
+            onIncludingChange={(on) => setIncludes((was) => ({ ...was, [ofOutcome]: on }))}
+            draft={notesDrafts[currentReviewElement.key]}
+            onDraftChange={setNotesDraft}
+            titleDrafts={titleDrafts}
+            onTitleDraftChange={setTitleDraft}
             onSaved={reviewSaved}
+            onAnswered={() => {
+              void readReviews();
+              decisionsChanged(queryClient);
+            }}
+            onShowProblem={setShownProblem}
+            came={came}
+            roomAbove={roomAboveRef}
           />
         </div>
       ),
@@ -1772,9 +1973,9 @@ export default function InspectorRoute() {
     drawers.push({
       key: "element",
       id: "inspect-element",
-      name: "Element information",
+      name: INSPECTOR_DRAWER_LABEL.element,
       icon: Info,
-      label: "Element information",
+      label: INSPECTOR_DRAWER_LABEL.element,
       content: (
         <ElementInformation
           element={currentElement}
@@ -1815,18 +2016,15 @@ export default function InspectorRoute() {
    * remembered (see ``openDrawer``).
    *
    * Closing a drawer hides it, it never removes it: each drawer
-   * stays in the page (hidden), so a choice made or notes typed in
-   * Manual review are still there after a look at Scan evidence.
-   * The inspector also keeps each element's unsaved review while
-   * the page is open. While the element on screen has an edit not
-   * saved, the Manual review button says "Not saved yet" on a tag,
-   * and the words are in its name, so a screen reader hears
-   * "Manual review, Not saved yet". The words are the form's own
-   * ("Not saved yet" beside Save review), not "Unsaved", so one
-   * thing has one name (repo Interface language rule 1; W3C COGA,
-   * "Making Content Usable", https://www.w3.org/TR/coga-usable/).
-   * Words, not a dot alone, so it is not shown by colour or shape
-   * only (SC 1.4.1 Use of Color, Level A).
+   * stays in the page (hidden), so what was typed in Manual review
+   * is still there after a look at Scan evidence. Reviews save by
+   * themselves (ElementReview). While issue notes on this page could
+   * not be saved, the Manual review button says "Not saved yet" on a
+   * tag, and the words are in its name, so a screen reader hears
+   * "Manual review, Not saved yet". Only then, not in the moment
+   * before every save, which would make the row of buttons jump as
+   * a person types. Words, not a dot alone, so it is not shown by
+   * colour or shape only (SC 1.4.1 Use of Color, Level A).
    *
    * Above the copy, under the View bar, so all of it is about
    * the element the stepper is on and follows Previous / Next
@@ -1889,7 +2087,10 @@ export default function InspectorRoute() {
 
   return (
     <>
-      <UnsavedReviewsGuard count={unsavedReviews} />
+      {/* Over everything else, so that it looks like scrolling and leaves no
+          gap in the page (useHeldInPlace). A new page starts without it. */}
+      <div key={`${scan}:${page}`} ref={roomAboveRef} />
+      <UnsavedReviewsGuard elements={unsavedNotes} titles={unsavedTitles.map(problemName)} failed={saveFailed} />
       <ReportHeader
         scanId={scan}
         canCompare={scanData?.has_other_reports ?? false}
@@ -2211,14 +2412,18 @@ export default function InspectorRoute() {
                     (SC 1.3.3 Sensory Characteristics, Level A). */}
                 {stepping && (
                   <HelpTip question="What do the highlights mean">
-                    <p>
-                      {highlightedCount > 1
-                        ? `Dashed red outlines mark the ${highlightedCount} ${fileId != null ? `links to ${documentQuote}` : "flagged elements"} ${acrossStates ? "in this page state" : "on this page"}. The one you are on has a numbered blue box with a yellow ring, and the rest of the page is dimmed.`
-                        : // Never describe a box that is not drawn (see ``drawsNoBox``).
-                          drawsNoBox(currentElement?.where ?? null)
-                          ? `The ${fileId != null ? `link to ${documentQuote}` : "flagged element"} is not highlighted.`
-                          : `A blue box with a yellow ring marks the ${fileId != null ? `link to ${documentQuote}` : "flagged element"}.`}
-                    </p>
+                    <HighlightKey
+                      what={
+                        fileId != null
+                          ? { one: `link to ${documentQuote}`, many: `links to ${documentQuote}` }
+                          : { one: "flagged element", many: "flagged elements" }
+                      }
+                      count={highlightedCount}
+                      where={acrossStates ? "in this page state" : "on this page"}
+                      drawn={!drawsNoBox(currentElement?.where ?? null)}
+                      checked={looks[pageMark]?.checked ?? false}
+                      reviewable={canReview}
+                    />
                   </HelpTip>
                 )}
               </span>
@@ -2397,6 +2602,15 @@ export default function InspectorRoute() {
                 <span>{fileId != null ? "Marking the links to this document…" : "Highlighting the flagged element…"}</span>
               )}
               {documentNote && !highlightPending && <span>{documentNote}</span>}
+              {highlightedCount > 0 && directTarget && directAt < 0 && (
+                // The reader opened one occurrence, and the stepper is on
+                // another like it, which an answer would be for. So this is
+                // said first, and the reason after it. Rejected: marking the
+                // likeliest one, which is a guess, and marking none, since
+                // the others can be reviewed too. In the live region, so it
+                // is heard as well (SC 4.1.3 Status Messages, Level AA).
+                <span className="text-sev-major">The occurrence you opened is not outlined. Others like it are.</span>
+              )}
               {!highlightPending &&
                 showHighlights &&
                 highlight !== null &&
@@ -2619,7 +2833,9 @@ export default function InspectorRoute() {
                   srcDoc={srcDoc}
                   onLoad={onFrameLoad}
                   title={`${copyName}: ${displayTitle}. ${
-                    landsOnElement ? "Tab into it goes to the flagged element. " : ""
+                    landsOnElement
+                      ? `Tab into it goes to the flagged element. ${canReview ? "Press Enter there to review it. " : ""}`
+                      : ""
                   }Press Escape to go back to where you were.`}
                   sandbox="allow-same-origin"
                   referrerPolicy="no-referrer"
@@ -2917,13 +3133,15 @@ function revealInPage(frame: HTMLIFrameElement, target: HTMLElement): void {
  * (see ``toCentre``).
  */
 function keepCentered(target: HTMLElement): void {
+  stopCentering();
+  const turn = centering;
   let previous: number | null = null;
   let quiet = 0;
   let ticks = 0;
   const step = () => {
     try {
       const win = target.ownerDocument?.defaultView;
-      if (!target.isConnected || !win) return;
+      if (turn !== centering || !target.isConnected || !win) return;
       // Position in the *document*, not the viewport: the viewport-relative
       // top barely moves once we have centered it, so it cannot tell us
       // whether the page beneath is still reflowing.
@@ -2962,7 +3180,7 @@ function keepCentered(target: HTMLElement): void {
         });
       }
       const rect = boxPlace(target).rect;
-      const band = shownBand(win);
+      const band = shownBand(win, rect.height);
       win.scrollTo({
         top: win.scrollY + toCentre(rect.top - band.start, rect.height, band.size, "top"),
         left: win.scrollX + toCentre(rect.left, rect.width, win.innerWidth, "left"),
@@ -2977,6 +3195,26 @@ function keepCentered(target: HTMLElement): void {
   step();
 }
 
+/** Room for the numbered label over the current element (``spotlight``), in pixels. */
+const LABEL_ROOM = 48;
+
+/** Which element is held in the centre: the last one asked for, never two. */
+let centering = 0;
+function stopCentering(): void {
+  centering += 1;
+}
+
+/** Whether the reader sees all of ``target``, with the numbered label over it. */
+function allInView(target: HTMLElement | undefined): boolean {
+  const win = target?.ownerDocument.defaultView;
+  if (!target || !win) return false;
+  const { rect } = boxPlace(target);
+  const { start, size } = shownBand(win, rect.height);
+  return (
+    rect.top - LABEL_ROOM >= start && rect.bottom <= start + size && rect.left >= 0 && rect.right <= win.innerWidth
+  );
+}
+
 /**
  * The part of the saved copy's view that is on the reader's screen, top to
  * bottom, in the copy's own pixels: below the sticky top bar (the page's
@@ -2989,13 +3227,17 @@ function keepCentered(target: HTMLElement): void {
  * reader had to scroll the page to find it. Centring in the part of the
  * frame that shows puts the box where the reader is already looking, and
  * the page still does not move while stepping (keepCentered says why).
- * When less than 160 pixels of the frame show, there is no room to centre
- * anything, and the whole frame is used, as before. Found by the stepping
- * test once the content above the copy grew. The nearest criterion is SC
- * 2.4.11 Focus Not Obscured (Minimum), Level AA (paraphrased: what the
- * reader is on is not hidden from them).
+ * Found by the stepping test once the content above the copy grew. The
+ * nearest criterion is SC 2.4.11 Focus Not Obscured (Minimum), Level AA
+ * (paraphrased: what the reader is on is not hidden from them).
+ *
+ * The whole frame is used only when too little of it shows for the numbered
+ * label and the start of an element this tall (``height``). Until 2026-12-23
+ * that was any part under 160 pixels. With Manual review open, 141 show in a
+ * window 900 high: room for a link and its label, but the link was left below
+ * the screen. Found by the test that presses an outline.
  */
-function shownBand(win: Window): { start: number; size: number } {
+function shownBand(win: Window, height: number): { start: number; size: number } {
   const whole = { start: 0, size: win.innerHeight };
   try {
     const frame = win.frameElement as HTMLElement | null;
@@ -3005,7 +3247,8 @@ function shownBand(win: Window): { start: number; size: number } {
     const reserved = parseFloat(outer.getComputedStyle(outer.document.documentElement).scrollPaddingTop) || 0;
     const top = Math.max(0, reserved - r.top - frame.clientTop);
     const bottom = Math.min(win.innerHeight, outer.innerHeight - r.top - frame.clientTop);
-    return bottom - top < Math.min(160, win.innerHeight) ? whole : { start: top, size: bottom - top };
+    const needed = Math.min(win.innerHeight, LABEL_ROOM + Math.min(height, LABEL_ROOM));
+    return bottom - top < needed ? whole : { start: top, size: bottom - top };
   } catch {
     return whole;
   }
@@ -3014,7 +3257,8 @@ function shownBand(win: Window): { start: number; size: number } {
 /**
  * How far to scroll a view so an element starting ``start`` pixels into it,
  * ``size`` pixels long, is centred; or, when it is longer than the view,
- * so it starts a little way in.
+ * so it starts a little way in. In a view with little room to spare, the
+ * label above the box gets its room first, so the element is a little lower.
  *
  * Centring a flagged ``<main>`` or long form that is taller than the view put
  * its middle on screen and scrolled away its top, where it starts, and the
@@ -3027,8 +3271,10 @@ function shownBand(win: Window): { start: number; size: number } {
  * that the item a reader is on is not hidden from them.
  */
 function toCentre(start: number, size: number, view: number, axis: "top" | "left"): number {
-  const margin = axis === "top" ? 48 : 16;
-  return size > view ? start - margin : start - (view - size) / 2;
+  const margin = axis === "top" ? LABEL_ROOM : 16;
+  if (size > view) return start - margin;
+  const spare = view - size;
+  return start - (axis === "top" ? Math.max(spare / 2, Math.min(margin, spare)) : spare / 2);
 }
 
 /** A state's flagged elements that its capture does not hold, of how many. */
@@ -3081,7 +3327,22 @@ function MissingChip({ count }: { count: MissingCount | undefined }) {
 const ELSEWHERE_ID = "inspect-state-elsewhere";
 /** Letters of the last click the closed Page state box shows. */
 const BOX_NAME_LETTERS = 32;
-const NO_COUNTS: ReadonlyMap<string, number> = new Map();
+const NO_REVIEW: StoredReview = { decision: null, notes: "", title: "", repeat_of: null };
+const confirmedIn = ({ confirmed: problems, total_confirmed }: ConfirmedProblems) => ({
+  problems,
+  which: total_confirmed > problems.length ? ("some" as const) : ("all" as const),
+});
+/** How soon after a press another one is the second of a double press. */
+const DOUBLE_PRESS_MS = 500;
+/** The drafts with one of them changed or, when it is done with, left out. */
+function withDraft<Key extends string | number>(drafts: Record<Key, Draft>, key: Key, change: DraftChange) {
+  const { [key]: was, ...rest } = drafts;
+  const next = typeof change === "function" ? change(was) : change;
+  return (next ? { ...rest, [key]: next } : rest) as Record<Key, Draft>;
+}
+/** Flagged elements by the page state they are in ("" for page load). */
+type ElementsByState = ReadonlyMap<string, ReviewElement[]>;
+const NO_ELEMENTS: ElementsByState = new Map();
 
 /** "“Menu”, then “Help”": every click to a page state, in order. */
 function clickSteps(steps: string[]): string {
@@ -3090,7 +3351,7 @@ function clickSteps(steps: string[]): string {
 
 /** The Page state list's second line: "2 occurrences. Click “Menu”." */
 function stateDetail(count: number, rest: string): string {
-  return count > 0 ? `${plural(count, "occurrence")}. ${rest}` : rest;
+  return count > 0 ? `${counted(count, "occurrence")}. ${rest}` : rest;
 }
 
 /**
@@ -3131,14 +3392,14 @@ function documentStatesSentence(
   const parts: string[] = [];
   if (states.length > 0) {
     const [first, ...rest] = states;
-    const lead = `${plural(first.count, "link")} to this document ${first.count === 1 ? "shows" : "show"} after clicking ${first.chain}`;
+    const lead = `${counted(first.count, "link")} to this document ${first.count === 1 ? "shows" : "show"} after clicking ${first.chain}`;
     const more = rest.map((state) => `${state.count.toLocaleString()} after ${state.chain}`);
     const choose = states.length === 1 ? "Choose it in the Page state list." : "Choose one in the Page state list.";
     parts.push(`${[lead, ...more].join(", ")}. ${choose}`);
   }
   if (neverShown > 0) {
     const where = unchecked > 0 ? "any saved page state Axcess could check" : "any saved page state";
-    parts.push(`${plural(neverShown, "link")} ${neverShown === 1 ? "does" : "do"} not show in ${where}.`);
+    parts.push(`${counted(neverShown, "link")} ${neverShown === 1 ? "does" : "do"} not show in ${where}.`);
   }
   return parts.length > 0 ? parts.join(" ") : null;
 }
@@ -3258,17 +3519,16 @@ function unreachableSentence(count: number, where: Unreachable): string {
  * for a card can run on ("Fellowships · FundedTeach For Nepal…"), so each
  * name is cut at a word near 40 characters.
  */
-/** Occurrences one review request may name (the server's bound). */
-const REVIEW_BATCH = 50;
-
-function plural(count: number, noun: string): string {
-  return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+/** An outlined element as the occurrences it stands for: the unit a review is saved for. */
+function reviewElement(step: HighlightStep, targets: Target[]): ReviewElement {
+  const onIt = step.targets.map((index) => targets[index]);
+  const a11yIds = [...new Set(onIt.flatMap((target) => target.findingIds ?? []))];
+  const imageIds = [...new Set(onIt.flatMap(({ imageOccurrenceId: id }) => (id === undefined ? [] : [id])))];
+  return { key: `${a11yIds.join(",")}|${imageIds.join(",")}`, a11yIds, imageIds };
 }
 
-function errorText(error: unknown): string {
-  return error instanceof ApiError
-    ? error.message
-    : "The Axcess server did not respond. Check that it is still running.";
+function sameElements(was: ReviewElement[] | undefined, now: ReviewElement[]): boolean {
+  return was?.length === now.length && was.every(({ key }, index) => key === now[index].key);
 }
 
 function clickChain(state: { path_labels: string[]; revealed_by: string }): string {
@@ -3396,7 +3656,7 @@ function ScanEvidence({
               Text in the image: “{shorten(normalizeWhitespace(image.ocr_text), 160)}”
             </p>
           )}
-          {image.locator?.kind !== "svg" && !image.src_url_canonical.startsWith("inline-svg:") && (
+          {image.locator?.kind !== "svg" && image.src_url_canonical && !image.src_url_canonical.startsWith("inline-svg:") && (
             <code className="mt-0.5 block overflow-x-auto whitespace-nowrap rounded-2xs border border-border bg-surface px-2 py-1 text-2xs text-fg">
               {image.locator?.candidate ?? image.src_url_canonical}
             </code>
@@ -3564,7 +3824,9 @@ function withStyle(html: string, css: string, marker = "data-axcess-check-layout
 
 const OPEN_DRAWER_KEY = "axcess.inspect.drawer";
 
-function readOpenDrawer(): string {
+/** What a page opens with: what Settings names, or the last one used ("" for none). */
+function drawerOpenFirst(choice: InspectorDrawer): string {
+  if (choice !== "last") return choice;
   try {
     return localStorage.getItem(OPEN_DRAWER_KEY) ?? "";
   } catch {

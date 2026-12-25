@@ -50,7 +50,7 @@ from typing import Literal
 import httpx
 from playwright.async_api import TimeoutError as BrowserTimeoutError
 
-from audit.crawler.fetcher import FetchResult
+from audit.crawler.fetcher import AddressRefusedError, FetchResult
 from audit.crawler.render_detect import (
     BotCheckService,
     bot_check_service,
@@ -132,6 +132,20 @@ def has_tries_left(tries_used: int) -> bool:
     return tries_used < PAGE_TRIES
 
 
+def could_not_be_asked(exc: BaseException) -> bool:
+    """Whether no request can be made to the page's address, now or later.
+
+    Such as an address with a control character in it, one that redirects to
+    ``mailto:``, or one this scan may not load (``fetcher.REQUEST_FAILED``).
+    Trying again changes nothing, and each such link held the end of the scan
+    for the waits between tries (2026-12-25).
+    """
+    return isinstance(
+        exc.__cause__,
+        (httpx.InvalidURL, httpx.UnsupportedProtocol, AddressRefusedError, ValueError),
+    )
+
+
 def problem_of_error(exc: BaseException) -> LoadProblem | None:
     """``timed_out`` or ``connection_failed`` for a page that got no answer.
 
@@ -159,10 +173,21 @@ def sent_to_sign_in(requested: str, landed: str, result: FetchResult) -> bool:
     ``orchestrator._fetched_duplicate`` uses to keep such a page as its own
     row: the row is the evidence that the address asks for a sign-in.
     """
-    return (
-        landed != requested
-        and result.is_html
-        and looks_like_authentication_page(result.url or requested, result.body)
+    return landed != requested and is_sign_in_page(requested, result)
+
+
+def is_sign_in_page(requested: str, result: FetchResult) -> bool:
+    """Whether this fetch ended on a sign-in page.
+
+    Only the first part of a page is searched. So a page that was put into UTF-8
+    is searched as the server sent it too: in UTF-8 its letters can take more
+    room, which moves a password field further back. The copy in UTF-8 counts as
+    well, because in the bytes of UTF-16 no field can be found.
+    """
+    return result.is_html and any(
+        looks_like_authentication_page(result.url or requested, copy)
+        # A set: one search where both are the same.
+        for copy in {result.body, result.sent or result.body}
     )
 
 

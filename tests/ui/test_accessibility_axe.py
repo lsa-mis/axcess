@@ -794,10 +794,16 @@ async def test_completed_scan_opens_as_report_output_not_pipeline_dashboard(
     response = await page.request.get(f"{base}/api/scans/{scan_id}")
     methods = (await response.json())["methods_used"]
     ran = sum(method["state"] in {"checked", "partial"} for method in methods)
+    # The seeded report is one from before Axcess counted every check's pages.
+    # Those checks are counted apart, not as checks that did not run.
+    unrecorded = sum(method["state"] == "coverage_unknown" for method in methods)
+    assert unrecorded, methods
     coverage = page.get_by_role("button", name="What was checked", exact=True)
     await playwright_async.expect(coverage).to_have_attribute("aria-expanded", "false")
     await playwright_async.expect(
-        page.get_by_text(f"{ran} of {len(methods)} checks ran", exact=True)
+        page.get_by_text(
+            f"{ran} of {len(methods)} checks ran, {unrecorded} not recorded", exact=True
+        )
     ).to_be_visible()
     ledger = page.get_by_role("region", name="What was checked")
     await playwright_async.expect(ledger).to_be_hidden()
@@ -932,6 +938,7 @@ async def test_running_scan_shows_factual_pipeline_progress(
         "axe": "6 pages checked so far",
         "alfa": "5 pages checked so far",
         "keyboard": "4 pages checked so far",
+        "documents": "3 documents checked so far",
     }
     for method in payload["methods_used"]:
         method["enabled"] = method["key"] in results

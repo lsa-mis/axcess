@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from audit.coverage_matrix import load_matrix
 from audit.scan_defaults import SCAN_DEFAULTS
 
 from .test_accessibility_axe import _AXE_TEXT, _render_violations
@@ -1138,7 +1139,8 @@ async def test_the_document_check_is_on_by_default_and_says_what_it_keeps(
     # The privacy facts are read with it, as its description.
     await playwright_async.expect(switch).to_have_accessible_description(
         re.compile(
-            "Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file.*"
+            r"Checks each PDF, Word \(\.docx\) and PowerPoint \(\.pptx\) file, Google Doc and "
+            r"Google Slides file.*"
             "downloads each of them once to this computer.*also from other sites.*"
             "keeps the result and a picture of a PDF.s first page, not the file"
         )
@@ -1176,7 +1178,8 @@ async def test_the_document_check_is_on_by_default_and_says_what_it_keeps(
     await playwright_async.expect(signed_in).to_be_checked()
     await playwright_async.expect(signed_in).to_have_accessible_description(
         re.compile(
-            "Checks each PDF, Word and PowerPoint file during the scan.*"
+            r"Checks each PDF, Word \(\.docx\) and PowerPoint \(\.pptx\) file, Google Doc and "
+            r"Google Slides file during the scan.*"
             "downloads each of them once through your signed-in browser, as you, also from "
             "other sites.*Another site you are also signed in to sees the download as you"
         )
@@ -1422,6 +1425,126 @@ async def test_no_saved_copies_says_page_states_are_not_kept_either(
     )
 
 
+@pytest.mark.parametrize("mode", ["public", "login"])
+async def test_a_check_says_what_its_name_suggests_but_it_does_not_look_for(
+    live_server: tuple[str, int], new_page: Any, mode: str
+) -> None:
+    """The motion switch said "Finds flashing", which can cause seizures, and
+    nothing in Axcess looks for it: a person who read it had no reason to
+    look. Where a switch's name suggests something that the coverage table
+    leaves to a person, its hint says so, and nothing on the form says
+    otherwise. The day a check covers one of these criteria, this fails, and
+    the hint is due a change."""
+    left_to_a_person = {c.sc for c in load_matrix() if c.method == "manual"}
+    assert {"2.3.1", "2.4.7"} <= left_to_a_person  # flashing; the focus outline
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new?mode={mode}", wait_until="networkidle")
+    await _open_groups(page)
+    flashing = "It does not look for flashing, which can cause seizures."
+    for switch, words in (
+        (r"^Check motion and animation", flashing),
+        (r"^Check that keyboard focus is never hidden", "It does not check for a focus outline"),
+    ):
+        await playwright_async.expect(
+            page.get_by_role("switch", name=re.compile(switch))
+        ).to_have_accessible_description(re.compile(words))
+    sentences = re.split(r"(?<=[.?!])\s+", await page.locator("#main").inner_text())
+    assert [s for s in sentences if "flash" in s.lower()] == [flashing]
+
+
+# A computer with the local models installed: what New scan is told then.
+_LOCAL_AI_READY = {
+    "ocr": {
+        "available": True,
+        "engine": "Tesseract 5",
+        "language": "eng",
+        "bundled_in_desktop": True,
+    },
+    "ollama": {"reachable": True},
+    "vision": {
+        "available": True,
+        "model": "qwen3-vl:2b-instruct",
+        "installed_size_bytes": 1_900_000_000,
+        "reason": None,
+    },
+    "semantic": {
+        "available": True,
+        "models": ["text-model"],
+        "ready_models": ["text-model"],
+        "missing_models": [],
+        "checks_per_page": 4,
+        "reason": None,
+    },
+}
+
+
+async def test_the_reading_order_part_is_promised_only_with_the_vision_model(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The scan gives the motion check a model for the reading order only
+    while the vision model is on. With it off, the switch promised "one
+    vision model review per page" and the summary said AI models run. Now the
+    summary names the part that will not run, and what it needs."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.route(
+        "**/api/capabilities/local-analysis", lambda route: route.fulfill(json=_LOCAL_AI_READY)
+    )
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    await _open_groups(page)
+    motion = page.get_by_role("switch", name=re.compile(r"^Check motion and animation"))
+    vision = page.get_by_role("switch", name=re.compile(r"^Compare image text with alt text"))
+    part = "Reading-order check (needs the vision model review)"
+    models = "Uses only AI models already on this computer"
+    cost = re.compile(r"Adds one vision model review per page\.$")
+
+    # Off: the check's own line under Not included says enough.
+    await playwright_async.expect(vision).to_be_enabled()
+    assert part not in await _rail_items(summary, "Not included")
+
+    await motion.check()
+    await playwright_async.expect(summary).to_contain_text(part)
+    assert part in await _rail_items(summary, "Not included")
+    assert "Motion and reading-order check" in await _rail_items(summary, "Checks that run")
+    await playwright_async.expect(summary).not_to_contain_text(models)
+    await playwright_async.expect(motion).not_to_have_accessible_description(cost)
+
+    await vision.check()
+    await playwright_async.expect(summary).not_to_contain_text(part)
+    await playwright_async.expect(summary).to_contain_text(models)
+    await playwright_async.expect(motion).to_have_accessible_description(cost)
+
+
+async def test_alfa_not_available_shows_the_reason_as_the_server_wrote_it(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The reason is whole sentences and ends with a step that works where the
+    person is (tests/unit/test_alfa_scan_engine.py). The form used to add a
+    full stop of its own, so it ended in two."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    reason = "The code packages Alfa needs are missing. Install Axcess again."
+    await page.route(
+        "**/api/capabilities/alfa",
+        lambda route: route.fulfill(json={"available": False, "reason": reason}),
+    )
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    tools = page.get_by_role("group", name="Rule check tool", exact=True)
+    await playwright_async.expect(tools).to_have_accessible_description(
+        f"Rule check (Alfa) is not available. {reason}"
+    )
+    await playwright_async.expect(
+        tools.get_by_role("radio", name="axe", exact=True)
+    ).to_be_checked()
+    for tool in ("Alfa", "Both"):
+        await playwright_async.expect(
+            tools.get_by_role("radio", name=tool, exact=True)
+        ).to_be_disabled()
+
+
 async def test_workers_hint_warns_about_alfa_memory_only_with_alfa(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
@@ -1504,3 +1627,41 @@ async def test_an_address_with_wildcards_says_what_it_scans_and_where_it_starts(
     )
     await url.fill("*.edu")
     await playwright_async.expect(scope).to_contain_text("Write out the organization's name")
+
+
+async def test_a_corrected_start_site_is_not_stopped_by_the_answer_before(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """The site to start at is checked after a pause. Enter pressed in that
+    pause, right after correcting the site, starts the scan: the answer on
+    screen ("does not match") is about the text before (PR #92 review)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    posted: list[dict[str, Any]] = []
+
+    async def capture(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        # Refuse politely so the form stays put and no crawl starts.
+        await route.fulfill(status=409, json={"error": "A crawl is already running."})
+
+    async def never(_route: Any) -> None:
+        return None
+
+    await page.route("**/api/scans", capture)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill("bus*.umich.edu")
+    start_at = page.get_by_role("textbox", name="Site to start at")
+    await start_at.fill("lsa.umich.edu")
+    await playwright_async.expect(start_at).to_have_attribute("aria-invalid", "true")
+
+    # From here on no answer comes, however slow this computer is.
+    await page.route("**/api/scope-preview?*", never)
+    await start_at.fill("busweb.umich.edu")
+    await start_at.press("Enter")
+    await playwright_async.expect(page.get_by_role("alert").first).to_contain_text(
+        "A crawl is already running."
+    )
+    assert [(sent["url"], sent["start_at"]) for sent in posted] == [
+        ("https://bus*.umich.edu", "busweb.umich.edu")
+    ]

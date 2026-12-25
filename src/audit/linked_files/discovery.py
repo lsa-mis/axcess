@@ -16,10 +16,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
-from selectolax.parser import HTMLParser, Node
-
 from audit.analyzer.semantic.extractor import extract_links
 from audit.crawler import url_policy
+from audit.html_tree import HTMLParser, Node, link_attribute
 from audit.linked_files.formats import RefKind
 
 #: Addresses read per page, links and embeds together.
@@ -73,7 +72,8 @@ def _collapse(text: str | None) -> str:
 def find_links(body: bytes, base_url: str) -> list[FoundLink]:
     """Every link and embed in ``body``, in document order, bounded."""
     out: list[FoundLink] = []
-    for link in extract_links(body):
+    # Only a link's address and name are kept, so the text around it is not read.
+    for link in extract_links(body, ancestor_depth=0):
         url = resolve(base_url, link.href)
         if url is not None:
             out.append(FoundLink(url=url, how="link", text=link.accessible_name))
@@ -126,7 +126,7 @@ def elements_reaching(tree: HTMLParser, base_url: str) -> Iterator[tuple[Node, s
 
     for tag, attribute in _PLACE_TAGS:
         for node in tree.css(tag):
-            raw = node.attributes.get(attribute)
+            raw = link_attribute(node, attribute)
             if not raw or hidden_from_inspector(node):
                 continue
             if tag == "a" and raw.strip().startswith("#"):

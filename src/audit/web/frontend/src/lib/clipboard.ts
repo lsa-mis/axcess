@@ -8,7 +8,10 @@
  * and every copy button failed. The older method (copy the selection of a
  * hidden text box with `document.execCommand("copy")`) still works there.
  * It is deprecated but supported in every current browser, so it is tried
- * only when the modern API is missing or refuses.
+ * only when the modern API is missing or refuses. The desktop app refuses:
+ * its window says no to every permission (configureWindowSecurity in
+ * desktop/src/main.cjs). So every copy button copies through here, and ESLint
+ * refuses `navigator.clipboard` anywhere else (eslint.config.js).
  *
  * The fallback puts focus back where it was and restores the person's text
  * selection, so a keyboard or screen-reader user is not moved
@@ -47,11 +50,12 @@ function copyWithSelection(text: string): boolean {
   box.style.left = "-9999px";
   box.style.opacity = "0";
   // Beside the control that has focus, not at the end of the page: focusing
-  // the box must stay inside whatever menu or dialog holds that control. The
-  // Export menu closes when focus moves outside it, so a box at the end of
-  // the page closed the menu mid-copy, dropped its status message, and left
-  // keyboard focus on a control that was no longer shown (SC 2.4.3 Focus
-  // Order, Level A; SC 2.4.7 Focus Visible, Level AA).
+  // the box must stay inside whatever menu or dialog holds that control. A
+  // menu that closes when focus moves outside it would close mid-copy, drop
+  // its status message, and leave keyboard focus on a control that is no
+  // longer shown, as the Export menu's copy button did until it was fixed
+  // (SC 2.4.3 Focus Order, Level A; SC 2.4.7 Focus Visible, Level AA). That
+  // button is gone (2026-12-21); the rule holds for the next one.
   (active?.parentElement ?? document.body).appendChild(box);
 
   let ok = false;

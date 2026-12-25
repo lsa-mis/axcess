@@ -70,14 +70,15 @@ earlier builds are on the
 
 ## Read your report
 
-![Diagram of the three report groups in the How sure column. Mostly sure holds rule-engine failures from axe-core and Siteimprove Alfa, including problems found after clicking or after a configured search, and clear form errors, where a field is marked in error with no text that says what is wrong; confirm them on the page, fix, and rescan. Not sure holds browser checks, the keyboard trap check, form errors that are unclear, motion checks, text in images whose alt text is missing or does not match, AI checks, and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches and older records kept for history; no action is needed.](./docs/images/diagrams/report-groups.png)
+![Diagram of the four report groups in the How sure column. Mostly sure holds rule failures from axe-core and Siteimprove Alfa, including axe-core failures found after clicking or after a configured search, clear form errors, where a field is marked in error with no text that says what is wrong, fields named only by their placeholder text, and labels tied to no field; confirm them on the page, fix, and rescan. Measured holds what the browser measured with no AI: keyboard traps, sideways scrolling at phone width (reflow), a changed Tab order, and video, moving text, and sound with no way to stop them; check it on the page before you report it. Not sure holds text cut off when zoomed or spaced out, focus hidden behind a bar, form errors and pause buttons that are unclear, text in images whose alt text is missing or does not match, text that looks like a heading, AI checks, and axe-core and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches, titles that repeat the visible text, and older records kept for history; no action is needed.](./docs/images/diagrams/report-groups.png)
 
 Terms in the diagram: [alt text](./docs/glossary.md#alt-text), [configured search](./docs/glossary.md#configured-search),
-[browser checks](./docs/glossary.md#browser-check), [motion checks](./docs/glossary.md#motion-check),
-and Alfa ["cannot tell"](./docs/glossary.md#siteimprove-alfa).
+[keyboard trap](./docs/glossary.md#keyboard-trap), [reflow](./docs/glossary.md#reflow),
+[motion checks](./docs/glossary.md#motion-check), and Alfa ["cannot tell"](./docs/glossary.md#siteimprove-alfa).
 
-Every result lands in one of three groups. Start with Mostly sure issues, test
-and decide on Not sure items, and leave For information records alone.
+Every result lands in one of four groups. Start with Mostly sure issues, check
+Measured ones on the page, test and decide on Not sure items, and leave For
+information records alone.
 [Reading your Axcess report](./docs/reading-your-report.md) walks through every
 screen, column, and export, including how to find a problem in your code and
 fix it.

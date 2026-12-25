@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from audit.db.schema import connect
 from audit.suggest import context, repo
@@ -296,6 +297,18 @@ async def test_prompt_is_redacted_and_delimited(
     assert "Ignore all previous instructions" in evidence
 
 
+def test_a_page_that_names_an_older_encoding_keeps_its_letters() -> None:
+    # A copy is saved in UTF-8. Its tag still names what its server sent.
+    page = (
+        '<meta charset="windows-1251"><p>\u041f\u0440\u0438\u0432\u0435\u0442 '
+        '<a title="\u0414\u0430">caf\u00e9</a></p>'
+    )
+    saved, element = gzip.compress(page.encode()), '[title="\u0414\u0430"]'
+    assert context._nearby_text(saved, element) == "\u041f\u0440\u0438\u0432\u0435\u0442 caf\u00e9"
+    code, _css = context._nearby_code(saved, element)
+    assert code is not None and 'title="\u0414\u0430">caf\u00e9<' in code
+
+
 def test_scan_isolation(seeded_db: tuple[Path, Path, int], enabled: None) -> None:
     db_path, _, scan_a = seeded_db
     finding_a = _add_finding(db_path, scan_a)
@@ -353,12 +366,21 @@ def test_image_occurrence_defaults_to_editor(
 
 
 # Not installed, or refused because it may run off this computer (an Ollama
-# cloud model): either way the text model answers from the image's facts.
-@pytest.mark.parametrize("refusal", ["model_missing", "model_not_local"])
+# cloud model), or the picture is too large to send it (audit.ai.model_image):
+# each time the text model answers from the image's facts.
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        SuggestionError("model_missing"),
+        SuggestionError("model_not_local"),
+        Image.DecompressionBombError("The picture is 12000 x 12000 pixels."),
+    ],
+    ids=["model_missing", "model_not_local", "picture_too_large"],
+)
 async def test_vision_falls_back_to_text_model(
     seeded_db: tuple[Path, Path, int],
     enabled: None,
-    refusal: str,
+    refusal: Exception,
 ) -> None:
     db_path, _, scan_id = seeded_db
     conn = connect(db_path)
@@ -378,7 +400,7 @@ async def test_vision_falls_back_to_text_model(
         async def generate(self, prompt: str, *, model: str, image: bytes | None) -> str:
             self.models.append(model)
             if model == "qwen2.5vl:7b":
-                raise SuggestionError(refusal, model)  # type: ignore[arg-type]
+                raise refusal
             assert image is None
             return self.answer
 

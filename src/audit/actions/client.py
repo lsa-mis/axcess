@@ -215,6 +215,9 @@ def run_action(
             except RefusedError as exc:
                 said = f"{exc} {hidden_reports(hidden)}" if hidden else str(exc)
                 raise ActionError(_why(exc), said) from exc
+            except ActionError as exc:
+                if not action.fill_may_be_missing or exc.problem is not Problem.NOT_FOUND:
+                    raise
         path, rest = action.request(given)
         missing = action.missing.format(**given.model_dump())
         if action.saves_file:
@@ -269,7 +272,8 @@ def _reaching(http: httpx.Client) -> Iterator[None]:
 def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:
     with _reaching(http):
         if method == "GET":
-            response = http.request(method, path, params=rest)
+            # Empty params would take away the query that a path can have (``Action.fill``).
+            response = http.request(method, path, params=rest or None)
         else:
             response = http.request(method, path, json=rest or None)
     if response.status_code == 204:

@@ -46,6 +46,7 @@ import {
   scanHold,
   type CheckedShare,
 } from "../lib/scanProgress";
+import { pagePath } from "../lib/pagePath";
 import { CHECK_LABEL } from "../lib/terms";
 import { useScanQueue } from "../hooks/useScanQueue";
 
@@ -121,13 +122,10 @@ export default function ScanProgressView({
   const share = checkedShare(progress, pageLimit);
   const percent = share.percent;
   const checks = scan.methods_used.filter((method) => method.enabled && method.key in CHECK_NAME);
-  // The pages table's columns: those checks, then the document check. It is
-  // not one of the report's methods (it fills the Documents tab, not
-  // Issues), so its column comes from the pages' own records: a scan that
-  // looks for documents marks "documents" on each page it reads.
+  // The pages table's columns: those checks, in the report's order.
   const rows = pageRows(progress);
-  const documents = rows.some((row) => "documents" in row.checks);
-  const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
+  const columns = checks.map((method) => method.key);
+  const documents = columns.includes("documents");
   const site = siteLabel(scan.address);
   // The scans waiting to start when this one ends (audit/web/scan_queue.py).
   const queue = useScanQueue();
@@ -728,22 +726,6 @@ function pageRows(progress: ScanProgress | null): ScanPageChecks[] {
     ...progress.in_flight_pages.map((page) => ({ url: page.url, state: "checking" as const, checks: {} })),
     ...progress.recent_pages.map((page) => ({ url: page.url_normalized, state: "checked" as const, checks: {} })),
   ];
-}
-
-/**
- * The address without the site, which the header already names. The part
- * after "#" stays: a single-page app's pages differ only there
- * ("/#/about", "/#/projects"), and without it every row read "/". A page
- * on another host (a subdomain) keeps its host.
- */
-function pagePath(url: string, seedUrl: string): string {
-  try {
-    const parsed = new URL(url);
-    const path = `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
-    return parsed.host === new URL(seedUrl).host ? path : `${parsed.host}${path}`;
-  } catch {
-    return url;
-  }
 }
 
 function PagesTable({

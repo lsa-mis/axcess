@@ -18,6 +18,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -25,6 +26,7 @@ import pytest
 
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
+from audit.crawler.rate_limit import HostLimiter
 from audit.db import queue
 
 pytestmark = pytest.mark.integration
@@ -428,7 +430,7 @@ def test_browser_only_crawl_never_uses_anonymous_http(tmp_db: sqlite3.Connection
         def __init__(self) -> None:
             self.calls: list[str] = []
 
-        async def fetch(self, url: str) -> FetchResult:
+        async def fetch(self, url: str, *, pace: Any) -> FetchResult:
             self.calls.append(url)
             return FetchResult(
                 url=url,
@@ -492,6 +494,50 @@ def test_browser_only_crawl_never_uses_anonymous_http(tmp_db: sqlite3.Connection
     ).fetchone()
     assert row is not None
     assert tuple(row) == (1, 1, 1, 0)
+
+
+@pytest.mark.parametrize("scripts", [True, False])
+def test_a_sign_in_scans_browser_gets_the_scans_request_limit(
+    tmp_db: sqlite3.Connection, scripts: bool
+) -> None:
+    """A page the browser loads again waits for its turn (``audit.crawler.tab_pool``).
+
+    With "Load pages without running scripts" on, only a page that turns out to
+    need them opens in the browser.
+    """
+    seed = "https://app.example.test/"
+    page = FetchResult(seed, 200, "text/html", b"<html><body></body></html>", None)
+    paces: list[Any] = []
+
+    async def without_scripts(_url: str) -> FetchResult:
+        return page
+
+    async def in_the_browser(_url: str, *, pace: Any) -> FetchResult:
+        paces.append(pace)
+        return page
+
+    asyncio.run(
+        run_crawl(
+            tmp_db,
+            CrawlConfig(
+                seed_url=seed,
+                max_pages=1,
+                workers=1,
+                ignore_robots=True,
+                read_sitemaps=False,
+                browser_only=scripts,
+                js_eager=scripts,
+                image_extraction_enabled=False,
+                vlm_enabled=False,
+                semantic_enabled=False,
+                alfa_enabled=False,
+            ),
+            js_fetcher=cast(Any, SimpleNamespace(fetch=in_the_browser)),
+            static_fetcher=cast(Any, SimpleNamespace(fetch=without_scripts)),
+        )
+    )
+
+    assert [pace.__func__ for pace in paces] == [HostLimiter.pace]
 
 
 def test_rendered_analyzers_persist_when_image_extraction_is_disabled(
@@ -628,7 +674,10 @@ def test_start_url_does_not_narrow_the_configured_scope(tmp_db: sqlite3.Connecti
     assert summary.seed_url.rstrip("/") == base.rstrip("/")
 
 
-def test_out_of_scope_start_url_falls_back_to_the_seed(tmp_db: sqlite3.Connection) -> None:
+@pytest.mark.parametrize("query", ["", "?next=%2Fgo%3Ftoken%3D1"])
+def test_out_of_scope_start_url_falls_back_to_the_seed(
+    tmp_db: sqlite3.Connection, query: str
+) -> None:
     """An unusable entry point must not produce a zero-page scan.
 
     Every job is scope-checked again when it is leased, so seeding a URL
@@ -639,7 +688,7 @@ def test_out_of_scope_start_url_falls_back_to_the_seed(tmp_db: sqlite3.Connectio
     with _serve() as base:
         config = CrawlConfig(
             js_eager=False,
-            seed_url=f"{base}/subdir/",
+            seed_url=f"{base}/subdir/{query}",
             start_url="http://127.0.0.1:9/elsewhere.html",
             max_pages=20,
             rps=100.0,
@@ -653,6 +702,8 @@ def test_out_of_scope_start_url_falls_back_to_the_seed(tmp_db: sqlite3.Connectio
     assert urls, "an out-of-scope start URL emptied the crawl instead of falling back"
     assert f"{base}/subdir/deep.html" in urls
     assert not any("127.0.0.1:9" in u for u in urls)
+    # A sign-in scan opens no address with a token, so it starts without that part.
+    assert not any("token" in u for u in urls)
 
 
 def test_default_start_url_is_unchanged_behaviour(tmp_db: sqlite3.Connection) -> None:

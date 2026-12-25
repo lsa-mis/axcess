@@ -44,6 +44,7 @@ from audit.actions.catalogue import (
 from audit.ai.catalog import load_catalog
 from audit.evaluation import OUTCOMES
 from audit.occurrence_reviews import DECISIONS
+from audit.protected.models import CompanionEvent
 from audit.suggest import models as suggest
 from audit.web import pages_queries
 from audit.web.export_options import PANEL_FORMATS
@@ -65,7 +66,6 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("CHANGE_LABEL", "CHANGE_LABEL", CHANGES),
         ("MANUAL_RESULT_LABEL", "OUTCOME_LABELS", MANUAL_CHECKS),
         ("IMPACT_LABEL", "IMPACT_LABEL", TERMS),
-        ("REVIEW_DECISION_LABEL", "REVIEW_DECISION_LABEL", TERMS),
         ("DOCUMENT_RESULT_LABEL", "LINKED_FILE_STATUS_LABEL", TERMS),
         ("DOCUMENT_RESULT_HELP", "LINKED_FILE_STATUS_HELP", TERMS),
         ("DOCUMENT_TYPE_LABEL", "LINKED_FILE_TYPE_LABEL", TERMS),
@@ -93,11 +93,23 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("AI_TIER_DESCRIPTION", "AI_TIER_DESCRIPTION", TERMS),
         ("AI_RUNTIME_START_LABEL", "AI_RUNTIME_START_LABEL", TERMS),
         ("AI_ISOLATION_REASON_LABEL", "AI_ISOLATION_REASON_LABEL", TERMS),
+        ("PAGE_LEFT_OUT_REASON", "PAGE_LEFT_OUT_REASON", TERMS),
+        ("AI_OFF_REASON", "AI_OFF_REASON", TERMS),
     ],
 )
 def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
+    assert getattr(labels, name) == _in_app(in_app_as, file)
+
+
+def test_an_answer_is_said_as_the_inspector_says_it() -> None:
+    said = {name: f"Checked: {words}" for name, words in _in_app("REVIEW_SAVED_AS", TERMS).items()}
+    assert {"none": "Not checked yet", **said} == labels.REVIEW_DECISION_LABEL
+
+
+def _in_app(name: str, file: Path) -> dict[str, str]:
+    """The labels in one of the app's own lists."""
     source = file.read_text(encoding="utf-8")
-    match = re.search(rf"const {in_app_as}(?:: [^=]+)? = \{{(.*?)\n\}};", source, re.DOTALL)
+    match = re.search(rf"const {name}(?:: [^=]+)? = \{{(.*?)\n\}};", source, re.DOTALL)
     assert match is not None
     entries = re.sub(r"^\s*//.*$", "", match.group(1), flags=re.MULTILINE)
     in_app = {
@@ -109,7 +121,7 @@ def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
         )
     }
     assert in_app
-    assert getattr(labels, name) == in_app
+    return in_app
 
 
 def _text(literal: str) -> str:
@@ -129,6 +141,17 @@ def test_the_waiting_for_connection_label_matches_the_apps() -> None:
     assert f'SCAN_WAITING_LABEL = "{labels.SCAN_WAITING_LABEL}"' in TERMS.read_text(
         encoding="utf-8"
     )
+
+
+def test_what_a_hosted_scan_left_out_is_said_as_the_app_says_it() -> None:
+    assert f'LEFT_OUT_TITLE = "{labels.LEFT_OUT_TITLE}"' in TERMS.read_text(encoding="utf-8")
+    # Every reason that the helper app can send has its words, and no other has.
+    for event_type, words in (
+        ("companion.page_skipped", labels.PAGE_LEFT_OUT_REASON),
+        ("companion.local_ai_disabled", labels.AI_OFF_REASON),
+    ):
+        sent = {event.reason for event in CompanionEvent if event.event_type == event_type}
+        assert set(words) == sent
 
 
 def test_the_command_says_a_held_scan_is_waiting_for_its_connection() -> None:
@@ -176,4 +199,5 @@ def test_every_label_can_be_typed() -> None:
 
 
 def test_every_file_the_app_offers_can_be_saved() -> None:
-    assert tuple(FILE_BY_WORD.values()) == (*PANEL_FORMATS, "jira")
+    others = ("audit", "brief", "csv", "json", "jira")
+    assert tuple(FILE_BY_WORD.values()) == (*PANEL_FORMATS, *others)

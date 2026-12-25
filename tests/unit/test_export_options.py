@@ -11,16 +11,7 @@ from audit.web.export_options import (
 )
 from audit.web.export_readiness import PublicExportReadiness
 
-_EXTENSIONS = {
-    "csv": "csv",
-    "json": "json",
-    "jira": "jira.csv",
-    "markdown": "md",
-    "audit": "audit.md",
-    "xlsx": "xlsx",
-    "its": "its.xlsx",
-    "brief": "fix-brief.md",
-}
+_EXTENSIONS = {"csv": "csv", "json": "json", "xlsx": "xlsx", "its": "its.xlsx"}
 
 
 def test_text_is_measured_in_the_utf8_bytes_the_route_sends() -> None:
@@ -38,10 +29,6 @@ def test_each_panel_format_is_named_and_sized_as_rendered(is_draft: bool, suffix
     rendered: dict[str, str | bytes] = {
         "xlsx": b"PK" + b"\x00" * 98,
         "its": b"PK" + b"\x00" * 48,
-        "audit": "# Report\n",
-        "brief": "# Brief\n",
-        "csv": "a,b\n1,é\n",
-        "json": "{}",
     }
     asked: list[str] = []
 
@@ -50,37 +37,29 @@ def test_each_panel_format_is_named_and_sized_as_rendered(is_draft: bool, suffix
         return rendered[export_format]
 
     readiness = PublicExportReadiness(evaluation_status="in_progress", is_draft=is_draft)
-    options = build_export_options(
-        12, readiness, extensions=_EXTENSIONS, render=render, always_redacted={"brief"}
-    )
+    options = build_export_options(12, readiness, extensions=_EXTENSIONS, render=render)
 
-    # Only what the panel offers is rendered: Jira CSV and plain Markdown
-    # would cost a render each for a size nobody sees.
-    assert asked == list(PANEL_FORMATS)
+    # Only what the panel offers is rendered: the route's other formats would
+    # cost a render each for a size nobody sees.
+    assert asked == list(PANEL_FORMATS) == ["xlsx", "its"]
     assert options.scan_id == 12
     assert options.draft is is_draft
     assert options.evaluation_status == "in_progress"
     assert [(o.format, o.filename, o.size_bytes) for o in options.formats] == [
         ("xlsx", f"scan_12{suffix}.xlsx", 100),
         ("its", f"scan_12{suffix}.its.xlsx", 50),
-        ("audit", f"scan_12{suffix}.audit.md", 9),
-        # The fix brief is always the redacted copy, and named so.
-        ("brief", f"scan_12{suffix}_REDACTED.fix-brief.md", 8),
-        ("csv", f"scan_12{suffix}.csv", 9),
-        ("json", f"scan_12{suffix}.json", 2),
     ]
 
 
-def test_a_format_the_route_would_refuse_is_left_out() -> None:
-    """A fix brief of a report that is not complete has no size to show."""
+def test_redacted_copies_are_named_as_redacted() -> None:
     readiness = PublicExportReadiness(evaluation_status="draft", is_draft=True)
 
     options = build_export_options(
-        3,
-        readiness,
-        extensions=_EXTENSIONS,
-        render=lambda export_format: "x",
-        unavailable={"brief"},
+        3, readiness, extensions=_EXTENSIONS, render=lambda export_format: "x", redacted=True
     )
 
-    assert [option.format for option in options.formats] == ["xlsx", "its", "audit", "csv", "json"]
+    assert options.redacted is True
+    assert [option.filename for option in options.formats] == [
+        "scan_3_DRAFT_REDACTED.xlsx",
+        "scan_3_DRAFT_REDACTED.its.xlsx",
+    ]

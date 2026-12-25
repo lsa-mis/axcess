@@ -16,17 +16,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from PIL import Image
 
 from audit.ai.model_client import ModelStatusError
 from audit.analyzer.ollama_base import OllamaError
-from audit.analyzer.vlm.alt_check import AltCheckInput, AltCheckResult
+from audit.analyzer.vlm.alt_check import AltCheckInput, AltCheckResult, OllamaAltChecker
 from audit.blob_store import BlobStore
 from audit.db import repo
 from audit.db.schema import connect
@@ -1219,3 +1222,41 @@ async def test_check_one_says_why_an_image_could_not_be_checked(
     # The model is asked only when there is a picture to show it.
     asked = which in ("cannot_answer", "turned_down", "never_answers")
     assert model.seen == ([report.names["plain"]] if asked else [])
+
+
+async def test_a_picture_too_large_to_read_is_never_sent(
+    tmp_db: sqlite3.Connection, db_path: Path, store: BlobStore, report: _Report
+) -> None:
+    """A small file can unpack into a huge picture. Axcess does not read one
+    (audit.image_decode), and the model service is not asked to: the reader is
+    told why. Here with the real checker, and a service that keeps what it gets."""
+    sent: list[httpx.Request] = []
+
+    def service(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"models": [{"name": "vision"}]})
+
+    class _Checker:
+        def open_client(self) -> httpx.AsyncClient:
+            return httpx.AsyncClient(transport=httpx.MockTransport(service))
+
+        def __call__(self, client: httpx.AsyncClient) -> OllamaAltChecker:
+            return OllamaAltChecker(client, model="vision", base_url="http://localhost")
+
+    target = inv.check_target(tmp_db, report.scan, report.ids["plain"])
+    assert target is not None
+    huge = io.BytesIO()
+    Image.new("1", (12_000, 12_000)).save(huge, format="PNG")
+    store.path_for(str(target.blob_path)).write_bytes(huge.getvalue())
+    with pytest.warns(Image.DecompressionBombWarning), pytest.raises(AltCheckError) as failed:
+        await check_one(
+            connect=lambda: connect(db_path),
+            blob_store=store,
+            factory=_Checker(),
+            timeout_s=30.0,
+            scan_id=report.scan,
+            target=target,
+        )
+    assert (failed.value.kind, failed.value.status) == ("cannot_look", 422)
+    assert "too large" in failed.value.detail
+    assert sent == []

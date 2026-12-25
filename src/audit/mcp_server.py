@@ -12,6 +12,7 @@ from dataclasses import asdict
 from typing import Any, cast
 
 from audit import coverage_matrix, evaluation
+from audit.image_addresses import first_address_sql, redacted
 from audit.synthesizer.diff import compute_diff
 from audit.web import issues
 
@@ -124,9 +125,10 @@ def get_finding_evidence(
     """Return bounded, untrusted evidence for one image finding in a report."""
     _completed_scan(conn, scan_id)
     row = conn.execute(
-        """
+        f"""
         SELECT f.id, f.status, f.severity, f.priority_score, f.wcag_criterion,
-               f.remediation_hint, i.content_hash, i.src_url_canonical, i.mime,
+               f.remediation_hint, i.content_hash,
+               {first_address_sql(conn)} AS src_url_canonical, i.mime,
                a.ocr_text, a.ocr_confidence, a.vlm_classification, a.vlm_rationale
           FROM findings f
           JOIN images i ON i.id = f.image_id
@@ -134,12 +136,13 @@ def get_finding_evidence(
          WHERE f.id = ? AND f.scan_id = ?
          ORDER BY a.analyzed_at DESC
          LIMIT 1
-        """,
+        """,  # noqa: S608, a fixed string
         (finding_id, scan_id),
     ).fetchone()
     if row is None:
         return None
     evidence = dict(row)
+    evidence["src_url_canonical"] = redacted(str(evidence["src_url_canonical"] or ""))
     for key in ("ocr_text", "vlm_rationale", "remediation_hint"):
         value = evidence.get(key)
         if isinstance(value, str):
@@ -198,6 +201,7 @@ def _issue_row(row: issues.IssueRow) -> dict[str, Any]:
         "issue_key": row.issue_key,
         "title": row.title,
         "pipeline": row.pipeline,
+        "review_lane": row.review_lane,
         "wcag_sc": row.wcag_sc,
         "conformance": row.conformance,
         "priority": row.priority,

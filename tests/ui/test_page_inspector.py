@@ -508,22 +508,33 @@ def test_inspect_lists_the_states_a_click_revealed(
     assert payload["render"]["source"] in {"stored", "live"}
 
 
+#: A key the interaction probe can write: the page's address, the control's
+#: element locator and its label, none with a fixed length. Real reports hold
+#: keys of 924 characters.
+_LONG_STATE_KEY = (
+    f"http://example.com/{'a-long-folder-name/' * 20}|main{' > div:nth-of-type(2)' * 30}"
+    " > button|Open dialog"
+)
+
+
+@pytest.mark.parametrize("state_key", ["s|#a|Open dialog", _LONG_STATE_KEY])
 def test_inspect_serves_a_requested_state_instead_of_the_load_capture(
     seeded_db: tuple[Path, Path, int],
     client: TestClient,
+    state_key: str,
 ) -> None:
     db_path, _, scan_id = seeded_db
     page_id = _first_page_id(db_path, scan_id)
-    _store_state(db_path, page_id, scan_id, "s|#a|Open dialog", "<dialog>hi</dialog>")
+    _store_state(db_path, page_id, scan_id, state_key, "<dialog>hi</dialog>")
 
     payload = client.get(
         f"/api/scans/{scan_id}/pages/{page_id}/inspect",
-        params={"state": "s|#a|Open dialog"},
+        params={"state": state_key},
     ).json()
 
     assert payload["render"]["ok"] is True
     assert payload["render"]["source"] == "state"
-    assert payload["render"]["state_key"] == "s|#a|Open dialog"
+    assert payload["render"]["state_key"] == state_key
     assert "<dialog>hi</dialog>" in payload["render"]["dom_html"]
 
 

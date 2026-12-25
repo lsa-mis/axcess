@@ -1,15 +1,7 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useId, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
-import { useDismiss } from "../hooks/useDismiss";
+import { useFloatingList } from "../hooks/useFloatingList";
 import { cn } from "../lib/cn";
 import { Button } from "./ui";
 
@@ -76,7 +68,9 @@ export type LinkMenuItem = {
  * (table/FilterMenu), a panel of form controls that apply at once; and
  * `Disclosure` (ui.tsx), a heading-level section that opens in the flow of
  * the page, where a heading inside a table cell would break the outline.
- * This component keeps their keys and their closing rules.
+ * This component keeps their keys and their closing rules. Where the panel
+ * goes, its keys and its closing are ``useFloatingList``, which the page
+ * inspector's list of confirmed problems (ProblemMenu) uses too.
  */
 /**
  * The trigger's classes, on top of a ghost ``Button``. Exported so the Reports
@@ -108,97 +102,9 @@ export default function LinkMenu({
   intro?: ReactNode;
   items: readonly LinkMenuItem[];
 }) {
-  const [open, setOpen] = useState(false);
   const panelId = useId();
-  const container = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const focusFirstOnOpen = useRef(false);
-  const [place, setPlace] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
-
-  // Where the panel goes, measured before it is painted, and again whenever
-  // anything scrolls (the page, or the table region sideways) or the window
-  // changes size, so it stays with its button.
-  useLayoutEffect(() => {
-    if (!open) {
-      setPlace(null);
-      return;
-    }
-    const update = () => {
-      const anchor = button.current?.getBoundingClientRect();
-      const node = panel.current;
-      if (!anchor || !node) return;
-      const gap = 6;
-      const edge = 8;
-      // The sticky top bar is 72px tall; 16px more, as the page's scroll
-      // padding leaves (styles.css).
-      const topLimit = 88;
-      const width = node.offsetWidth;
-      // Its whole height, borders too, even while a smaller window caps it.
-      const height = node.scrollHeight + (node.offsetHeight - node.clientHeight);
-      const below = window.innerHeight - anchor.bottom - gap - edge;
-      const above = anchor.top - gap - topLimit;
-      const up = height > below && above > below;
-      const maxHeight = Math.max(132, up ? above : below);
-      const shown = Math.min(height, maxHeight);
-      setPlace({
-        top: up ? anchor.top - gap - shown : anchor.bottom + gap,
-        // Hung from the button's right edge, as Export report is, and kept
-        // inside the window.
-        left: Math.max(edge, Math.min(anchor.right - width, window.innerWidth - width - edge)),
-        maxHeight,
-      });
-    };
-    update();
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
-    return () => {
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
-    };
-  }, [open]);
-
-  // Down arrow on the button opens the list on its first link, once the
-  // list has its place: until then it is hidden, and cannot take focus.
-  useEffect(() => {
-    if (!open || !place || !focusFirstOnOpen.current) return;
-    focusFirstOnOpen.current = false;
-    panel.current?.querySelector("a")?.focus();
-  }, [open, place]);
-
-  // Escape, a press outside or focus moving out closes it, as every panel
-  // in the app closes (``useDismiss``).
-  useDismiss(open, container, button, () => setOpen(false));
-
-  const links = () => Array.from(panel.current?.querySelectorAll("a") ?? []);
-
-  const onButtonKey = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== "ArrowDown") return;
-    event.preventDefault();
-    if (open) links()[0]?.focus();
-    else {
-      focusFirstOnOpen.current = true;
-      setOpen(true);
-    }
-  };
-
-  const onLinkKey = (event: ReactKeyboardEvent<HTMLAnchorElement>) => {
-    const all = links();
-    const at = all.indexOf(event.currentTarget);
-    const next =
-      event.key === "ArrowDown"
-        ? Math.min(at + 1, all.length - 1)
-        : event.key === "ArrowUp"
-          ? Math.max(at - 1, 0)
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? all.length - 1
-              : null;
-    if (next === null || at === -1) return;
-    event.preventDefault();
-    all[next]?.focus();
-  };
+  // Hung from the button's right edge, as Export report is.
+  const { open, setOpen, container, button, panel, style, onButtonKey, onItemKey } = useFloatingList({ items: "a" });
 
   return (
     <div ref={container} data-menu-open={open || undefined}>
@@ -225,11 +131,7 @@ export default function LinkMenu({
         ref={panel}
         id={panelId}
         hidden={!open}
-        style={
-          place
-            ? { top: place.top, left: place.left, maxHeight: place.maxHeight }
-            : { top: 0, left: 0, visibility: "hidden" }
-        }
+        style={style}
         className="ax-pop fixed z-30 min-w-[12rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xs border border-edge bg-surface-raised p-2 text-left shadow-raised"
       >
         {intro && <p className="whitespace-normal px-2.5 pb-1 pt-1.5 text-xs font-semibold text-fg-muted">{intro}</p>}
@@ -239,7 +141,7 @@ export default function LinkMenu({
               <Link
                 to={item.to}
                 onClick={() => setOpen(false)}
-                onKeyDown={onLinkKey}
+                onKeyDown={onItemKey}
                 className="report-link flex min-h-target items-center rounded-2xs px-3 py-2 text-sm font-semibold hover:bg-surface-muted"
               >
                 {item.label}

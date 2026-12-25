@@ -18,6 +18,7 @@ Every term is defined once, in the [glossary](../glossary.md).
 | [How to test pop-up dialogs with the keyboard](testing-keyboard-probe.md) | Steps for a person to test a pop-up (modal) dialog by hand, and to try the six test pages in Axcess. |
 | [Releases](releases.md) | Desktop releases, the in-app update check, and publishing the public site. |
 | [Protected scans](protected-scans.md) | Deploying the off-by-default protected companion for hosted scans of signed-in pages. |
+| [Security review](security-review.md) | Every package and program Axcess uses, which ones have known security problems, and what to upgrade next. Checked each month. |
 | [UI accessibility](ui-accessibility.md) | The accessibility contract for the Axcess review app itself. |
 | [UI overhaul](ui-overhaul-plan.md) | Why the review app looks the way it does since December 2026: what was measured in other apps, the design, and the accessibility rules it keeps. |
 | [Design principles](design-principles.md) | Universal Design and usability principles applied to the review app. |

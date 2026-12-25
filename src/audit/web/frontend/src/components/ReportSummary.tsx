@@ -2,17 +2,15 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { AlertOctagon } from "lucide-react";
 import type { IssueRow, ScanDetail } from "../api/types";
-import MethodCoverageLedger, { methodsRan } from "./MethodCoverageLedger";
+import MethodCoverageLedger, { checksNotRecorded, methodsRan } from "./MethodCoverageLedger";
 import { Card, Disclosure } from "./ui";
 import { cn } from "../lib/cn";
 import { BOT_CHECK_NAMES } from "../lib/pageLabels";
-import { CLICK_THROUGH_STATES_LABEL, unvisitedPagesText } from "../lib/labels";
+import { CLICK_THROUGH_STATES_LABEL, pages, unvisitedPagesText } from "../lib/labels";
 import { SCAN_END_LABEL } from "../lib/terms";
 import { NUMBERS } from "./newScan/copy";
 import { ContinueMissed, scanWhen } from "./ContinueScanButton";
 import type { ScanRun } from "../api/types";
-
-const pages = (n: number) => `${n.toLocaleString()} ${n === 1 ? "page" : "pages"}`;
 
 /**
  * How the scan ended, with the page limit's number when it stopped there:
@@ -375,9 +373,8 @@ export function SummaryNumbers({ children, className }: { children: ReactNode; c
 
 /**
  * "What was checked", as a closed row of ``ReportNotes``, with how many
- * checks ran on the row itself. ``rows`` is the unfiltered issue list (the
- * per-check "Found" lines count it); undefined while it loads, which the
- * ledger already handles.
+ * checks ran on the row itself. ``rows`` is the unfiltered issue list: the
+ * per-check "Found" lines count the whole report, not what a filter left.
  *
  * Where it sits (Issues page): under the table, with what the labels mean,
  * since user testing (2026-10-28). Testers wanted the table to follow the
@@ -394,7 +391,7 @@ export function SummaryNumbers({ children, className }: { children: ReactNode; c
  * drop the count from the row to make it shorter (AGENTS.md, Interface
  * language rule 4).
  */
-export function ReportCoverageNote({ scan, rows }: { scan: ScanDetail; rows: IssueRow[] | undefined }) {
+export function ReportCoverageNote({ scan, rows }: { scan: ScanDetail; rows: IssueRow[] }) {
   const ran = methodsRan(scan.methods_used).length;
   return (
     <ReportNote
@@ -402,7 +399,7 @@ export function ReportCoverageNote({ scan, rows }: { scan: ScanDetail; rows: Iss
       title="What was checked"
       meta={
         <span className="tabular-nums">
-          {ran} of {scan.methods_used.length} checks ran
+          {ran} of {scan.methods_used.length} checks ran{checksNotRecorded(scan.methods_used)}
         </span>
       }
     >

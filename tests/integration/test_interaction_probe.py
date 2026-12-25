@@ -28,6 +28,8 @@ from structlog.testing import capture_logs
 
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.interaction import InteractionProbe
+from audit.analyzer.responsive import ResponsiveProbe
+from audit.crawler.js_fetcher import JsFetcher
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "site" / "interaction"
 
@@ -467,6 +469,31 @@ async def test_a_button_that_opens_a_tab_reports_where_it_pointed(browser) -> No
         )
     finally:
         await context.close()
+
+
+async def test_a_page_with_its_own_back_button_is_checked_to_the_end(page, axe) -> None:  # type: ignore[no-untyped-def]
+    """Click-Through presses it. It led to the empty page that a new tab starts with, so
+    every check after it looked at nothing (found 2026-12-24)."""
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        body = """<h1>Course</h1><button onclick="history.back()">Go back</button>
+        <button onclick="document.body.append('More')">Show more</button>
+        <p style="width:900px">Wider than a small window</p>"""
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await page.context.route("https://site.test/**", site)
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=page.context,
+        axe_analyzer=axe,
+        interaction_probe=InteractionProbe(axe=axe),
+        responsive_probe=ResponsiveProbe(),
+    )
+
+    result = await fetcher.fetch("https://site.test/")
+
+    assert (result.interaction_clicks_succeeded, result.interaction_states) == (2, 1)
+    assert result.responsive_findings
 
 
 async def test_time_budget_retains_earlier_evidence_and_removes_guard(page) -> None:  # type: ignore[no-untyped-def]

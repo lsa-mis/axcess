@@ -168,8 +168,7 @@ maintainers: `docs/desktop-app.md`, "The `axcess` command in the installed
 app".
 
 - **Second program**: `axcess` (console) beside `axcess-server` in one
-  PyInstaller folder, sharing its libraries; `copy_metadata("audit")` for the
-  MCP server's version.
+  PyInstaller folder, sharing its libraries.
 - **The data folder rule in one place**: `serverEnvironment` in
   `desktop/src/runtime.cjs`, used by the window. The command runs the app's
   own program as plain Node with `src/command-environment.cjs` to ask it
@@ -636,8 +635,8 @@ these reports unasked.
   use `httpx`.
 - The in-app chat's tools in `src/audit/mcp_server.py` are a different feature
   and stay read-only (decision 5).
-- **For step 12:** the packaged program needs the version of the `audit` package
-  (`copy_metadata`), which `mcp_tools` reads.
+- **Its version** is `audit.__version__`, as the server's is, so it also starts
+  where the `audit` package is not installed (GitHub's test job).
 - **Shown** with the official client starting the real command: every tool but
   `image_set_status`, the refusals, and a scan started, stopped and deleted.
 - **Tried by a real agent** (Claude Code with only these tools, 2026-12-07): all
@@ -742,7 +741,14 @@ left in `NOT_YET`.
   never does that.
 - **`page review` is the inspector's "Checked by a person"**, by occurrence
   number. Agents are told to write there only what the person told them. The
-  security event log has `occurrence.review`.
+  security event log has `occurrence.review`, and `occurrence.undo_review` for
+  the inspector's "Undo answer". That one is no action: it takes back one press,
+  and `page review` can give any answer again. Since 2026-12-23 a repeat can name
+  the problem it is of (`--repeat-of`), and a problem can have a title
+  (`--title`). `issue show` lists the confirmed problems with their numbers.
+  The result has one entry for each occurrence (`answers`), because each
+  confirmed problem has a number of its own. Notes and titles are marked as page
+  text: both start with the element's own words.
 - **Shown** on 127.0.0.1 with the fixture site, by command and through the MCP
   client: documents of each result, a link hidden in a menu, page states five
   clicks deep, and a page without a saved copy.

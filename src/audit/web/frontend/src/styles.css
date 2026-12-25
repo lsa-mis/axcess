@@ -511,6 +511,13 @@
   html {
     scroll-padding-top: 88px;
   }
+  /* And for the notice that hangs from it while a report cannot be
+     refreshed (RefreshFailedNotice), one line of text tall. By its
+     attribute: with :empty, every change to a long page cost three times
+     as much, measured on 5,000 table rows. */
+  html:has(#refresh-failed[data-shown]) {
+    scroll-padding-top: calc(88px + 1.8125rem);
+  }
   a {
     @apply text-umich-blue underline-offset-2;
   }

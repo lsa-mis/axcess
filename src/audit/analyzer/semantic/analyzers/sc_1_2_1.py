@@ -27,12 +27,17 @@ from audit.analyzer.semantic.base import (
 from audit.analyzer.semantic.budget import violations_schema
 from audit.analyzer.semantic.extractor import MediaRecord, extract_media
 from audit.logging import get_logger
+from audit.protected.redaction import redact_page_link
 
 log = get_logger(__name__)
 
 PROMPT_NAME = "sc_1_2_1_audio_transcript.txt"
 
 MAX_MEDIA_PER_CALL = 40
+
+# How much of an audio's address the model is given. It is cut after its secrets are
+# hidden, because only the "@" behind a password tells that it is one.
+_SRC_LIMIT = 200
 
 _HELP_URL = "https://www.w3.org/WAI/WCAG22/Understanding/audio-only-and-video-only-prerecorded.html"
 
@@ -141,7 +146,7 @@ def _format_media(media: list[MediaRecord]) -> str:
     lines: list[str] = []
     for i, m in enumerate(media):
         lines.append(f"---- AUDIO {i} ----")
-        lines.append(f"  src: {m.src!r}")
+        lines.append(f"  src: {redact_page_link(m.src)[:_SRC_LIMIT]!r}")
         lines.append(f"  track_kinds: {list(m.track_kinds)}")
         if m.nearby_links:
             lines.append(f"  nearby_links: {list(m.nearby_links)}")

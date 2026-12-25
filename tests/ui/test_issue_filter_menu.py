@@ -1,8 +1,9 @@
-"""The Issues table's Filter menu: checkbox groups, end to end.
+"""The Issues table's Filter menu and search, end to end.
 
-Every check compares the rows the table shows against what the API returns
-for the same filters, so a checkbox that looks right but sends the wrong
-query fails here.
+The page has every row and narrows them itself. Every check compares the rows
+the table shows against what the API returns for the same filters, so a
+checkbox that looks right but keeps the wrong rows fails here, and so does a
+rule changed only on the page or only on the server.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 import playwright.async_api as pw
 import pytest
@@ -100,9 +101,7 @@ async def _shown_keys(page: Any) -> set[str]:
 
 
 async def _api_keys(page: Any, base: str, scan_id: int, **filters: str) -> set[str]:
-    from urllib.parse import quote, unquote
-
-    query = "&".join(f"{k}={v}" for k, v in filters.items() if v)
+    query = urlencode({k: v for k, v in filters.items() if v})
     body = await (await page.request.get(f"{base}/api/scans/{scan_id}/issues?{query}")).json()
     return {quote(unquote(r["issue_key"]), safe="") for r in body["rows"]}
 
@@ -126,8 +125,9 @@ async def _assert_matches_api(page: Any, base: str, scan_id: int) -> set[str]:
         conformance=p.get("conformance", ""),
         review_lane=p.get("type", "") or _DEFAULT_LANES,
         finding_type=p.get("finding_type", ""),
+        q=p.get("q", ""),
     )
-    # The table follows the URL a fetch later; give it a few tries.
+    # The table is drawn just after the URL changes; give it a few tries.
     for _ in range(20):
         shown = await _shown_keys(page)
         if shown == expected:
@@ -258,6 +258,92 @@ async def test_several_in_a_group_and_across_groups_match_the_api(
         (v["id"], [(n["target"], n["html"][:160], n["failureSummary"][:300]) for n in v["nodes"]])
         for v in violations
     ]
+
+
+async def test_search_and_filters_need_no_answer_from_the_server(
+    enriched, live_server, new_page
+) -> None:
+    """The rows are all here already, so a press or a typed word narrows them at once.
+
+    Each filter, and each pause in typing, used to ask the server for the list
+    again. On a report of 2,520 pages that took about 2.5 seconds for a filter
+    and about 50 for a typed word (measured 2026-12-23). By keyboard alone,
+    with a server that no longer answers.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _open(page, base, scan_id)
+    asked: list[str] = []
+
+    async def fail(route: Any) -> None:
+        asked.append(route.request.url)
+        await route.fulfill(status=500, json={"detail": "The database is busy"})
+
+    await page.route(re.compile(rf"/api/scans/{scan_id}/issues(\?|$)"), fail)
+    search = page.get_by_role("searchbox", name="Search issues", exact=True)
+
+    async def look_for(words: str) -> set[str]:
+        await search.focus()
+        await page.keyboard.press("ControlOrMeta+a")
+        await page.keyboard.type(words)
+        await page.wait_for_url(lambda url: parse_qs(urlparse(url).query).get("q") == [words])
+        return await _assert_matches_api(page, base, scan_id)
+
+    # Only a criterion's name has it, only its number, only a title (typed in
+    # capitals).
+    assert await look_for("contrast") == {"axe%3Acolor-contrast"}
+    assert await look_for("1.4") == {"axe%3Acolor-contrast", "image%3Aessential_missing"}
+    assert await look_for("LOGO") == {"image%3Alogo_adequate"}
+    # The name of a criterion the row does not show, a word with a space
+    # after it that no row has, and nothing.
+    for words in ("non-text", "background ", "zzz"):
+        assert await look_for(words) == set(), words
+    await pw.expect(page.get_by_text("No issues match these filters.")).to_be_visible()
+
+    # A search and a filter together. Focus stays where the reader is.
+    assert len(await look_for("text")) == 3
+    await page.keyboard.press("Tab")
+    await pw.expect(_filter_button(page)).to_be_focused()
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Tab")
+    level_aa = _box(page, "Level", "AA")
+    await pw.expect(level_aa).to_be_focused()
+    await page.keyboard.press("Space")
+    await page.wait_for_url(re.compile(r"conformance=AA(&|$)"))
+    await pw.expect(level_aa).to_be_focused()
+    # Said to people who do not see the table change (SC 4.1.3).
+    await pw.expect(
+        page.get_by_role("status").filter(has_text="issue types shown")
+    ).to_contain_text("2 of 5 issue types shown, filtered")
+    left = await _assert_matches_api(page, base, scan_id)
+    assert left == {"axe%3Acolor-contrast", "image%3Aessential_missing"}, left
+    assert asked == []
+
+
+async def test_the_address_keeps_the_filters_for_back_a_reload_and_a_link(
+    enriched, live_server, new_page
+) -> None:
+    """A link with filters, Back from an issue type, and a reload show the same rows."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _open(page, base, scan_id, "?conformance=AA&type=likely_barrier&q=text")
+    linked = await _assert_matches_api(page, base, scan_id)
+    assert linked == {"axe%3Acolor-contrast"}, linked
+    address = page.url
+
+    table = page.get_by_role("table", name=re.compile(r"^Accessibility issue types", re.I))
+    await table.get_by_role("rowheader").get_by_role("link").first.click()
+    await page.wait_for_url("**/issues/axe%3Acolor-contrast*")
+    await page.go_back()
+    await pw.expect(table).to_be_visible()
+    assert page.url == address
+    assert await _assert_matches_api(page, base, scan_id) == linked
+
+    await page.reload()
+    await pw.expect(table).to_be_visible()
+    assert page.url == address
+    assert await _assert_matches_api(page, base, scan_id) == linked
 
 
 async def test_a_reload_and_an_old_single_value_link_keep_the_checks(
