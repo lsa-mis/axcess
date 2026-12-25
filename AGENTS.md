@@ -637,6 +637,44 @@ make frontend-build
 The agent skills are not part of these gates. They have their own check,
 `make skills-check` ("Agent skills", rule 7).
 
+**Stress test a real, running Axcess** (the developer's rule, 2026-12-24).
+When you are asked to stress test a change, or to try to break it, start a
+real Axcess first and try to break that. Calling the changed code from a
+script or a test does not count: it skips the server, the queue, the pages
+scanned at once, the saved report and the screens, where changes also break.
+
+1. Start the server the desktop app runs (`audit.desktop_server`) with a new,
+   empty data folder and its own port. Never use the developer's data folder.
+2. Start scans the way a person does: through the New scan form, or
+   `axcess scan start`. Scan a small local site that you wrote to break the
+   change: answers that never come, pages that freeze, files, endless
+   forwards, other companies' sites, and many pages at once.
+3. Break the running app too: stop a scan in the middle and continue it, end
+   the Axcess process in the middle and start it again, and open the report
+   while its scan runs.
+4. Check three things after each attempt: what the site was asked for (its own
+   log), what the report saved, and what the screens say. A scan that ends
+   without an error can still have missed pages.
+5. **Never let it slow or crash the developer's computer** (their rule,
+   2026-12-24; see also "Never overload the developer's computer", under
+   Permissions). Break Axcess, not the machine:
+   - Before you start, look at the memory (`free -h`, "available"), the load
+     (`uptime`) and what is running. Do not start with under 4 GB
+     available, with a load above half the number of processors, or while the
+     developer runs a scan. Say so, and wait.
+   - Run one Axcess and one scan at a time, with "Scanning browser window" at
+     "Hidden (headless)", "Pages at once (workers)" at 2 (at most 4, when the
+     break needs pages side by side), and "Maximum pages" at 60 or less.
+   - Give every command a time limit, and every endless thing in the test
+     site an end: a page that freezes, a download, a file that fills the disk.
+   - Look at the memory and the load again while it runs. Stop at once if
+     available memory falls under 2 GB.
+   - End every process you started, by its id, also when a step fails, and
+     check that no browser of yours is left. Never end one you did not start.
+6. For each break your change caused, add a test that fails on the old code,
+   then fix it. Report a break that was there before, with its cause, and ask
+   before you fix it. Say what broke, what held, and what you did not try.
+
 Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
 the user's approval. For local development, `make run` serves the existing UI
