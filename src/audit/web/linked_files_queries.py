@@ -438,10 +438,9 @@ def document_on_page(
     is marked exactly when the scan counted it. A link that appeared only
     after a click is not in the copy and gets no place; the refs say so.
     """
-    from selectolax.parser import HTMLParser
-
     from audit.evaluation import saved_copy
     from audit.extractor.places import Places
+    from audit.html_tree import HTMLParser
     from audit.linked_files.discovery import nodes_reaching
 
     file_row = conn.execute(

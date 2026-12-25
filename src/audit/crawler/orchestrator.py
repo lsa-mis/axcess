@@ -14,7 +14,6 @@ import asyncio
 import contextlib
 import functools
 import gzip
-import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -25,7 +24,6 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 import structlog
-from selectolax.parser import HTMLParser
 
 from audit import check_log
 from audit.ai.model_client import Backend, ModelEndpoint, open_model_http_client
@@ -89,6 +87,7 @@ from audit.extractor.downloader import (
     RetryingImageDownloader,
 )
 from audit.extractor.pipeline import OcrConfig, PageExtractionResult, VlmConfig, process_page
+from audit.html_tree import HTMLParser
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
@@ -2401,6 +2400,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     return
                 render_mode = "static"
 
+    # The server's copy of a page goes into UTF-8 before anything reads it. A
+    # default scan replaces that copy with the browser's, so it does this only
+    # where the browser fails (below).
+    if render_mode != "js" and (ctx.js is None or not ctx.config.js_eager):
+        result = result.in_utf_8()
+
     # Already rendered above (browser-only, or the direct-render path) means
     # there is nothing to escalate.
     if render_mode != "js" and ctx.js is not None and _should_escalate_to_js(ctx, result):
@@ -2417,6 +2422,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
+            result = result.in_utf_8()
 
     duplicate_of = _fetched_duplicate(ctx, url, result)
     if duplicate_of is not None:
@@ -2460,7 +2466,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             url=url,
             status_code=result.status_code,
             content_type=result.content_type,
-            body=result.body,
+            body=result.sent or result.body,
             # Only a plain HTTP response carries the file's own bytes; a
             # browser's is the page it rendered around them.
             complete=render_mode == "static",
@@ -2470,9 +2476,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if redirected:
         ctx.summary.pages_redirected += 1
         landing = _mark_landing_visited(ctx, result.url, depth=depth)
-    auth_wall = bool(
-        result.is_html and looks_like_authentication_page(result.url or url, result.body)
-    )
+    auth_wall = _is_sign_in_page(url, result)
     if auth_wall:
         ctx.summary.pages_auth_wall += 1
     # One line per page, always. Reconstructing a failed scan from database
@@ -2485,7 +2489,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         landed=result.url if redirected else None,
         status=result.status_code,
         title=_extract_title(result.body) if result.is_html else None,
-        bytes=len(result.body or b""),
+        bytes=len(result.sent or result.body or b""),
         render=render_mode,
         auth_wall=auth_wall,
     )
@@ -2760,14 +2764,15 @@ def _shortest_depth(ctx: _WorkerContext, page: _PageLinks) -> int:
     return min([page.depth, *(state.min_depth for state in known if state is not None)])
 
 
-# Upper bound on the rendered HTML retained per page (uncompressed bytes).
+# Upper bound on the rendered HTML retained per page (uncompressed bytes, as
+# the server sent them: a page can get longer when it is put into UTF-8).
 # Pages above this are dropped (``rendered_html`` = NULL) and the inspector
 # falls back to an on-demand render. Bounds storage without changing crawl
 # behavior or the reproduction of findings.
 _MAX_STORED_HTML_BYTES = 2_000_000
 
 
-def _compress_html(body: bytes) -> bytes | None:
+def _compress_html(body: bytes, sent: bytes | None = None) -> bytes | None:
     """Gzip the rendered document for storage, or None if too large to keep.
 
     ``compresslevel=1`` is deliberate: HTML is highly redundant, so level 1
@@ -2776,7 +2781,7 @@ def _compress_html(body: bytes) -> bytes | None:
     may visit thousands of pages. ``mtime=0`` keeps the bytes deterministic
     so identical documents always compress identically.
     """
-    if not body or len(body) > _MAX_STORED_HTML_BYTES:
+    if not body or len(sent or body) > _MAX_STORED_HTML_BYTES:
         return None
     return gzip.compress(body, compresslevel=1, mtime=0)
 
@@ -2791,14 +2796,14 @@ def _record_page(
     depth: int,
 ) -> int | None:
     title = _extract_title(result.body) if result and result.is_html else None
-    html_hash = hashlib.sha256(result.body).hexdigest() if result and result.body else None
+    html_hash = result.html_hash if result and result.body else None
     # Persist the rendered document so the inspector can open instantly instead
     # of re-launching a browser. Only HTML bodies are kept; non-HTML (a PDF) or
     # over-bound pages leave the column NULL and fall back to on-demand render.
     # A scan configured with ``store_rendered_html=False`` never compresses or
     # writes the document at all.
     rendered_html = (
-        _compress_html(result.body)
+        _compress_html(result.body, result.sent)
         if result and result.is_html and ctx.config.store_rendered_html
         else None
     )
@@ -3169,6 +3174,21 @@ def _loose_key(url: str) -> str:
     return urlunsplit(parts._replace(path=path)).casefold()
 
 
+def _is_sign_in_page(url: str, result: FetchResult) -> bool:
+    """Whether this fetch ended on a sign-in page.
+
+    Only the first part of a page is searched. So a page that was put into UTF-8
+    is searched as the server sent it too: in UTF-8 its letters can take more
+    room, which moves a password field further back. The copy in UTF-8 counts as
+    well, because in the bytes of UTF-16 no field can be found.
+    """
+    return result.is_html and any(
+        looks_like_authentication_page(result.url or url, copy)
+        # A set: one search where both are the same.
+        for copy in {result.body, result.sent or result.body}
+    )
+
+
 def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> str | None:
     """The recorded page this fetch duplicates, or None.
 
@@ -3185,7 +3205,7 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
     except ValueError:
         landed_normalized = landed
     if landed_normalized != url:
-        if result.is_html and looks_like_authentication_page(landed, result.body):
+        if _is_sign_in_page(url, result):
             return None
         existing = crawl_coverage.page_for_address(
             ctx.conn, scan_id=ctx.scan_id, url=landed_normalized, raw=landed
@@ -3205,9 +3225,10 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
             return landed_on
     if not (result.is_ok and result.is_html and result.body):
         return None
-    digest = hashlib.sha256(result.body).hexdigest()
     key = _loose_key(url)
-    for other in crawl_coverage.pages_with_hash(ctx.conn, scan_id=ctx.scan_id, html_hash=digest):
+    for other in crawl_coverage.pages_with_hash(
+        ctx.conn, scan_id=ctx.scan_id, html_hash=result.html_hash
+    ):
         if other != url and _loose_key(other) == key:
             return other
     return None

@@ -8,13 +8,16 @@ made to, raise :class:`FetchError`.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urljoin
 
 import httpx
+
+from audit.html_tree import as_utf_8
 
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext
@@ -80,6 +83,8 @@ class FetchResult:
     content_type: str
     body: bytes
     retry_after: float | None
+    # Set by ``in_utf_8``: the page's bytes as the server sent them.
+    sent: bytes | None = None
     axe_violations: tuple[AxeViolation, ...] = field(default=())
     # Whether axe checked this page: True, False when it was asked and failed
     # (the log says why), None when the fetcher does not say (older fakes and
@@ -189,6 +194,33 @@ class FetchResult:
     @property
     def is_ok(self) -> bool:
         return 200 <= self.status_code < 300
+
+    @property
+    def html_hash(self) -> str:
+        """The same for two addresses that gave the same page.
+
+        Of what the server sent, not of a ``body`` put into UTF-8: a scan can be
+        continued that an older version began, and that one stored this hash. And
+        two servers of one site can name different encodings for the same file,
+        which is still one page.
+        """
+        return hashlib.sha256(self.sent or self.body).hexdigest()
+
+    def in_utf_8(self) -> FetchResult:
+        """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives.
+
+        For a static fetcher's answer, where the scan is going to read it. The
+        fetcher does not do it itself: a default scan opens the page in the
+        browser too, and never reads the server's copy. A second time changes
+        nothing.
+
+        It can be longer than ``max_body_bytes``, which counts what the server
+        sent: a letter of one byte there can take three here. It is not cut a
+        second time, or a long page would lose its end.
+        """
+        if not self.is_html or self.sent is not None:
+            return self
+        return replace(self, body=as_utf_8(self.body, self.content_type), sent=self.body)
 
 
 class StaticFetcher:

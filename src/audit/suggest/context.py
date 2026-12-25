@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Tag
 
 from audit.extractor.html_images import image_element_html
+from audit.html_tree import as_text
 from audit.image_addresses import address_sql, redacted
 from audit.protected.redaction import redact_text, redact_url
 from audit.suggest.models import (
@@ -30,7 +31,9 @@ from audit.suggest.models import (
 from audit.web import image_findings_queries, issues
 
 MAX_NEARBY_CHARS = 1500
-MAX_SAVED_HTML_BYTES = 2 * 1024 * 1024
+# A scan keeps a page that had up to 2 MB when its server sent it. In UTF-8 the
+# same page can have three times as many bytes.
+MAX_SAVED_HTML_BYTES = 6 * 1024 * 1024
 MAX_FIX_STEPS = 6
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -174,7 +177,9 @@ def _saved_html(rendered: bytes | None) -> bytes | None:
 
 def _saved_soup(rendered: bytes | None) -> BeautifulSoup | None:
     html = _saved_html(rendered)
-    return BeautifulSoup(html, "html.parser") if html is not None else None
+    # As text. From the bytes, BeautifulSoup would go by the page's ``<meta>``
+    # tag, which can still name the encoding it had before it was saved.
+    return BeautifulSoup(as_text(html), "html.parser") if html is not None else None
 
 
 def _nearby_code(

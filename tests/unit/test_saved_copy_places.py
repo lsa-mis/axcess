@@ -37,7 +37,7 @@ def test_image_places_follow_the_extractor_positions_in_document_order() -> None
     places = locate_image_refs(body, BASE)
     assert sorted(places) == [ref.position for ref in refs]
     by_candidate = {(p.tag, p.candidate): p for p in places.values()}
-    # selectolax lists every img before any picture source; the places are
+    # The walk lists every img before any picture source; the places are
     # the browser's document order all the same.
     assert by_candidate[("img", "/a.png")].place == Place("img", 0, 3)
     assert by_candidate[("source", "/a.webp")].place == Place("picture > source", 0, 1)
@@ -83,7 +83,7 @@ def test_ai_review_ordinals_name_the_analyzed_element() -> None:
         ("9.9.9", links[1].selector, links[1].snippet),
         ("2.4.4", "a#top", links[1].snippet),
     ]
-    # selectolax lists h1 before h2, so the h2 that comes first is ord 1.
+    # The walk lists every h1 before any h2, so the h2 that comes first is ord 1.
     assert headings["Second level first"].selector == "h2[ord=1]"
     assert locate_ordinals(body, findings) == [
         Place("h2", 0, 1),

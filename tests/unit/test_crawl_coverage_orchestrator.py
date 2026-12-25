@@ -8,20 +8,27 @@ retried page that had been redirected was skipped as a duplicate of itself.
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 from urllib.parse import urljoin
 
+import httpx
 import pytest
+from structlog.testing import capture_logs
 
-from audit.crawler import orchestrator, url_policy
-from audit.crawler.fetcher import FetchResult
+from audit.crawler import fetcher, orchestrator, url_policy
+from audit.crawler.fetcher import FetchError, FetchResult, StaticFetcher
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
 from audit.db import crawl_coverage, queue
+from audit.html_tree import as_utf_8
+from audit.suggest import context
 
 SEED = "https://x.test/docs/"
 
@@ -96,6 +103,9 @@ class _Limiter:
     @asynccontextmanager
     async def throttle(self, _url: str) -> AsyncIterator[None]:
         yield
+
+    async def pace(self, _url: str) -> None:
+        return None
 
 
 def _site(
@@ -323,3 +333,160 @@ def test_a_retried_redirect_is_not_a_duplicate_of_its_own_row(
     assert orchestrator._fetched_duplicate(ctx, old, _html(new)) is None
     # Another address redirected to the same page is still a duplicate.
     assert orchestrator._fetched_duplicate(ctx, SEED + "older.html", _html(new)) == old
+
+
+def test_a_page_that_an_older_version_stored_is_known_again(tmp_db: sqlite3.Connection) -> None:
+    """PR #167 review: that version stored the hash of what the server sent. When
+    the scan went on, a page not in UTF-8 was counted again under "/about"."""
+    scan_id = _scan(tmp_db)
+    ctx = _context(tmp_db, scan_id)
+    sent = "<p>caf\u00e9</p>".encode("cp1252")
+    tmp_db.execute(
+        "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode, html_hash) "
+        "VALUES (?, ?, 200, 'static', ?)",
+        (scan_id, SEED + "About", hashlib.sha256(sent).hexdigest()),
+    )
+    again = _html(SEED + "about", sent).in_utf_8()
+    assert again.body == "<p>caf\u00e9</p>".encode()
+    assert orchestrator._fetched_duplicate(ctx, SEED + "about", again) == SEED + "About"
+
+
+def test_a_long_page_in_another_encoding_keeps_its_copy(tmp_db: sqlite3.Connection) -> None:
+    """The limit is 2 MB as the server sent it. In UTF-8 this page of 1 MB has 3."""
+    ctx = _context(tmp_db, _scan(tmp_db))
+    sent = replace(
+        _html(SEED + "a", b"\x80" * 1_000_000), content_type="text/html; charset=windows-1252"
+    )
+    page = sent.in_utf_8()
+    assert page.body == "\u20ac".encode() * 1_000_000
+    page_id = orchestrator._record_page(
+        ctx, page.url, status_code=200, result=page, render_mode="static", depth=0
+    )
+    row = tmp_db.execute("SELECT rendered_html FROM pages WHERE id = ?", (page_id,)).fetchone()
+    assert gzip.decompress(row["rendered_html"]) == page.body
+    # A fix suggestion reads the copy too, with a limit of its own.
+    assert context._saved_html(row["rendered_html"]) == page.body
+
+
+_SIGN_IN_FORM = '<form><input type="password"></form>'
+
+
+@pytest.mark.parametrize(
+    ("page", "charset"),
+    [
+        # Only the first 512,000 bytes are searched. These letters take one byte
+        # each as sent, and two in UTF-8.
+        ("\u00e9" * 300_000 + _SIGN_IN_FORM, "windows-1252"),
+        # In the bytes of UTF-16 no field can be found, only in the copy in UTF-8.
+        (_SIGN_IN_FORM, "utf-16"),
+    ],
+)
+async def test_a_sign_in_page_in_another_encoding_is_known_as_one(
+    tmp_db: sqlite3.Connection, page: str, charset: str
+) -> None:
+    """PR #167 review: only the longer copy in UTF-8 was searched, so a scan that
+    met nothing but a sign-in page could end as if it had checked the site."""
+    sent = page.encode(charset)
+
+    async def fetch(_url: str) -> FetchResult:
+        return replace(_html(SEED + "home", sent), content_type=f"text/html; charset={charset}")
+
+    ctx = _site(tmp_db, {})
+    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
+    with capture_logs() as logs:
+        for asked in ("grades", "courses"):
+            await _learn(ctx, asked, via="link")
+            await _visit_next(ctx)
+    assert ctx.summary.pages_auth_wall == 2
+    # Each address keeps a row of its own, which shows that it led there.
+    rows = tmp_db.execute("SELECT url_normalized FROM pages ORDER BY id")
+    assert [row[0] for row in rows] == [SEED + "grades", SEED + "courses"]
+    # The log says how much the server sent.
+    assert [line["bytes"] for line in logs if line["event"] == "crawl.page"] == [len(sent)] * 2
+
+
+async def test_a_file_that_its_server_calls_a_page_is_checked_as_it_was_sent(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """In UTF-8 a PDF is damaged, so the document check gets the bytes from before."""
+    sent = b"%PDF-1.7 \xe9\xff %%EOF"
+    given: list[tuple[bytes, bool]] = []
+
+    async def fetch(url: str) -> FetchResult:
+        return _html(url, sent)
+
+    async def record_response(*, body: bytes, complete: bool, **_more: Any) -> None:
+        given.append((body, complete))
+
+    ctx = _site(tmp_db, {})
+    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
+    ctx.linked_files = cast(
+        Any,
+        SimpleNamespace(
+            record_response=record_response,
+            record_page=lambda *_args, **_kwargs: None,
+            queue_page=lambda _page_id, done: done(True),
+        ),
+    )
+    await _learn(ctx, "report", via="link")
+    await _visit_next(ctx)
+    assert given == [(sent, True)]
+
+
+class _Browser:
+    """The scan's browser, which opens every page or none."""
+
+    def __init__(self, *, works: bool) -> None:
+        self.works = works
+
+    async def fetch(self, url: str, **_options: Any) -> FetchResult:
+        if not self.works:
+            raise FetchError("the page crashed")
+        return _html(url, b"<title>From the browser</title>")
+
+
+# "Map", in Russian.
+_FROM_THE_SERVER = "\u041a\u0430\u0440\u0442\u0430"
+
+
+@pytest.mark.parametrize(
+    ("config", "drawn_by", "title"),
+    [
+        # A default scan keeps the browser's copy, so nothing reads the server's.
+        ({}, _Browser(works=True), "From the browser"),
+        # Where the browser fails, it keeps the server's.
+        ({}, _Browser(works=False), _FROM_THE_SERVER),
+        ({"skip_static_when_rendering": True}, _Browser(works=False), _FROM_THE_SERVER),
+        # A Fast scan reads the server's, and tries the browser too for a page this empty.
+        ({"js_eager": False}, _Browser(works=False), _FROM_THE_SERVER),
+        ({"js_eager": False}, None, _FROM_THE_SERVER),
+    ],
+)
+async def test_a_page_goes_into_utf_8_once_and_only_where_it_is_read(
+    tmp_db: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, Any],
+    drawn_by: _Browser | None,
+    title: str,
+) -> None:
+    """PR #167 review: a default scan did it to every page, for a copy that nothing
+    read. A long page held up the other workers and the app's own window."""
+    converted: list[bytes] = []
+
+    def convert(page: bytes, content_type: str) -> bytes:
+        converted.append(page)
+        return as_utf_8(page, content_type)
+
+    monkeypatch.setattr(fetcher, "as_utf_8", convert)
+    sent = f"<title>{_FROM_THE_SERVER}</title>".encode("cp1251")
+    headers = {"content-type": "text/html; charset=windows-1251"}
+    answer = httpx.Response(200, content=sent, headers=headers)
+    ctx = _site(tmp_db, {})
+    ctx.config = replace(ctx.config, **config)
+    ctx.js = _LazyJs(user_agent="test", injected=cast(Any, drawn_by)) if drawn_by else None
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: answer)) as client:
+        ctx.static = StaticFetcher(client)
+        await _learn(ctx, "map", via="link")
+        await _visit_next(ctx)
+    assert [row["title"] for row in tmp_db.execute("SELECT title FROM pages")] == [title]
+    assert converted == ([sent] if title == _FROM_THE_SERVER else [])

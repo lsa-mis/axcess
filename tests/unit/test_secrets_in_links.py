@@ -7,6 +7,7 @@ from types import ModuleType
 
 import pytest
 
+from audit.analyzer.semantic.extractor import extract_links
 from audit.db.repo import normalize_status_rationale
 from audit.exports import redaction as download
 from audit.occurrence_reviews import normalize_notes
@@ -199,6 +200,30 @@ def test_a_password_in_a_link_without_its_https_is_hidden(
     assert redactor.redact_url(link) == safe
     for text in ("See {} now.", '<a href="{}">Files</a>', '{{"href":"{}"}}'):
         assert redactor.redact_text(text.format(link)) == text.format(safe)
+
+
+@both_redactors
+@pytest.mark.parametrize(
+    ("link", "safe"),
+    [
+        ("/account/reset?token=abc", "/account/reset?token={}"),
+        ("/me?tab=2&amp;session_id=abc", "/me?tab=2&amp;session_id={}"),
+        ("//jane:pa&lt;ss@example.org/me", "//{}@example.org/me"),
+        ("//jane:pa&quot;ss@example.org/me", "//{}@example.org/me"),
+    ],
+)
+def test_a_link_in_a_drawing_shows_no_secret(
+    redactor: ModuleType, marker: str, link: str, safe: str
+) -> None:
+    """The link check keeps its code as it is, and a drawing (SVG) can write "xlink:href".
+
+    No list has that name, so its value is read as it is written first. An ordinary link
+    is not, and shows the start of the last two passwords.
+    """
+    (kept,) = extract_links(f'<svg><a xlink:href="{link}"><text>Me</text></a></svg>'.encode())
+    assert redactor.redact_text(kept.snippet) == (
+        f'<a xlink:href="{safe.format(marker)}"><text>Me</text></a>'
+    )
 
 
 @both_redactors

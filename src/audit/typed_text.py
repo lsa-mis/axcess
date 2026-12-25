@@ -38,15 +38,12 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any
 
-# The other parser (``selectolax.parser``) takes seconds to cut thousands of
-# editors out of a page, and an editable table has as many.
-from selectolax.lexbor import LexborHTMLParser, LexborNode
-
 from audit.db.schema import has_column
 from audit.element_words import element_title, is_typed_in
 from audit.extractor.html_images import ImageElement
 from audit.extractor.places import in_editor
 from audit.extractor.svg_text import SvgElement
+from audit.html_tree import HTMLParser, Node
 from audit.image_addresses import file_address
 
 #: One of these is in the code of every editor (:func:`is_typed_in`). A text area
@@ -170,8 +167,8 @@ def _can_have_an_editor(code: bytes) -> bool:
 
     A browser writes them in plain letters. Where none read the page, its own source was
     saved, and the AI checks ran on that. There a role can have the number of a letter,
-    ``text&#98;ox``, and in UTF-16 each letter has an empty byte beside it. What somebody
-    typed then named the problem (2026-12-24).
+    ``text&#98;ox``. In an older report it can be in UTF-16, where each letter has an
+    empty byte beside it. What somebody typed then named the problem (2026-12-24).
     """
     in_small_letters = _NUMBER.sub(_letter, code.replace(b"\0", b"").lower())
     return any(word in in_small_letters for word in _EDITORS)
@@ -184,8 +181,7 @@ def _letter(number: re.Match[bytes]) -> bytes:
 
 def _said(code: bytes) -> tuple[str, str]:
     """What the editors on a page hold, and what the rest of the page says."""
-    encoding = "utf-16" if b"\0" in code[:8] else "utf-8"
-    page = LexborHTMLParser(code.decode(encoding, errors="replace"))
+    page = HTMLParser(code)
     page.strip_tags(["script", "style", "template"])  # Their code is in no title.
     in_editors: list[str] = []
     elsewhere: list[str] = []
@@ -209,7 +205,7 @@ def _said(code: bytes) -> tuple[str, str]:
     return _without_spaces(in_editors), _without_spaces(elsewhere)
 
 
-def _labels(element: LexborNode) -> list[str]:
+def _labels(element: Node) -> list[str]:
     """What an element is called in its own code."""
     attributes = element.attributes
     # A button can have its words as its value. In a text field that is typed.

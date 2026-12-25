@@ -16,10 +16,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
-from selectolax.parser import HTMLParser, Node
-
 from audit.analyzer.semantic.extractor import extract_links
 from audit.crawler import url_policy
+from audit.html_tree import HTMLParser, Node, link_attribute
 from audit.linked_files.formats import RefKind
 
 #: Addresses read per page, links and embeds together.
@@ -127,7 +126,7 @@ def elements_reaching(tree: HTMLParser, base_url: str) -> Iterator[tuple[Node, s
 
     for tag, attribute in _PLACE_TAGS:
         for node in tree.css(tag):
-            raw = node.attributes.get(attribute)
+            raw = link_attribute(node, attribute)
             if not raw or hidden_from_inspector(node):
                 continue
             if tag == "a" and raw.strip().startswith("#"):
