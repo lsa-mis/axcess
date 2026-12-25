@@ -21,6 +21,7 @@ from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
 from audit.analyzer.focus import base as focus_base
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.keyboard import base as keyboard_base
+from audit.analyzer.markup import base as markup_base
 from audit.analyzer.responsive import base as responsive_base
 from audit.analyzer.visual import base as visual_base
 from audit.db import repo
@@ -514,13 +515,10 @@ def test_severity_list_names_real_issue_types_once() -> None:
     keys = [key for level in levels.values() for key in level]
     assert len(keys) == len(set(keys)), "an issue type is listed under two levels"
 
-    catalogue = yaml.safe_load(
-        resources.files("audit").joinpath("rules", "audit_report.yaml").read_text()
-    )
+    catalogue = issues._load_rules()
     sections = {
         "axe": "axe_rules",
         "alfa": "alfa_rules",
-        "markup": "markup_rules",
         "image": "image_findings",
         "semantic": "semantic_criteria",
     }
@@ -530,6 +528,7 @@ def test_severity_list_names_real_issue_types_once() -> None:
         "focus": vars(focus_base),
         "responsive": vars(responsive_base),
         "visual": vars(visual_base),
+        "markup": vars(markup_base),
     }
     for key in keys:
         check, rule = key.split(":", 1)

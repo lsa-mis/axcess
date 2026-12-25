@@ -8,6 +8,8 @@
 # lowest character possible").
 #
 # One entry for each card of audit_report.yaml, under the same group and key.
+# A browser check's short text is in its card (audit/analyzer/<check>/report.yaml), as
+# `in_short`, in this form.
 # tests/unit/test_lsa_report_texts.py checks that none is missing or extra,
 # and the limits below.
 #
@@ -642,54 +644,10 @@ image_findings:
     impact: 'Screen reader users can miss a date, a price or a condition.'
 
 semantic_criteria:
-  '2.1.2':
-    fix:
-      - 'Let Tab and Shift+Tab move focus out. Look for a script that blocks Tab.'
-      - 'If it needs another key to leave, say so before and inside it.'
-    check: 'Press Tab and Shift+Tab here. Focus does not leave.'
   '2.4.4':
     fix:
       - 'Name the destination in the link text, such as "Download the 2025 report (PDF)".'
     check: 'Read the link with the text around it. It does not say where it goes.'
-  '1.4.10':
-    fix:
-      - 'Replace fixed widths with max-width: 100%, and let rows wrap.'
-      - 'Let only tables and maps scroll sideways, in their own box.'
-    check: 'Set the window to 1280 pixels wide and zoom to 400%. The page scrolls sideways.'
-  '2.4.11':
-    fix:
-      - 'Add scroll-padding as tall as the sticky bar.'
-      - 'Or make the bar shorter.'
-    check: 'Press Tab or Shift+Tab to this control. A sticky bar covers all of it, not just part.'
-    impact: 'Keyboard users cannot see which control has focus.'
-  '2.4.3':
-    fix:
-      - 'Remove the tabindex above 0. Links, buttons and form fields need none.'
-      - 'A custom control? Change it to 0, so Tab still reaches it.'
-      - 'To move the element earlier, move it in the page code.'
-    check: 'Press Tab from the top. Focus jumps out of reading order.'
-  '1.4.2':
-    fix:
-      - 'Remove autoplay.'
-      - 'Must it play? Add a pause button near the start of the page.'
-    check: 'Load the page with sound on. It plays, and no control you can reach with Tab stops it.'
-  '2.2.2':
-    fix:
-      - 'Add a pause button people can reach with Tab.'
-      - 'Or do not start the motion by itself.'
-    check: 'Watch the page. The motion does not stop, and no button you can reach with Tab pauses it.'
-  '1.3.2':
-    fix:
-      - 'Put the page code in reading order, and use CSS only for layout.'
-    check: 'Read the page from the top with a screen reader. The order changes the meaning.'
-  '1.4.4':
-    fix:
-      - 'Let the box grow: use min-height, not height, and remove overflow: hidden.'
-    check: 'Zoom to 200%. The text is cut off.'
-  '1.4.12':
-    fix:
-      - 'Let the box grow: use min-height, not height, and let text wrap.'
-    check: 'Use a text spacing tool. The text is cut off.'
   '1.2.1':
     fix:
       - 'Add a transcript on the page: all speech, who speaks, and important sounds.'
@@ -698,38 +656,11 @@ semantic_criteria:
     fix:
       - 'Name the section''s topic in the heading.'
     check: 'Read only the heading. It does not say what the section is about.'
-  '3.3.1':
-    fix:
-      - 'Beside each field in error, say what is wrong, in words.'
-      - 'Tie the message to the field with aria-describedby.'
-    check: 'Send the form empty. No text says which field is wrong, or why.'
   '3.3.2':
     fix:
       - 'Add a visible <label> that says what to enter.'
       - 'A set format? Say so beside the field.'
     check: 'Look at the field. It does not say what to enter, or in what format.'
-
-markup_rules:
-  markup-placeholder-only:
-    fix:
-      - 'Add a visible <label> tied to the field.'
-      - 'Keep the placeholder only for an example.'
-    check: 'Type in the field. Its only label disappears.'
-  markup-label-for-missing:
-    fix:
-      - 'Make the label''s "for" match the field''s id.'
-      - 'A label for a group? Use <fieldset> and <legend>.'
-    check: 'Click the label. The cursor does not move to a field.'
-  markup-title-repeats-text:
-    fix:
-      - 'Remove the title.'
-      - 'If it was meant to add something, put it in the visible text.'
-    check: 'Read it with a screen reader. You can hear the same words twice.'
-    impact: 'Screen reader users can hear the same words twice.'
-  markup-styled-as-heading:
-    fix:
-      - 'If it starts a section, mark it as a heading at the right level, such as <h2>.'
-    check: 'Open the list of headings in a screen reader. This text is not in it.'
 
 alfa_rules:
   sia-r1:

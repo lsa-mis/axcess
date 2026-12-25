@@ -1,4 +1,5 @@
-"""The LSA audit report's short text for each rule (``rules/lsa_report.yaml``).
+"""The LSA audit report's short text for each rule (``rules/lsa_report.yaml``, and
+``in_short`` in a browser check's cards).
 
 The tester's sheet shows these in place of the full guidance cards. A rule
 with a card and no entry here would fall back to the card's long text, and an
@@ -13,11 +14,12 @@ from typing import Any
 
 import pytest
 
+from audit import browser_checks
 from audit.exports.audit_report import load_report_rules
 from audit.exports.its_review import reference_sheet
 from audit.web.issues import _short_texts
 
-_GROUPS = ("axe_rules", "image_findings", "semantic_criteria", "markup_rules", "alfa_rules")
+_GROUPS = ("axe_rules", "image_findings", "semantic_criteria", "alfa_rules", *browser_checks.KEYS)
 _LIMITS = {"name": 60, "fix": 120, "check": 120, "impact": 110}
 
 
@@ -57,9 +59,9 @@ def test_a_short_text_keeps_to_its_limits(group: str, key: str, entry: dict[str,
     ("group", "key", "field", "words"),
     [
         # With part of the control in view, 2.4.11 passes.
-        ("semantic_criteria", "2.4.11", "check", "all of it, not just part"),
+        ("focus", "2.4.11", "check", "all of it, not just part"),
         # Tab skips a custom control that has no tabindex at all.
-        ("semantic_criteria", "2.4.3", "fix", "custom control? Change it to 0"),
+        ("focus", "2.4.3", "fix", "custom control? Change it to 0"),
         # The name can come from either, and removing the wrong one changes nothing.
         ("alfa_rules", "sia-r14", "fix", "aria-label or aria-labelledby"),
         # rem is sized from <html>, so a size in px there undoes the fix.

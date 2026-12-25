@@ -5,3 +5,155 @@
 checked:
   does: "Presses Tab, Shift+Tab and Escape to find places focus gets stuck."
   limit: "It does not replace a full keyboard test by a person."
+
+# Its row under "Coverage and method" in the audit report.
+audit_report:
+  name: "Bidirectional keyboard-exit probe"
+  checks: >-
+    WCAG 2.1.2 review leads, both directions must remain blocked. Normal wrapping,
+    two-control cycles, modal containment, and opaque embedded contexts are not counted
+    as traps.
+  confidence: >-
+    Medium, repeatable browser-observed evidence with exact attempt counts. Manually
+    check for documented or state-specific exit commands before recording a failure.
+
+# Its row on the coverage page (/tracking).
+coverage_page:
+  name: "Keyboard-trap probe"
+  engine: "Deterministic Playwright (bidirectional Tab/Shift+Tab exit attempts)"
+  scs: "2.1.2 No Keyboard Trap, conservative review leads"
+  note: >-
+    Suppresses ordinary focus wrapping, small cycles, modal containment, and opaque
+    iframe/closed-shadow focus; every lead still needs expert confirmation.
+
+# How sure Axcess is of an issue, and why.
+evidence_summary: >-
+  Pressing Tab and pressing Shift+Tab both left focus on the same element. Check by hand
+  whether another key, such as Escape, moves focus out.
+rules:
+  keyboard-trap-stuck:
+    review_lane: measured
+    # What the check has written since it presses both keys.
+    measured_when_it_says: "Shift+Tab attempts"
+  # No longer looked for: what these saw cannot show a trap.
+  keyboard-trap-modal-no-escape: {only_in_older_reports: true}
+  keyboard-trap-iframe: {only_in_older_reports: true}
+
+# Earlier versions inferred SC 2.1.2 from one-way focus, the Escape key, or an iframe with
+# no name. Those reports keep their evidence, as a record and not as a barrier.
+older_record:
+  title: "Legacy keyboard observation, not a confirmed trap"
+  evidence_summary: >-
+    An older keyboard check used a test that cannot show a keyboard trap (WCAG 2.1.2). It
+    is kept as a record. Do not report it as a barrier unless you find the trap by hand.
+  description: >-
+    An older keyboard check recorded this before it learned to press both Tab and
+    Shift+Tab. What it saw may be focus moving as usual, a dialog, or focus moving inside a
+    frame it could not look into.
+  why_matters: >-
+    Axcess keeps the scan's record as it was, but an older test that could not show a trap
+    must not add to the list of things to fix or to a WCAG report.
+  fix_steps:
+    - "Do not fix anything based on this record alone."
+    - "Test the component by hand with Tab, Shift+Tab, and any exit key the page names."
+    - "Scan again to measure leaving the component in both directions."
+
+# The LSA audit report leaves out what it writes of an occurrence: a card says the same.
+measurement_only: true
+
+# The guidance for each issue, by its WCAG criterion: rules of one criterion share a card.
+# How to write one: the top of audit/rules/audit_report.yaml, and of lsa_report.yaml for
+# "in_short".
+cards:
+  "2.1.2":
+    title: "Keyboard focus may be stuck on one element"
+    wcag_sc: "2.1.2"
+    wcag_name: "No Keyboard Trap"
+    wcag_level: "A"
+    abilities_affected: [motor, vision]
+    what_happening: >-
+      The keyboard check presses Tab through the page, up to about 100 times.
+      It reports an element when focus stays on it through 4 more presses of
+      Tab and then 4 presses of Shift+Tab. Normal cases do not count, such as
+      focus going back to the top, moving between two controls, or staying in
+      a pop-up window (modal dialog). The check also skips parts it cannot see
+      inside. Examples are an embedded frame (<code>&lt;iframe&gt;</code>) and
+      a custom element that hides its inner parts (closed shadow root). The
+      check stops at the first trap on a page, so another one can appear after
+      you fix this one. A person must still check for another way out, such as
+      a key the page explains.
+    why_matters: >-
+      People who use only a keyboard cannot reach anything after a trap, so
+      the rest of the page stops working for them. They include many blind
+      people and people with physical disabilities. People who use tools that
+      act like a keyboard, such as speech input or a switch worked by breath
+      (sip-and-puff), are stuck too.
+    owner: dev
+    effort: under_2h
+    fix_steps:
+      - >-
+        Open the live page and press Tab until you reach the element in the
+        element locator (CSS selector). Then press Tab and Shift+Tab several
+        times each, and watch where focus goes.
+      - >-
+        Try the keys the component uses, such as the arrow keys and Escape. If
+        focus leaves with an arrow key, Tab or Escape on its own, it is not a
+        trap. It is also not a trap if the page explains the key to use,
+        before and inside the component. In both cases, set the status to Not
+        a problem (false positive).
+      - >-
+        If focus is stuck, look for key handlers on the element and its parent
+        elements. One common cause is a <code>keydown</code> handler that
+        calls <code>event.preventDefault()</code> for the Tab key. Another is
+        a script that calls <code>focus()</code> to pull focus back when it
+        leaves.
+      - >-
+        Change the code so Tab after the last control, and Shift+Tab before
+        the first control, move focus out of the component. If the component
+        needs its own keys, add a key that leaves it, and explain that key
+        before and inside the component.
+    fix_options:
+      - label: "Let Tab and Shift+Tab leave the component"
+        approach: >-
+          When focus reaches the last control, let Tab move it to the next
+          thing on the page. When it reaches the first control, let Shift+Tab
+          move it back out.
+        watch_out: >-
+          Script that moves focus back when it leaves, for example on a blur
+          or focusout event, traps people again. Remove or limit those
+          listeners as well as the Tab handler.
+      - label: "Add an exit key and explain it"
+        approach: >-
+          Keep the component's own key handling, and add a key that moves
+          focus out of it. Tell people about the key before the component and
+          inside it.
+        watch_out: >-
+          The instructions must be easy to find, and must work with a keyboard
+          and a screen reader. A key named only on a separate help page is
+          hard to find once someone is stuck.
+      - label: "Update or replace a third-party widget"
+        approach: >-
+          If the trap comes from a widget or embed made by another company,
+          update it to a version with working keyboard support, or replace it.
+        watch_out: >-
+          You may not be able to change another company's code. Report the
+          trap to them, and do not set the occurrence to Fixed until a fixed
+          version is on the live site.
+    verify_manual: >-
+      Open the live page and use only the keyboard. Tab to the element, then
+      check that Tab moves focus past it and Shift+Tab moves focus back past
+      it. If a special key is needed, check that the page names that key
+      before you reach the element. The check only tests the page as it loads,
+      so also test menus and pop-up windows that you open.
+    verify_automated: >-
+      Scan again with Check for keyboard traps turned on, and see if the
+      element is still found.
+    acceptance: >-
+      Every affected component lets keyboard users leave with a standard key,
+      such as Tab, Shift+Tab or Escape, or the page names the key to use.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Let Tab and Shift+Tab move focus out. Look for a script that blocks Tab.'
+        - 'If it needs another key to leave, say so before and inside it.'
+      check: 'Press Tab and Shift+Tab here. Focus does not leave.'

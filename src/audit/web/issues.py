@@ -40,15 +40,20 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
 from threading import Lock
-from typing import Any, Literal, NamedTuple
+from typing import Any, NamedTuple
 
 import yaml
 
+from audit import browser_checks
 from audit.analyzer.alfa_evidence import humanize_target
-from audit.analyzer.forms import base as forms_base
-from audit.analyzer.markup import base as markup_base
-from audit.analyzer.visual import base as visual_base
-from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
+from audit.browser_checks import EvidenceConfidence, ReviewLane
+from audit.labels import (
+    CHECK_LABEL,
+    DEFAULT_REVIEW_LANES,
+    FINDING_TYPES,
+    PAGE_CHECK_TYPES,
+    FindingType,
+)
 from audit.logging import get_logger
 from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
@@ -83,36 +88,13 @@ AbilityLabel = str  # vision | cognition | motor | hearing
 # measured the page with no model.  It is shown by default beside the rule
 # checks, but it is still not a finding a report may state without a person:
 # exports and export readiness treat it exactly as ``expert_review``.
-ReviewLane = Literal["likely_barrier", "measured", "expert_review", "informational"]
-EvidenceConfidence = Literal["high", "medium", "low"]
-
-
-# The only rules that may be ``measured``.  The level is given per rule, not
-# per check: ``visual`` holds both measured playback and a vision model's
-# reading-order judgment, and only the first belongs here.  A rule that is
-# not listed stays ``expert_review``, so a new or model-assisted rule can
-# never be shown by default by accident (tests/unit/test_issue_sureness.py).
+# (The names are ``browser_checks.ReviewLane`` and ``EvidenceConfidence``.)
 #
-# Taken back out on 2026-11-12, after a live check of a real report found
-# both results false: ``focus-not-obscured`` (the probe focuses with scrolling
-# turned off, so the answer depends on where an earlier check left the page)
-# and ``responsive-text-clipped`` (it flagged a visually hidden status line,
-# 1 px on purpose).  ``responsive-text-spacing-clipped`` followed on
-# 2026-11-13: it uses the same cut-off-text detector, so it shared that flaw.
-# The detector was fixed on 2026-11-12 to skip text hidden on purpose, but the
-# fix has not been checked on a real site.  All three stay ``expert_review``
-# until the probes are shown to be right; putting them back is a decision,
-# not a cleanup.
-_MEASURED_RULES: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("keyboard", "keyboard-trap-stuck"),
-        ("responsive", "responsive-reflow-overflow"),
-        ("focus", "focus-order-positive-tabindex"),
-        # Not their "unclear" twins: there, a person must press a button first.
-        ("visual", visual_base.RULE_MOTION_NO_PAUSE),
-        ("visual", visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL),
-    }
-)
+# Each browser check says the level of each of its rules in its ``report.yaml``. It is per
+# rule, not per check: ``visual`` holds both measured playback and a vision model's
+# reading-order judgment, and only the first may be ``measured``. A rule with no level is
+# ``expert_review``, so a new or model-assisted rule can never be shown as surer by accident
+# (tests/unit/test_issue_sureness.py).
 
 
 def _alfa_criterion_name(help_text: Any) -> str | None:
@@ -691,21 +673,10 @@ def rule_meta_for(row: IssueRow, rules: dict[str, Any]) -> dict[str, Any]:
         sc = row.issue_key.removeprefix("semantic:")
         meta = rules.get("semantic_criteria", {}).get(sc, {})
         return dict(meta) if isinstance(meta, dict) else {}
-    if row.pipeline == "markup":
-        # One card per page code rule: two of its rules share WCAG 1.3.1 and
-        # one has no criterion, so a card keyed by criterion cannot tell them
-        # apart.
-        return _markup_card(rules, row.issue_key.removeprefix("markup:"))
-    if row.pipeline in ("keyboard", "responsive", "focus", "visual", "forms"):
-        # Dynamic-probe rows are carded by SC (one YAML card covers
-        # several rule_ids, e.g. all three keyboard-trap shapes).
-        # Check semantic_criteria first (where 2.1.2 and the responsive
-        # SCs live), then axe_rules for any author who keyed there.
-        sc = row.wcag_sc or ""
-        meta = rules.get("semantic_criteria", {}).get(sc, {}) or rules.get("axe_rules", {}).get(
-            sc, {}
-        )
-        return dict(meta) if isinstance(meta, dict) else {}
+    if row.pipeline in browser_checks.KEYS:
+        rule_id = row.issue_key.removeprefix(f"{row.pipeline}:")
+        cards = rules.get(row.pipeline, {})
+        return dict(browser_checks.card_of(cards, rule_id, row.wcag_sc))
     if row.pipeline == "alfa":
         # Alfa's own card, never an axe card with a colliding id.
         rule_id, _outcome = _alfa_rule_and_outcome(row.issue_key)
@@ -736,16 +707,16 @@ def page_check_types(
 
     For the exports, which write every occurrence and must say of it what
     Issues says. That follows from the rule, so each row is built from one
-    occurrence: a report can have over 100,000. Only the keyboard and visual
-    checks give all theirs, which are few: the words of any one can show that
-    the page was measured.
+    occurrence: a report can have over 100,000. Only a rule that can be an
+    older record gives all its occurrences, which are few: the words of any one
+    can show that the page was measured.
     """
     groups: dict[tuple[str, str, str], dict[str, Any]] = {}
     for finding in findings:
         key = (finding["pipeline"], finding["rule_id"], finding["engine_outcome"])
         if key not in groups:
             groups[key] = {**finding, "outcome_group": key[2], "findings": [dict(finding)]}
-        elif key[0] in ("keyboard", "visual"):
+        elif _depends_on_what_it_says(key[0], key[1]):
             groups[key]["findings"].append(dict(finding))
     rows = _axe_issue_rows(
         conn,
@@ -768,12 +739,6 @@ def image_types(conn: sqlite3.Connection, scan_id: int) -> dict[int, IssueType]:
 def _issue_type(row: IssueRow) -> IssueType:
     steps = () if row.review_lane == "informational" else what_to_fix(row)
     return IssueType(row.review_lane, steps)
-
-
-def _markup_card(rules: dict[str, Any], rule_id: str) -> dict[str, Any]:
-    """A page code rule's card from ``markup_rules``, or {} for an unknown rule."""
-    card = rules.get("markup_rules", {}).get(rule_id, {})
-    return dict(card) if isinstance(card, dict) else {}
 
 
 # Card fields an Alfa issue does not take: it keeps its own title and the
@@ -1299,17 +1264,25 @@ def nothing_to_fix(conn: sqlite3.Connection, scan_id: int, pipeline: str, rule_i
     """Whether a rule's row in this report is only a record (``informational``).
 
     The page inspector asks this for every rule on a page, so it must not read
-    the occurrences of a rule that has thousands. Three pipelines can have such
-    a row: the page code check, whose rules say so themselves, and the keyboard
-    and motion checks, for what they recorded before they could measure the
-    problem. Those two have few occurrences, so their row is built and asked.
+    the occurrences of a rule that has thousands. Only a browser check has such
+    rows. Most of its rules say so themselves. One that can be an older record
+    has few occurrences, so its row is built and asked.
     """
-    if pipeline == "markup":
-        markup_rule = markup_base.rule_for(rule_id)
-        return markup_rule is not None and markup_rule.review_lane == "informational"
-    return pipeline in {"keyboard", "visual"} and any(
-        row.review_lane == "informational"
-        for row in list_issues(conn, scan_id, rule=(pipeline, rule_id))
+    if pipeline not in browser_checks.KEYS:
+        return False
+    if _depends_on_what_it_says(pipeline, rule_id):
+        return any(
+            row.review_lane == "informational"
+            for row in list_issues(conn, scan_id, rule=(pipeline, rule_id))
+        )
+    return _review_lane(pipeline, rule_id, None, ()) == "informational"
+
+
+def _depends_on_what_it_says(pipeline: str, rule_id: str) -> bool:
+    """Whether the words of a rule's occurrences decide how sure Axcess is of it."""
+    return (
+        pipeline in browser_checks.KEYS
+        and browser_checks.words(pipeline).rule(rule_id).measured_when_it_says is not None
     )
 
 
@@ -1329,9 +1302,9 @@ def _axe_issue_rows(
     axe+Alfa run: similar rules remain separate evidence groups rather than
     becoming an unsupported claim that two engines saw one same result.
 
-    ``groups`` is for a caller that has read the occurrences already. A check
-    whose rows depend on the words of its occurrences needs all of them there:
-    :func:`page_check_types` names those checks.
+    ``groups`` is for a caller that has read the occurrences already. A rule
+    whose row depends on the words of its occurrences
+    (:func:`_depends_on_what_it_says`) needs all of them there.
     """
     if groups is None:
         groups = a11y_queries.grouped_by_rule(conn, scan_id, rule=rule)
@@ -1354,9 +1327,18 @@ def _axe_issue_rows(
         review_lane = _review_lane(
             pipeline, raw_rule_id, outcome_group, (f.get("failure_summary") for f in finding_rows)
         )
-        # The only rows of these two checks that are kept as a record.
-        legacy_keyboard_observation = pipeline == "keyboard" and review_lane == "informational"
-        legacy_visual_motion_observation = pipeline == "visual" and review_lane == "informational"
+        check = browser_checks.words(pipeline) if pipeline in browser_checks.KEYS else None
+        # What an earlier version of a browser check could not have measured.
+        # The scan's evidence stays as it was, but as a record: no card, no
+        # criterion and little impact, so it does not read as a problem to fix.
+        older = (
+            check.older_record
+            if check
+            and _is_older_record(
+                check, raw_rule_id, (f.get("failure_summary") for f in finding_rows)
+            )
+            else None
+        )
         if pipeline == "semantic":
             sc = raw_rule_id.removeprefix("semantic:")
             meta = semantic_meta.get(sc, {})
@@ -1365,37 +1347,19 @@ def _axe_issue_rows(
             # merely because a third-party rule id happens to collide; an
             # Alfa rule has its own card, for guidance only.
             meta = _alfa_guidance(rules, raw_rule_id)
-        elif pipeline == "markup":
-            meta = _markup_card(rules, raw_rule_id)
-        else:
-            meta = axe_rules_meta.get(raw_rule_id, {})
-            # A browser check's card is keyed by its criterion. An axe rule
-            # with no card of its own borrows nothing: another criterion's
-            # card is about a different check (the AI review's 3.3.2 card,
-            # say) and would misdescribe the rule check (axe).
-            if not meta and pipeline in ("keyboard", "responsive", "focus", "visual", "forms"):
-                sc_from_db = g.get("wcag_sc")
-                if sc_from_db:
-                    meta = axe_rules_meta.get(sc_from_db, {}) or semantic_meta.get(sc_from_db, {})
-        if legacy_keyboard_observation or legacy_visual_motion_observation:
-            # Earlier probe versions inferred SC 2.1.2 from one-way focus,
-            # Escape behavior, or iframe naming. Preserve that immutable scan
-            # evidence, but do not present it as an actionable conformance lead.
+        elif older:
             meta = {}
-        wcag_sc = meta.get("wcag_sc") or g.get("wcag_sc")
-        wcag_level = meta.get("wcag_level") or g.get("wcag_level")
+        elif check:
+            meta = browser_checks.card_of(rules.get(pipeline, {}), raw_rule_id, g.get("wcag_sc"))
+        else:
+            # A rule with no card of its own borrows nothing: another
+            # criterion's card is about a different check (the AI review's
+            # 3.3.2 card, say) and would misdescribe the rule check (axe).
+            meta = axe_rules_meta.get(raw_rule_id, {})
+        wcag_sc = None if older else meta.get("wcag_sc") or g.get("wcag_sc")
+        wcag_level = None if older else meta.get("wcag_level") or g.get("wcag_level")
         conformance = _conformance_label(wcag_level)
-        impact = g.get("impact")
-        if legacy_keyboard_observation:
-            wcag_sc = None
-            wcag_level = None
-            conformance = "BP"
-            impact = "minor"
-        if legacy_visual_motion_observation:
-            wcag_sc = None
-            wcag_level = None
-            conformance = "BP"
-            impact = "minor"
+        impact = "minor" if older else g.get("impact")
         wcag21_best_practice = wcag_version == "2.1" and wcag_sc == _WCAG22_ONLY_FOCUS_SC
         if wcag21_best_practice:
             conformance = "BP"
@@ -1440,141 +1404,21 @@ def _axe_issue_rows(
                 "The image text check, run on this computer, found text in an image. "
                 "Axcess made no WCAG decision about it."
             )
-        elif pipeline == "keyboard":
-            if legacy_keyboard_observation:
-                default_title = "Legacy keyboard observation, not a confirmed trap"
-                evidence_confidence = "low"
-                evidence_summary = (
-                    "An older keyboard check used a test that cannot show a keyboard trap "
-                    "(WCAG 2.1.2). It is kept as a record. Do not report it as a barrier "
-                    "unless you find the trap by hand."
-                )
-                alfa_description = (
-                    "An older keyboard check recorded this before it learned to press "
-                    "both Tab and Shift+Tab. What it saw may be focus moving as usual, a "
-                    "dialog, or focus moving inside a frame it could not look into."
-                )
-                alfa_why_matters = (
-                    "Axcess keeps the scan's record as it was, but an older test that could "
-                    "not show a trap must not add to the list of things to fix or to a WCAG report."
-                )
-                alfa_fix_steps = (
-                    "Do not fix anything based on this record alone.",
-                    (
-                        "Test the component by hand with Tab, Shift+Tab, and any exit key "
-                        "the page names."
-                    ),
-                    "Scan again to measure leaving the component in both directions.",
-                )
-            else:
-                default_title = "Keyboard exit blocked in both directions"
-                evidence_summary = (
-                    "Pressing Tab and pressing Shift+Tab both left focus on the same element. "
-                    "Check by hand whether another key, such as Escape, moves focus out."
-                )
-        elif pipeline == "responsive":
-            default_title = f"Responsive failure: {raw_rule_id}"
-            evidence_summary = (
-                "Found by measuring the page's layout in a browser. Check it by hand at "
-                "320 pixels wide, at 200% zoom, and with wider text spacing."
-            )
-        elif pipeline == "focus":
-            default_title = f"Focus not visible: {raw_rule_id}"
-            evidence_summary = (
-                "Found by moving keyboard focus through the page in a browser. Check it "
-                "by hand, including after you open menus and dialogs."
-            )
-        elif pipeline == "forms":
-            default_title = forms_base.TITLE_NOT_DESCRIBED
-            evidence_summary = (
-                "Found by pressing the form's submit button once, with nothing typed, while "
-                "Axcess stopped the form from being sent. Check by hand that each error "
-                "names its field in text."
-            )
-            # How sure (the developer's decision, 2026-11-05;
-            # docs/internal/form-error-check.md): a clear failure is Mostly sure,
-            # one with an undecided sign Not sure. The old rule, from reports made
-            # before the split, keeps Not sure, so an old report reads as it did.
-            if raw_rule_id == forms_base.RULE_CLEAR:
-                evidence_confidence = "high"
+        elif older:
+            default_title = own_title = older.title
+            evidence_confidence = "low"
+            evidence_summary = older.evidence_summary
+            alfa_description = older.description
+            alfa_why_matters = older.why_matters
+            alfa_fix_steps = older.fix_steps
+        elif check:
+            words = check.rule(raw_rule_id)
+            default_title = f"{CHECK_LABEL[pipeline]}: {raw_rule_id}"
+            own_title = words.title
+            evidence_confidence = words.evidence_confidence
+            evidence_summary = words.evidence_summary or check.evidence_summary
+            if review_lane == "likely_barrier":
                 high_confidence_occurrences = len(reported)
-                evidence_summary = (
-                    "Found by pressing the form's submit button once, with nothing typed. The "
-                    "form marked a field in error, or showed a general error message, and no "
-                    "text names the field and says what is wrong. Check it on the page."
-                )
-            elif raw_rule_id == forms_base.RULE_UNCLEAR:
-                own_title = forms_base.TITLE_UNCLEAR
-                evidence_summary = (
-                    "Found by pressing the form's submit button once, with nothing typed. The "
-                    "page did something an expert has yet to decide counts as describing the "
-                    "error, such as a 'Required' hint turning red or text only screen readers "
-                    "get. A person checks it."
-                )
-        elif pipeline == "markup":
-            # How sure, and what the evidence is, come from the rule itself
-            # (``audit.analyzer.markup.base.RULES``), so each rule decides its
-            # own lane in one place. A rule this version does not know keeps
-            # the cautious default: Not sure.
-            markup_rule = markup_base.rule_for(raw_rule_id)
-            default_title = markup_rule.title if markup_rule else f"Page code: {raw_rule_id}"
-            evidence_summary = (
-                "The page code check found this by reading the page code (DOM). "
-                "Check it on the page."
-            )
-            if markup_rule is not None:
-                evidence_confidence = markup_rule.evidence_confidence
-                evidence_summary = markup_rule.evidence_summary
-                if review_lane == "likely_barrier":
-                    high_confidence_occurrences = len(reported)
-        elif pipeline == "visual":
-            if legacy_visual_motion_observation:
-                default_title = "Legacy autoplay markup observation, playback not verified"
-                evidence_confidence = "low"
-                evidence_summary = (
-                    "An older motion check saw code that starts media on its own, but did not "
-                    "measure whether it played, or for how long WCAG allows. It is kept as a "
-                    "record. Do not report it as a barrier unless you see it play by hand."
-                )
-                alfa_description = (
-                    "An older motion check recorded this before it measured playback. A "
-                    "video or sound file that is missing or blocked can carry the autoplay "
-                    "setting and never play or move."
-                )
-                alfa_why_matters = (
-                    "The page code alone cannot show a WCAG 1.4.2 or 2.2.2 failure. An older "
-                    "record like this must not add to the list of things to fix."
-                )
-                alfa_fix_steps = (
-                    "Do not fix anything based on this record alone.",
-                    "Check by hand that the media starts on its own and keeps playing.",
-                    "Scan again with Check motion and animation turned on to measure playback.",
-                )
-            elif raw_rule_id in visual_base.UNCLEAR_TITLES:
-                own_title = visual_base.UNCLEAR_TITLES[raw_rule_id]
-                evidence_summary = (
-                    "It was measured playing. Axcess could not tell whether a control on the "
-                    "page stops it, or whether it starts when nobody asks for it. Each "
-                    "occurrence says which, and what a person does to find out."
-                )
-            elif raw_rule_id == visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL:
-                default_title = "Automatically playing audio may lack a usable control"
-                evidence_summary = (
-                    "Sound played on its own, and Axcess found no control to pause or stop it. "
-                    "Check by hand for a control Axcess could not see."
-                )
-            elif raw_rule_id == visual_base.RULE_MOTION_NO_PAUSE:
-                default_title = "Moving content may lack pause, stop, or hide controls"
-                evidence_summary = (
-                    "Content was measured moving on its own. A person must check how long it "
-                    "moves, what it is for, and whether there is a way to pause it."
-                )
-            else:
-                default_title = f"Visual order: {raw_rule_id}"
-                evidence_summary = (
-                    "A vision model compared the order on screen with the order in the page "
-                    "code (DOM). Check the reading order by hand."
-                )
         elif pipeline == "alfa":
             criterion_name = _alfa_criterion_name(g.get("help"))
             diagnostics = _alfa_diagnostics(finding_rows)
@@ -1668,13 +1512,7 @@ def _axe_issue_rows(
                 issue_key=issue_key,
                 title=own_title
                 or meta.get("title")
-                or (
-                    default_title
-                    if pipeline in {"alfa", "protected_image", "visual"}
-                    or legacy_keyboard_observation
-                    or legacy_visual_motion_observation
-                    else None
-                )
+                or (default_title if pipeline in {"alfa", "protected_image"} else None)
                 or (g.get("help") if pipeline != "semantic" else None)
                 or default_title,
                 conformance=conformance,
@@ -1744,40 +1582,32 @@ def _axe_issue_rows(
     return out
 
 
+def _is_older_record(
+    check: browser_checks.CheckWords, rule_id: str, summaries: Iterable[str | None]
+) -> bool:
+    """Whether these occurrences of a rule are from before the check measured it.
+
+    ``summaries`` is what the check wrote of each of them.
+    """
+    rule = check.rule(rule_id)
+    says = rule.measured_when_it_says
+    return rule.only_in_older_reports or (
+        says is not None and not any(says in (summary or "") for summary in summaries)
+    )
+
+
 def _review_lane(
     pipeline: str, rule_id: str, outcome_group: str | None, summaries: Iterable[str | None]
 ) -> ReviewLane:
-    """How sure Axcess is of one of a rule's groups.
-
-    ``summaries`` is what the check wrote of each of its occurrences. The
-    keyboard and motion checks' older records are known by it: what they wrote
-    before they measured the page is kept as a record.
-    """
-
-    def wrote(words: str) -> bool:
-        return any(words in (summary or "") for summary in summaries)
-
+    """How sure Axcess is of one of a rule's groups, given what each occurrence says."""
     if pipeline in {"axe", "alfa"}:
         return "expert_review" if outcome_group == "cant_tell" else "likely_barrier"
-    if pipeline == "markup":
-        rule = markup_base.rule_for(rule_id)
-        return rule.review_lane if rule is not None else "expert_review"
-    if pipeline == "forms" and rule_id == forms_base.RULE_CLEAR:
-        return "likely_barrier"
-    if pipeline == "keyboard" and (
-        rule_id in {"keyboard-trap-modal-no-escape", "keyboard-trap-iframe"}
-        or (rule_id == "keyboard-trap-stuck" and not wrote("Shift+Tab attempts"))
-    ):
+    if pipeline not in browser_checks.KEYS:
+        return "expert_review"
+    check = browser_checks.words(pipeline)
+    if _is_older_record(check, rule_id, summaries):
         return "informational"
-    if (
-        pipeline == "visual"
-        and rule_id == visual_base.RULE_MOTION_NO_PAUSE
-        and not wrote("Runtime playback measurement:")
-    ):
-        return "informational"
-    # A browser measurement, with no model: shown by default, one level under
-    # the rule checks.
-    return "measured" if (pipeline, rule_id) in _MEASURED_RULES else "expert_review"
+    return check.rule(rule_id).review_lane
 
 
 # Targets that name the document rather than an element. A page-level result
@@ -2157,7 +1987,8 @@ def _sort_rows(rows: list[IssueRow], sort: str) -> list[IssueRow]:
 
 @lru_cache(maxsize=1)
 def _load_rules() -> dict[str, Any]:
-    """Load audit_report.yaml. Returns ``{}`` on parse error.
+    """The guidance cards: audit_report.yaml's, and each browser check's own by
+    its key. Returns ``{}`` on parse error.
 
     The Issues view degrades cleanly without metadata, every row
     still gets a sensible default title and 'dev' as the owner.
@@ -2177,7 +2008,7 @@ def _load_rules() -> dict[str, Any]:
         data = yaml.load(text, Loader=loader) or {}  # noqa: S506, both are safe loaders
         if not isinstance(data, dict):
             return {}
-        return data
+        return {**data, **browser_checks.cards()}
     except (FileNotFoundError, yaml.YAMLError):
         return {}
 
@@ -2186,8 +2017,7 @@ def _load_rules() -> dict[str, Any]:
 def _short_texts() -> dict[str, Any]:
     """Each rule's fix, check and impact in a few words, grouped as the cards are."""
     text = (resources.files(_RULES_PACKAGE) / "lsa_report.yaml").read_text(encoding="utf-8")
-    texts: dict[str, Any] = yaml.safe_load(text)
-    return texts
+    return {**yaml.safe_load(text), **browser_checks.cards_in_short()}
 
 
 # Re-export.

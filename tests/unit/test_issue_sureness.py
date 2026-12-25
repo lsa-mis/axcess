@@ -11,7 +11,7 @@ import sqlite3
 
 import pytest
 
-from audit import labels
+from audit import browser_checks, labels
 from audit.analyzer.focus import base as focus_base
 from audit.analyzer.keyboard import base as keyboard_base
 from audit.analyzer.responsive import base as responsive_base
@@ -25,6 +25,15 @@ from audit.web import sites
 _SUMMARY = {
     "keyboard-trap-stuck": "4 Tab attempts and 4 Shift+Tab attempts remained on the same element.",
     "visual-motion-no-pause": "Runtime playback measurement: currentTime advanced 0.34 seconds",
+}
+
+
+# Every rule that a check's ``report.yaml`` calls Measured.
+_MEASURED = {
+    (key, rule_id)
+    for key in browser_checks.KEYS
+    for rule_id, rule in browser_checks.words(key).rules.items()
+    if rule.review_lane == "measured"
 }
 
 
@@ -92,15 +101,15 @@ def test_measured_rules_are_real_browser_rules_and_exclude_the_vision_model() ->
         ("visual", visual_base.RULE_MOTION_NO_PAUSE),
         ("visual", visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL),
     }
-    assert emitted == issues_mod._MEASURED_RULES
-    assert ("visual", visual_base.RULE_MEANINGFUL_SEQUENCE) not in issues_mod._MEASURED_RULES
+    assert emitted == _MEASURED
+    assert ("visual", visual_base.RULE_MEANINGFUL_SEQUENCE) not in _MEASURED
     # Both reported problems that were not on a live page (2026-11-11).
-    assert ("focus", focus_base.RULE_FOCUS_OBSCURED) not in issues_mod._MEASURED_RULES
-    assert ("responsive", responsive_base.RULE_TEXT_CLIPPED) not in issues_mod._MEASURED_RULES
+    assert ("focus", focus_base.RULE_FOCUS_OBSCURED) not in _MEASURED
+    assert ("responsive", responsive_base.RULE_TEXT_CLIPPED) not in _MEASURED
     # Uses the same cut-off-text detector, so it shared that flaw (2026-11-13).
-    assert ("responsive", responsive_base.RULE_SPACING_CLIPPED) not in issues_mod._MEASURED_RULES
+    assert ("responsive", responsive_base.RULE_SPACING_CLIPPED) not in _MEASURED
     # No pipeline that a model judges, and no rule engine, is ever listed.
-    assert {pipeline for pipeline, _ in issues_mod._MEASURED_RULES} == {
+    assert {pipeline for pipeline, _ in _MEASURED} == {
         "keyboard",
         "responsive",
         "focus",
@@ -108,7 +117,7 @@ def test_measured_rules_are_real_browser_rules_and_exclude_the_vision_model() ->
     }
 
 
-@pytest.mark.parametrize(("pipeline", "rule_id"), sorted(issues_mod._MEASURED_RULES))
+@pytest.mark.parametrize(("pipeline", "rule_id"), sorted(_MEASURED))
 def test_each_measured_rule_lands_in_measured(
     tmp_db: sqlite3.Connection, pipeline: str, rule_id: str
 ) -> None:
@@ -172,7 +181,7 @@ def test_no_button_and_an_unclear_button_are_two_issues(
 
     rows = {row.issue_key: row for row in issues_mod.list_issues(tmp_db, scan_id)}
     sure, not_sure = rows[f"visual:{clear}"], rows[f"visual:{unclear}"]
-    assert not_sure.title == visual_base.UNCLEAR_TITLES[unclear] != sure.title
+    assert not_sure.title == browser_checks.words("visual").rules[unclear].title != sure.title
     # Both reasons for it, and that a person settles them.
     assert "whether a control on the page stops it" in not_sure.evidence_summary
     assert "whether it starts when nobody asks for it" in not_sure.evidence_summary

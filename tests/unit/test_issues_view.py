@@ -558,7 +558,7 @@ def test_bidirectional_keyboard_measurement_is_measured_not_a_barrier(
     assert "by hand" in row.evidence_summary
     assert row.wcag_sc == "2.1.2"
     assert row.conformance == "A"
-    assert row.title == issues_mod._load_rules()["semantic_criteria"]["2.1.2"]["title"]
+    assert row.title == issues_mod._load_rules()["keyboard"]["2.1.2"]["title"]
     assert "both left focus on the same element" in row.evidence_summary
 
 
@@ -682,10 +682,9 @@ def test_responsive_rows_get_their_own_pipeline_label(
 ) -> None:
     """responsive-* rule_ids label as pipeline='responsive', never 'axe'.
 
-    Mirrors the keyboard-probe routing: the SC-keyed YAML fallback
-    resolves the card (title/what/why/fix from the 1.4.10 entry in
-    semantic_criteria), and the issue_key gets the responsive: prefix
-    so the detail route can resolve pages from page_a11y_findings.
+    Mirrors the keyboard-probe routing: the check's own report.yaml has the
+    card (title/what/why/fix, under 1.4.10), and the issue_key gets the
+    responsive: prefix so the detail route can resolve pages from page_a11y_findings.
     """
     scan_id = _seed_two_pipelines(tmp_db)
     page = tmp_db.execute("SELECT id FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone()
@@ -700,10 +699,8 @@ def test_responsive_rows_get_their_own_pipeline_label(
     assert row.issue_key == "responsive:responsive-reflow-overflow"
     assert row.wcag_sc == "1.4.10"
     assert row.conformance == "AA"
-    # The YAML card (semantic_criteria["1.4.10"]) supplies the curated
-    # title + longform what/why/fix via the SC fallback.
-    assert row.title == issues_mod._load_rules()["semantic_criteria"]["1.4.10"]["title"]
-    assert not row.title.startswith("Responsive failure")
+    # The card for 1.4.10 supplies the title and the what, why and fix.
+    assert row.title == issues_mod._load_rules()["responsive"]["1.4.10"]["title"]
     assert row.description, "what_happening should come from the YAML card"
     assert row.fix_steps, "fix steps should come from the YAML card"
     assert row.responsibility == "dev"

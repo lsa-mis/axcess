@@ -46,7 +46,7 @@ from html import unescape
 from typing import Any
 from urllib.parse import urljoin
 
-from audit import click_paths, coverage_matrix, evaluation
+from audit import browser_checks, click_paths, coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import (
     STRUCTURED_TARGET_LABEL,
     bounded_summary,
@@ -147,11 +147,10 @@ _PIPELINE_LABEL: dict[str, str] = dict(CHECK_LABEL)
 # stakeholder document should name the gaps, not reproduce a full ledger.
 _MAX_LIMITED_PAGES = 15
 
-_PIPELINE_COVERAGE = [
+_PIPELINE_COVERAGE: list[dict[str, str]] = [
     {
         "key": "axe",
         "name": "axe-core",
-        "method": "Deterministic DOM + computed-style rules run in a real browser.",
         "checks": "Contrast, missing alt/labels, ARIA misuse, landmark structure, "
         "heading order, link/button names, target size.",
         "confidence": "High-confidence deterministic evidence, but rule applicability and "
@@ -161,7 +160,6 @@ _PIPELINE_COVERAGE = [
     {
         "key": "alfa",
         "name": "Siteimprove Alfa",
-        "method": "Independent ACT-rule evaluation on a separate local-browser capture.",
         # ``{wcag_version}`` is filled from the scan when the table renders.
         "checks": "ACT rules mapped to WCAG {wcag_version} at the selected level; unresolved "
         "`cantTell` outcomes are review leads.",
@@ -171,8 +169,6 @@ _PIPELINE_COVERAGE = [
     {
         "key": "image",
         "name": "Image-of-text VLM",
-        "method": "OCR + a vision-language model on every rendered image, "
-        "cross-checked against the authored alt text.",
         "checks": "WCAG 1.4.5 (images of text) and whether the alt conveys the "
         "same information the image does.",
         "confidence": "Medium, OCR/model classification can misread decorative or "
@@ -181,75 +177,25 @@ _PIPELINE_COVERAGE = [
     {
         "key": "semantic",
         "name": "Per-criterion LLM analyzer",
-        "method": "A focused language model reviews one criterion at a time with "
-        "surrounding page context.",
         "checks": "Judgment calls automated tools miss, e.g. SC 2.4.4, whether a "
         "link's text actually describes where it goes.",
         "confidence": "Medium, semantic judgments are inherently fuzzier; treat as "
         "strong leads, confirm before mass edits.",
     },
-    {
-        "key": "keyboard",
-        "name": "Bidirectional keyboard-exit probe",
-        "method": "Drives a real browser and watches focus while attempting repeated "
-        "Tab and Shift+Tab exits from the same observable element.",
-        "checks": "WCAG 2.1.2 review leads, both directions must remain blocked. "
-        "Normal wrapping, two-control cycles, modal containment, and opaque embedded "
-        "contexts are not counted as traps.",
-        "confidence": "Medium, repeatable browser-observed evidence with exact attempt "
-        "counts. Manually check for documented or state-specific exit commands before "
-        "recording a failure.",
-    },
-    {
-        "key": "responsive",
-        "name": "Responsive & zoom probe",
-        "method": "Resizes the live page to 320px, the 200%-zoom proxy viewport, and "
-        "applies WCAG's text-spacing override, looking for overflow and clipped text.",
-        "checks": "SC 1.4.10 reflow at 320px, SC 1.4.4 text clipping at 200% zoom, "
-        "SC 1.4.12 clipping under user text-spacing.",
-        "confidence": "Medium, deterministic geometry is useful evidence, but designed "
-        "truncation and state-specific clipping need an expert decision.",
-    },
-    {
-        "key": "focus",
-        "name": "Live-page focus probe",
-        "method": "Focuses each interactive element in the live page and checks "
-        "whether a position:fixed/sticky overlay covers its centre.",
-        "checks": "SC 2.4.11, focus hidden behind sticky headers / cookie banners / overlays.",
-        "confidence": "Medium, catches elements whose centre is covered; "
-        "partial-overlap and post-click overlays still need a human.",
-    },
-    {
-        "key": "markup",
-        "name": "Page code check",
-        "method": "Reads the rendered page code (DOM) right after axe-core, without "
-        "changing the page, and asks questions axe-core does not.",
-        "checks": "Each rule is its own issue type; its card names the WCAG criterion, "
-        "or says it is a best practice.",
-        # ``{page_states}`` too: older scans ran this check at page load alone.
-        "confidence": "Depends on the rule: each issue type says how sure it is. {page_states}",
-    },
+    # Each browser check says its own row (``analyzer/<key>/report.yaml``).
+    *(
+        {"key": key, **browser_checks.words(key).audit_report.model_dump(exclude_none=True)}
+        for key in browser_checks.KEYS
+    ),
     {
         "key": "interaction",
         "name": CLICK_THROUGH,
-        "method": "Operates the page's own menus, tabs, dialogs, and disclosure "
-        "controls, then re-runs the rule engine on each state a click reveals.",
         "checks": "Problems that a page load never shows because the content only "
         "exists after a control is operated. Links are never clicked, and controls "
         "labelled sign out, delete, remove, or unsubscribe are refused.",
         "confidence": "Same deterministic rule evidence as a load-state pass, on states "
         "a load-state pass cannot reach. Coverage is bounded per page, so absence of a "
         "finding is not evidence that a state is clean.",
-    },
-    {
-        "key": "visual",
-        "name": "Visual (VLM) probe",
-        "method": "Screenshots the page and asks a local vision model whether the "
-        "visual reading order matches the DOM/source order.",
-        "checks": "SC 1.3.2, content visually reordered by CSS so screen readers "
-        "get a different, confusing sequence.",
-        "confidence": "Medium, a vision-model judgement; treat as a lead and "
-        "confirm. Only runs when a local vision model is available.",
     },
 ]
 
@@ -1009,11 +955,8 @@ def _coverage_and_method(
         else:
             ran = "✅ found issues" if p["key"] in pipelines_present else "n/a"
         checks = p["checks"].replace("{wcag_version}", scan.wcag_version)
-        if p["key"] == "focus" and scan.wcag_version == "2.1":
-            checks += (
-                " SC 2.4.11 is a WCAG 2.2 criterion, not required under WCAG 2.1; "
-                "its findings are reported as best practice."
-            )
+        if scan.wcag_version == "2.1" and "checks_in_wcag21" in p:
+            checks += f" {p['checks_in_wcag21']}"
         confidence = p["confidence"].replace(
             "{page_states}",
             "It reads the page as it loaded, and what each Click-Through click opens."
@@ -2199,7 +2142,7 @@ def load_report_rules() -> dict[str, Any]:
 
 
 def _load_rules() -> dict[str, Any]:
-    """Read ``rules/audit_report.yaml``. Returns ``{}`` on parse error.
+    """The guidance cards. Returns ``{}`` on parse error.
 
     Delegates to the Issues projection's cached loader so the exports and
     the API resolve an issue against the same authored copy, parsed once

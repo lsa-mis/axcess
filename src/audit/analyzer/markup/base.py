@@ -7,10 +7,8 @@ the page code with a yes-or-no answer, asked in the browser
 ``upsert_*`` path as the focus and keyboard checks, with a
 ``pipeline='markup'`` discriminator.
 
-Every rule's metadata lives in :data:`RULES`, and ``audit.web.issues`` reads
-its review lane, confidence and evidence wording from there, so a rule's
-"How sure" is decided in one place. The guidance card for each rule is
-``markup_rules[<rule_id>]`` in ``audit/rules/audit_report.yaml``.
+Each rule's facts are in :data:`RULES`. How sure Axcess is of it, its title and
+its guidance card are in ``report.yaml`` beside this file.
 """
 
 from __future__ import annotations
@@ -18,6 +16,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from typing import Any, Literal
+
+from audit.browser_checks import words
 
 PIPELINE = "markup"
 
@@ -27,30 +27,21 @@ MAX_RESULTS_PER_RULE = 50
 # Element code (HTML) kept per occurrence, the same cap as the rule check's.
 MAX_SNIPPET_CHARS = 4000
 
-ReviewLane = Literal["likely_barrier", "expert_review", "informational"]
-EvidenceConfidence = Literal["high", "medium", "low"]
-
 
 @dataclass(frozen=True)
 class MarkupRule:
-    """One question the page code check asks, and how sure its answer is.
+    """One question the page code check asks.
 
     ``criterion_sc`` is None for a best practice that no WCAG criterion
-    requires; the issue then shows Best practice. ``evidence_summary`` is
-    shown on the Issues page under "How sure", so it follows
-    docs/plain-language.md.
+    requires; the issue then shows Best practice.
     """
 
     rule_id: str
-    title: str
     criterion_sc: str | None
     wcag_scs: str | None
     wcag_level: Literal["A", "AA", "AAA"] | None
     impact: Literal["critical", "serious", "moderate", "minor"]
     help_url: str
-    review_lane: ReviewLane
-    evidence_confidence: EvidenceConfidence
-    evidence_summary: str
     max_results: int = MAX_RESULTS_PER_RULE
 
 
@@ -69,93 +60,51 @@ RULES: dict[str, MarkupRule] = {
     # ``label`` rule accepts a placeholder as the field's name, so axe never
     # reports it. W3C WAI forms tutorial, "Instructions"
     # (https://www.w3.org/WAI/tutorials/forms/instructions/), paraphrased:
-    # placeholder text is not a replacement for a label. Mostly sure: whether
-    # the field has a label, aria-label, aria-labelledby text or title is a
-    # fact of the page code, and the placeholder disappears when typing
-    # starts.
+    # placeholder text is not a replacement for a label.
     RULE_PLACEHOLDER_ONLY: MarkupRule(
         rule_id=RULE_PLACEHOLDER_ONLY,
-        title="Field is named only by its placeholder text",
         criterion_sc="3.3.2",
         wcag_scs="3.3.2,1.3.1",
         wcag_level="A",
         impact="serious",
         help_url="https://www.w3.org/WAI/WCAG22/Understanding/labels-or-instructions.html",
-        review_lane="likely_barrier",
-        evidence_confidence="high",
-        evidence_summary=(
-            "The page code check read the field's code (HTML). Its only name is its "
-            "placeholder text, which disappears when someone types. Check it on the page."
-        ),
     ),
     # WCAG 1.3.1: a <label for> whose for value names no element, or one a
     # label cannot name, so the label is tied to nothing. axe reports the
     # field the label leaves unnamed (its ``label`` rule), never the label, so
-    # this is the label's own occurrence and the fix points at it. Mostly
-    # sure: the browser's own ``label.control`` is null.
+    # this is the label's own occurrence and the fix points at it.
     RULE_LABEL_FOR_MISSING: MarkupRule(
         rule_id=RULE_LABEL_FOR_MISSING,
-        title="Label is tied to no field",
         criterion_sc="1.3.1",
         wcag_scs="1.3.1",
         wcag_level="A",
         impact="moderate",
         help_url="https://www.w3.org/WAI/WCAG22/Understanding/info-and-relationships.html",
-        review_lane="likely_barrier",
-        evidence_confidence="high",
-        evidence_summary=(
-            "The page code check read the label's code (HTML). Its for value points at "
-            "no field, so the browser ties the label to nothing. Check it on the page."
-        ),
     ),
     # Best practice, no WCAG criterion: a title that says exactly what the
     # control's own visible text says. Some screen readers read both, so the
-    # name is heard twice. Low impact and nothing to fix for conformance, so
-    # For information: a record of tidy-up work, not a problem to report.
+    # name is heard twice.
     RULE_TITLE_REPEATS_TEXT: MarkupRule(
         rule_id=RULE_TITLE_REPEATS_TEXT,
-        title="Title repeats the text it is on",
         criterion_sc=None,
         wcag_scs=None,
         wcag_level=None,
         impact="minor",
         help_url="https://www.w3.org/TR/html-aam-1.0/",
-        review_lane="informational",
-        evidence_confidence="high",
-        evidence_summary=(
-            "The page code check read the element's code (HTML). Its title says the "
-            "same as its visible text. No WCAG criterion requires a fix."
-        ),
     ),
     # WCAG 1.3.1, failure F2 (using changes in text presentation to convey
     # information without using the appropriate markup): a short line that is
-    # bold or large and comes before more content, but is not a heading. It is
-    # a guess, because bold text is also used for emphasis, labels and
-    # notes, so Not sure, low confidence, and at most MAX_STYLED_HEADINGS a
-    # page.
+    # bold or large and comes before more content, but is not a heading.
     RULE_STYLED_AS_HEADING: MarkupRule(
         rule_id=RULE_STYLED_AS_HEADING,
-        title="Text may look like a heading but is not marked as one",
         criterion_sc="1.3.1",
         wcag_scs="1.3.1",
         wcag_level="A",
         impact="moderate",
         help_url="https://www.w3.org/WAI/WCAG22/Techniques/failures/F2",
-        review_lane="expert_review",
-        evidence_confidence="low",
-        evidence_summary=(
-            "A guess from the text's style in the page code (HTML): short, bold or "
-            "large, on its own line, and followed by more content. A person decides "
-            "whether it is a heading."
-        ),
         max_results=MAX_STYLED_HEADINGS,
     ),
 }
-
-
-def rule_for(rule_id: str) -> MarkupRule | None:
-    """The rule's metadata, or None for a rule id this version does not know."""
-    return RULES.get(rule_id)
 
 
 @dataclass(frozen=True)
@@ -194,7 +143,7 @@ class MarkupFinding:
             "wcag_scs": rule.wcag_scs,
             "wcag_level": rule.wcag_level,
             "impact": rule.impact,
-            "help": rule.title,
+            "help": words(PIPELINE).title(self.rule_id, rule.criterion_sc),
             "help_url": rule.help_url,
             "target_selector": self.target_selector,
             "failure_summary": self.failure_summary,

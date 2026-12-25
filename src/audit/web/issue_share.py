@@ -45,6 +45,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from audit import browser_checks
 from audit.web import image_findings_queries, issues
 from audit.web.coverage_checks import STUDY, axe_catalog
 
@@ -68,15 +69,9 @@ LAYERS: tuple[Layer, ...] = (
 _PIPELINE_LAYER: dict[str, Layer] = {
     "axe": "axe_loaded",  # split into click-through below, by ``revealed_by``
     "alfa": "alfa",
-    "keyboard": "probes",
-    "responsive": "probes",
-    "focus": "probes",
-    "visual": "probes",
-    # Browser checks with no AI, like the four above: the form error check
-    # and the page code check. Left out, their occurrences were counted as
+    # The browser checks. Left out, a check's occurrences would be counted as
     # history records.
-    "forms": "probes",
-    "markup": "probes",
+    **dict.fromkeys(browser_checks.KEYS, "probes"),
     "image": "image",
     "protected_image": "image",
     "semantic": "semantic",

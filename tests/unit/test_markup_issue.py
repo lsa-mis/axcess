@@ -2,8 +2,7 @@
 
 The page code check stores one occurrence per element in page_a11y_findings
 with pipeline 'markup'. Each rule is its own issue type, ``markup:<rule_id>``,
-with its own guidance card (``markup_rules`` in audit_report.yaml) and its own
-"How sure", read from ``audit.analyzer.markup.base.RULES``.
+with its own guidance card and its own "How sure" (``analyzer/markup/report.yaml``).
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from audit import browser_checks
 from audit.analyzer.markup import RULES, MarkupFinding, MarkupProbe
 from audit.analyzer.markup import probe as markup_probe
 from audit.db import repo
@@ -68,6 +68,7 @@ def test_a_rule_this_version_does_not_know_is_not_sure(tmp_db: sqlite3.Connectio
         wcag_level=None,
         impact="moderate",
         help="Something new",
+        pipeline="markup",
         help_url="https://www.w3.org/WAI/",
         target_selector="p",
         failure_summary="",
@@ -87,19 +88,21 @@ def test_a_rule_this_version_does_not_know_is_not_sure(tmp_db: sqlite3.Connectio
 @pytest.mark.parametrize("rule_id", sorted(RULES))
 def test_each_rule_has_its_lane_card_and_key(tmp_db: sqlite3.Connection, rule_id: str) -> None:
     rule = RULES[rule_id]
+    words = browser_checks.words("markup")
+    how_sure = words.rules[rule_id]
     scan_id, page_id = _scan(tmp_db)
     _store(tmp_db, scan_id, page_id, **_finding(rule_id).to_repo_kwargs())
 
     [row] = _markup_rows(tmp_db, scan_id)
 
     assert row.issue_key == f"markup:{rule_id}"
-    assert row.review_lane == rule.review_lane
-    assert row.evidence_confidence == rule.evidence_confidence
-    assert row.title == rule.title
+    assert row.review_lane == how_sure.review_lane
+    assert row.evidence_confidence == how_sure.evidence_confidence
+    assert row.title == words.cards[rule_id]["title"]
     assert row.wcag_sc == rule.criterion_sc
     assert row.conformance == (rule.wcag_level or "BP")
     assert row.high_confidence_occurrence_count == (
-        1 if rule.review_lane == "likely_barrier" else 0
+        1 if how_sure.review_lane == "likely_barrier" else 0
     )
     assert row.description, "the guidance card's what_happening"
     assert row.fix_steps, "the guidance card's fix steps"

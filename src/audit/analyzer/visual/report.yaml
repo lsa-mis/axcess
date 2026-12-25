@@ -9,3 +9,336 @@ checked:
   limit: >-
     It does not look for flashing, which can cause seizures, and misses other
     movement, such as a carousel.
+
+# Its row under "Coverage and method" in the audit report.
+audit_report:
+  name: "Visual (VLM) probe"
+  checks: >-
+    SC 1.3.2, content visually reordered by CSS so screen readers get a different,
+    confusing sequence.
+  confidence: >-
+    Medium, a vision-model judgement; treat as a lead and confirm. Only runs when a local
+    vision model is available.
+
+# Its row on the coverage page (/tracking).
+coverage_page:
+  name: "Visual probe"
+  engine: >-
+    Live-page screenshot + vision model (1.3.2); runtime media playback measurement (1.4.2,
+    2.2.2)
+  scs: "1.3.2 Meaningful Sequence, 1.4.2 Audio Control, 2.2.2 Pause/Stop/Hide"
+  needs_ai: true
+  note: >-
+    1.3.2 needs a local vision model; media playback measurement and marquee review leads
+    run locally without a model.
+
+# How sure Axcess is of an issue, and why. The reading order has no entry under "rules":
+# a model judges it, so it is Not sure.
+evidence_summary: >-
+  A vision model compared the order on screen with the order in the page code (DOM). Check
+  the reading order by hand.
+rules:
+  visual-motion-no-pause:
+    review_lane: measured
+    # What the check has written since it measures playback.
+    measured_when_it_says: "Runtime playback measurement:"
+    evidence_summary: >-
+      Content was measured moving on its own. A person must check how long it moves, what it
+      is for, and whether there is a way to pause it.
+  visual-autoplay-audio-no-control:
+    review_lane: measured
+    evidence_summary: >-
+      Sound played on its own, and Axcess found no control to pause or stop it. Check by
+      hand for a control Axcess could not see.
+  # The same two, where only a person can tell, so Not sure: something on the page may be
+  # the control, or a check may have started the media. Their titles sit beside the ones
+  # that the cards below give the two rules above.
+  visual-motion-no-pause-unclear:
+    title: "Moving content may have no pause button that works"
+    evidence_summary: &unclear >-
+      It was measured playing. Axcess could not tell whether a control on the page stops it,
+      or whether it starts when nobody asks for it. Each occurrence says which, and what a
+      person does to find out.
+  visual-autoplay-audio-no-control-unclear:
+    title: "Audio may play by itself with no stop button that works"
+    evidence_summary: *unclear
+
+# Earlier versions read the autoplay setting and did not measure whether anything played.
+# Those reports keep their evidence, as a record and not as a barrier.
+older_record:
+  title: "Legacy autoplay markup observation, playback not verified"
+  evidence_summary: >-
+    An older motion check saw code that starts media on its own, but did not measure whether
+    it played, or for how long WCAG allows. It is kept as a record. Do not report it as a
+    barrier unless you see it play by hand.
+  description: >-
+    An older motion check recorded this before it measured playback. A video or sound file
+    that is missing or blocked can carry the autoplay setting and never play or move.
+  why_matters: >-
+    The page code alone cannot show a WCAG 1.4.2 or 2.2.2 failure. An older record like this
+    must not add to the list of things to fix.
+  fix_steps:
+    - "Do not fix anything based on this record alone."
+    - "Check by hand that the media starts on its own and keeps playing."
+    - "Scan again with Check motion and animation turned on to measure playback."
+
+# The guidance for each issue, by its WCAG criterion: rules of one criterion share a card.
+# How to write one: the top of audit/rules/audit_report.yaml, and of lsa_report.yaml for
+# "in_short".
+cards:
+  "1.4.2":
+    title: "Audio may play by itself with no stop control"
+    wcag_sc: "1.4.2"
+    wcag_name: "Audio Control"
+    wcag_level: "A"
+    abilities_affected: [vision, hearing, cognition]
+    what_happening: >-
+      The motion and reading-order check looks at audio that starts by
+      itself, because the page code says so (<code>&lt;audio
+      autoplay&gt;</code>) or because a script starts it. It reports the
+      audio when it is really playing, is not muted, and lasts more than 3
+      seconds or has no set end. The audio has no <code>controls</code>
+      attribute, and Axcess found no control for it. That is a button or a
+      volume slider that people can see and reach with the Tab key, linked to
+      the audio with <code>aria-controls</code>. Its name must say that it
+      stops the sound or turns it down, with a word such as pause, mute or
+      volume. If something else on the page may stop the audio, the
+      occurrence names it. Axcess does not press it, so a person must. If
+      Axcess may have started the audio itself, by moving through the page
+      for its other checks, the occurrence says so.
+    why_matters: >-
+      Sound that starts by itself can drown out a screen reader's speech, so
+      screen reader users may not hear the page. This is worse for people who
+      are hard of hearing. The sound also makes it hard for some people to
+      focus on the page. WCAG applies this rule to every part of the page,
+      because the sound gets in the way of all of it.
+    owner: dev
+    effort: under_15m
+    fix_steps:
+      - >-
+        Best: remove <code>autoplay</code>, or the script that starts the
+        sound, and let people start it, for example <code>&lt;audio controls
+        src="intro.mp3"&gt;&lt;/audio&gt;</code>.
+      - >-
+        If the sound must start by itself, keep it under 3 seconds. Or put a
+        clearly named pause or stop button near the start of the page. The
+        button must work with a keyboard.
+      - >-
+        WCAG 1.4.2 also accepts a volume control that works separately from
+        the computer's own volume.
+    fix_options:
+      - label: "Play sound only when people ask"
+        approach: >-
+          Remove autoplay, or the script that starts the sound. Show a play
+          button or the browser's own controls, so sound starts only when
+          someone chooses it.
+        watch_out: >-
+          Browsers often block sound that starts by itself anyway, so a page
+          that depends on autoplay may be silent for some people. A play
+          button works for everyone.
+      - label: "Add a stop control near the start of the page"
+        approach: >-
+          Keep autoplay, and put a clearly named pause or stop button early in
+          the page, where people reach it first with the keyboard.
+        watch_out: >-
+          While the sound plays over a screen reader, a control at the bottom
+          of the page is hard to reach. So is one that works only with a
+          mouse. Link the button to the sound with aria-controls. If you do
+          not, Axcess cannot tell what it stops, and reports the sound again
+          as Not sure.
+      - label: "Add a separate volume control"
+        approach: "Give the page its own volume control for the sound."
+        watch_out: >-
+          It must be separate from the computer's volume, because screen
+          reader speech uses the computer's volume too. Turning the whole
+          computer down silences the screen reader as well. Link the control
+          to the sound with aria-controls. If you do not, Axcess reports the
+          sound again as Not sure.
+    verify_manual: >-
+      Reload the live page with a screen reader on. If sound starts by itself
+      and lasts more than 3 seconds, find its control with the keyboard. Check
+      that it can pause or stop the sound, or turn it down separately from the
+      computer's volume. It should be easy to reach, such as near the start of
+      the page. Also check sound from videos, and sound that a script plays
+      with no audio element in the page code. This check does not cover them.
+    verify_automated: >-
+      Scan again with Check motion and animation turned on, and see if the
+      audio is still found.
+    acceptance: >-
+      Every sound that plays by itself for over 3 seconds has a keyboard
+      control to pause it, stop it or set its own volume.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Remove autoplay.'
+        - 'Must it play? Add a pause button near the start of the page.'
+      check: 'Load the page with sound on. It plays, and no control you can reach with Tab stops it.'
+
+  "2.2.2":
+    title: "Moving content may have no way to pause it"
+    wcag_sc: "2.2.2"
+    wcag_name: "Pause, Stop, Hide"
+    wcag_level: "A"
+    abilities_affected: [cognition, vision]
+    what_happening: >-
+      The motion and reading-order check reports two kinds of moving content.
+      The first is a visible video that Axcess measured playing and that
+      starts by itself, because the page code says so (<code>&lt;video
+      autoplay&gt;</code>) or because a script starts it. It lasts more than 5
+      seconds, repeats, or has no set end. It has no <code>controls</code>
+      attribute, and Axcess found no pause button for it. That is a button
+      named pause or stop that people can see and reach with the Tab key. It
+      must be on or beside the video, or linked to it with
+      <code>aria-controls</code>. If something else on the page may pause the
+      video, the occurrence names it. Axcess does not press it, so a person
+      must. If Axcess may have started the video itself, by moving through the
+      page for its other checks, the occurrence says so. The second is any
+      <code>&lt;marquee&gt;</code> (scrolling text). A person must check how
+      long it moves and whether it has a control.
+    why_matters: >-
+      Content that moves for more than 5 seconds pulls attention from the rest
+      of the page. People with attention or reading difficulties may not be
+      able to use the page, and people who read slowly cannot read moving
+      text. Motion can also make people with inner-ear (vestibular) disorders
+      feel sick or bring on a migraine.
+    owner: dev
+    effort: under_15m
+    fix_steps:
+      - >-
+        Find the moving element from its element locator (CSS selector). The
+        occurrence says how long the video is, for example "duration is 162.37
+        seconds".
+      - >-
+        Add a visible pause button on or beside the video that people can
+        reach with the Tab key. Say in its name what it does, for example
+        <code>&lt;button type="button"&gt;Pause background
+        video&lt;/button&gt;</code>. The button should stop the video until
+        the person starts it again.
+      - >-
+        Or show the browser's own video controls by adding the
+        <code>controls</code> attribute. Or do not start the video by itself:
+        remove <code>autoplay</code>, or the script that starts it.
+      - >-
+        Replace a <code>&lt;marquee&gt;</code> with text that does not move,
+        or give it a pause button.
+    fix_options:
+      - label: "Add a pause button"
+        approach: >-
+          Put a real button next to the moving content that pauses it and lets
+          people start it again from the same place. The W3C techniques G4 and
+          G186 describe this.
+        watch_out: >-
+          Pausing only while the mouse is over the video, or only while it has
+          keyboard focus, is not enough. The pause must not tie up the mouse
+          or the keyboard. If the button is not on or beside the video, link
+          it to the video with aria-controls. If you do not, Axcess cannot
+          tell what it pauses, and reports the video again.
+      - label: "Show the browser's video controls"
+        approach: >-
+          Add the controls attribute to the video element. Axcess does not
+          report a video that has it.
+        watch_out: >-
+          Axcess only reads the attribute. If your styles hide the control
+          bar, Axcess stops reporting the video, but people still cannot pause
+          it.
+      - label: "Do not play the motion by itself"
+        approach: >-
+          Remove autoplay, or the script that starts the video, so it plays
+          only when someone starts it. Or make the motion stop within 5
+          seconds.
+        watch_out: >-
+          A short clip set to repeat (loop) keeps moving, so it still needs a
+          pause control.
+    verify_manual: >-
+      Open the page and find the moving content. If the occurrence names a
+      control, try that one. Using only the keyboard, Tab to the pause control
+      and press Enter or Space. The motion should stop and stay stopped until
+      you start it again. It is not a problem if nothing else is shown with
+      the motion, or if the motion is essential to the activity. Look for other
+      motion too. Axcess does not check animations made with CSS, carousels,
+      animated GIFs, YouTube or Vimeo videos, or a video further down the page
+      that starts only when you scroll to it.
+    verify_automated: >-
+      Scan again with Check motion and animation turned on, and see if the
+      video or marquee is still found.
+    acceptance: >-
+      Every piece of content that moves by itself for over 5 seconds has a
+      keyboard control to pause, stop or hide it.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Add a pause button people can reach with Tab.'
+        - 'Or do not start the motion by itself.'
+      check: 'Watch the page. The motion does not stop, and no button you can reach with Tab pauses it.'
+
+  "1.3.2":
+    title: "Screen order may not match the order read aloud"
+    wcag_sc: "1.3.2"
+    wcag_name: "Meaningful Sequence"
+    wcag_level: "A"
+    abilities_affected: [vision, cognition]
+    what_happening: >-
+      The motion and reading-order check takes a screenshot of the browser
+      window, 1440 by 900 pixels, which shows only part of a long page. It
+      also lists up to 60 text blocks, such as headings, paragraphs, list
+      items and table cells, in page code (DOM) order. That is the order a
+      screen reader reads. A local AI model that looks at images (vision
+      model) compared the two. It said the order on screen differs in a way
+      that may change the meaning. Without the vision model, this comparison
+      does not run.
+    why_matters: >-
+      Screen readers and read-aloud tools read content in page code order, and
+      keyboard focus follows it too. When styles move content around, people
+      can hear it in an order that changes its meaning. For example, they may
+      hear steps out of order, or a form's button before its fields.
+    owner: dev
+    effort: under_2h
+    fix_steps:
+      - >-
+        Read the model's reason in the occurrence and find the content it
+        names on the page. The occurrence is for the whole page
+        (<code>body</code>), not one element.
+      - >-
+        Compare the order on screen with the page code order. Turn off the
+        page styles (CSS), or read the page with a screen reader from the top.
+      - >-
+        If the meaning changes, move the HTML so it is in the right reading
+        order. Then use CSS to lay it out, not to change its order. Watch for
+        flex or grid <code>order</code>, floats, and <code>position:
+        absolute</code>.
+    fix_options:
+      - label: "Move the HTML into reading order"
+        approach: >-
+          Change the page code so its order matches the order people should
+          read it in. The layout stays the same. Only the source order
+          changes. The W3C technique C27 describes this.
+        watch_out: >-
+          Keyboard focus also follows page code order, so moving HTML changes
+          the Tab order too. Test it with the Tab key afterward, and do not
+          use positive tabindex values to patch the order.
+      - label: "Change the layout to follow the page code"
+        approach: >-
+          Remove the CSS that moves content out of its code order, such as
+          order values or absolute positioning, so the screen shows the code
+          order.
+        watch_out: >-
+          This changes how the page looks, so agree it with your designer.
+          Check narrow screens too, where the layout may reorder content
+          again.
+    verify_manual: >-
+      Read the page from the top with a screen reader, or turn off its styles,
+      and compare with what you see. A different order is only a problem when
+      it changes the meaning. For example, a menu read before the main content
+      is fine. The model sees only part of the page and can be wrong. If the
+      order makes sense, set the status to Not a problem (false positive).
+    verify_automated: >-
+      Scan again with Check motion and animation and Compare image text with
+      alt text (vision model) turned on, and see if the page is still found.
+    acceptance: >-
+      Every affected page keeps its meaning when a screen reader reads it in
+      page code order.
+    confidence_default: low
+    in_short:
+      fix:
+        - 'Put the page code in reading order, and use CSS only for layout.'
+      check: 'Read the page from the top with a screen reader. The order changes the meaning.'
