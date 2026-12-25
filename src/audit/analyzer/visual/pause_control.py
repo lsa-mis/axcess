@@ -59,9 +59,10 @@ control ("Pause Café" is a page). One to a part of this page is unclear, also w
 what it does. On the real pages looked at, a third of the links with that role led
 to another page.
 
-A control that points to the media with ``aria-controls`` can be anywhere, and can
-have a name of its own ("Pause the product walkthrough"). One whose name is about a
-slideshow is unclear all the same.
+A control that points to the media with ``aria-controls`` can be anywhere, and its name
+can be about what the media shows ("Pause the product walkthrough"). It is unclear all the
+same when the name is about a slideshow or, on a video, about a sound ("Stop sound"), and
+when another text on it says that it stops something else.
 
 A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
 it clears it, a slider too. No slider stops a video.
@@ -174,14 +175,19 @@ PAUSE_CONTROL_JS = r"""
   // What a name must say, next to pause or stop, to be about a video: one of
   // these, or nothing else at all ("Pause", "Play/Pause"). "Pause slideshow" and
   // "Pause announcements" are about something else.
-  const VIDEO = new RegExp('[vw][ií]d[eé]o|' + letters('film|movie|clip|media|playback|autoplay|' +
-    'background|animations?|animated|motions?|movement|moving').source, 'iu');
+  const PICTURE = new RegExp('[vw][ií]d[eé]o|' + letters('film|movie|animations?|animated|' +
+    'motions?|movement|moving').source, 'iu');
+  // The words of the second kind go with a sound just as well: "Pause background music".
+  const VIDEO = new RegExp(PICTURE.source + '|' +
+    letters('clip|media|playback|autoplay|background').source, 'iu');
   const BARE = ['play', 'start', 'resume', 'unpause', 'toggle', 'click', 'tap', 'press', 'here',
     'to', 'and', 'or', 'the', 'this', 'button'];
   // An icon's name in a font, such as "pause_circle", is one word.
-  const onlySays = (text, ...kinds) => text.toLowerCase().split(/[^\p{L}\p{N}_]+/u)
-    .every(word => !word || BARE.includes(word) || kinds.some(kind => kind.test(word)));
-  const aboutVideo = name => VIDEO.test(name) || onlySays(name, STOPS);
+  const wordsIn = text => text.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(Boolean);
+  const onlySays = (text, ...kinds) => wordsIn(text)
+    .every(word => BARE.includes(word) || kinds.some(kind => kind.test(word)));
+  const aboutVideo = (text, ...kinds) => PICTURE.test(text) ||
+    (VIDEO.test(text) && !SOUND.test(text)) || onlySays(text, STOPS, ...kinds);
   // "Sound on", "Toggle music", and not "Music Therapy" (a course on uwe.ac.uk).
   const aboutSound = name => SOUND.test(name) && onlySays(name, SOUND, LOUDER, OFF);
   // A name that only talks about stopping: "How to pause the video", "Stop-motion films",
@@ -402,9 +408,18 @@ PAUSE_CONTROL_JS = r"""
     const topic = isAudio && VOLUME.test(says) ? says.replace(/slider/gi, '') : says;
     const other = showsMore(el) || texts.some(talks) ? 'shows'
       : SLIDES.test(topic) ? 'subject' : null;
-    if (targets.includes(media) && stops) {
-      return !face ? 'hidden' : !reachable(el) ? 'keyboard' : other;
-    }
+    // The name of a control that points to the media can be about what the media shows ("Pause
+    // the product walkthrough"), and its other texts can use the same words. "Stop sound" is
+    // not about a video.
+    const direct = targets.includes(media), named = direct ? wordsIn(main) : [];
+    const own = {test: word => named.includes(word) && !SOUND.test(word)};
+    const agrees = text => aboutVideo(text, own) || (isAudio && SOUND.test(text));
+    // People may read "Pause announcements" on a button with the name "Pause", or hear it.
+    // Whatever describes "Pause" alone says what it is for, unless the control points to the
+    // media: then only a text that says that something stops can speak against it.
+    const against = () => other || ([main, direct ? stopping(title) : title, stopping(read),
+      direct || VIDEO.test(main) ? stopping(told) : told].every(agrees) ? null : 'subject');
+    if (direct && stops) return !face ? 'hidden' : !reachable(el) ? 'keyboard' : against();
     // A sound has no place on the page, so nothing can be beside it.
     if (isAudio && linked) return !face ? 'hidden' : stops ? 'elsewhere' : 'name';
     if (!isAudio && (linked || beside(media, el, everyMedia))) {
@@ -418,11 +433,8 @@ PAUSE_CONTROL_JS = r"""
           : sign || (!name && !above(el).some(n => n.matches(APART))) ? 'name' : undefined;
       }
       if (!reachable(el)) return 'keyboard';
-      if (other) return other;
-      // People may read "Pause announcements" on a button with the name "Pause", or hear
-      // it. Whatever describes "Pause" alone says what it is for.
-      if (![main, title, stopping(read), VIDEO.test(main) ? stopping(told) : told]
-        .every(aboutVideo)) return 'subject';
+      const why = against();
+      if (why) return why;
       // "Pause" alone, on a slideshow that lies over the video, or pointing to one
       // that holds it, is the slideshow's.
       if (!VIDEO.test(main) && [...above(el), ...targets].some(isShow)) return 'subject';
