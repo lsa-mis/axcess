@@ -162,6 +162,22 @@ def test_the_command_says_a_held_scan_is_waiting_for_its_connection() -> None:
     assert plain._scan_status({"status": "running"}) == labels.SCAN_STATUS_LABEL["running"]
 
 
+def test_how_far_a_scan_is_can_be_shown_in_words() -> None:
+    """``axcess scan status`` stopped with an error: its words name the
+    report by an address that its result left out."""
+    from audit.actions import catalogue, plain
+
+    given = catalogue.ScanStatus(report=1)
+    row = {"id": 1, "seed_url": "https://a.example/", "address": "https://*.a.example/"}
+    row |= dict.fromkeys(("site_url", "finished_at", "blocked", "failure_reason", "scan_note"))
+    row |= {"status": "running", "started_at": "2026-12-24T22:39:45", "progress": {}}
+    row |= {"can_continue": False, "waiting_for_connection": False}
+    row["waiting_for_bot_check"] = False
+    row["coverage"] = {"pages_found": 20, "pages_visited": 2, "page_limit": 60, "ended": "running"}
+    words = list(plain.report(given, catalogue._scan_status(given, row)))
+    assert words[0] == "Report #1: https://*.a.example/"
+
+
 def test_the_waiting_for_you_label_matches_the_apps() -> None:
     from audit.actions import plain
 

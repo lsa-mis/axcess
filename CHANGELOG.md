@@ -67,6 +67,20 @@ merge.
   program. It holds no codes, typed reasons or page text. Only your account can
   read it. On Windows, the zip and a copy from source are as private as the folder
   they are in.
+- New scan: **Let the buttons it presses send anything**, under **Open
+  menus, tabs, and pop-up windows (Click-Through)**, reaches what opens only
+  after a button sends something, such as an online homework after "Launch"
+  and "Continue", and the question behind its next "Continue". Off by default:
+  Axcess then blocks nothing a button sends, so a press can start, change, or
+  delete things. It goes through what opened in the same tab, embedded parts
+  such as a graph tool included, if the scan covers its site. A page that opens in a new tab by a sent form,
+  such as a course's eBook, is added to the scan if the scan covers its site,
+  and is not opened otherwise. Buttons named Submit, Save, Delete, or Pay are
+  still never pressed, nor are "Check my work", "Turn in", "Finish", "Hint",
+  "Renew", "Free trial", "Chat", and language menus, nor "Send", "Save",
+  "Delete" and "Pay" in Spanish, French, and German. A name counts whether it
+  is shown, read out, or part of a picture. In the sign-in form too, and in `axcess scan start` as
+  `--let-buttons-send`.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
@@ -277,6 +291,10 @@ merge.
   Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
 - A switch with a few choices, as in Settings, shows a tick on the chosen one.
+- New scan: **Open menus, tabs, and pop-up windows (Click-Through)** is under
+  **Pages to scan**, above the site search, no longer under **Checks**. It finds
+  what is behind a page's controls, and adds the pages they lead to. **What this
+  scan will do** lists it under **Pages to scan** too. Scans work as before.
 - New scan: **Checks** is in three parts, each with a heading and an icon:
   **Standard** (the level, the WCAG version and the rule check tool),
   **Checks on each web page**, and **Documents** (the document check and its
@@ -565,6 +583,15 @@ merge.
 
 ### Fixed
 
+- Issues inside a frame (another page shown within the page, such as an
+  embedded tool or video) are now reported on the page that shows it. The
+  axe check read only the page itself: a frame's issues were reported only
+  when pressing something in it brought them up. Frames from other sites
+  count too. A new report can list more issues than an older one of the same
+  site for this reason.
+- Click-Through presses links that run a script instead of naming a page
+  (`href="javascript:void(0)"`). It skipped them, so a scan could miss every
+  page behind one, such as a class listed in a course site's menu.
 - A scan with its browser window shown no longer opens print dialogs. A page
   that prints itself as it opens stopped the scan until someone closed the
   dialog.

@@ -449,6 +449,7 @@ class LocalLoginScanRequest(BaseModel):
     skip_visual: bool = SIGN_IN_DEFAULTS["skip_visual"]
     skip_forms: bool = SIGN_IN_DEFAULTS["skip_forms"]
     send_empty_forms: bool = SIGN_IN_DEFAULTS["send_empty_forms"]
+    let_buttons_send: bool = SIGN_IN_DEFAULTS["let_buttons_send"]
     user_agent_choice: str | None = SIGN_IN_DEFAULTS["user_agent_choice"]
     user_agent: str | None = Field(default=None, max_length=1024)
     scan_engine: Literal["axe", "alfa", "both"] = SIGN_IN_DEFAULTS["scan_engine"]
@@ -7228,6 +7229,12 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             "description": (
                 "Opens menus, tabs and dialogs, then runs "
                 f"{_state_rule_checks(cfg)} on each {CLICK_THROUGH_STATE}."
+                + (
+                    " This scan let the buttons it pressed send anything, to reach pages "
+                    "that open only that way."
+                    if flag("interaction_sends", default=False)
+                    else ""
+                )
             ),
             # One sentence, as every limit in the report's "What was checked"
             # table; the website's card for this check has the rest (safety

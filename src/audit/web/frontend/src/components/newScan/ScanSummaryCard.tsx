@@ -31,7 +31,10 @@ type Line = { label: string; on: boolean };
  * (`checkInventory`), so a browser check that Fast crawl rules out lands
  * under Not included even while its switch still looks on.
  */
-function lines(settings: ScanSettings, policy: ScanPolicy): { scope: Line[]; checks: Line[] } {
+function lines(
+  settings: ScanSettings,
+  policy: ScanPolicy,
+): { scope: Line[]; clickThrough: Line; checks: Line[] } {
   const login = policy.mode === "login";
   const scope: Line[] = [
     {
@@ -42,14 +45,19 @@ function lines(settings: ScanSettings, policy: ScanPolicy): { scope: Line[]; che
   if (!isFixed(policy, "include_subdomain")) {
     scope.push({ label: RAIL_LABELS.include_subdomain, on: switchOn(settings, "include_subdomain") });
   }
-  const checks: Line[] = [
-    { label: RAIL_LABELS.click_through, on: switchOn(settings, "click_through") && !settings.static_only },
-    ...checkInventory(settings, policy).map((item) => ({
-      label: RAIL_LABELS[item.key as keyof typeof RAIL_LABELS],
-      on: item.on,
-    })),
-  ];
-  return { scope, checks };
+  // Not a check: listed with the pages to scan, where its switch is (CoverageGroup).
+  const clickThrough: Line = {
+    label:
+      settings.let_buttons_send && !settings.skip_interaction
+        ? RAIL_LABELS.click_through_sends
+        : RAIL_LABELS.click_through,
+    on: switchOn(settings, "click_through") && !settings.static_only,
+  };
+  const checks: Line[] = checkInventory(settings, policy).map((item) => ({
+    label: RAIL_LABELS[item.key as keyof typeof RAIL_LABELS],
+    on: item.on,
+  }));
+  return { scope: [...scope, clickThrough], clickThrough, checks };
 }
 
 /** One labelled part of the summary, set off from the next by a rule. */
@@ -138,7 +146,7 @@ export default function ScanSummaryCard({
   }, []);
   const login = policy.mode === "login";
   const unchanged = isDefault(settings, policy);
-  const { scope, checks } = lines(settings, policy);
+  const { scope, clickThrough, checks } = lines(settings, policy);
   const engine = engineName(settings.scan_engine);
   const alfaUnavailable = capabilities.alfa?.available === false && settings.scan_engine !== "axe";
   const inventory = checkInventory(settings, policy);
@@ -175,6 +183,7 @@ export default function ScanSummaryCard({
     settings.ignore_robots ? "Ignores robots.txt" : "Follows robots.txt",
     switchOn(settings, "include_subdomain") ? "Includes subdomains" : null,
     settings.static_only ? SUMMARY.htmlOnly : null,
+    clickThrough.on ? clickThrough.label : null,
     settings.search ? "Uses a search box to find more pages" : null,
     // Only when it is not the default (Chrome on this computer), which
     // needs no line; Axcess's own name says so.

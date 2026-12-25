@@ -67,7 +67,7 @@ export const START_AT = {
 export const GROUPS = {
   coverage: {
     legend: "Pages to scan",
-    description: "How much of the site to visit.",
+    description: "How much of the site to visit, and what to open on each page.",
   },
   checks: {
     legend: "Checks",
@@ -135,8 +135,18 @@ export const SWITCHES = {
   },
   click_through: {
     label: `Open menus, tabs, and pop-up windows (${CLICK_THROUGH})`,
+    // It finds pages as well as page states, and the hint says so since it
+    // moved to Pages to scan (2026-12-25).
     hint:
-      "Axcess opens controls on each page, then checks the content they show. This makes the scan take longer. It never submits forms, pays, or subscribes.",
+      "Axcess opens controls on each page, then checks the content they show. It also visits the pages they lead to, if the scan covers them. This makes the scan take longer. It never submits forms, pays, or subscribes.",
+    /** In place of the hint above while `let_buttons_send` is on. */
+    hintSends:
+      "Axcess opens controls on each page, then checks the content they show. It also visits the pages they lead to, if the scan covers them. This makes the scan take longer. It never presses buttons named Submit, Save, Pay, or Subscribe.",
+  },
+  let_buttons_send: {
+    label: "Let the buttons it presses send anything",
+    hint:
+      "Reaches what opens only after a button sends something, such as an online homework after “Launch” and “Continue”. Axcess then blocks nothing a button sends, to this site or another: it can start, change, or delete things. Use only on a site you own or a test site.",
   },
   keyboard: {
     label: "Check for keyboard traps",
@@ -452,6 +462,8 @@ export const SIGN_IN_NOTES = {
   forms: "In a sign-in scan, Axcess presses each form as you, the person signed in.",
   sendForms:
     "In a sign-in scan, the site receives each empty form from your account and may act on it as if you sent it.",
+  letButtonsSend:
+    "In a sign-in scan, the site acts on each press as if you pressed the button. Use a test account.",
   staticOnly:
     "In a sign-in scan, Axcess loads each page with your sign-in cookies. A site that keeps your sign-in only inside the page (session storage) shows its signed-out pages instead.",
   userAgent: "In a sign-in scan, the sign-in window sends this name too, so the site sees one browser throughout.",
@@ -807,6 +819,7 @@ export const RAIL_LABELS = {
   whole_host_login: "Whole signed-in website",
   include_subdomain: "Subdomains",
   click_through: `Opens menus and pop-up windows (${CLICK_THROUGH})`,
+  click_through_sends: `Opens menus and pop-up windows, and lets buttons send anything (${CLICK_THROUGH})`,
   keyboard: CHECK_LABEL.keyboard,
   focus: CHECK_LABEL.focus,
   markup: CHECK_LABEL.markup,

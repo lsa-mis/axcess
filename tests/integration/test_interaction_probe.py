@@ -20,14 +20,19 @@ from __future__ import annotations
 import asyncio
 import gzip
 import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
 from structlog.testing import capture_logs
 
 from audit.analyzer.axe import AxeAnalyzer
-from audit.analyzer.interaction import InteractionProbe
+from audit.analyzer.interaction import InteractionProbe, safety
+from audit.analyzer.interaction.safety import asks_by_itself, guard_closes_tabs_of
 from audit.analyzer.responsive import ResponsiveProbe
 from audit.crawler.js_fetcher import JsFetcher
 
@@ -432,6 +437,450 @@ async def test_network_writes_and_popups_are_blocked_without_affecting_other_tab
         assert ("POST", "https://fixture.test/after") in requests
     finally:
         await context.close()
+
+
+# Cut down from a real course site (2026-12-22). Each homework has a panel with
+# its own "Continue"; that sends one request, then loads the homework in the tab
+# with a second one. The homework changes its address once it has read it. "Next"
+# there sends a PUT and then shows a question, or its error page when that is refused.
+_COURSE = """<!doctype html><title>Class</title><main></main>
+<button onclick="history.pushState(0, '', '/results')">Results</button><script>
+  const main = document.querySelector('main');
+  setTimeout(() => {
+    main.innerHTML = '<button>Launch Graphs</button><button>Launch Costs</button>';
+    for (const b of main.querySelectorAll('button')) b.onclick = () => {
+      const work = b.textContent.split(' ')[1];
+      document.querySelector('[role=dialog]')?.remove();
+      const panel = document.createElement('div');
+      panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+      panel.innerHTML = '<button>Continue</button>';
+      panel.onkeydown = e => { if (e.key === 'Escape') panel.remove(); };
+      document.body.append(panel);
+      panel.firstChild.focus();
+      panel.firstChild.onclick = async () => {
+        await fetch('/start', {method: 'POST'});
+        const form = document.createElement('form');
+        form.method = 'post'; form.action = 'https://work.fixture.test/open?work=' + work;
+        document.body.append(form); form.submit();
+      };
+    };
+  }, 200);
+</script>"""
+_HOMEWORK = """<!doctype html><title>Homework</title>
+<script>
+  setTimeout(() => location.replace('#/activity'), 150);
+  const draw = () => document.querySelector('h1').textContent =
+    location.hash === '#/question' ? 'Question 1' : 'Homework';
+  addEventListener('hashchange', draw);
+</script><h1>Homework</h1><button onclick="fetch('/next', {method: 'PUT'})
+  .then(() => fetch('https://elsewhere.test/draft', {method: 'DELETE', mode: 'cors'}))
+  .then(() => { location.hash = '#/question'; })
+  .catch(() => { location.hash = '#/error'; })">Next</button>
+<button onclick="fetch('/check', {method: 'POST'})">Check my work</button>
+<iframe srcdoc="<button onclick=&quot;this.after('Graph described')&quot;>Graph Summary</button>">
+</iframe>"""
+
+
+class _TextAxe(_NoopAxe):
+    """Keeps the text of every page it is asked to check."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def run(self, page, *args, **kwargs):  # type: ignore[no-untyped-def]
+        self.texts.append(await page.inner_text("body"))
+        return await super().run(page, *args, **kwargs)
+
+
+async def _course(browser, *, may_send, start="https://class.fixture.test/", axe=None):  # type: ignore[no-untyped-def]
+    context = await browser.new_context(service_workers="block")
+    sent: list[tuple[str, str]] = []
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        request = route.request
+        if request.method != "GET":
+            sent.append((request.method, request.url))
+        body = _HOMEWORK if "work." in request.url else _COURSE
+        await route.fulfill(
+            status=200,
+            content_type="text/html",
+            headers={"access-control-allow-origin": "*"},
+            body=body,
+        )
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto(start)
+        await page.locator("button").first.wait_for()
+        await page.wait_for_timeout(400)
+        probe = InteractionProbe(axe=axe or _NoopAxe(), settle_ms=50, may_send=may_send)  # type: ignore[arg-type]
+        return sent, await probe.run(page), page.url
+    finally:
+        await context.close()
+
+
+async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None:  # type: ignore[no-untyped-def]
+    """Both homeworks are found, at the address each opened with, and the
+    probe ends on the page it started on."""
+    axe = _TextAxe()
+    sent, result, at = await _course(browser, may_send=lambda url: "fixture.test" in url, axe=axe)
+    # A page the app opens at its own address is the crawl's, as always.
+    assert "https://class.fixture.test/results" in result.urls
+    works = {url for url in result.urls if "work." in url}
+    # Not the questions' addresses: those were gone through where they opened.
+    assert works == {f"https://work.fixture.test/open?work={work}" for work in ("Graphs", "Costs")}
+    # Gone through where they opened, each homework's question too: this site
+    # would not open the first homework again.
+    assert [capture.path_labels for capture in result.captures] == [
+        (*homework, *question)
+        for homework in (("Launch Graphs", "Continue"), ("Launch Costs", "Continue"))
+        for question in ((), ("Next",))
+    ]
+    assert at == "https://class.fixture.test/"
+    # In each homework and question, the graph tool in its frame was pressed (it
+    # keeps what the first press added), but never "Check my work".
+    assert sum(text.count("Graph described") == 1 for text in axe.texts) == 4
+    assert sum(text.count("Graph described") == 2 for text in axe.texts) == 2
+    assert not any(url.endswith("/check") for _, url in sent)
+    # Each homework is started once.
+    assert [url for _, url in sent if "/open" in url] == [
+        "https://work.fixture.test/open?work=Graphs",
+        "https://work.fixture.test/open?work=Costs",
+    ]
+
+
+async def _sending_page(browser, html, *, home="https://class.fixture.test/", **probe):  # type: ignore[no-untyped-def]
+    """Click-Through with presses that may send, on ``html``; any other
+    address of the site shows a homework that asks before it is left."""
+    work = """<!doctype html><title>Homework</title><h1>Homework</h1>
+      <button onclick="this.after('Opened')">Tool</button>
+      <script>onbeforeunload = e => { e.preventDefault(); return 'Leave?'; }</script>"""
+    context = await browser.new_context(service_workers="block")
+    sent: list[str] = []
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        request = route.request
+        if request.method != "GET":
+            sent.append(request.url)
+        if "/poll" in request.url:
+            await asyncio.sleep(0.4)
+        await route.fulfill(
+            status=200, content_type="text/html", body=html if request.url == home else work
+        )
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto(home)
+        may_send = lambda url: "fixture.test" in url  # noqa: E731
+        settings = {"settle_ms": 50, "may_send": may_send, **probe}
+        result = await InteractionProbe(axe=_NoopAxe(), **settings).run(page)  # type: ignore[arg-type]
+        return sent, result, page.url, await page.inner_text("body")
+    finally:
+        await context.close()
+
+
+_LAUNCH = """const form = document.createElement('form'); form.method = 'post';
+  form.action = 'https://work.fixture.test/open'; document.body.append(form); form.submit()"""
+
+
+async def test_a_homework_that_asks_before_it_is_left_is_left(browser) -> None:  # type: ignore[no-untyped-def]
+    _, result, at, text = await _sending_page(
+        browser,
+        f"""<title>Class</title><button onclick="{_LAUNCH}">Launch</button>
+        <button onclick="this.after('Reached')">Second</button>""",
+    )
+    assert at == "https://class.fixture.test/" and "Reached" in text
+    assert [capture.path_labels for capture in result.captures] == [("Launch",)]
+
+
+async def test_running_out_of_time_in_a_homework_ends_on_the_page_checked(browser) -> None:  # type: ignore[no-untyped-def]
+    """The checks after Click-Through read the page this tab shows."""
+    _, result, at, _ = await _sending_page(
+        browser,
+        """<title>Class</title><button id="next">Next</button><script>let i = 0;
+        next.onclick = () => { location.hash = '#/question/' + (++i); next.after(i); }</script>""",
+        timeout_s=6,
+    )
+    assert "time" in result.limits and at == "https://class.fixture.test/"
+
+
+async def test_a_frame_that_takes_over_the_tab_costs_nothing_after_it(browser) -> None:  # type: ignore[no-untyped-def]
+    _, result, at, _ = await _sending_page(
+        browser,
+        """<title>Class</title><iframe title="Tool" srcdoc="
+        <form method=post target=_top action=https://work.fixture.test/open>
+        <button type=button onclick='this.form.submit()'>Open tool</button></form>
+        <button onclick='parent.name += 1'>Second</button>"></iframe>""",
+    )
+    assert "https://work.fixture.test/open" in result.urls
+    assert at == "https://class.fixture.test/" and result.controls_operated == 2
+
+
+_NEW_TAB_FORM = """<form method=post target=_blank action="{action}">
+  <input type=hidden name=user value="José &amp; co"><input type=hidden name=submit value=1>
+  <button type=button onclick="HTMLFormElement.prototype.submit.call(this.form)">{name}</button>
+  </form>"""
+
+
+async def _new_tabs(browser, class_page, *, session=False):  # type: ignore[no-untyped-def]
+    """Click-Through on ``class_page`` at 127.0.0.1, the site scanned, with
+    localhost as another company's site. A real server: Playwright cannot show
+    where a real answer sends the browser on. Returns the result, what was
+    asked of each site, and the tabs left open."""
+    asked: list[tuple[str, str, str]] = []
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            fields = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+            asked.append((self.headers["host"].split(":")[0], self.path.split("?")[0], fields))
+            other = f"http://localhost:{self.server.server_port}/shelf"
+            on = {
+                "/lti": "/pass?token=secret",
+                "/pass": "/book?ready=1",
+                "/sso": other,
+                "/bye": "/logout?all=1",
+            }
+            pages = {
+                "/": class_page.replace("OTHER", other),
+                "/book": "<script>history.replaceState({}, '', '/book/2')</script>",
+                "/hop": f"<script>location.href = '{other}'</script>",
+                "/shelf": "<button onclick=\"fetch('/act', {method: 'POST'})\">Like</button>",
+            }
+            if self.path == "/never":
+                time.sleep(3)
+            if self.path in ("/never", "/cut"):
+                self.close_connection = True
+                return
+            on |= {f"/lti/{n}": f"/shelf/{n}" for n in range(9)}
+            to = on.get(self.path.split("?")[0])
+            self.send_response(302 if to else 200)
+            if to:
+                self.send_header("location", to)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(pages.get(self.path.split("?")[0], "<h1>Hello</h1>").encode())
+
+        do_POST = do_GET  # noqa: N815
+
+        def log_message(self, *_args: object) -> None: ...
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    context = await browser.new_context(service_workers="block")
+
+    async def close_opened(tab):  # type: ignore[no-untyped-def]
+        opener = await tab.opener()
+        if opener and not guard_closes_tabs_of(opener):
+            await tab.close()
+
+    by_itself: list[str] = []
+
+    async def note_who_asks(route):  # type: ignore[no-untyped-def]
+        if await asks_by_itself(route.request):
+            by_itself.append(urlsplit(route.request.url).path)
+        await route.fallback()
+
+    if session:  # what a sign-in scan does with a tab a site opens
+        context.on("page", close_opened)
+        await context.route("**/*", note_who_asks)
+    home = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        page = await context.new_page()
+        await page.goto(home)
+        result = await InteractionProbe(
+            axe=_NoopAxe(),  # type: ignore[arg-type]
+            settle_ms=50,
+            may_send=lambda url: url.startswith(home),
+        ).run(page)
+        assert page.url == home
+        if session:
+            # The form is sent because of a press, so a sign-in scan holds its
+            # address to the stricter rule: no token in it.
+            assert by_itself == ["/"]
+        return result, [one for one in asked if one[1] != "/favicon.ico"], len(context.pages), home
+    finally:
+        await context.close()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("session", [False, True])
+async def test_a_new_tab_a_form_is_sent_to_is_given_to_the_crawl(browser, session) -> None:  # type: ignore[no-untyped-def]
+    """A course opens its eBook so: an empty tab, then a form sent in it."""
+    result, asked, tabs, home = await _new_tabs(
+        browser,
+        """<title>Class</title><button onclick="const tab = window.open();
+          tab.document.write(`<form method=post action='${location.origin}/lti'>
+          <input name=user value='José &amp; co'><input name=submit value=1></form>`);
+          tab.HTMLFormElement.prototype.submit.call(tab.document.forms[0])">eBook</button>
+        <button onclick="this.after('Reached')">Second</button>""",
+        session=session,
+    )
+    assert set(result.urls) == {f"{home}book/2"}
+    # Sent once, with its fields as they were, and followed to the book.
+    assert asked == [
+        ("127.0.0.1", "/", ""),
+        ("127.0.0.1", "/lti", "user=Jos%C3%A9+%26+co&submit=1"),
+        ("127.0.0.1", "/pass", ""),
+        ("127.0.0.1", "/book", ""),
+    ]
+    assert result.controls_operated == 2 and tabs == 1
+
+
+async def test_a_new_tab_never_reaches_a_site_the_scan_does_not_cover(browser) -> None:  # type: ignore[no-untyped-def]
+    """Not by the form, by where its answer sends the tab, or by a script.
+    Nor does it reach the address that signs the person out."""
+    forms = "".join(
+        _NEW_TAB_FORM.format(action=action, name=name)
+        for action, name in (
+            ("/sso", "Tutor"),
+            ("OTHER", "Shop"),
+            ("/hop", "Game"),
+            ("/bye", "Old book"),
+        )
+    )
+    result, asked, tabs, _ = await _new_tabs(browser, f"<title>Class</title>{forms}")
+    assert {path for _, path, _ in asked} == {"/", "/sso", "/hop", "/bye"}
+    assert not any(host == "localhost" for host, _, _ in asked)
+    assert result.urls == () and result.controls_operated == 4 and tabs == 1
+
+
+async def test_another_companys_page_that_a_press_leads_to_is_left_alone(browser) -> None:  # type: ignore[no-untyped-def]
+    """The answer to a form sends this tab to another company's site. Its
+    buttons were pressed, and its issues reported as this page's."""
+    form = _NEW_TAB_FORM.format(action="/sso", name="Tutor").replace(" target=_blank", "")
+    result, asked, _, _ = await _new_tabs(
+        browser, f"""<title>Class</title>{form}<button onclick="this.after('.')">Second</button>"""
+    )
+    # Where a real answer sends the tab on cannot be stopped; pressing can.
+    assert [path for host, path, _ in asked if host == "localhost"] == ["/shelf"]
+    assert result.captures == () and result.controls_operated == 2
+
+
+async def test_every_book_in_a_list_is_found_not_only_the_first_three(browser) -> None:  # type: ignore[no-untyped-def]
+    """Such a button changes nothing on its own page, which is how controls
+    not worth pressing are told apart."""
+    forms = "".join(_NEW_TAB_FORM.format(action=f"/lti/{n}", name=f"Book {n}") for n in range(9))
+    result, _, _, home = await _new_tabs(browser, f"<title>Class</title>{forms}")
+    assert set(result.urls) == {f"{home}shelf/{n}" for n in range(9)}
+
+
+async def test_a_new_tab_without_an_address_of_its_own_is_not_given_to_the_crawl(  # type: ignore[no-untyped-def]
+    browser, monkeypatch
+) -> None:
+    """The form's own answer, one that never comes, and one that breaks off."""
+    monkeypatch.setattr(safety, "_SEND_TIMEOUT_S", 1.0)
+    paths = ("/answer", "/never", "/cut")
+    forms = "".join(_NEW_TAB_FORM.format(action=path, name=f"Tool {path}") for path in paths)
+    result, asked, tabs, _ = await _new_tabs(browser, f"<title>Class</title>{forms}")
+    assert set(paths) <= {path for _, path, _ in asked}
+    assert result.urls == () and tabs == 1
+
+
+async def test_a_name_a_person_sees_or_hears_keeps_a_button_from_being_pressed(browser) -> None:  # type: ignore[no-untyped-def]
+    names = (
+        "><img alt='Submit' src='data:,'>",
+        " aria-label='Go'>Submit",
+        ">Sub&shy;mit",
+        ">CHECK<br>MY WORK",
+        ">Turn in",
+        ">Finish attempt",
+        ">Entregar",
+        ">" + "".join(f"&#{ord(letter) + 0xFEE0};" for letter in "Submit"),  # full-width
+        " class=styled>",
+    )
+    buttons = "".join(
+        f"<button onclick=\"fetch('/act', {{method: 'POST'}})\"{n}</button>" for n in names
+    )
+    style = "<style>.styled::before { content: 'Submit' }</style>"
+    sent, result, _, _ = await _sending_page(browser, f"<title>Class</title>{style}{buttons}")
+    assert sent == [] and result.blocked_controls == len(names)
+
+
+async def test_a_page_that_keeps_asking_its_server_does_not_use_up_the_time(browser) -> None:  # type: ignore[no-untyped-def]
+    buttons = "".join(f"<button onclick=\"this.after('x')\">Tool {n}</button>" for n in range(6))
+    _, result, _, text = await _sending_page(
+        browser,
+        f"<title>Class</title>{buttons}<script>setInterval(() => fetch('/poll'), 100)</script>",
+        timeout_s=30,
+    )
+    # Ten seconds a press before: three buttons, then the time was up.
+    assert text.count("x") == 6 and "time" not in result.limits
+
+
+async def test_a_frame_whose_scripts_cannot_run_is_passed_over(browser, axe) -> None:  # type: ignore[no-untyped-def]
+    """Axe never answered in one, and each cost half a minute."""
+    context = await browser.new_context(service_workers="block")
+    try:
+        page = await context.new_page()
+        await page.set_content(
+            "<title>Class</title><iframe sandbox srcdoc='<button>Menu</button>'></iframe>"
+        )
+        async with asyncio.timeout(10):
+            result = await InteractionProbe(axe=axe, settle_ms=50).run(page)
+        assert result.clicks_attempted == 0 and not result.limits
+    finally:
+        await context.close()
+
+
+async def test_a_link_whose_address_is_only_a_script_is_pressed(browser) -> None:  # type: ignore[no-untyped-def]
+    """The course site's menu lists each class as such a link (2026-12-23);
+    the crawler drops the address, so only a press leads to the class."""
+    context = await browser.new_context(service_workers="block")
+    html = """<title>To do</title>
+      <a href="javascript:void(0)"
+        onclick="history.pushState({}, '', '/class/1')">Economics</a>
+      <a href="JavaScript:;" onclick="document.body.dataset.gone = 1">Remove class</a>
+      <a href="/ordinary" onclick="document.body.dataset.followed = 1">Calendar</a>"""
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto("https://class.fixture.test/todo")
+        result = await InteractionProbe(axe=_NoopAxe(), settle_ms=50).run(page)  # type: ignore[arg-type]
+        assert "https://class.fixture.test/class/1" in result.urls
+        assert await page.evaluate(
+            "[document.body.dataset.gone, document.body.dataset.followed]"
+        ) == [
+            None,
+            None,
+        ]
+    finally:
+        await context.close()
+
+
+async def test_nothing_is_sent_unless_it_was_chosen_or_to_another_site(browser) -> None:  # type: ignore[no-untyped-def]
+    sent, result, _ = await _course(browser, may_send=None)
+    assert sent == [] and not any("work." in url for url in result.urls)
+    sent, result, _ = await _course(browser, may_send=lambda url: "class.fixture.test" in url)
+    assert {url for _, url in sent} == {"https://class.fixture.test/start"}
+    assert not any("work." in url for url in result.urls)
+
+
+async def test_a_question_that_a_put_opens_is_checked_where_it_opened(browser) -> None:  # type: ignore[no-untyped-def]
+    axe = _TextAxe()
+    sent, result, at = await _course(
+        browser,
+        may_send=lambda url: "fixture.test" in url,
+        start="https://work.fixture.test/open?work=Graphs",
+        axe=axe,
+    )
+    # A request to another site is not blocked either.
+    # Pressed again in the question, which leads nowhere new.
+    assert sent == 2 * [
+        ("PUT", "https://work.fixture.test/next"),
+        ("DELETE", "https://elsewhere.test/draft"),
+    ]
+    assert not any(url.endswith("#/error") for url in result.urls)
+    assert any("Question 1" in text for text in axe.texts)
+    # Kept with no issue in it: the report has no other copy of the question.
+    assert [capture.path_labels for capture in result.captures] == [("Next",)]
+    assert at == "https://work.fixture.test/open?work=Graphs#/activity"
 
 
 async def test_a_button_that_opens_a_tab_reports_where_it_pointed(browser) -> None:  # type: ignore[no-untyped-def]

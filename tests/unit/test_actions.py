@@ -119,6 +119,7 @@ def test_a_browser_name_is_a_choice_or_the_text_itself(name: str, sent: dict[str
     [
         {"max_pages": 5, "every_page": True},
         {"form_check": False, "send_empty_forms": True},
+        {"click_through": False, "let_buttons_send": True},
         {"max_documents": 5, "every_document": True},
         {"document_check": False, "every_document": True},
         {"document_check": False, "max_documents": 5},

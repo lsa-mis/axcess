@@ -1180,6 +1180,11 @@ class ScanChoices(ActionInput):
         "skip_interaction",
         "Open menus, tabs and pop-up windows, and check what they show (Click-Through).",
     )
+    let_buttons_send: bool | None = _choice(
+        "let_buttons_send",
+        "Let the buttons Click-Through presses send anything, to reach pages that open only that "
+        "way. A press can start, change or delete things. Only on a site you own or a test site.",
+    )
     keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
     # What a check finds, and what its name suggests but it does not, is said
     # here as on New scan (SWITCHES in components/newScan/copy.ts): an agent
@@ -1331,6 +1336,8 @@ class ScanChoices(ActionInput):
             raise ValueError("Choose a page limit or every page, not both.")
         if self.send_empty_forms and self.form_check is False:
             raise ValueError("Sending empty forms needs the form check.")
+        if self.let_buttons_send and self.click_through is False:
+            raise ValueError("Letting buttons send needs Click-Through (click_through).")
         if self.google_sign_in and self.document_check is False:
             raise ValueError("The Google sign-in is for the document check. Keep that check on.")
         if self.every_document and self.max_documents is not None:
@@ -1360,6 +1367,8 @@ class ScanChoices(ActionInput):
             stored.pop("all_documents", None)
         if self.form_check is False:
             stored.pop("send_empty_forms", None)
+        if self.click_through is False:
+            stored.pop("let_buttons_send", None)
         if self.document_check is False:
             stored.pop("google_sign_in", None)
         if self.show_browser is False:
@@ -1426,6 +1435,12 @@ class SignInOpen(ScanChoices):
         "send_empty_forms",
         "Let the form check send empty forms to the site, from the account of the person signed "
         "in. Only on a site you own or a test site.",
+    )
+    let_buttons_send: bool | None = _sign_in_choice(
+        "let_buttons_send",
+        "Let the buttons Click-Through presses send anything, from the account of the person "
+        "signed in, to reach pages that open only that way. A press can start, change or delete "
+        "things. Only on a site you own or a test account.",
     )
     image_text_check: bool | None = _sign_in_choice(
         "skip_ocr",

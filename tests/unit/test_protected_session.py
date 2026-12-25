@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from audit.analyzer.interaction import safety
 from audit.analyzer.interaction.safety import mark_operated
 from audit.crawler.fetcher import FetchError
 from audit.protected import companion
@@ -673,6 +674,24 @@ async def test_auxiliary_tab_is_still_closed_once_scanning_starts() -> None:
     await on_page(popup)  # type: ignore[operator]
 
     assert popup.closed, "an opener-created tab survived into scan mode"
+
+
+@pytest.mark.asyncio
+async def test_a_tab_click_through_is_reading_is_left_to_its_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closed at once, the form a site sends in the tab was never seen."""
+    session, _playwright, _chromium, context, page = _session_with_fake_browser()
+    await session.start()
+    page.url = "https://app.example.edu/dashboard"
+    session.enter_scan_mode()
+    monkeypatch.setattr(safety, "_CLOSES_ITS_TABS", {page})
+    popup, other = _FakePopup(opener_page=page), _FakePopup(opener_page=_FakePage())
+
+    for tab in (popup, other):
+        await context.event_handlers["page"](tab)  # type: ignore[operator]
+
+    assert not popup.closed and other.closed
 
 
 @pytest.mark.asyncio

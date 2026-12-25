@@ -36,6 +36,8 @@ _FILE: Mapping[str, Any] = json.loads(
 #: * ``send_empty_forms`` is never a default: the site may act on an empty
 #:   form (a blank message emailed to someone). Chosen per scan, on a site the
 #:   person owns or a test site.
+#: * ``let_buttons_send`` is never a default, for the same reason: with it, a
+#:   button Click-Through presses really acts on the site (2026-12-22).
 #: * ``skip_markup`` off: the page code check only reads the page code.
 #: * ``skip_documents`` off (2026-11-14, the developer's request): it lists the
 #:   files the pages link to and checks each PDF, downloading it once and

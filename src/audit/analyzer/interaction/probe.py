@@ -29,6 +29,7 @@ import contextlib
 import gzip
 import re
 import time
+import unicodedata
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -45,7 +46,13 @@ from audit.analyzer.interaction.base import (
     RevealedViolation,
     StateCapture,
 )
-from audit.analyzer.interaction.safety import RefusedRequest, exploration_guard, safe_url
+from audit.analyzer.interaction.safety import (
+    RefusedRequest,
+    Sends,
+    address_of_new_tab,
+    exploration_guard,
+    safe_url,
+)
 from audit.crawler.url_policy import registrable_domain
 from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
@@ -144,13 +151,17 @@ DEFAULT_BLOCKED_LABELS: tuple[str, ...] = (
 )
 
 # Native and explicitly semantic controls, including controls implemented as
-# placeholder anchors. Real links remain the crawler's responsibility.
+# placeholder anchors. Real links remain the crawler's responsibility. A link
+# whose address is only a script ("javascript:void(0)") is not one: the crawler
+# drops it, so nobody pressed it. A real course site lists each class that way
+# in its menu, and a scan from its To Do page never reached one (2026-12-23).
 _CANDIDATE_SELECTOR = (
     'button, input[type="button"], input[type="checkbox"], input[type="radio"], '
     '[role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], '
     '[role="menuitemradio"], [role="treeitem"], [role="option"], '
     '[role="switch"], [role="checkbox"], [role="radio"], '
-    "details > summary, [aria-expanded], [aria-haspopup], [onclick], [tabindex]"
+    "details > summary, [aria-expanded], [aria-haspopup], [onclick], [tabindex], "
+    'a[href^="javascript:" i]'
 )
 
 # Every link in a revealed state: its resolved address and an approximate
@@ -210,8 +221,9 @@ _DESCRIBE_JS = (
   const style = getComputedStyle(el);
   if (unusable(el)) return null;
   const anchor = el.closest('a');
+  const address = (anchor?.getAttribute('href') || '').trim();
   if (anchor && (anchor.hasAttribute('download') ||
-      !['', '#'].includes(anchor.getAttribute('href') || ''))) return null;
+      !(['', '#'].includes(address) || /^javascript:/i.test(address)))) return null;
   const tag = el.tagName.toLowerCase();
   const role = el.getAttribute('role') || '';
   // Focusable widget containers and focus targets are not themselves
@@ -222,7 +234,8 @@ _DESCRIBE_JS = (
       'button, input[type="button"], input[type="checkbox"], input[type="radio"], ' +
       '[role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], ' +
       '[role="menuitemradio"], [role="treeitem"], [role="option"], [role="switch"], ' +
-      '[role="checkbox"], [role="radio"], summary, [aria-expanded], [aria-haspopup], [onclick]'
+      '[role="checkbox"], [role="radio"], summary, [aria-expanded], [aria-haspopup], ' +
+      '[onclick], a[href^="javascript:" i]'
   )) {
     if (['input', 'textarea', 'select'].includes(tag) || el.isContentEditable) return null;
     if (style.cursor !== 'pointer' && !el.parentElement?.closest(
@@ -238,8 +251,17 @@ _DESCRIBE_JS = (
   return {
     // From the top of the page: it is looked up again after clicks.
     selector: elementPath(el, false), tag, label: label.slice(0, 300),
+    // Every name a person could know it by: a picture's "Submit", or a visible
+    // "Submit" under another aria-label. A long text is a card's, not a name.
     safetyLabel: [label, el.getAttribute('title'), el.getAttribute('name'),
-      el.id, el.getAttribute('formaction')].filter(Boolean).join(' ').slice(0, 4000),
+      el.id, el.getAttribute('formaction'), el.getAttribute('aria-label'),
+      (el.innerText || '').trim().length <= 80 ? el.innerText : '',
+      // Words a stylesheet adds; an icon's address is not one.
+      ...['::before', '::after'].map(part => getComputedStyle(el, part).content)
+        .filter(added => added.startsWith('"')),
+      ...Array.from(el.querySelectorAll('img[alt], [aria-label]'))
+        .map(part => part.getAttribute('alt') || part.getAttribute('aria-label')),
+    ].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 4000),
     shape: tag + (el.id ? '#' + el.id : '.' + classes.join('.')),
     isGlobal: !!el.closest('header, nav, footer, [role="banner"], [role="navigation"]'),
     fresh: !el.__axcessSeen,
@@ -344,6 +366,8 @@ _OPEN_DIALOGS_JS = (
 
 # How long a dialog may take to go after Escape or its close control.
 _DIALOG_CLOSE_MS = 3000
+# Time for a page a press opened in the same tab to finish drawing.
+_VIEW_SETTLE_MS = 2000
 
 # Only unambiguously dismissive names. "OK", "Done" and "Continue" are left
 # out on purpose: on a confirmation dialog those are the button that performs
@@ -394,6 +418,26 @@ _CLOSE_CONTROL_JS = (
 # steps" are ordinary text. "Subscribe" is already refused everywhere.
 _FRAME_BLOCKED_WORDS = re.compile(r"\b(like|unlike|follow|unfollow)\b")
 
+# Refused as well when presses may send anything, as whole words: then these
+# act on the account instead of only opening something. Each was met on one
+# real course site (2026-12-23): "Check my work" and "Hint" in a homework,
+# "Yes, renew access", "Start Your Free Trial", "Open chat", and a Language
+# menu that left the account, and the rest of the report, in Spanish.
+#
+# Then the other names of handing work in, and of sending, saving, deleting and
+# paying in Spanish, French and German: with sending allowed, only the name
+# keeps a homework from being handed in.
+_SEND_BLOCKED_WORDS = re.compile(
+    r"\b(check( my)? (work|answers?)|new attempt|hint|hints|renew|free trial|chat|language|idioma"
+    r"|(turn|hand)( it| this)? in|finish|end (test|exam|quiz|attempt|assignment)"
+    r"|(leave|drop) (class|course)|unenrol|español|français"
+    r"|enviar|entregar|guardar|eliminar|borrar|comprar|pagar"
+    r"|soumettre|envoyer|rendre|enregistrer|supprimer|acheter|payer"
+    r"|absenden|abschicken|abgeben|senden|speichern|löschen|kaufen|bezahlen)\b"
+)
+# Characters that are in a name but not seen: "Sub\u00admit" reads "Submit".
+_UNSEEN = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")
+
 DEFAULT_MAX_CLICKS = 100
 DEFAULT_MAX_REPEATED = 20
 DEFAULT_MAX_DEPTH = 5
@@ -412,6 +456,11 @@ _SHOT_TIMEOUT_S = 5.0
 # A selector that names the whole document is not evidence of anything.
 _UNUSABLE_SELECTORS = frozenset({"", "body", "html", "(unknown)", "(none)"})
 DEFAULT_TIMEOUT_S = 120.0
+# With presses that may send, a page's sweep goes on through what they open
+# (``_explore_view``): a class page with two homeworks took 73 clicks and 240
+# seconds before their graph tools were pressed too (2026-12-23). So the
+# clicks, time and kept states of one page are this many times larger.
+SENDS_LIMITS = 5
 
 # Bounds on capturing revealed-state markup. The probe is shared by every
 # crawl worker and captures are held until the page is persisted, so these cap
@@ -546,6 +595,8 @@ class _Budget:
     #: What the safety guard stopped, in order, for the log only: each
     #: click's ``interaction.clicked`` line names what it tried to do.
     refused: list[RefusedRequest] = field(default_factory=list)
+    # What presses may send, and what they sent; None when they may not.
+    sends: Sends | None = None
     #: url -> the first link seen there after a click, with that click's
     #: control. Bounded like ``urls``.
     revealed_links: dict[str, RevealedLink] = field(default_factory=dict)
@@ -591,6 +642,14 @@ class _Budget:
     #: for the same button in another: Google Sites' embeds all have the
     #: address about:blank and the same markup.
     frame: str = ""
+    #: Frames axe has read with the page, each with the address it showed.
+    frames_checked: set[tuple[Frame, str]] = field(default_factory=set)
+    #: Addresses of the pages gone through in this tab after a press opened
+    #: them (``_explore_view``). Each once: "Next" and "Previous" would
+    #: otherwise lead round in a circle.
+    views: set[str] = field(default_factory=set)
+    #: The controls that led to the view being gone through, by name.
+    view_path: tuple[str, ...] = ()
     #: Seconds spent in each phase of the sweep, for the ``interaction.coverage``
     #: log line. Diagnostic only: never stored, never shown in a report. The
     #: phases do not nest, so they add up to at most the sweep's own time and
@@ -684,6 +743,9 @@ class InteractionProbe:
     #: (``orchestrator._page_fields``): they say "this_host", "same_site" or
     #: "other_site" instead. A query string is never logged either way.
     log_addresses: bool = True
+    #: Whether an address is one a pressed control may send to; None (the
+    #: default) refuses everything a press would send (``safety.Sends``).
+    may_send: Callable[[str], bool] | None = None
 
     async def run(
         self,
@@ -716,28 +778,43 @@ class InteractionProbe:
             capture_styles=capture_styles,
             alfa_checks=alfa_checks if self.alfa is not None else None,
             use_axe=use_axe and self.axe is not None,
+            sends=Sends(self.may_send) if self.may_send is not None else None,
+            frames_checked={(frame, frame.url) for frame in page.frames},
         )
         found: list[RevealedViolation] = []
         evaluated = False
         stopped_by = ""
         started = time.perf_counter()
+        start = page.url
         try:
             async with exploration_guard(
-                page, budget.urls, self.blocked_labels, refused=budget.refused
+                page,
+                budget.urls,
+                self.blocked_labels,
+                refused=budget.refused,
+                sends=budget.sends,
             ):
-                async with asyncio.timeout(self.timeout_s):
-                    await page.evaluate(_RESET_MARKS_JS, _CANDIDATE_SELECTOR)
-                    evaluated = True
-                    await self._explore(
-                        page.main_frame,
-                        budget,
-                        found,
-                        pinned=page.url,
-                        depth=0,
-                        fresh_only=False,
-                        shot=capture_screenshot,
-                    )
-                    await self._explore_frames(page, budget, found)
+                try:
+                    async with asyncio.timeout(self.timeout_s):
+                        await page.evaluate(_RESET_MARKS_JS, _CANDIDATE_SELECTOR)
+                        evaluated = True
+                        await self._explore(
+                            page.main_frame,
+                            budget,
+                            found,
+                            pinned=start,
+                            depth=0,
+                            fresh_only=False,
+                            shot=capture_screenshot,
+                        )
+                        await self._explore_frames(page, budget, found)
+                        await self._learn_new_tabs(page, budget)
+                finally:
+                    # The time can run out inside a homework. The checks after
+                    # this one read the page this tab shows, and would report
+                    # the homework's as this page's.
+                    if budget.sends is not None and page.url != start:
+                        await self._restore(page.main_frame, budget, start, loaded=True)
         except TimeoutError:
             budget.limits.add("time")
             log.info("interaction.limited", reason="time_limit")
@@ -790,6 +867,41 @@ class InteractionProbe:
             stopped_by=stopped_by,
         )
 
+    async def _explore_view(
+        self,
+        page: Frame,
+        budget: _Budget,
+        found: list[RevealedViolation],
+        *,
+        path_labels: tuple[str, ...],
+        shot: ShotFn | None,
+    ) -> None:
+        """Go through a page a press opened in this tab, like the page itself.
+
+        Only when presses may send (``safety.Sends``). A course site keeps
+        only the last homework started, and shows a question only in the tab
+        that opened it, so the crawl cannot come back for either later (a real
+        class, 2026-12-23). Its controls are pressed too: "Next" leads to the
+        next question. The page's own clicks and time are shared, so this is
+        bounded with it. The caller goes back afterwards.
+        """
+        outer, outer_path = budget.frame, budget.view_path
+        # Two homeworks share one address, so their "Continue" buttons need
+        # telling apart.
+        budget.frame = f"view{len(budget.views)}"
+        budget.view_path = path_labels
+        try:
+            # Its frames first: a control of the page can lead to the next
+            # question, and that site shows an error page on the way back.
+            await self._explore_frames(page.page, budget, found)
+            await self._explore(
+                page, budget, found, pinned=page.url, depth=0, fresh_only=False, shot=shot
+            )
+        finally:
+            budget.frame, budget.view_path = outer, outer_path
+            # A dialog that would not close is left behind with its page.
+            budget.halted = False
+
     async def _explore_frames(
         self, page: Page, budget: _Budget, found: list[RevealedViolation]
     ) -> None:
@@ -802,21 +914,25 @@ class InteractionProbe:
         without this a site built there showed no controls at all. Frames
         nested in frames are in ``page.frames`` too.
 
-        The load-state rule check reads only the page, not its frames, so
-        each frame is read once here before anything is clicked. That result
-        is the frame's baseline, as the page's load-state result is the
-        page's: what was in the frame before any click was not revealed by
-        one, and is not reported as if it were.
+        What a frame held before any click is already reported, by the check
+        of the page or page state it appeared in (``AxeAnalyzer.run`` with
+        ``frames``). It is read again here, by itself, as the baseline for
+        the clicks inside it: that check named each element by its frame
+        first, so the two would not match.
         """
-        for index, frame in enumerate(page.frames):
-            if frame is page.main_frame:
-                continue
+        outer, home, index = budget.frame, page.url, 0
+        while (index := index + 1) < len(page.frames):
+            # Read again each time: opening the page again replaces its frames.
+            frame = page.frames[index]
             if budget.remaining <= 0 or budget.halted:
                 return
             try:
-                if frame.is_detached():
-                    continue
                 element = await frame.frame_element()
+                # No script runs in such a frame, so no control does anything,
+                # and axe never answers: each cost half a minute.
+                sandbox = await element.get_attribute("sandbox")
+                if sandbox is not None and "allow-scripts" not in sandbox.casefold():
+                    continue
                 # A hidden frame's controls cannot be clicked; each would only
                 # spend its timeout.
                 if not await element.is_visible():
@@ -834,9 +950,17 @@ class InteractionProbe:
             except Exception as exc:
                 log.debug("interaction.frame_skipped", error_type=type(exc).__name__)
                 continue
-            budget.frame = f"frame{index}"
+            budget.frame = f"{outer}frame{index}"
             await self._explore(frame, budget, found, pinned=frame.url, depth=0, fresh_only=False)
-        budget.frame = ""
+            if budget.sends is not None and page.url != home:
+                # A tool in a frame can load its page in the whole tab. That
+                # page is the crawl's, and the frame's other controls are
+                # still to press; those already pressed are not pressed again.
+                self._keep_address(page.main_frame, budget)
+                await self._restore(page.main_frame, budget, home, loaded=True)
+                if page.url == home:
+                    index -= 1
+        budget.frame = outer
 
     async def _explore(
         self,
@@ -905,10 +1029,13 @@ class InteractionProbe:
             return
 
         for control in controls:
-            if budget.remaining <= 0 or budget.halted:
+            # A detached frame went with the page it was on: what is left in
+            # it is pressed when that page is open again, not claimed here.
+            if budget.remaining <= 0 or page.is_detached() or budget.halted:
                 break
             if self._is_blocked(
-                control.get("safetyLabel", control["label"]), in_frame=bool(budget.frame)
+                control.get("safetyLabel", control["label"]),
+                in_frame=page.parent_frame is not None,
             ):
                 budget.blocked_keys.add(self._interaction_key(control, pinned))
                 log.info(
@@ -1009,15 +1136,17 @@ class InteractionProbe:
             if opener is None:
                 return None
             budget.remaining -= 1
+            if budget.sends is not None:
+                budget.sends.new_press()
             with _timed(budget, "reopen"):
-                await opener.click(timeout=3000)
+                await opener.click(timeout=self._press_timeout_ms())
                 budget.clicks_succeeded += 1
                 await page.wait_for_timeout(self.settle_ms)
+                if budget.sends is not None:
+                    await budget.sends.finished(page)
             if page.url != pinned:
-                if safe_url(page.url, self.blocked_labels) and len(budget.urls) < 1000:
-                    budget.urls.add(page.url)
-                with _timed(budget, "go_back"):
-                    await self._restore(page, pinned)
+                self._keep_address(page, budget)
+                await self._restore(page, budget, pinned)
                 return None
             log.info("interaction.reopened", control=ancestor["label"][:60], depth=index)
         with _timed(budget, "find_controls"):
@@ -1109,8 +1238,12 @@ class InteractionProbe:
         return "other_site"
 
     def _is_blocked(self, label: str, *, in_frame: bool = False) -> bool:
-        lowered = re.sub(r"[-_]+", " ", label).casefold()
+        # NFKC: full-width letters read the same, and are other characters.
+        seen = _UNSEEN.sub("", unicodedata.normalize("NFKC", label))
+        lowered = re.sub(r"[-_]+", " ", seen).casefold()
         if in_frame and _FRAME_BLOCKED_WORDS.search(lowered):
+            return True
+        if self.may_send is not None and _SEND_BLOCKED_WORDS.search(lowered):
             return True
         return any(
             re.sub(r"[-_]+", " ", word).casefold() in lowered for word in self.blocked_labels
@@ -1168,9 +1301,11 @@ class InteractionProbe:
             with _timed(budget, "dialogs"):
                 before_dialogs = {item["id"] for item in await self._open_dialogs(page)}
             refused_before = len(budget.refused)
+            if budget.sends is not None:
+                budget.sends.new_press()
             budget.remaining -= 1
             with _timed(budget, "click"):
-                await locator.click(timeout=3000)
+                await locator.click(timeout=self._press_timeout_ms())
             budget.clicks_succeeded += 1
             budget.operated_keys.add(self._interaction_key(control, pinned))
             with _timed(budget, "wait"):
@@ -1181,6 +1316,9 @@ class InteractionProbe:
                         timeout=max(1000, self.settle_ms),
                     )
                 await page.wait_for_timeout(self.settle_ms)
+                if budget.sends is not None:
+                    await budget.sends.finished(page)
+                    await self._learn_new_tabs(page.page, budget)
             # What the guard stopped this click doing, for its log line. A
             # request the page sends after the wait is named on the next
             # click's line instead.
@@ -1189,9 +1327,38 @@ class InteractionProbe:
             # A click that navigated is out of this probe's remit: the page
             # it landed on belongs to the crawl frontier, which owns scope,
             # robots, and rate limiting. Undo it and carry on where we were.
-            if page.url != pinned:
-                if safe_url(page.url, self.blocked_labels) and len(budget.urls) < 1000:
-                    budget.urls.add(page.url)
+            #
+            # Except, when presses may send, a page that opens only in this
+            # tab: one the press loaded by sending something, or drew without
+            # leaving the document (``_explore_view``).
+            moved = page.url != pinned
+            loaded = budget.sends is not None and budget.sends.loaded_page
+            opened_view = False
+            if moved and path and loaded:
+                # The next panel's button can look the same and load
+                # another page: each homework's panel has its own
+                # "Continue". Bounded by the panels, each opened once.
+                budget.seen_keys.discard(self._interaction_key(control, pinned))
+            if moved and budget.sends is not None and page.parent_frame is None:
+                view = budget.sends.opened_at(page.url)
+                # Not a site the scan does not cover: an answer can send the
+                # tab on to another company's, whose buttons were then pressed
+                # and whose issues were reported as this page's (2026-12-25).
+                opened_view = view not in budget.views and (
+                    (loaded and budget.sends.to(page.url))
+                    or page.url.split("#")[0] == pinned.split("#")[0]
+                )
+                if opened_view:
+                    # Only a page gone through here: any other stays with the
+                    # crawl, which ``_keep_address`` gives its address to.
+                    budget.views.update((pinned, view))
+            if moved:
+                self._keep_address(page, budget)
+            if opened_view:
+                # Time for the app to finish it: a question's answer box was
+                # read before its label was there, and reported without one.
+                await page.wait_for_timeout(_VIEW_SETTLE_MS)
+            if moved and not opened_view:
                 log.info(
                     "interaction.clicked",
                     control=label[:60],
@@ -1200,13 +1367,12 @@ class InteractionProbe:
                     outcome="navigated",
                     **tried,
                 )
-                with _timed(budget, "go_back"):
-                    await self._restore(page, pinned)
+                await self._restore(page, budget, pinned)
                 return True
 
             with _timed(budget, "page_hash"):
                 after_hash = await page.evaluate(_DOM_HASH_JS)
-            if before_hash == after_hash:
+            if before_hash == after_hash and not moved:
                 log.info(
                     "interaction.clicked",
                     control=label[:60],
@@ -1215,7 +1381,9 @@ class InteractionProbe:
                     outcome="no_dom_change",
                     **tried,
                 )
-                if shape:
+                # Opening a new tab is something, though this page stays as it is.
+                opened_tab = any(one.kind == "new_tab" for one in budget.refused[refused_before:])
+                if shape and not opened_tab:
                     budget.inert_counts[shape] = budget.inert_counts.get(shape, 0) + 1
                 return True  # inert control; spent, but nothing to scan
 
@@ -1241,6 +1409,8 @@ class InteractionProbe:
                 if not (isinstance(item, list) and len(item) == 2):
                     continue
                 url, name = item
+                if isinstance(url, str) and url.endswith("#"):
+                    continue  # the top of a page, not another one
                 if not (isinstance(url, str) and safe_url(url, self.blocked_labels)):
                     continue
                 if len(budget.urls) < 1000:
@@ -1251,12 +1421,20 @@ class InteractionProbe:
                     )
             before_found = len(found)
             state_key = self._interaction_key(control, pinned)
+            if opened_view:
+                # Each homework's "Continue" is the same button to this key.
+                state_key += f"|view{len(budget.views)}"
+            path_labels = (
+                *budget.view_path,
+                *(_control_label(item) for item in (*path, control)),
+            )
             with _timed(budget, "axe"):
                 await self._collect(page, budget, found, label, state_key)
             # Only states that held something new are worth keeping: a state
             # nothing was found in is real coverage, but no finding points at
-            # it, so nothing would ever ask the inspector to show it.
-            if len(found) > before_found:
+            # it, so nothing would ever ask the inspector to show it. A view
+            # that opens nowhere else is kept: a person still has to review it.
+            if len(found) > before_found or opened_view:
                 # Before the nested sweep and before any dialog is dismissed:
                 # this is the only moment the revealed element is on screen.
                 with _timed(budget, "screenshots"):
@@ -1267,7 +1445,7 @@ class InteractionProbe:
                         budget,
                         state_key=state_key,
                         label=label,
-                        path_labels=tuple(_control_label(item) for item in (*path, control)),
+                        path_labels=path_labels,
                     )
             elif budget.alfa_checks is not None and any(
                 check.state_key == state_key for check in budget.alfa_checks.states
@@ -1281,7 +1459,7 @@ class InteractionProbe:
                         budget,
                         state_key=state_key,
                         label=label,
-                        path_labels=tuple(_control_label(item) for item in (*path, control)),
+                        path_labels=path_labels,
                         tentative=True,
                     )
             log.info(
@@ -1293,6 +1471,16 @@ class InteractionProbe:
                 new_violations=len(found) - before_found,
                 **tried,
             )
+            if opened_view:
+                await self._explore_view(
+                    page,
+                    budget,
+                    found,
+                    path_labels=path_labels,
+                    shot=shot,
+                )
+                await self._restore(page, budget, pinned, loaded=loaded)
+                return True
 
             # Whatever this click opened may itself contain controls. Only
             # those: fresh_only keeps the descent inside what appeared.
@@ -1355,8 +1543,7 @@ class InteractionProbe:
             )
             # If the failure left the browser somewhere else, get back.
             if page.url != pinned:
-                with _timed(budget, "go_back"):
-                    await self._restore(page, pinned)
+                await self._restore(page, budget, pinned)
             return True
 
     async def _open_dialogs(self, page: Frame) -> list[dict[str, Any]]:
@@ -1460,8 +1647,18 @@ class InteractionProbe:
         await self._submit_alfa(page, budget, label, state_key)
         if self.axe is None or not budget.use_axe:
             return
+        # A frame this press brought in (a dialog's player, a question's graph
+        # tool) is part of the state it opened. The others are not read again.
+        new_frames = {(frame, frame.url) for frame in page.page.frames} - budget.frames_checked
+        budget.frames_checked |= new_frames
         try:
-            violations = await self.axe.run(page, self.level, self.version, include_incomplete=True)
+            violations = await self.axe.run(
+                page,
+                self.level,
+                self.version,
+                include_incomplete=True,
+                frames=bool(new_frames),
+            )
         except AxeError as exc:
             # No address: the probe does not know whether this is a sign-in
             # scan. The reason itself follows the analyzer's privacy setting.
@@ -1638,7 +1835,62 @@ class InteractionProbe:
             budget.capture_bytes += len(blob)
             budget.captures[state_key] = capture
 
-    async def _restore(self, page: Frame, pinned: str) -> None:
+    def _press_timeout_ms(self) -> int:
+        """How long a press may wait for its button to stop moving.
+
+        Longer when presses may send: a button that starts something is worth
+        waiting for. A scan tab can draw about once a second, and a panel
+        still sliding in then ran one homework's "Continue" out of 3 seconds
+        (seen on a real class, 2026-12-22).
+        """
+        return 3000 if self.may_send is None else 10_000
+
+    async def _learn_new_tabs(self, page: Page, budget: _Budget) -> None:
+        """Give the crawl the pages that presses open in a new tab by sending
+        a form, such as a course's eBook. Unlike a homework, they are not gone
+        through here: a new tab's page opens again at its address."""
+        if budget.sends is None:
+            return
+        for tab in tuple(budget.sends.tabs):  # A site can open more meanwhile.
+            with contextlib.suppress(Exception):
+                await tab.close()
+        while budget.sends.new_tabs:
+            action, sent = budget.sends.new_tabs.pop(0)
+            try:
+                address, why_not = await address_of_new_tab(page, action, sent, budget.sends.to)
+            except Exception as exc:
+                address, why_not = "", type(exc).__name__
+            if address and not safe_url(address, self.blocked_labels):
+                address, why_not = "", "blocked_word"
+            if address and len(budget.urls) < 1000:
+                budget.urls.add(address)
+            log.info(
+                "interaction.new_tab",
+                sent_to=self._where(action, page.url),
+                address=self._where(address, page.url) if address else "not_kept",
+                **({"reason": why_not} if why_not else {}),
+            )
+
+    def _keep_address(self, page: Frame, budget: _Budget) -> None:
+        """Give the page a press opened to the crawl, which checks its scope."""
+        sends = budget.sends
+        address = sends.opened_at(page.url) if sends is not None else page.url
+        if sends is not None and sends.refused_write and not sends.loaded_page:
+            # The app moved on by itself after something it sent was refused:
+            # that homework went to its own "#/error" page, which a person
+            # would not meet, and the report then held an error page.
+            log.info("interaction.address_not_kept", reason="refused_write")
+            return
+        if address in budget.views and sends is not None and not sends.loaded_page:
+            # Gone through here already (``_explore_view``). Opened by itself, a
+            # question was a blank page, reported with issues of its own.
+            return
+        if safe_url(address, self.blocked_labels) and len(budget.urls) < 1000:
+            budget.urls.add(address)
+
+    async def _restore(
+        self, page: Frame, budget: _Budget, pinned: str, *, loaded: bool | None = None
+    ) -> None:
         """Return the browser to the page we are probing.
 
         Best-effort by design: if we cannot get back, the next sweep's
@@ -1647,11 +1899,27 @@ class InteractionProbe:
         which has already produced its load-state evidence. A frame that
         went elsewhere is left there, by the same rule: going back in the
         page's history could undo more than the frame's step.
+
+        A page that a press loaded by sending something is not gone back
+        from: the step before it can be the page that did the sending. The
+        page being probed is opened again, with time for its app to draw it.
+        ``loaded`` says so when other presses came after that one.
         """
         if page.parent_frame is not None:
             return
-        with contextlib.suppress(Exception):
-            await page.page.go_back(timeout=5000, wait_until="domcontentloaded")
-        if page.url != pinned:
-            with contextlib.suppress(Exception):
-                await page.goto(pinned, timeout=10000, wait_until="domcontentloaded")
+        if loaded is None:
+            loaded = budget.sends is not None and budget.sends.loaded_page
+        with _timed(budget, "go_back"):
+            if not loaded:
+                with contextlib.suppress(Exception):
+                    await page.page.go_back(timeout=5000, wait_until="domcontentloaded")
+            if page.url != pinned:
+                with contextlib.suppress(Exception):
+                    await page.goto(pinned, timeout=10000, wait_until="domcontentloaded")
+            if loaded:
+                with contextlib.suppress(Exception):
+                    await page.wait_for_load_state("networkidle", timeout=10000)
+                await page.wait_for_timeout(self.settle_ms)
+            elif budget.sends is not None:
+                await page.wait_for_timeout(self.settle_ms)
+                await budget.sends.finished(page)

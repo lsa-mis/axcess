@@ -72,6 +72,7 @@ const SETTING_KEYS = [
   "minimize_browser",
   "scan_engine",
   "skip_interaction",
+  "let_buttons_send",
   "skip_keyboard",
   "skip_responsive",
   "skip_semantic",
@@ -391,6 +392,8 @@ export function toLocalLoginPayload(
     axe_level: settings.axe_level,
     wcag_version: settings.wcag_version,
     skip_interaction: settings.skip_interaction,
+    // Only with Click-Through, as the empty forms choice below needs its check.
+    let_buttons_send: !settings.skip_interaction && settings.let_buttons_send,
     skip_keyboard: settings.skip_keyboard,
     skip_responsive: settings.skip_responsive,
     skip_focus: settings.skip_focus,
@@ -426,6 +429,7 @@ export type SwitchKey =
   | "include_subdomain"
   | "ignore_robots"
   | "click_through"
+  | "let_buttons_send"
   | "keyboard"
   | "focus"
   | "markup"
@@ -445,6 +449,7 @@ const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: bo
   include_subdomain: { field: "include_subdomain", inverted: false },
   ignore_robots: { field: "ignore_robots", inverted: false },
   click_through: { field: "skip_interaction", inverted: true },
+  let_buttons_send: { field: "let_buttons_send", inverted: false },
   keyboard: { field: "skip_keyboard", inverted: true },
   focus: { field: "skip_focus", inverted: true },
   markup: { field: "skip_markup", inverted: true },
@@ -569,6 +574,7 @@ export function quickRetrySettings(url: string, wcagVersion: ScanSettings["wcag_
     url,
     wcag_version: wcagVersion,
     skip_interaction: true,
+    let_buttons_send: false,
     skip_forms: true,
     send_empty_forms: false,
   };

@@ -476,6 +476,38 @@ Rules:
    `tests/ui/test_control_text_purpose.py` checks every screen and
    ignores `aria-label`.
 
+## Words in replies to the developer
+
+Decided by the developer on 2026-12-24, after a reply said "with the toggle
+on" and they had to ask which toggle.
+
+Replies, commit messages, pull requests and docs follow the same four
+standards and the same terms table as the interface (see "Interface
+language" and `docs/plain-language.md`). In addition:
+
+1. **Name the exact thing.** Never write "the toggle", "the button", "the
+   setting", "the page", "the check", "the limit", "the fix" or "this" when
+   the reader could ask "which one?". Give the name shown on screen, in
+   quotation marks, and say where it is: the "Let the buttons it presses
+   send anything" switch, on New scan, under "Open menus, tabs, and pop-up
+   windows (Click-Through)".
+2. **Name it in every reply that mentions it.** The developer may read one
+   reply on its own, so a name given in an earlier reply does not count.
+   Within one reply, a short name is fine after the full one, if only one
+   thing could be meant.
+3. **Copy names from the code, not from memory.** Look up the label (for New
+   scan, `src/audit/web/frontend/src/components/newScan/copy.ts`). For a
+   control on a scanned site, quote its own words and name the page: the
+   "Continue" button on the Cost Curves start page.
+4. **Do not make up names.** Do not use a word you coined while working, or
+   a name from the code, as if the developer knew it. Say what it does, and
+   put the code name in parentheses if they need it.
+
+| Do not write | Write |
+| --- | --- |
+| With the toggle on, Axcess goes through the homework. | When "Let the buttons it presses send anything" is on (New scan, under Click-Through), Axcess goes through the homework. |
+| It hit the limit. | Axcess stopped on "Classes in Connect" after 100 clicks, the most it makes on one page. |
+
 ## UX rationale and accessibility review
 
 The frontend's design decisions are recorded as comments beside the code
@@ -634,52 +666,72 @@ The agent skills are not part of these gates. They have their own check,
 
 ### Use the real app, and try to break it
 
-**Before you report a change to how Axcess behaves as finished, run the
-real Axcess with it yourself and try to break it.** (The developer's rule,
-2026-12-24.) Lint, type checks, scripts that call one function, and a screen
-fed made-up data do not count. They had all passed on the bot-check pause.
-The real app then showed a scan that hung for ever after a tab crashed, and
-another page's content saved as the page being checked.
+**Before you report a change to how Axcess behaves as finished, and whenever
+you are asked to stress test one, run the real Axcess with it yourself and
+try to break it.** (The developer's rule, 2026-12-24; two versions of it made
+one on 2026-12-25.) Lint, type checks, a script or a test that calls the
+changed code, and a screen fed made-up data do not count: they skip the
+server, the queue, the pages scanned at once, the saved report and the
+screens, where changes also break. They had all passed on the bot-check
+pause. The real app then showed a scan that hung for ever after a tab
+crashed, and another page's content saved as the page being checked.
 
-1. **Run the whole path.** Start the real server from your branch, and use
-   the change as a person does: the app's own screens, and the `axcess`
-   command where it has one. Look at what the person sees (screenshots) and
-   at what was saved (the report), not only at whether it ended.
+1. **Run the whole path.** Start the server the desktop app runs
+   (`audit.desktop_server`) from your branch, and use the change as a person
+   does: the app's own screens, and the `axcess` command where it has one.
 2. **Then attack it.** Think of what people, websites and computers really
-   do, and do it at the worst moment: close the tab or the window, press
-   twice, type another address, stop and continue, wait far longer than
-   expected, kill the browser or a tab's process, serve a page that never
-   stops, prints, opens windows or sends itself elsewhere. Use one worker
-   and many. Try each mode the change touches (Hidden, Shown, Open but
-   minimized, sign-in).
-3. **Fix what breaks, then attack again.** Fix the cause, not the one case.
-   Rerun the cases that failed **and** those that passed, because a fix can
-   break them. Go on until a full round finds nothing new. A bug that was
-   there before your change counts too: fix it when it is in the code you
-   are changing, and report it when it is not.
-4. **Check the attack itself.** A case that passes because the script killed
+   do, and do it at the worst moment:
+   - the site: answers that never come, pages that freeze, never stop, print,
+     open windows or send themselves elsewhere, files, endless forwards,
+     other companies' sites, and many pages at once;
+   - the person: close the tab, press twice, type another address, stop a
+     scan in the middle and continue it, open the report while its scan runs;
+   - the computer: end the Axcess process, the browser or a tab's process in
+     the middle, and start again.
+3. **Check three things after each attempt:** what the site was asked for (its
+   own log), what the report saved, and what the screens say (screenshots). A
+   scan that ends without an error can still have missed pages.
+4. **Check the attack itself.** A case that passes because the script ended
    the wrong process or never reached the moment it aims at proves nothing.
    Confirm that the thing you did really happened.
-5. **Keep each bug as a test.** Add a regression test for it (not run until
-   the merge, as above).
-6. **Report it plainly:** what you ran, what broke, what you fixed, and what
-   you could not try (another operating system, a real sign-in, a real bot
-   check).
+5. **Fix what your change broke, then attack again.** First add a test that
+   fails on the old code (not run until the merge, as above). Fix the cause,
+   not the one case. Rerun the cases that failed **and** those that passed,
+   because a fix can break them. Go on until a full round finds nothing new.
+6. **Ask before you fix a bug that was there before your change.** Report it
+   with its cause, also when it is in the code you are changing.
+7. **Report it plainly:** what you ran, what broke, what you fixed, what held,
+   and what you did not or could not try (another operating system, a real
+   sign-in, a real bot check, a window choice you did not run).
 
-How to run it without getting in the developer's way:
+**Never let it slow or crash the developer's computer** (their rule,
+2026-12-24; see also "Never overload the developer's computer", under
+Permissions). Break Axcess, not the machine. These limits come before every
+step above, and a test inside them needs no asking:
 
-- On Linux, use a virtual display, so no window opens on their screen:
+- Before you start, look at the memory (`free -h`, "available"), the load
+  (`uptime`) and what is running. Do not start with under 4 GB available,
+  with a load above half the number of processors, or while the developer
+  runs a scan. Say so, and wait.
+- Run one Axcess and one scan at a time, with "Scanning browser window" at
+  "Hidden (headless)", "Pages at once (workers)" at 2 (at most 4, when the
+  break needs pages side by side), and "Maximum pages" at 60 or less.
+- When the change touches another "Scanning browser window" choice or a
+  sign-in scan, ask before you run it, and say what you did not run. On
+  Linux, run it on a virtual display, so no window opens on their screen:
   `Xvfb` with a window manager such as `openbox`, `DISPLAY` set to it, and
   `WAYLAND_DISPLAY` removed. `xdotool` clicks and types as a person would.
-- Use an empty temporary data folder (`AUDIT_DATA_DIR`, `AUDIT_DB_PATH`,
+- Use a new, empty data folder (`AUDIT_DATA_DIR`, `AUDIT_DB_PATH`,
   `AUDIT_BLOB_DIR`, `AUDIT_LOG_DIR`) and a free port. Never use the
   developer's own reports or their running Axcess.
-- Scan only a small site you serve on this computer. An outside website
-  still needs their approval.
-- One server and one scan at a time, on a site of a few pages, and stop
-  everything you started when you are done. That much needs no asking.
-  Anything larger, or a window on their screen, still does ("Never overload
-  the developer's computer", below).
+- Scan only a small site that you wrote and serve on this computer. An
+  outside website needs their approval.
+- Give every command a time limit, and every endless thing in the test site
+  an end: a page that freezes, a download, a file that fills the disk.
+- Look at the memory and the load again while it runs. Stop at once if
+  available memory falls under 2 GB.
+- End every process you started, by its id, also when a step fails, and
+  check that no browser of yours is left. Never end one you did not start.
 
 Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
