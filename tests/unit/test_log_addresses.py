@@ -21,13 +21,14 @@ import structlog
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, run_crawl
 from audit.extractor.downloader import DownloadedImage, ImageDownloadError
-from audit.logging import configure_logging, get_logger, shown_address
-from audit.protected.egress import without_secrets
+from audit.logging import configure_logging, get_logger, shown_line
+from audit.protected.egress import hide_secrets
 
 # A name of this computer (RFC 6761), so the crawl looks nothing up.
 SITE = "http://site.localhost/"
 PAGE = """<html lang="en"><title>App</title><main><a href="/enter">Enter</a>
-<a href="/accept?token=TOKEN-1">Accept</a><img src="/logo.png"></main></html>"""
+<a href="/accept?token=TOKEN-1">Accept</a> <a href="/list?view=all;ticket=TICKET-2">List</a>
+<a href="/go?next=/accept?token=TOKEN-2">Go</a> <img src="/logo.png"></main></html>"""
 
 
 class _Browser:
@@ -96,7 +97,7 @@ async def test_a_whole_scan_behind_a_sign_in_writes_no_secret_of_an_address(
         await run_crawl(tmp_db, config, http_client=client, image_downloader=_Images(), **pages)
 
     text = log_file.read_text()
-    secrets = {"TICKET-1", "TOKEN-1", "KEY-1"}
+    secrets = {"TICKET-1", "TICKET-2", "TOKEN-1", "TOKEN-2", "KEY-1"}
     assert {secret for secret in secrets if secret in text} == (set() if signed_in else secrets)
     # The rest of each address stays: of the page, of the link and of the image.
     assert {name for name in ("home?view=all", "accept", "logo.png") if name in text} == {
@@ -112,16 +113,39 @@ def test_only_the_secret_goes_whatever_stands_around_the_address(log_file: Path)
     address = "https://site.test/o'brien?view=all&ticket=TICKET-1"
 
     def write() -> None:
-        shown_address.set(without_secrets)
+        shown_line.set(hide_secrets)
         get_logger("test").info(
             "step", url=address, hosts=[address], reason=f"No answer ({address}).", last="kept"
         )
 
     contextvars.copy_context().run(write)
     line = log_file.read_text()
-    shown = "https://site.test/o'brien?view=all"
+    shown = "https://site.test/o'brien?view=all&ticket=[redacted]"
     assert f'hosts=["{shown}"]' in line
     assert f'url="{shown}"' in line
     assert f'reason="No answer ({shown})."' in line
     assert "last=kept" in line
     assert "TICKET-1" not in line
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        # An address inside another one, plain and as a browser writes it.
+        (
+            "url=https://site.test/?next=https://site.test/home?ticket=T1 status=200",
+            "url=https://site.test/?next=https://site.test/home?ticket=[redacted] status=200",
+        ),
+        (
+            "url='https://site.test/?next=https%3A%2F%2Fsite.test%2F%3Fticket%3DT1&page=2'",
+            "url='https://site.test/?next=https%3A%2F%2Fsite.test%2F%3Fticket%3D[redacted]&page=2'",
+        ),
+        ("url=https://site.test/?ticket=T1;part=T2", "url=https://site.test/?ticket=[redacted]"),
+        ("url=https://site.test/a;jsessionid=T1", "url=https://site.test/a;jsessionid=[redacted]"),
+        # A page can have its own address in its title.
+        ("title='home?ticket=T1'", "title='home?ticket=[redacted]'"),
+        ("state=running key=visual token=3", "state=running key=visual token=3"),
+    ],
+)
+def test_a_secret_is_found_wherever_it_stands_in_an_address(line: str, shown: str) -> None:
+    assert hide_secrets(line) == shown

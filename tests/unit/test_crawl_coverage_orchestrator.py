@@ -295,6 +295,8 @@ async def test_a_link_with_a_token_stays_closed_only_behind_a_sign_in(
     ctx = _context(tmp_db, _scan(tmp_db))
     ctx.signed_in = signed_in
     links = ["accept?token=1", "#/courses?state=MI"]
+    # The crawl's own form of an address: "%3B" was a ";".
+    links.append(url_policy.normalize(f"{SEED}list?view=all;ticket=1").removeprefix(SEED))
     outcomes = set()
     for link in links:
         await orchestrator._consider_url(ctx, SEED + link, depth=1, via="link", source=SEED)

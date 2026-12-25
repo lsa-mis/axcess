@@ -606,7 +606,9 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_axcess_may_not() 
             assert await answer(f"{site}/menu?page=1", "fetch", tab) == "continue"
 
         # A link: the browser is not asked at all.
-        fetcher = session.create_shared_js_fetcher()
+        fetcher = session.create_shared_js_fetcher(may_check=lambda address: address == site)
+        assert fetcher._may_check(site)
+        assert not fetcher._may_check("https://elsewhere.example.org/")
         for closed in ("confirm?token=1", "#/confirm?token=1", "#/confirm;token=1"):
             with pytest.raises(FetchError, match="may not open"):
                 await fetcher.fetch(f"{site}/{closed}")

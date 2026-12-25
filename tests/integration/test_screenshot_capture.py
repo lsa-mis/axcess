@@ -61,6 +61,30 @@ async def test_capture_element_returns_png_for_known_element(page) -> None:  # t
     assert len(_marker_xs(png)) > 20  # issue-location outline
 
 
+@pytest.mark.parametrize("together", [True, False])
+async def test_a_picture_can_be_why_a_page_asks_for_something(page, together: bool) -> None:  # type: ignore[no-untyped-def]
+    """It scrolls. The form check takes its first picture of a page it has just opened."""
+    by_itself: list[bool] = []
+
+    async def site(route) -> None:  # type: ignore[no-untyped-def]
+        by_itself.append(await asks_by_itself(route.request))
+        await route.fulfill(status=204)
+
+    await page.route("https://site.test/**", site)
+    await page.set_content(
+        "<div style='height:3000px'></div><button id='x'>Hi</button>"
+        "<script>addEventListener('scroll', () => fetch('https://site.test/'), {once: true});"
+        "fetch('https://site.test/')</script>"
+    )
+    await page.wait_for_load_state("networkidle")
+    if together:
+        assert await _fetcher()._capture_elements(page, ["#x"])
+    else:
+        assert await _fetcher()._capture_element(page, "#x")
+    await page.wait_for_load_state("networkidle")
+    assert by_itself == [True, False]
+
+
 async def test_capture_element_returns_none_for_missing_element(page) -> None:  # type: ignore[no-untyped-def]
     await page.set_content("<html><body><button id='x'>Hi</button></body></html>")
     assert await _fetcher()._capture_element(page, "#missing") is None

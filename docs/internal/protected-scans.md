@@ -427,7 +427,10 @@ userinfo, and any host that is or resolves to a loopback, private, or other
 non-public address. The pages the crawl visits are limited separately: the
 companion follows only links that are on an approved target origin, inside the
 seed's crawl scope and without sensitive query parameters, and it checks each
-page's requested and final URL against the approved target origins.
+page's requested and final URL against the approved target origins. It does so
+before the page's checks start, so they press no key on another website that a
+redirect led to. A page that moves to another website later, during its checks, is
+not noticed.
 
 These checks run on each request before the browser sends it. The browser
 then connects on its own, with its own DNS lookup, so a DNS answer that
@@ -452,9 +455,10 @@ such as `#/projects` stays: it is a page of its own.
 A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a secret
 too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. So it
 follows no link to such an address, because a token in a link can change something.
-The report does not say so. A page may load such an address, or move to one, by
-itself, as in any browser: applications check their session that way. That ends when
-Axcess first uses the page: presses a key, moves the focus or clicks. If the sign-in
+It also looks inside another address, as in `/go?next=/confirm?token=1`. The report
+does not say so. A page may load such an address, or move to one, by itself, as in
+any browser: applications check their session that way. That ends when Axcess first
+uses the page: presses a key, moves the focus, scrolls or clicks. If the sign-in
 ended on such an address, the crawl starts there without the parameter.
 
 The companion tells pages apart by their whole address, so `?state=MI` and

@@ -176,13 +176,14 @@ def test_refusal_names_the_setting_without_echoing_the_request(
     assert "do-not-echo" not in response.text
 
 
+@pytest.mark.parametrize("query", ["state=MI", "view=all;ticket=1"])
 def test_a_sign_in_scan_says_that_it_opens_no_search_page_with_a_secret(
-    seeded_db: tuple[Path, Path, int],
+    seeded_db: tuple[Path, Path, int], query: str
 ) -> None:
     """Before the person signs in. It searched nothing, and the report counted the page
     as one that could not be loaded."""
     db_path, blob_dir, _ = seeded_db
-    search = {**SEARCH, "page_url": "https://example.test/search?state=MI"}
+    search = {**SEARCH, "page_url": f"https://example.test/search?{query}"}
     app = server.create_app(db_path=db_path, blob_dir=blob_dir)
     with TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 45000)) as client:
         response = client.post(
@@ -201,7 +202,14 @@ def test_a_sign_in_scan_says_that_it_opens_no_search_page_with_a_secret(
     public = server._search_setup_refusal(
         SearchConfig.model_validate(search), seed_url="https://example.test/", whole_host=True
     )
-    assert public == ""
+    # A search of the starting page: where the sign-in ends, and without its secret.
+    starting = server._search_setup_refusal(
+        SearchConfig.model_validate(SEARCH),
+        seed_url="https://example.test/login?next=%2Fcourses%3Fstate%3DMI",
+        whole_host=True,
+        signed_in=True,
+    )
+    assert (public, starting) == ("", "")
 
 
 def test_search_with_alfa_alone_runs_and_fast_scan_is_refused(

@@ -1018,9 +1018,10 @@ def _search_setup_refusal(
             "scan's scope, or blank to search the starting page. Search words belong "
             "in a search field value, not here."
         )
-    if signed_in and may_hold_secret(url_policy.normalize(search.page_url or seed_url)):
+    if signed_in and search.page_url and may_hold_secret(url_policy.normalize(search.page_url)):
         # Said here, before the person signs in. The scan opens no such page
-        # (``create_shared_js_fetcher``), so it would search nothing.
+        # (``create_shared_js_fetcher``), so it would search nothing. The starting page is
+        # fine: the scan takes such a part out of its address (``enter_scan_mode``).
         return (
             "Search page URL: a sign-in scan opens no address with a part such as "
             "?state= or ?token=, which can hold a secret. Leave that part out, or leave "

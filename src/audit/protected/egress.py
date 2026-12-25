@@ -34,6 +34,7 @@ import socket
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import takewhile
 from typing import TYPE_CHECKING
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
@@ -41,6 +42,8 @@ import httpx
 
 from audit.crawler.fetcher import AddressRefusedError
 from audit.protected.models import normalize_exact_https_origin
+from audit.protected.redaction import is_sensitive_key
+from audit.secrets_in_links import SecretsInLinks
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Download, Page, Route, WebSocketRoute
@@ -595,7 +598,7 @@ def split_safe_page_url(value: str) -> tuple[str, str]:
         raise EgressViolation("fragment_not_allowed")
     _reject_decoded_control_characters(route, "")
     _reject_unsafe_query(route.partition("?")[2])
-    if may_hold_secret(f"#{route}"):  # In its path, as in "#/confirm;token=...".
+    if _has_secret_in_route(fragment):
         raise EgressViolation("sensitive_query_parameter")
     return document, fragment
 
@@ -604,8 +607,10 @@ def may_hold_secret(url: str) -> bool:
     """Whether ``url`` has a parameter that this policy takes for a secret.
 
     A sign-in scan opens no such address, because a token in a link can change
-    something, as in ``/confirm?token=...``. After a "#" the path counts as well, as in
-    ``#/confirm;token=...``: the page's own script reads it, and can send the token on.
+    something, as in ``/confirm?token=...``. So can one inside a value, as in
+    ``?next=/confirm?token=...``, once the site goes there. After a "#" the path counts
+    as well, as in ``#/confirm;token=...``: the page's own script reads it, and can send
+    the token on.
     """
     return without_secrets(url) != url
 
@@ -627,8 +632,7 @@ def without_secrets(url: str) -> str:
     document, *after = url.split("#")
     kept = [_without_secret_parameters(document)]
     for part in after:
-        path = part.partition("?")[0]
-        if any("=" in piece and _names_a_secret(piece) for piece in re.split("[/&;]", path)):
+        if _has_secret_in_route(part):
             break
         kept.append(_without_secret_parameters(part))
     return "#".join(kept)
@@ -639,19 +643,41 @@ def _without_secret_parameters(address: str) -> str:
     kept = []
     for part in query.split("&"):
         # A ";" can stand between two parameters, or inside a value, as in
-        # "filter=faculty;staff". What has no name after a secret belongs to the secret.
-        pieces = []
-        secret = False
-        for piece in part.split(";"):
-            secret = _names_a_secret(piece) or (secret and "=" not in piece)
-            if not secret:
-                pieces.append(piece)
+        # "filter=faculty;staff". So all that follows a secret can belong to the secret.
+        pieces = list(takewhile(_has_no_secret, part.split(";")))
         if pieces:
             kept.append(";".join(pieces))
     rest = "&".join(kept)
     if rest == query:
         return address
     return f"{path}?{rest}" if rest else path
+
+
+def _has_no_secret(parameter: str) -> bool:
+    return not (_names_a_secret(parameter) or _has_secret_inside(f"?{parameter}"))
+
+
+def _has_secret_in_route(fragment: str) -> bool:
+    """Whether what follows a "#" names a secret in its path, as in "#/confirm;token=..."."""
+    return _has_secret_inside(f"#{fragment.partition('?')[0]}")
+
+
+def _has_secret_inside(link: str) -> bool:
+    """Whether a part of an address names a secret, however deep inside a value.
+
+    A value can be an address itself. And Axcess's own form of an address makes one long
+    value of two parameters: "?view=all;ticket=..." becomes "?view=all%3Bticket%3D...".
+    """
+    return _LINKS.in_url(link, str) != link
+
+
+def hide_secrets(text: str) -> str:
+    """A text, such as a line of the log, with a marker for each secret in its links.
+
+    Also for one in the path of a link, such as ";jsessionid=...". :func:`may_hold_secret`
+    does not look there, because some sites add a session to each of their links.
+    """
+    return _TEXTS.in_text(text, str)
 
 
 def _parse_request_url(value: str, *, allow_sensitive_query: bool = False) -> _ParsedUrl:
@@ -748,6 +774,12 @@ def _names_a_secret(parameter: str) -> bool:
     return normalized in _NORMALIZED_SENSITIVE_QUERY_KEYS or normalized.endswith(
         ("token", "secret", "password", "credential", "assertion")
     )
+
+
+#: Finds a name of this policy inside a link, by the rule that every redactor has.
+_LINKS = SecretsInLinks(marker="[redacted]", is_secret=_names_a_secret, hide_patterns=str)
+#: The same for a text that a person may send to someone else, so with more names.
+_TEXTS = replace(_LINKS, is_secret=lambda name: _names_a_secret(name) or is_sensitive_key(name))
 
 
 def _reject_decoded_control_characters(*components: str) -> None:

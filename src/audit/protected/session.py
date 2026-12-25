@@ -979,6 +979,9 @@ class ManualAuthenticationSession:
         # (``CrawlConfig.js_idle_timeout_ms``). Not passed until 2026-12-04,
         # so a sign-in scan waited the fetcher's own 10 s, not the scan's.
         idle_timeout_ms: int | None = None,
+        # Whether the page that the browser ended on may be checked. Only the hosted
+        # scan asks this: its approval names each site.
+        may_check: Callable[[str], bool] = lambda _address: True,
     ) -> JsFetcher:
         """Return a fetcher that reuses this in-memory authenticated context.
 
@@ -1012,6 +1015,7 @@ class ManualAuthenticationSession:
             # The whole address counts, also after a "#", which no request shows: the
             # page's own script reads it there, and can send it on.
             may_open=lambda address: not may_hold_secret(address),
+            may_check=may_check,
             max_rendered_html_chars=max_rendered_html_chars,
             idle_timeout_ms=idle_timeout_ms,
             search_explorer=search_explorer,

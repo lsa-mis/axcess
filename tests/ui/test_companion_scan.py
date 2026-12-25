@@ -267,6 +267,26 @@ async def test_a_scan_that_is_sent_to_the_sign_in_page_asks_for_a_sign_in(
         await _scan(protected_client, monkeypatch, page_loader=load)
 
 
+async def test_a_scan_that_is_sent_to_another_website_checks_nothing_there(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The checks pressed keys there first, and only then the scan ended."""
+    elsewhere = "https://elsewhere.example.test/?state=MI"
+
+    async def load(_url: str) -> FetchResult:
+        return FetchResult(elsewhere, 200, "text/html", b"", None)
+
+    with pytest.raises(companion.UnsafeProtectedNavigationError):
+        await _scan(protected_client, monkeypatch, page_loader=load)
+
+    # What the page loader asks before the first check.
+    page_loader = companion.ManualAuthenticationSession().create_shared_js_fetcher
+    may_check = page_loader.call_args.kwargs["may_check"]
+    assert not may_check(elsewhere)
+    assert may_check("https://app.example.test/secure/?state=MI")
+
+
 async def test_a_scan_goes_on_when_a_page_changes_its_own_address(
     protected_client: Hosted,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -287,6 +307,7 @@ async def test_a_scan_goes_on_when_a_page_changes_its_own_address(
     links += b'<a href="signed-in">4</a> <a href="#top">5</a> <a href="tabs#details">6</a>'
     links += b'<a href="filters">7</a> <a href="routes">8</a> <a href="courses?state=OH">9</a>'
     links += b'<a href="michigan">10</a> <a href="ohio">11</a> <img src="logo.png">'
+    links += b'<a href="help?view=all;ticket=1">12</a> <a href="help?next=/go?token=1">13</a>'
     opened: list[str] = []
 
     async def load(url: str) -> FetchResult:
@@ -298,7 +319,8 @@ async def test_a_scan_goes_on_when_a_page_changes_its_own_address(
     stats, scan_id = await _scan(protected_client, monkeypatch, page_loader=load)
 
     # Each page once: "#top" on "new" does not open it again after the redirect.
-    # The link to "courses?state=OH" stays closed: a secret could be in its address.
+    # The link to "courses?state=OH" stays closed: a secret could be in its address. So
+    # do the last two, with one inside a value.
     assert opened[:7] == ["", "help", "tabs", "old", "signed-in", "filters", "routes"]
     # Michigan, Ohio and all courses are three pages. They counted as one.
     assert opened[7:] == ["michigan", "ohio", "courses"]

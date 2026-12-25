@@ -77,7 +77,9 @@ def test_search_accepts_hash_route_and_obeys_frontier_filters() -> None:
     assert not explorer.can_visit("https://user:secret@example.test/docs/")
 
 
-@pytest.mark.parametrize("entry", ["search?state=MI", "#/search?token=1"])
+@pytest.mark.parametrize(
+    "entry", ["search?state=MI", "#/search?token=1", "search?view=all;ticket=1"]
+)
 def test_a_sign_in_scan_opens_no_search_page_that_can_hold_a_secret(entry: str) -> None:
     """Every search starts there again, so a token in it would be used each time."""
     seed = "https://example.test/"

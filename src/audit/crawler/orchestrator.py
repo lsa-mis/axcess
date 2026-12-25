@@ -93,8 +93,13 @@ from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
 from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
-from audit.logging import get_logger, shown_address
-from audit.protected.egress import ScanAddressRule, may_hold_secret, without_secrets
+from audit.logging import get_logger, shown_line
+from audit.protected.egress import (
+    ScanAddressRule,
+    hide_secrets,
+    may_hold_secret,
+    without_secrets,
+)
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -583,6 +588,10 @@ async def run_crawl(
     that is not a Google file still downloads through the site's sign-in,
     never anonymously.
     """
+    if signed_in_fetcher is not None:
+        # The report keeps the whole address of a page, on this computer only. The log is
+        # also what a person sends to someone else to look for a fault.
+        shown_line.set(hide_secrets)
     if google_files is not None and config.documents_signed_in and file_fetcher is None:
         with contextlib.suppress(Exception):
             await google_files.close()
@@ -641,6 +650,8 @@ async def run_crawl(
             entry_url = candidate
             log.info("crawl.start_url_adopted", start=candidate)
         else:
+            # As where the sign-in landed: the scan may not open what can be a secret.
+            entry_url = without_secrets(normalized_seed)
             log.warning(
                 "crawl.start_url_out_of_scope",
                 hint=(
@@ -658,10 +669,6 @@ async def run_crawl(
     # Every log line from this crawl carries its scan id, so one run can be
     # read on its own out of a file that holds several.
     structlog.contextvars.bind_contextvars(scan_id=scan_id)
-    if signed_in_fetcher is not None:
-        # The report keeps the whole address of a page, on this computer only. The log is
-        # also what a person sends to someone else to look for a fault.
-        shown_address.set(without_secrets)
     log.info(
         "crawl.begin",
         seed=normalized_seed,

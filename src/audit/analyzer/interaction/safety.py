@@ -92,7 +92,7 @@ _OPERATED: WeakSet[Page] = WeakSet()
 
 
 def mark_operated(page: Page) -> None:
-    """Note that Axcess is about to use ``page``: press a key, move the focus or click.
+    """Note that Axcess is about to use ``page``: press a key, move the focus, scroll or click.
 
     From then on Axcess can be the cause of whatever the page asks for, also much later,
     and also on another page that a click led to. So only Axcess ends the note, when it

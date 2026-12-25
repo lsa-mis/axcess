@@ -316,7 +316,9 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
     form = "<form action='/send'><label>Name <input required></label><button>Send</button></form>"
     site = {
         "/": "<a href='/moves'>1</a> <a href='/buttons'>2</a> <a href='/session'>3</a>"
-        "<a href='/route'>4</a> <a href='/accept?token=1'>5</a> <a href='/#/accept?token=1'>6</a>",
+        "<a href='/route'>4</a> <a href='/accept?token=1'>5</a> <a href='/#/accept?token=1'>6</a>"
+        "<a href='/accept?by=me;token=1'>7</a> <a href='/go?next=/accept?token=1'>8</a>"
+        "<a href='/far'>9</a>",
         "/moves": "<script>location.replace('/courses?state=MI')</script>",
         "/courses": form,
         "/route": "<script>location.hash = '/form?token=1'</script>" + form,
@@ -325,6 +327,10 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
         <button onclick="history.back()">Go back</button>
         <button onclick="setInterval(ask, 50, 'later'); document.body.append('More')">
         Show more</button>""",
+        # The form check opens this page again, and its first picture scrolls to the form.
+        "/far": ask
+        + "<script>addEventListener('scroll', () => ask('scrolled'))</script>"
+        + f"<div style='height: 3000px'>Far</div>{form}",
         "/session": "<script>fetch('/me?key=1').then("
         "() => { document.title = 'Signed in' }, () => { document.title = 'Signed out' })</script>",
         # The first field leads to another page, which has the second one. So Axcess can be
@@ -402,7 +408,7 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
                         submit=SearchTarget(target="Find"),
                         results_selector="[role=option]",
                     ),
-                    capture_screenshots=False,
+                    capture_screenshots=True,
                 ),
                 signed_in_fetcher=lambda checks: session.create_shared_js_fetcher(
                     shared_pages=tabs, **checks.fetcher_kwargs()
@@ -419,9 +425,10 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
         "/buttons": "/buttons",
         "/session": "Signed in",  # In the same tab, right after "Show more".
         "/route": "/route",
+        "/far": "/far",
     }
-    assert (summary.unvisited_blocked, summary.errors) == (2, 0)  # The links with a token.
-    used = {"/later", "/focus", "/key", "/moved", "/typed", "/find", "/result"}
+    assert (summary.unvisited_blocked, summary.errors) == (4, 0)  # The links with a token.
+    used = {"/later", "/focus", "/key", "/scrolled", "/moved", "/typed", "/find", "/result"}
     assert used <= set(asked)
     assert not [address for address in asked if "token" in address or "ticket" in address]
     # The form check opens a page again first. These two had given themselves an address

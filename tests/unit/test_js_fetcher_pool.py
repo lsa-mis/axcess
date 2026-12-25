@@ -6,12 +6,16 @@ import asyncio
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import structlog
 from playwright.async_api import TimeoutError as BrowserTimeout
 
+from audit.analyzer.focus import FocusResult
+from audit.analyzer.interaction import InteractionResult
 from audit.analyzer.interaction.safety import asks_by_itself
+from audit.analyzer.visual import VisualResult
 from audit.crawler import stuck_page
 from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import JsFetcher
@@ -170,6 +174,72 @@ async def test_a_page_is_used_from_the_first_key_press_on(ends_at: str) -> None:
     not_run = [entry for entry in logs if entry["event"] == "check.not_run"]
     assert [entry["check"] for entry in not_run] == ([] if checked else ["forms"])
     assert "token" not in str(not_run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 404])
+@pytest.mark.parametrize(
+    ("check", "finds"),
+    [
+        ("markup_probe", []),
+        ("keyboard_probe", []),
+        ("focus_probe", FocusResult(findings=[], checked=True)),
+        ("visual_probe", VisualResult([], motion_checked=True, reading_order_checked=False)),
+        ("interaction_probe", InteractionResult()),
+        ("responsive_probe", []),
+    ],
+)
+async def test_a_page_that_no_check_used_may_go_on_by_itself(
+    check: str, finds: Any, status: int
+) -> None:
+    """It may still check its session, with ``/me?key=1``. In a scan with only the checks
+    that read, that was refused until the tab opened the next page."""
+    page = _Page(status=status)
+    probe = AsyncMock()
+    probe.run.return_value = finds
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        shared_pages=(page,),  # type: ignore[arg-type]
+        private_context=True,
+        **{check: probe},
+    )
+    await fetcher.fetch(f"{APP}/page")
+
+    request: Any = SimpleNamespace(frame=SimpleNamespace(page=page))
+    assert probe.run.await_count == (status == 200)
+    uses_the_page = status == 200 and check != "markup_probe"
+    assert await asks_by_itself(request) is not uses_the_page
+
+
+@pytest.mark.asyncio
+async def test_no_check_runs_on_a_page_that_the_scan_may_not_check() -> None:
+    """The site sent the browser on to another website."""
+    page = _Page()
+    probe = AsyncMock()
+    asked: list[str] = []
+
+    def may_check(address: str) -> bool:
+        asked.append(address)
+        page.url = f"{APP}/later"  # A page can move on. What was asked about is what counts.
+        return False
+
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        shared_pages=(page,),  # type: ignore[arg-type]
+        private_context=True,
+        may_check=may_check,
+        axe_analyzer=probe,
+        markup_probe=probe,
+        keyboard_probe=probe,
+        form_error_probe=probe,
+    )
+    result = await fetcher.fetch(f"{APP}/leaves")
+
+    assert probe.run.await_count == 0
+    assert asked == [result.url] == [f"{APP}/leaves"]
+    assert (result.status_code, result.body, result.axe_checked) == (200, b"", None)
 
 
 @dataclass

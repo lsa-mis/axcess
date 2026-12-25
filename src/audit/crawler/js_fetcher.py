@@ -490,6 +490,7 @@ class JsFetcher:
         copied_session: bool = False,
         private_context: bool = False,
         may_open: Callable[[str], bool] = lambda _address: True,
+        may_check: Callable[[str], bool] = lambda _address: True,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
@@ -585,6 +586,9 @@ class JsFetcher:
         # its pages load more than that by themselves
         # (``ManualAuthenticationSession.create_shared_js_fetcher``).
         self._may_open = may_open
+        # Whether it may check the page that an address led to. The site can send the
+        # browser on to another website.
+        self._may_check = may_check
         # Public local scans can opt into a visible browser so the auditor can
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
@@ -872,6 +876,16 @@ class JsFetcher:
             # routes such as ``#/projects`` and also reflects client-side
             # redirects, so it is the rendered document identity we need.
             final_url = page.url
+            if not self._may_check(final_url):
+                # Before the checks, which would press keys there. Nothing of the page is
+                # kept. The caller decides what this means for the scan.
+                return FetchResult(
+                    url=final_url,
+                    status_code=status,
+                    content_type=headers.get("content-type", "text/html"),
+                    body=b"",
+                    retry_after=None,
+                )
             # Run axe against the fully-rendered DOM. We do this *before*
             # closing the context so the page is still live; the analyzer
             # injects axe.min.js and calls `axe.run` over the document.
@@ -941,9 +955,21 @@ class JsFetcher:
             # Same gating as axe (success page, HTML content). Probe
             # itself never raises (it catches internally).
             keyboard_traps: list[KeyboardTrap] = []
-            # From here on the checks use the page: they press keys, move the focus and
+            # The next checks use the page: they press keys, move the focus, scroll and
             # click. So each of them can be why the page asks for something, also later.
-            mark_operated(page)
+            # With none of them on, the page is left alone, and may go on by itself.
+            uses_the_page = any(
+                probe is not None
+                for probe in (
+                    self._keyboard_probe,
+                    self._focus_probe,
+                    self._visual_probe,
+                    self._interaction_probe,
+                    self._responsive_probe,
+                )
+            )
+            if uses_the_page and _not_checked_reason(status, headers) is None:
+                mark_operated(page)
             if (
                 self._keyboard_probe is not None
                 and 200 <= status < 300
@@ -1446,6 +1472,7 @@ class JsFetcher:
         pictures: dict[str, bytes] = {}
         waiting = list(dict.fromkeys(selectors))
         view = page.viewport_size or _DEFAULT_VIEWPORT
+        mark_operated(page)  # It scrolls, and a page can ask for something then.
         with contextlib.suppress(Exception):
             while waiting:
                 places = await page.evaluate(
@@ -1528,6 +1555,7 @@ class JsFetcher:
             # Keep enough nearby page context for the marker to be useful.
             # Annotation happens on the PNG, never in the audited page DOM.
             vp = page.viewport_size or _DEFAULT_VIEWPORT
+            mark_operated(page)  # As in ``_capture_elements``.
             with contextlib.suppress(Exception):
                 if center:
                     await loc.evaluate(_BRING_JS, stay)

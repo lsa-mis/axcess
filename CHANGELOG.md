@@ -762,7 +762,8 @@ merge.
   pages). Click-Through left radio buttons ticked (W3C's BAD survey).
 - All scans: a "Back" button on a page led Click-Through off that page. So
   Click-Through missed the rest of the page, and so did the checks after it, such as
-  the **Zoom and layout check**. Now the scan stays on the page.
+  the **Zoom and layout check**. Now the scan stays on the page. The checks after
+  Click-Through also missed a page with tabs that change its address. Now they do not.
 - Form error check: the scan's log now has one line per form with its
   result, its reason, and, for a form sent empty, the reply's status and
   title.
@@ -848,16 +849,21 @@ merge.
   blocked under "How this scan ran". It counted as a page that could not be loaded.
   Axcess does not open these links, because a token in a link can change something.
   Now that includes links with the parameter after a `#`, as in `#/confirm?token=1`.
+- Sign-in scans, in the app and hosted: a link with such a parameter inside another
+  address, as in `go?next=/confirm?token=1`, now stays closed too.
 - Sign-in scans in the app: if the sign-in ended on an address with a ticket, such as
   `home?ticket=...`, the report had no pages, and its settings kept the ticket. The
   scan now starts on that page without the ticket. It also no longer keeps a token that
-  a sign-in leaves after a `#`. The log file shows no tickets or tokens in page
-  addresses either.
+  a sign-in leaves after a `#`. The log file shows `[redacted]` in place of a ticket or
+  a token in an address.
 - Sign-in scans in the app: **New scan** says at once that a search page cannot have
   such a parameter in its address, as in `search?state=MI`. Before, you signed in, and
   then that page could not be loaded.
 - Hosted Axcess behind a sign-in proxy: when Axcess looks for text in images, it no
   longer opens a page again for each of its images.
+- Hosted Axcess behind a sign-in proxy: a page that sends the browser on to another
+  website still ends the scan as failed. But no check runs on that website first.
+  Before, the keyboard check pressed keys there.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

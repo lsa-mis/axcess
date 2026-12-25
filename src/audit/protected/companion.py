@@ -519,8 +519,9 @@ class _ProtectedBrowserCrawler:
         # all if it leaves out links to the landed page: out of scope, that page
         # would yield a zero-page scan, and a delete page would be opened again.
         # The seed is not checked. The auditor chose it, and the sign-in window
-        # has opened it already.
-        self._entry_url = work.seed_url
+        # has opened it already. Only what can be a secret is left out, as it is
+        # of the landed page.
+        self._entry_url = without_secrets(work.seed_url)
         if entry_url is not None:
             landed_on = url_policy.without_anchor(entry_url)
             if self._may_open(landed_on):
@@ -589,6 +590,7 @@ class _ProtectedBrowserCrawler:
             focus_probe=focus,
             capture_screenshots=False,
             max_rendered_html_chars=_MAX_RENDERED_HTML_CHARS,
+            may_check=self._is_in_scan,
         )
         local_ai = await self._open_local_ai()
         queue: deque[tuple[str, int]] = deque([(self._entry_url, 0)])
@@ -734,8 +736,27 @@ class _ProtectedBrowserCrawler:
         Without its anchor: a page with tabs adds one to its own address, and a
         sign-in can leave a token there, so the policy refuses every address that
         has one. That ended the whole scan (until 2026-12-24).
+
+        The policy does not look inside a value, because a person can type a start
+        address such as "/login?next=...". The scan opens no other one that has a
+        secret there.
         """
-        return self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
+        address = self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
+        if may_hold_secret(address):
+            raise EgressViolation("sensitive_query_parameter")
+        return address
+
+    def _is_in_scan(self, landed: str) -> bool:
+        """Whether the page that the browser ended on is one of the approved site.
+
+        Asked before the checks start: a redirect can lead to another website, and a
+        check would press keys there. ``_validate_page_result`` then ends the scan.
+        """
+        try:
+            self._page_address(without_secrets(landed))
+        except EgressViolation:
+            return False
+        return True
 
     def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> FetchResult:
         landed = url_policy.without_anchor(result.url)
