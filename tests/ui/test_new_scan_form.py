@@ -67,7 +67,11 @@ _RAIL_NAME = {
 # document check downloads Google files, and the rail lists that check.
 # Switches in the Checks group that change how a check works, not whether
 # one runs, so the rail does not list them.
-_NOT_A_CHECK = {"Sign in to Google for Google files", "Download every document it finds"}
+_NOT_A_CHECK = {
+    "Sign in to Google for Google files",
+    "Download every document it finds",
+    "Let the buttons it presses send anything",
+}
 
 
 # Interactive elements in the form that are shorter than 44 px. Native
@@ -1065,7 +1069,7 @@ async def test_letting_buttons_send_is_off_and_only_offered_with_click_through(
     send = page.get_by_role("switch", name="Let the buttons it presses send anything")
     await playwright_async.expect(send).not_to_be_checked()
     await playwright_async.expect(send).to_have_accessible_description(
-        re.compile("The site may act on every button Axcess presses")
+        re.compile("blocks nothing a button sends.*it can start, change, or delete things")
     )
     await send.click()
     summary = page.get_by_role("complementary", name="What this scan will do")
