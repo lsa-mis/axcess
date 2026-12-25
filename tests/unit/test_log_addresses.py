@@ -142,6 +142,11 @@ def test_only_the_secret_goes_whatever_stands_around_the_address(log_file: Path)
         ),
         ("url=https://site.test/?ticket=T1;part=T2", "url=https://site.test/?ticket=[redacted]"),
         ("url=https://site.test/a;jsessionid=T1", "url=https://site.test/a;jsessionid=[redacted]"),
+        # The scan may open the link to a private file, but whoever has its code can, too.
+        (
+            "url=https://site.test/a.pdf?rlkey=T1&dl=0 status=200",
+            "url=https://site.test/a.pdf?rlkey=[redacted]&dl=0 status=200",
+        ),
         # A page can have its own address in its title.
         ("title='home?ticket=T1'", "title='home?ticket=[redacted]'"),
         ("state=running key=visual token=3", "state=running key=visual token=3"),

@@ -8,8 +8,8 @@ model can read directly.
 
 Each extractor returns JSON-friendly data (dict-of-strings,
 list-of-dicts) so the per-criterion prompt template can interpolate
-it without bespoke serialization. The static surface uses selectolax
-(fast, zero-copy); the computed-style surface (not yet implemented;
+it without bespoke serialization. The static surface uses
+:mod:`audit.html_tree` (fast); the computed-style surface (not yet implemented;
 SC 1.4.3 will need it in a later phase) will use Playwright
 ``page.evaluate()``.
 """
@@ -19,9 +19,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from selectolax.parser import HTMLParser, Node
-
 from audit.extractor.places import Place, Places
+from audit.html_tree import HTMLParser, Node, css_in_turn, find_by_id, link_attribute
 
 # How deep up the ancestor chain we capture context for an element.
 # GenA11y's paper uses 5; the value is in one place so a future tuning
@@ -37,11 +36,14 @@ ANCESTOR_DEPTH = 5
 # to keep prompt size + false-positive rate down.
 _SKIP_SCHEMES = ("javascript:", "mailto:", "tel:", "sms:")
 
-# What each extractor walks. The ``[ord=N]`` in a selector it builds is the
-# element's index in this walk, so :func:`locate_ordinals` walks the same.
-_LINK_SELECTOR = "a"
-_FIELD_SELECTOR = "input, select, textarea"
-_MEDIA_SELECTOR = "audio, video"
+# What each extractor walks, one selector after the other
+# (:func:`audit.html_tree.css_in_turn`). The ``[ord=N]`` in a selector it
+# builds is the element's index in this walk, so :func:`locate_ordinals` walks
+# the same. Stored findings hold these numbers: keep the selectors and order.
+_LINK_SELECTORS = ("a",)
+_HEADING_SELECTORS = ("h1", "h2", "h3", "h4", "h5", "h6", "[role=heading i]")
+_FIELD_SELECTORS = ("input", "select", "textarea")
+_MEDIA_SELECTORS = ("audio", "video")
 
 # Characters of an element's markup kept as its snippet.
 _SNIPPET_LIMIT = 300
@@ -87,15 +89,15 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
     try:
         tree = HTMLParser(body)
     except Exception:
-        # selectolax is permissive but can raise on truly garbage input
+        # The parser is permissive but can raise on truly garbage input
         # (e.g. binary blobs accidentally routed here). Better to return
         # nothing than crash the per-page analyzer.
         return []
 
     ancestor_texts: dict[object, str] = {}
     out: list[LinkRecord] = []
-    for idx, anchor in enumerate(tree.css(_LINK_SELECTOR)):
-        href_raw = anchor.attributes.get("href")
+    for idx, anchor in enumerate(css_in_turn(tree, *_LINK_SELECTORS)):
+        href_raw = link_attribute(anchor, "href")
         if href_raw is None:
             # `<a name="...">` placeholder anchors aren't navigation
             # targets and don't carry SC 2.4.4 obligations.
@@ -116,7 +118,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
                 accessible_name=name,
                 accessible_name_source=source,
                 aria_label=anchor.attributes.get("aria-label"),
-                title=anchor.attributes.get("title"),
+                title=link_attribute(anchor, "title"),
                 ancestors=_ancestor_texts(anchor, depth=ancestor_depth, texts=ancestor_texts),
                 snippet=_truncated_html(anchor, limit=_SNIPPET_LIMIT),
             )
@@ -174,7 +176,7 @@ def _accessible_name(node: Node) -> tuple[str, str]:
         if text:
             return text, "svg-title"
 
-    title = node.attributes.get("title")
+    title = link_attribute(node, "title")
     if title and title.strip():
         return _collapse(title), "title"
 
@@ -182,15 +184,11 @@ def _accessible_name(node: Node) -> tuple[str, str]:
 
 
 def _find_by_id(start: Node, target_id: str) -> Node | None:
-    """Walk to the document root, then look up an element by id.
-
-    selectolax doesn't expose ``getElementById`` directly; we walk
-    up to the root and query the whole subtree.
-    """
+    """Walk to the document root, then look up an element by id."""
     root = start
     while root.parent is not None:
         root = root.parent
-    return root.css_first(f"#{target_id}")
+    return find_by_id(root, target_id)
 
 
 def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list[str]:
@@ -208,8 +206,7 @@ def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list
     share their ancestors, and reading those again for every link stopped
     the scan and the app window for minutes on a real page with over 2,000
     links. It is keyed by ``mem_id``, the element's address in the parsed
-    tree. The node itself would be a slow key: selectolax compares two nodes
-    by writing out all their code.
+    tree.
     """
     out: list[str] = []
     cur = node.parent
@@ -226,18 +223,11 @@ def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list
 
 
 def _truncated_html(node: Node, *, limit: int) -> str:
-    """Best-effort outerHTML, capped to ``limit`` chars.
+    """The element's outerHTML, capped to ``limit`` chars.
 
     Used in the model prompt and the persisted ``html_snippet`` field.
-    selectolax decodes the source as UTF-8 lazily; on a non-UTF-8 body
-    ``node.html`` can raise ``UnicodeDecodeError``. We swallow it and
-    return an empty snippet rather than crash the analyzer, a page
-    in the wrong encoding shouldn't lose its links entirely.
     """
-    try:
-        raw = node.html or ""
-    except UnicodeDecodeError:
-        return ""
+    raw = node.html or ""
     if len(raw) <= limit:
         return raw
     return raw[:limit] + "…"
@@ -251,8 +241,6 @@ def _collapse(text: str) -> str:
 # --------------------------------------------------------------------
 # Headings (SC 2.4.6, Headings and Labels).
 # --------------------------------------------------------------------
-
-_HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6, [role=heading]"
 
 # How much of the content a heading introduces to feed the model. Enough to
 # judge "does this heading describe what follows?" without bloating the prompt.
@@ -285,7 +273,7 @@ def extract_headings(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> li
 
     ancestor_texts: dict[object, str] = {}
     out: list[HeadingRecord] = []
-    for idx, node in enumerate(tree.css(_HEADING_SELECTOR)):
+    for idx, node in enumerate(css_in_turn(tree, *_HEADING_SELECTORS)):
         text = _collapse(node.text() or "")
         if not text:
             continue
@@ -326,7 +314,7 @@ def _following_section_text(node: Node) -> str:
         tag = (cur.tag or "").lower()
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
             break
-        if cur.attributes.get("role") == "heading":
+        if (cur.attributes.get("role") or "").lower() == "heading":
             break
         text = _collapse(cur.text() or "")
         if text:
@@ -398,7 +386,7 @@ def extract_form_fields(body: bytes) -> list[FormFieldRecord]:
         return []
 
     out: list[FormFieldRecord] = []
-    for idx, node in enumerate(tree.css(_FIELD_SELECTOR)):
+    for idx, node in enumerate(css_in_turn(tree, *_FIELD_SELECTORS)):
         tag = (node.tag or "").lower()
         if tag == "input":
             input_type = (node.attributes.get("type") or "text").strip().lower()
@@ -417,7 +405,7 @@ def extract_form_fields(body: bytes) -> list[FormFieldRecord]:
                 label_source=source,
                 placeholder=_collapse(node.attributes.get("placeholder") or ""),
                 described_by=_described_by_text(node),
-                required=node.attributes.get("required") is not None
+                required="required" in node.attributes
                 or (node.attributes.get("aria-required") or "").lower() == "true",
                 snippet=_truncated_html(node, limit=_SNIPPET_LIMIT),
             )
@@ -527,7 +515,7 @@ def extract_media(body: bytes) -> list[MediaRecord]:
         return []
 
     out: list[MediaRecord] = []
-    for idx, node in enumerate(tree.css(_MEDIA_SELECTOR)):
+    for idx, node in enumerate(css_in_turn(tree, *_MEDIA_SELECTORS)):
         kind = (node.tag or "").lower()
         src = node.attributes.get("src") or ""
         if not src:
@@ -570,7 +558,7 @@ def locate_ordinals(body: bytes, findings: list[tuple[str, str, str]]) -> list[P
     """Where each ``(criterion, selector, snippet)`` finding's element sits.
 
     ``[ord=N]`` counts the extractor's own walk, which a browser cannot
-    repeat (selectolax lists ``h1, h2, ...`` heading by heading level, not in
+    repeat (it lists every ``h1``, then every ``h2``, not the headings in
     document order). Run over the bytes the analyzer read, the same walk
     gives back the element, which is then named as :mod:`places` explains.
     None when the selector has no ordinal, the criterion has no walk here, or
@@ -578,17 +566,17 @@ def locate_ordinals(body: bytes, findings: list[tuple[str, str, str]]) -> list[P
     differs), so a changed document is never read as the analyzed one.
     """
     walks = {
-        "2.4.4": _LINK_SELECTOR,
-        "2.4.6": _HEADING_SELECTOR,
-        "3.3.2": _FIELD_SELECTOR,
-        "1.2.1": _MEDIA_SELECTOR,
+        "2.4.4": _LINK_SELECTORS,
+        "2.4.6": _HEADING_SELECTORS,
+        "3.3.2": _FIELD_SELECTORS,
+        "1.2.1": _MEDIA_SELECTORS,
     }
     try:
         tree = HTMLParser(body)
     except Exception:
         return [None] * len(findings)
     places = Places(tree)
-    walked: dict[str, list[Node]] = {}
+    walked: dict[tuple[str, ...], list[Node]] = {}
     out: list[Place | None] = []
     for criterion, selector, snippet in findings:
         match = _ORDINAL.match(selector)
@@ -596,7 +584,9 @@ def locate_ordinals(body: bytes, findings: list[tuple[str, str, str]]) -> list[P
         if match is None or walk is None:
             out.append(None)
             continue
-        nodes = walked.setdefault(walk, list(tree.css(walk)))
+        if walk not in walked:
+            walked[walk] = css_in_turn(tree, *walk)
+        nodes = walked[walk]
         ordinal = int(match.group(2))
         node = nodes[ordinal] if ordinal < len(nodes) else None
         if (

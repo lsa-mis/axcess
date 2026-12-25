@@ -65,7 +65,7 @@ from audit.db import repo
 from audit.db.schema import MAX_STATUS_CHANGES, has_column, write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
-from audit.protected.redaction import redact_text
+from audit.protected.redaction import redact_note
 from audit.repeat_groups import (
     Facts,
     count_by_answer,
@@ -271,7 +271,7 @@ def normalize_notes(notes: str) -> str:
     trimmed = notes.strip()
     if len(trimmed) > MAX_NOTES_LENGTH:
         raise ReviewError(f"Issue notes must be at most {MAX_NOTES_LENGTH:,} characters.")
-    safe = redact_text(trimmed) if trimmed else ""
+    safe = redact_note(trimmed) if trimmed else ""
     return safe[:MAX_NOTES_LENGTH].rstrip()
 
 
@@ -285,8 +285,8 @@ def normalize_title(title: str) -> str:
     """
     if len(" ".join(title.split())) > MAX_TITLE_LENGTH:
         raise ReviewError(f"A title must be at most {MAX_TITLE_LENGTH} characters.")
-    safe = "".join(map(redact_text, _HEADER.split("\n".join(title.splitlines()))))
-    return redact_text(" ".join(safe.split()))[:MAX_TITLE_LENGTH].rstrip()
+    safe = "".join(map(redact_note, _HEADER.split("\n".join(title.splitlines()))))
+    return redact_note(" ".join(safe.split()))[:MAX_TITLE_LENGTH].rstrip()
 
 
 def _check_scope(
@@ -1190,8 +1190,9 @@ def page_reviews(
 ) -> tuple[ReviewedOccurrence, ...]:
     """This page's reviews, for an inspector that already shows the page.
 
-    It asks again after each answer, so not for the page's evidence: that has
-    them too, but took up to 2.7 seconds on real pages with many images.
+    It asks again after each answer, so not for the page's evidence. That has them too,
+    with all else that the scan found there: 40 ms and 62 kB on a middle page of real
+    reports, where this takes 3 ms (2026-12-24).
     """
     _check_scope(conn, scan_id=scan_id, page_id=page_id, a11y_finding_ids=[], page_image_ids=[])
     return _each(_read(conn, "r.scan_id = ? AND r.page_id = ?", scan_id, page_id))

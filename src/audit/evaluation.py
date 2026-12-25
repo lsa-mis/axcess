@@ -15,6 +15,7 @@ import zlib
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from functools import cached_property
 from typing import Any
 
 from audit import click_paths, coverage_matrix, occurrence_reviews
@@ -522,11 +523,13 @@ def get_page_evidence(
     # occurrences of the one it was opened from (an image the scan made no
     # finding for has none), and what its review needs to know to find others
     # of the same kind and to name one (``audit.repeat_groups``).
+    saved = SavedPage(conn, page_id)
     finding_facts, image_facts = load_facts(
         conn,
         scan_id,
         finding_ids=[int(finding["id"]) for finding in findings],
         page_image_ids=[int(image["occurrence_id"]) for image in images],
+        page=saved,
     )
     for finding in findings:
         finding.update(asdict(finding_facts[int(finding["id"])]))
@@ -562,11 +565,9 @@ def get_page_evidence(
         and not f.get("revealed_state_key")
         and "[ord=" in (f.get("target_selector") or "")
     ]
-    if images or ordinal:
-        saved = saved_copy(conn, page_id)
-        if saved is not None:
-            _add_element_places(saved[0], ordinal)
-            _add_image_locators(saved[0], saved[1], images)
+    if (images or ordinal) and saved.copy is not None:
+        _add_element_places(saved.copy[0], ordinal)
+        _add_image_locators(saved, images)
     # A person's review of each occurrence (decision, issue notes), which
     # the inspector shows and edits beside the circled element. None when
     # there is no review, or the reviews cannot be read.
@@ -631,6 +632,8 @@ def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:
     checking the count. A finding the walk cannot confirm keeps no place and
     is located by its markup, as before.
     """
+    if not findings:
+        return
     places = locate_ordinals(
         body,
         [
@@ -651,32 +654,55 @@ def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:
             }
 
 
-def images_on_copy(
-    body: bytes, base_url: str, images: Sequence[Mapping[str, Any]]
-) -> list[ImageElement | SvgElement | None]:
-    """The element of the saved copy that each image occurrence came from.
+class SavedPage:
+    """A page as the scan saved it. What is asked of its copy is read once.
 
-    Running the extractor's own walk over the saved copy again gives back each
-    stored position's element. None when the copy and the stored occurrence
-    disagree, never a guess.
+    The page inspector looks for each image on the copy twice: to outline it, and to
+    leave out of its title what somebody typed (:mod:`audit.typed_text`). Each time took
+    a reading of the whole copy (2026-12-24).
     """
-    refs = locate_image_refs(body, base_url)
-    svgs = locate_inline_svg_text(body)
-    found: list[ImageElement | SvgElement | None] = []
-    for image in images:
-        position = int(image["position"])
-        # The extractor stores inline SVG hits after every image reference.
-        if position < len(refs):
-            element = refs[position]
-            found.append(element if element.alt == image["alt_text"] else None)
-        else:
-            svg = svgs.get(position - len(refs))
-            same = svg is not None and svg.visible_text == image["context_snippet"]
-            found.append(svg if same else None)
-    return found
+
+    def __init__(self, conn: sqlite3.Connection, page_id: int) -> None:
+        self.id = page_id
+        self._conn = conn
+
+    @cached_property
+    def copy(self) -> tuple[bytes, str] | None:
+        """:func:`saved_copy` of the page as it loaded."""
+        return saved_copy(self._conn, self.id)
+
+    @cached_property
+    def _images(self) -> tuple[dict[int, ImageElement], dict[int, SvgElement]]:
+        if self.copy is None:
+            return {}, {}
+        body, base_url = self.copy
+        return locate_image_refs(body, base_url), locate_inline_svg_text(body)
+
+    def elements_of(
+        self, images: Sequence[Mapping[str, Any]]
+    ) -> list[ImageElement | SvgElement | None]:
+        """The element of the copy that each of these image occurrences came from.
+
+        Running the extractor's own walk over the copy again gives back each
+        stored position's element. None when the copy and the stored occurrence
+        disagree, never a guess.
+        """
+        refs, svgs = self._images
+        found: list[ImageElement | SvgElement | None] = []
+        for image in images:
+            position = int(image["position"])
+            # The extractor stores inline SVG hits after every image reference.
+            if position < len(refs):
+                element = refs[position]
+                found.append(element if element.alt == image["alt_text"] else None)
+            else:
+                svg = svgs.get(position - len(refs))
+                same = svg is not None and svg.visible_text == image["context_snippet"]
+                found.append(svg if same else None)
+        return found
 
 
-def _add_image_locators(body: bytes, base_url: str, images: list[dict[str, Any]]) -> None:
+def _add_image_locators(page: SavedPage, images: list[dict[str, Any]]) -> None:
     """Say where in the saved copy each image occurrence is.
 
     The inspector finds the element by its index among elements of its kind and
@@ -686,7 +712,7 @@ def _add_image_locators(body: bytes, base_url: str, images: list[dict[str, Any]]
     """
     if not images:
         return
-    for image, element in zip(images, images_on_copy(body, base_url, images), strict=True):
+    for image, element in zip(images, page.elements_of(images), strict=True):
         if element is None:
             continue
         if element.place is None:

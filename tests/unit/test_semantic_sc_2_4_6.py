@@ -66,6 +66,24 @@ def test_extract_headings_skips_empty() -> None:
     assert [h.text for h in headings] == ["Real Heading"]
 
 
+def test_extract_headings_numbers_them_level_by_level() -> None:
+    # Stored findings hold these numbers, so the order must not change.
+    html = b'<h2>Two</h2><h1>One</h1><div role="Heading" aria-level="3">Three</div>'
+    assert [(h.selector, h.level, h.text) for h in extract_headings(html)] == [
+        ("h1[ord=0]", 1, "One"),
+        ("h2[ord=1]", 2, "Two"),
+        ("div[ord=2]", 3, "Three"),
+    ]
+
+
+def test_a_section_ends_at_a_heading_however_its_role_is_written() -> None:
+    html = b'<h2>One</h2><p>first</p><div role="Heading" aria-level="2">Two</div><p>second</p>'
+    assert [(h.text, h.following_text) for h in extract_headings(html)] == [
+        ("One", "first"),
+        ("Two", "second"),
+    ]
+
+
 # ---- prompt rendering ----------------------------------------------------
 
 

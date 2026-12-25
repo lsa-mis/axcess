@@ -99,12 +99,15 @@ it accepts requests.
    login scan is browser-only, except when it loads pages without running
    scripts: then the plain fetch goes through the signed-in browser's own
    request client (`AuthenticatedStaticFetcher`), never an anonymous one.
+   Where the plain copy is the one used, it is first put into UTF-8
+   (`FetchResult.in_utf_8`).
    A page that fails to load is not recorded yet: the connection watch
    (`src/audit/crawler/connection.py`) first checks that the site still
    answers. If it does not, the page goes back to the queue without using a
    try and the workers wait (see "When the connection is lost" below).
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
+   For a page put into UTF-8, the bytes that its server sent count.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
    the vision model.
 5. **Rule engines.** axe-core results are persisted, then Alfa's. On a page

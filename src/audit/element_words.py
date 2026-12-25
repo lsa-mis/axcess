@@ -14,8 +14,8 @@ Three uses, one reading of the element's code:
 The code can stop anywhere, even inside a tag: some checks keep only the first
 240 to 600 characters of an element. A tag, a value or a script that was cut
 off ends where the code does, so no code is ever read as words. A ">" inside a
-value does not end its tag: a browser writes that one as "&gt;", but the parser
-that the AI checks use does not.
+value does not end its tag. Browsers write that one as "&gt;", and so does the
+parser that the AI checks use, but older reports have the sign itself.
 
 Page text comes out of here. It is untrusted, like the code it came from.
 """

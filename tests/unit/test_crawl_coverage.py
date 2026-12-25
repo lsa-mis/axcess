@@ -275,6 +275,24 @@ def test_discover_links_reads_areas_buttons_and_button_only_forms() -> None:
     ]
 
 
+def test_discover_links_lists_links_before_image_maps_buttons_and_forms() -> None:
+    # Pages are visited in this order, so it decides which ones a page limit keeps.
+    body = b"""
+    <form action="results.html"><button>Results</button></form>
+    <button onclick="location.href='calc.html'">Calculator</button>
+    <map><area href="north.html" alt="North"></map>
+    <a href="a.html">A</a>
+    <svg><a xlink:href="drawn.html"><text>Drawn</text></a></svg>
+    """
+    assert discover_links(BASE, body) == [
+        BASE + "a.html",
+        BASE + "drawn.html",
+        BASE + "north.html",
+        BASE + "calc.html",
+        BASE + "results.html",
+    ]
+
+
 def test_discover_links_skips_addresses_built_in_code() -> None:
     body = b"""
     <button onclick="location.href='/docs/item/' + itemId">Item</button>

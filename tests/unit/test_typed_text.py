@@ -240,6 +240,18 @@ def test_the_pages_own_source_can_have_two_bytes_for_each_letter(
         assert _title(tmp_db, gzip.compress(copy.encode(encoding))) == title
 
 
+def test_an_older_report_has_a_page_in_the_encoding_its_server_sent(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """Read as UTF-8, no word with an accent was found on it. So the page's own words
+    counted as typed, and named no problem."""
+    own, typed = "<h2>Pr\u00eat refus\u00e9</h2>", "<h2>Je suis d\u00e9\u00e7u</h2>"
+    copy = f'<meta charset="iso-8859-1">{own}<div contenteditable="true">{typed}</div>'
+    saved = gzip.compress(copy.encode("cp1252"))
+    assert _title(tmp_db, saved, own) == "Pr\u00eat refus\u00e9"
+    assert _title(tmp_db, saved, typed) == WHAT_IT_IS
+
+
 @pytest.mark.parametrize(
     ("code", "title"),
     [
@@ -608,8 +620,8 @@ def test_a_click_can_open_an_editor_that_was_not_saved(
 
 
 def test_a_page_with_very_many_editors_is_still_read(tmp_db: sqlite3.Connection) -> None:
-    """A table that a person can edit has one in each cell. The other parser took
-    seconds for these, and an inspector that waits for them looks broken."""
+    """A table that a person can edit has one in each cell. The parser before this one
+    took seconds for these, and an inspector that waits for them looks broken."""
     cells = "".join(f'<td contenteditable="" role="textbox">{n}</td>' for n in range(20_000))
     copy = f"<h2>Loans</h2><table><tr>{cells}</tr></table>"
     assert _title(tmp_db, copy, "<h2>Loans</h2>") == "Loans"

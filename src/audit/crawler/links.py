@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
-from selectolax.parser import HTMLParser, Node
+from audit.html_tree import HTMLParser, Node, css_in_turn, link_attribute
 
 # location = '…', location.href = '…', location.assign('…'),
 # location.replace('…') and window.open('…'), with a literal address. The
@@ -46,11 +46,13 @@ _ONCLICK_URL = re.compile(
 # these goes to one fixed address when its button is pressed.
 _FIXED_INPUT_TYPES = frozenset({"hidden", "submit", "button", "image", "reset"})
 
-_SELECTOR = "a[href], area[href], [onclick], form"
+# Links first, then image maps, click handlers and forms. A scan visits pages
+# in the order they are found, so this decides which ones a page limit keeps.
+_SELECTORS = ("a[href]", "area[href]", "[onclick]", "form")
 
 
 def discover_links(base_url: str, body: bytes | str) -> list[str]:
-    """Absolute addresses the page leads to, in document order, unnormalized.
+    """Absolute addresses the page leads to, in the order of ``_SELECTORS``, unnormalized.
 
     Returns an empty list for a body the parser cannot read. Callers still
     normalize, scope-check and deduplicate each address.
@@ -60,7 +62,7 @@ def discover_links(base_url: str, body: bytes | str) -> list[str]:
     except Exception:  # selectolax can raise on exotic inputs
         return []
     found: list[str] = []
-    for node in tree.css(_SELECTOR):
+    for node in css_in_turn(tree, *_SELECTORS):
         for raw in _addresses(node):
             try:
                 found.append(urljoin(base_url, raw))
@@ -72,12 +74,11 @@ def discover_links(base_url: str, body: bytes | str) -> list[str]:
 def _addresses(node: Node) -> list[str]:
     out: list[str] = []
     tag = node.tag
-    attrs = node.attributes
     if tag in ("a", "area"):
-        href = attrs.get("href")
+        href = link_attribute(node, "href")
         if href and not href.lower().startswith("javascript:"):
             out.append(href)
-    onclick = attrs.get("onclick")
+    onclick = node.attributes.get("onclick")
     if onclick:
         out.extend(match.group("url") for match in _ONCLICK_URL.finditer(onclick))
     if tag == "form":
@@ -105,7 +106,7 @@ def _button_only_form_actions(form: Node) -> list[str]:
     form_action = _attr(form, "action")
     submitters = [
         node
-        for node in form.css("button, input[type=submit], input[type=image]")
+        for node in css_in_turn(form, "button", "input[type=submit i]", "input[type=image i]")
         if _attr(node, "type", "submit").lower() in ("submit", "image")
         and "disabled" not in node.attributes
     ]

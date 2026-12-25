@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from selectolax.parser import HTMLParser
+from audit.html_tree import HTMLParser
 
 MIN_BODY_NODE_COUNT = 15
 
@@ -61,6 +61,7 @@ def _has_noscript_meta_refresh(tree: HTMLParser) -> bool:
 
 def _mount_is_empty(tree: HTMLParser) -> bool:
     for mount_id in _SPA_MOUNT_IDS:
+        # As the app's own code looks for it: without a doctype, "#app" finds "App" too.
         node = tree.css_first(f"#{mount_id}")
         if node is None:
             continue

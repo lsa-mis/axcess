@@ -31,6 +31,7 @@ that the page and the address agree. A list of places shows each place's own.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -39,6 +40,7 @@ from threading import Event
 from audit.crawler.start_sign_in import strip_userinfo
 from audit.db.schema import has_column, write_batch
 from audit.extractor.html_images import extract_image_refs
+from audit.html_tree import as_utf_8
 from audit.logging import get_logger
 from audit.protected.redaction import redact_url
 
@@ -176,7 +178,7 @@ def _own_addresses(conn: sqlite3.Connection, page_id: int) -> Iterator[tuple[str
 
     places = conn.execute(
         """
-        SELECT pi.id, pi.position, pi.alt_text, i.has_svg_text,
+        SELECT pi.id, pi.position, pi.alt_text, i.has_svg_text, p.render_mode, p.html_hash,
                COALESCE(NULLIF(p.final_url, ''), p.url_normalized) AS read_at
           FROM page_images pi
           JOIN images i ON i.id = pi.image_id
@@ -187,6 +189,13 @@ def _own_addresses(conn: sqlite3.Connection, page_id: int) -> Iterator[tuple[str
         (page_id,),
     ).fetchall()
     copy = saved_copy(conn, page_id)
+    if copy is not None and places[0]["render_mode"] == "static":
+        code, read_at = copy
+        # Scans without a browser used to keep a page as its server sent it, and
+        # its hash still tells which copy is one. The scan read it in the encoding
+        # that it names, where a letter can also pass for another one in UTF-8.
+        if hashlib.sha256(code).hexdigest() == places[0]["html_hash"]:
+            copy = as_utf_8(code), read_at
     in_code = {ref.position: ref for ref in extract_image_refs(*copy)} if copy else {}
     files_at = Counter(int(p["position"]) for p in places if not p["has_svg_text"])
     # A scan saves the page's drawings after its image files, in their order.
