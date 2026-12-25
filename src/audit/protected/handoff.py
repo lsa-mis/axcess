@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -37,6 +39,23 @@ async def capture_session_storage(page: Page) -> SessionStorage:
     return result
 
 
+@asynccontextmanager
+async def empty_documents(page: Page) -> AsyncIterator[None]:
+    """Meanwhile, every address that ``page`` opens is an empty page of that site.
+
+    The answer comes from here. Nothing is asked of the site, and none of its scripts run.
+    """
+
+    async def empty_document(route: Route) -> None:
+        await route.fulfill(status=200, content_type="text/html", body="<!doctype html>")
+
+    await page.route("**/*", empty_document)
+    try:
+        yield
+    finally:
+        await page.unroute("**/*", empty_document)
+
+
 async def restore_session_storage(page: Page, state: SessionStorage) -> None:
     """Seed storage once through empty, locally fulfilled documents.
 
@@ -48,11 +67,7 @@ async def restore_session_storage(page: Page, state: SessionStorage) -> None:
     if not state:
         return
 
-    async def empty_document(route: Route) -> None:
-        await route.fulfill(status=200, content_type="text/html", body="<!doctype html>")
-
-    await page.route("**/*", empty_document)
-    try:
+    async with empty_documents(page):
         for origin, entries in state.items():
             await page.goto(origin + "/", wait_until="domcontentloaded", timeout=10_000)
             await page.evaluate(
@@ -61,5 +76,3 @@ async def restore_session_storage(page: Page, state: SessionStorage) -> None:
                 entries,
             )
         await page.goto("about:blank", timeout=10_000)
-    finally:
-        await page.unroute("**/*", empty_document)

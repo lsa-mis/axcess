@@ -6,10 +6,16 @@ import asyncio
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+import structlog
 from playwright.async_api import TimeoutError as BrowserTimeout
 
+from audit.analyzer.focus import FocusResult
+from audit.analyzer.interaction import InteractionResult
+from audit.analyzer.interaction.safety import asks_by_itself
+from audit.analyzer.visual import VisualResult
 from audit.crawler import stuck_page
 from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import JsFetcher
@@ -37,9 +43,7 @@ class _Page:
     goto_calls: list[str] = field(default_factory=list)
     closed: bool = False
     url: str = "about:blank"
-    same_document: bool = False
-    reload_status: int = 200
-    reload_calls: int = 0
+    status: int = 200
     main_frame: object = field(default_factory=object)
     #: Listeners still on the tab. A reused tab must not collect them.
     listeners: list[Any] = field(default_factory=list)
@@ -50,19 +54,20 @@ class _Page:
     def remove_listener(self, event: str, listener: Any) -> None:
         self.listeners.remove((event, listener))
 
-    async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
+    async def opener(self) -> None:
+        return None
+
+    async def goto(self, url: str, *, timeout: int, wait_until: str = "load") -> _Response | None:
         assert timeout == 30_000
         assert wait_until == "load"
-        self.goto_calls.append(url)
+        # A browser keeps the page when only the part after the "#" differs.
+        same_document = "#" in url and url.partition("#")[0] == self.url.partition("#")[0]
         self.url = url
         await asyncio.sleep(0)
-        return None if self.same_document else _Response(url)
-
-    async def reload(self, *, timeout: int, wait_until: str) -> _Response:
-        assert timeout == 30_000
-        assert wait_until == "load"
-        self.reload_calls += 1
-        return _Response(self.url, status=self.reload_status)
+        if url == "about:blank":  # Before the next page, or when the pool tries the tab.
+            return None
+        self.goto_calls.append(url)
+        return None if same_document else _Response(url, status=self.status)
 
     async def wait_for_load_state(self, state: str, *, timeout: int) -> None:
         assert state == "networkidle"
@@ -115,8 +120,9 @@ async def test_shared_page_pool_reuses_prepared_tabs_without_opening_new_windows
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [200, 401, 404, 503])
-async def test_same_document_route_uses_real_reload_status(status: int) -> None:
-    page = _Page(same_document=True, reload_status=status)
+async def test_another_route_of_the_same_app_loads_in_full(status: int) -> None:
+    """So it has a status of its own, and the checks see it as a public scan would."""
+    page = _Page(url=f"{APP}/#/home", status=status)
     fetcher = JsFetcher(
         user_agent="test",
         shared_context=_Context(),  # type: ignore[arg-type]
@@ -125,8 +131,115 @@ async def test_same_document_route_uses_real_reload_status(status: int) -> None:
     result = await fetcher.fetch("https://app.example.test/#/projects")
     assert result.status_code == status
     assert result.url.endswith("#/projects")
-    assert page.reload_calls == 1
+    assert page.goto_calls == [result.url]
     assert not page.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends_at", [f"{APP}/#/form", f"{APP}/#/form?token=1"])
+async def test_a_page_is_used_from_the_first_key_press_on(ends_at: str) -> None:
+    """A check that presses keys or moves the focus can be why the page asks for something.
+
+    The form check also opens the page again. By then the page can have an address that
+    a sign-in scan does not open.
+    """
+    page = _Page()
+    request: Any = SimpleNamespace(frame=SimpleNamespace(page=page))
+    by_itself: dict[str, bool] = {}
+
+    def check(name: str, page_goes_to: str = "") -> Any:
+        async def run(tab: _Page, **_options: Any) -> list[Any]:
+            by_itself[name] = await asks_by_itself(request)
+            tab.url = page_goes_to or tab.url
+            return []
+
+        return SimpleNamespace(run=run)
+
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        shared_pages=(page,),  # type: ignore[arg-type]
+        private_context=True,
+        may_open=lambda address: "token" not in address,
+        markup_probe=check("page code"),
+        keyboard_probe=check("keys", page_goes_to=ends_at),
+        form_error_probe=check("forms"),
+    )
+    with structlog.testing.capture_logs() as logs:
+        result = await fetcher.fetch(f"{APP}/form")
+
+    checked = "token" not in ends_at
+    assert by_itself == {"page code": True, "keys": False} | ({"forms": False} if checked else {})
+    assert result.form_check_ran is checked
+    not_run = [entry for entry in logs if entry["event"] == "check.not_run"]
+    assert [entry["check"] for entry in not_run] == ([] if checked else ["forms"])
+    assert "token" not in str(not_run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 404])
+@pytest.mark.parametrize(
+    ("check", "finds"),
+    [
+        ("markup_probe", []),
+        ("keyboard_probe", []),
+        ("focus_probe", FocusResult(findings=[], checked=True)),
+        ("visual_probe", VisualResult([], motion_checked=True, reading_order_checked=False)),
+        ("interaction_probe", InteractionResult()),
+        ("responsive_probe", []),
+    ],
+)
+async def test_a_page_that_no_check_used_may_go_on_by_itself(
+    check: str, finds: Any, status: int
+) -> None:
+    """It may still check its session, with ``/me?key=1``. In a scan with only the checks
+    that read, that was refused until the tab opened the next page."""
+    page = _Page(status=status)
+    probe = AsyncMock()
+    probe.run.return_value = finds
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        shared_pages=(page,),  # type: ignore[arg-type]
+        private_context=True,
+        **{check: probe},
+    )
+    await fetcher.fetch(f"{APP}/page")
+
+    request: Any = SimpleNamespace(frame=SimpleNamespace(page=page))
+    assert probe.run.await_count == (status == 200)
+    uses_the_page = status == 200 and check != "markup_probe"
+    assert await asks_by_itself(request) is not uses_the_page
+
+
+@pytest.mark.asyncio
+async def test_no_check_runs_on_a_page_that_the_scan_may_not_check() -> None:
+    """The site sent the browser on to another website."""
+    page = _Page()
+    probe = AsyncMock()
+    asked: list[str] = []
+
+    def may_check(address: str) -> bool:
+        asked.append(address)
+        page.url = f"{APP}/later"  # A page can move on. What was asked about is what counts.
+        return False
+
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        shared_pages=(page,),  # type: ignore[arg-type]
+        private_context=True,
+        may_check=may_check,
+        axe_analyzer=probe,
+        markup_probe=probe,
+        keyboard_probe=probe,
+        form_error_probe=probe,
+    )
+    result = await fetcher.fetch(f"{APP}/leaves")
+
+    assert probe.run.await_count == 0
+    assert asked == [result.url] == [f"{APP}/leaves"]
+    assert (result.status_code, result.body, result.axe_checked) == (200, b"", None)
 
 
 @dataclass
@@ -147,10 +260,10 @@ class _SignedInTab(_Page):
     troubles: list[str] = field(default_factory=list)
     trouble: str | None = None
 
-    async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
-        if url == "about:blank":  # The pool tries the tab: no page is loaded.
-            return None
+    async def goto(self, url: str, *, timeout: int, wait_until: str = "load") -> _Response | None:
         response = await super().goto(url, timeout=timeout, wait_until=wait_until)
+        if url == "about:blank":
+            return response
         if url in self.holds:
             self.holds[url].started.set()
             await self.holds[url].may_end.wait()
@@ -396,7 +509,7 @@ class _StuckTab(_SignedInTab):
     #: What every load fails with from now on.
     lost: Exception | None = None
 
-    async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
+    async def goto(self, url: str, *, timeout: int, wait_until: str = "load") -> _Response | None:
         response = None
         if self.lost is None:
             response = await super().goto(url, timeout=timeout, wait_until=wait_until)

@@ -297,6 +297,26 @@ async def test_only_a_blocked_page_counts_as_found_when_a_link_is_not_opened(
     assert ctx.summary.pages_skipped_blocked == 1
 
 
+@pytest.mark.parametrize("signed_in", [True, False])
+async def test_a_link_with_a_token_stays_closed_only_behind_a_sign_in(
+    tmp_db: sqlite3.Connection, signed_in: bool
+) -> None:
+    """It counted as a page that could not be loaded, and took a place of the limit."""
+    ctx = _context(tmp_db, _scan(tmp_db))
+    ctx.signed_in = signed_in
+    links = ["accept?token=1", "#/courses?state=MI"]
+    # The crawl's own form of an address: "%3B" was a ";".
+    links.append(url_policy.normalize(f"{SEED}list?view=all;ticket=1").removeprefix(SEED))
+    outcomes = set()
+    for link in links:
+        await orchestrator._consider_url(ctx, SEED + link, depth=1, via="link", source=SEED)
+        known = crawl_coverage.get_known(tmp_db, scan_id=ctx.scan_id, url=SEED + link)
+        outcomes.add(known.outcome if known else "not found")
+
+    assert list(_queued(ctx)) == ([] if signed_in else links)
+    assert outcomes == {"blocked" if signed_in else None}
+
+
 def test_a_retried_redirect_is_not_a_duplicate_of_its_own_row(
     tmp_db: sqlite3.Connection,
 ) -> None:

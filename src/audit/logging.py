@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import sys
+from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,10 @@ import structlog
 _MAX_LOG_BYTES = 5_000_000
 _LOG_BACKUPS = 3
 LOG_FILENAME = "axcess.log"
+
+#: How the log shows a line, for all that one scan does. Unset, as it is. A sign-in scan
+#: sets this (``run_crawl``): its addresses can hold a ticket or a token.
+shown_line: ContextVar[Callable[[str], str] | None] = ContextVar("shown_line", default=None)
 
 
 def configure_logging(verbose: bool = False, log_dir: Path | None = None) -> Path | None:
@@ -59,6 +65,7 @@ def configure_logging(verbose: bool = False, log_dir: Path | None = None) -> Pat
             # No colour: the same rendered line goes to the file, and escape
             # codes there make it unreadable in an editor.
             structlog.dev.ConsoleRenderer(colors=False),
+            _show_line,
         ],
         # Route through stdlib so both handlers above receive every line.
         # structlog's default factory prints directly and bypasses them,
@@ -68,6 +75,16 @@ def configure_logging(verbose: bool = False, log_dir: Path | None = None) -> Pat
         cache_logger_on_first_use=False,
     )
     return log_path
+
+
+def _show_line(_logger: Any, _method: str, line: Any) -> str:
+    """The finished line, as ``shown_line`` wants it.
+
+    Here, and not where a line is written: many steps of a scan name an address, also in
+    the text of an error, and a rule for each of them would miss the next one.
+    """
+    show = shown_line.get()
+    return str(line) if show is None else show(str(line))
 
 
 def get_logger(name: str | None = None) -> Any:

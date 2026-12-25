@@ -53,7 +53,7 @@ from audit.analyzer.forms.base import (
     skip_reason,
 )
 from audit.analyzer.interaction.probe import DEFAULT_BLOCKED_LABELS
-from audit.analyzer.interaction.safety import Submission, exploration_guard
+from audit.analyzer.interaction.safety import Submission, exploration_guard, open_page
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -729,10 +729,7 @@ class ErrorIdentificationProbe:
             # a form on a timer may have locked itself. Only when a form will
             # be pressed, or a field was changed, which can turn a form that
             # looked filled in back into one to press.
-            try:
-                await page.goto(pinned, wait_until="load", timeout=15000)
-            except Exception as exc:
-                self._not_run(page, "Reloading the page before the next form", exc)
+            if not await self._reload(page, pinned):
                 return
             # The forms just planned are this page's own: plan them again,
             # once the page has built them again.
@@ -758,10 +755,7 @@ class ErrorIdentificationProbe:
             if attempted:
                 # Start from the page as it first loaded, not as the last
                 # attempt left it. Outside the guard, which blocks navigation.
-                try:
-                    await page.goto(pinned, wait_until="load", timeout=15000)
-                except Exception as exc:
-                    self._not_run(page, "Reloading the page before the next form", exc)
+                if not await self._reload(page, pinned):
                     return
                 await self._wait_for_forms(page, {self._key(info)})
             attempted += 1
@@ -810,6 +804,15 @@ class ErrorIdentificationProbe:
                         reply_status=outcome.reply_status,
                         reply_title=outcome.reply_title[:80],
                     )
+
+    async def _reload(self, page: Page, address: str) -> bool:
+        """Load the page as it first was. False, and noted in the log, if that fails."""
+        try:
+            await open_page(page, address, timeout_ms=15000)
+        except Exception as exc:
+            self._not_run(page, "Reloading the page before the next form", exc)
+            return False
+        return True
 
     async def _wait_for_forms(self, page: Page, keys: Set[str]) -> None:
         """After a reload, wait until the page has built ``keys`` again.

@@ -104,6 +104,7 @@ from audit.linked_files import hidden_links as hidden_links_module
 from audit.linked_files.google_session import GoogleBrowserSession
 from audit.logging import configure_logging, get_logger
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
+from audit.protected.egress import may_hold_secret
 from audit.protected.models import ProtectedScanStatus, normalize_exact_https_origin
 from audit.protected.repository import (
     ProtectedDataError,
@@ -509,6 +510,7 @@ class LocalLoginScanRequest(BaseModel):
                 self.search,
                 seed_url=self.seed_url,
                 whole_host=self.whole_host,
+                signed_in=True,
             )
             if refusal:
                 raise ValueError(refusal)
@@ -995,6 +997,7 @@ def _search_setup_refusal(
     seed_url: str,
     whole_host: bool,
     static_only: bool = False,
+    signed_in: bool = False,
 ) -> str:
     """Return the one setting that makes a configured search unusable.
 
@@ -1014,6 +1017,15 @@ def _search_setup_refusal(
             "Search page URL: must be a full http:// or https:// address inside this "
             "scan's scope, or blank to search the starting page. Search words belong "
             "in a search field value, not here."
+        )
+    if signed_in and search.page_url and may_hold_secret(url_policy.normalize(search.page_url)):
+        # Said here, before the person signs in. The scan opens no such page
+        # (``create_shared_js_fetcher``), so it would search nothing. The starting page is
+        # fine: the scan takes such a part out of its address (``enter_scan_mode``).
+        return (
+            "Search page URL: a sign-in scan opens no address with a part such as "
+            "?state= or ?token=, which can hold a secret. Leave that part out, or leave "
+            "this blank to search the starting page."
         )
     return ""
 

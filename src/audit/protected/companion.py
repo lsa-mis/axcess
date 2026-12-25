@@ -56,7 +56,13 @@ from audit.crawler.stuck_page import PageGivenUpError
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
 from audit.html_tree import HTMLParser, link_attribute
-from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
+from audit.protected.egress import (
+    EgressViolation,
+    ProtectedEgressPolicy,
+    may_hold_secret,
+    without_secrets,
+)
+from audit.protected.handoff import empty_documents
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
     COMPANION_VERSION,
@@ -513,8 +519,9 @@ class _ProtectedBrowserCrawler:
         # all if it leaves out links to the landed page: out of scope, that page
         # would yield a zero-page scan, and a delete page would be opened again.
         # The seed is not checked. The auditor chose it, and the sign-in window
-        # has opened it already.
-        self._entry_url = work.seed_url
+        # has opened it already. Only what can be a secret is left out, as it is
+        # of the landed page.
+        self._entry_url = without_secrets(work.seed_url)
         if entry_url is not None:
             landed_on = url_policy.without_anchor(entry_url)
             if self._may_open(landed_on):
@@ -583,6 +590,7 @@ class _ProtectedBrowserCrawler:
             focus_probe=focus,
             capture_screenshots=False,
             max_rendered_html_chars=_MAX_RENDERED_HTML_CHARS,
+            may_check=self._is_in_scan,
         )
         local_ai = await self._open_local_ai()
         queue: deque[tuple[str, int]] = deque([(self._entry_url, 0)])
@@ -728,17 +736,40 @@ class _ProtectedBrowserCrawler:
         Without its anchor: a page with tabs adds one to its own address, and a
         sign-in can leave a token there, so the policy refuses every address that
         has one. That ended the whole scan (until 2026-12-24).
+
+        The policy does not look inside a value, because a person can type a start
+        address such as "/login?next=...". The scan opens no other one that has a
+        secret there.
         """
-        return self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
+        address = self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
+        if may_hold_secret(address):
+            raise EgressViolation("sensitive_query_parameter")
+        return address
+
+    def _is_in_scan(self, landed: str) -> bool:
+        """Whether the page that the browser ended on is one of the approved site.
+
+        Asked before the checks start: a redirect can lead to another website, and a
+        check would press keys there. ``_validate_page_result`` then ends the scan.
+        """
+        try:
+            self._page_address(without_secrets(landed))
+        except EgressViolation:
+            return False
+        return True
 
     def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> FetchResult:
+        landed = url_policy.without_anchor(result.url)
         try:
             self._target_policy.validate_page_url(requested_url)
-            return replace(result, url=self._page_address(result.url))
+            checked = self._page_address(without_secrets(landed))
         except EgressViolation as exc:
             raise UnsafeProtectedNavigationError(
                 "The protected browser attempted to leave the approved target scope."
             ) from exc
+        # A page can move by itself to an address that the scan would not open. That stays
+        # whole, in memory only: /courses?state=MI and /courses?state=OH are two pages.
+        return replace(result, url=landed if may_hold_secret(landed) else checked)
 
     async def _build_alfa(self) -> AlfaWorker:
         availability = alfa_availability()
@@ -903,17 +934,17 @@ class _ProtectedBrowserCrawler:
 
         ``APIResponse.body()`` buffers an entire response before Axcess can
         apply a byte limit, so it is unsafe for a controlled account facing a
-        malicious or broken image server. Use a fresh page on the approved
-        target origin and a ``ReadableStream`` reader instead. The browser
-        cancels the reader as soon as the cap is exceeded; redirects are
-        refused rather than followed. CDN images are deliberately skipped in
-        this first protected release because a target-origin page cannot read
-        a cross-origin response safely without relaxing CORS or copying
-        authenticated state into another HTTP client.
+        malicious or broken image server. Use a fresh, empty page on the
+        approved target origin (``empty_documents``) and a ``ReadableStream``
+        reader instead. The browser cancels the reader as soon as the cap is
+        exceeded; redirects are refused rather than followed. CDN images are
+        deliberately skipped in this first protected release because a
+        target-origin page cannot read a cross-origin response safely without
+        relaxing CORS or copying authenticated state into another HTTP client.
         """
         try:
             current = self._target_policy.validate_url(url).url
-            source_page = self._target_policy.validate_page_url(page_url).url
+            source_page = self._target_policy.validate_page_url(without_secrets(page_url)).url
         except EgressViolation as exc:
             raise CompanionError(
                 "Protected image URL is outside the approved target scope."
@@ -921,11 +952,12 @@ class _ProtectedBrowserCrawler:
         page: Any = None
         try:
             page = await self._session.context.new_page()
-            await page.goto(
-                source_page,
-                timeout=_NAVIGATION_TIMEOUT_MS,
-                wait_until="domcontentloaded",
-            )
+            async with empty_documents(page):
+                await page.goto(
+                    source_page,
+                    timeout=_NAVIGATION_TIMEOUT_MS,
+                    wait_until="domcontentloaded",
+                )
             response = await page.evaluate(
                 """async ({ url, maxBytes }) => {
                     try {
