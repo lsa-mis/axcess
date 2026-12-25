@@ -179,6 +179,10 @@ a source says that the video cannot be paused, or not easily, but the page has a
 button that works by keyboard: kite-surfers.de, drfz.de, asalaser.com and
 agglo-fecampcauxlittoral.fr.
 
+The check was changed a little after these visits, and the pages were not visited
+again. On saved copies of the same pages, opened offline, the changed check gives the
+same answers, but for gobelins.fr: its video does not play in the copy.
+
 Before that day the check reported every video it looked at as a failure, the 3
 with a working button too, and it did not look at a video that a script starts.
 It also lost a video at the top of a long page, because the keyboard check, which

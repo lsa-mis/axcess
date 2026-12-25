@@ -602,9 +602,9 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
   script starts it before anyone presses a key or scrolls.
 - A video of 5 seconds or less is reported only when it repeats. WCAG allows
   movement that stops within 5 seconds.
-- A slideshow can play the videos of all its slides at the same time. Axcess
-  judges only the one in the slide that shows. Look at the other slides
-  yourself.
+- Axcess judges only a video that shows. A slideshow can play the videos of all
+  its slides at the same time, and a closed panel can hold a video too. Look at
+  the other slides, and open the panels, yourself.
 - A video with a pause button is not reported. The button must say pause or
   stop, and people must be able to see it and reach it with the Tab key. It
   must be on or beside the video, or linked to it in the page code

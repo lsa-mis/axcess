@@ -907,15 +907,16 @@ WRITTEN = [
         id="the name of the video",
     ),
     pytest.param(
-        _hero(_button("Pause the tour"), video='autoplay muted title="Our"'),
-        ["subject"],
-        id="only letters of the video's name",
-    ),
-    pytest.param(
         _hero("", video='autoplay muted title="Campus tour"')
         + _button("Stop campus tour", style="margin:70px"),
         ["elsewhere"],
         id="the name of the video, from far away",
+    ),
+    pytest.param(
+        _hero("", video='autoplay muted title="Art"')
+        + _button("Stop the party", style="margin:70px"),
+        ["none"],
+        id="only letters of the video's name",
     ),
     pytest.param(
         _hero(

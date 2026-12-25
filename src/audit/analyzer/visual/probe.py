@@ -104,26 +104,12 @@ const look = async (everyMedia, byItself) => {
   };
   const active = (media) => !media.paused && !media.ended && media.readyState >= 2 &&
     advanced(media) > 0.05;
-  // How much of a video's width the page shows. A slideshow can play the videos of all its
-  // slides, and cuts off the ones beside the slide it shows (asalaser.com).
-  const shownWidth = (media) => {
-    let left = 0, right = innerWidth;
-    for (let box = media; box && !box.matches('body, html');) {
-      const {overflowX, position} = getComputedStyle(box);
-      if (box === media || overflowX !== 'visible') {
-        const edges = box.getBoundingClientRect();
-        left = Math.max(left, edges.left);
-        right = Math.min(right, edges.right);
-      }
-      box = ['absolute', 'fixed'].includes(position) ? box.offsetParent : box.parentElement;
-    }
-    return right - left;
-  };
+  // A slideshow can play the videos of all its slides, and only one of them shows
+  // (asalaser.com).
   const visible = (media) => {
-    const rect = media.getBoundingClientRect();
     const style = getComputedStyle(media);
-    return shownWidth(media) > 2 && rect.height > 2 && style.display !== 'none' &&
-      style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+    return shownPart(media, true).every(([from, to]) => to - from > 2) &&
+      style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
   };
   const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
   const candidates = everyMedia.filter((media) => {

@@ -198,18 +198,17 @@ PAUSE_CONTROL_JS = r"""
     MAY_TALK.test(text.split(PAUSE)[0]);
   // A slideshow, as pages call one in a name, a class, an id or a label.
   const SLIDES = /carousel|slider|slides|slide[ -]show|swiper|slick|splide|marquee|(?<!s)ticker/i;
-  // The name a page gives the media itself. Not its text, which is for browsers
-  // that cannot play it.
-  const titleOf = media => labelledBy(media) || squash(media.getAttribute('aria-label')) ||
-    squash(media.getAttribute('title'));
-  // What a name says besides that: "Pause the" of "Pause the product walkthrough".
-  // The video's own name can hold any word, and be a question ("Why work here?").
-  const besides = (text, media) => {
-    const own = titleOf(media).split(/[^\p{L}\p{N}?]+/u).filter(Boolean)
+  // How to find the name a page gives the media itself. Not its text, which is for browsers
+  // that cannot play it. The name can hold any word, and be a question ("Why work here?").
+  const ownName = once(media => {
+    const name = labelledBy(media) || squash(media.getAttribute('aria-label')) ||
+      squash(media.getAttribute('title'));
+    const words = name.split(/[^\p{L}\p{N}?]+/u).filter(Boolean)
       .map(word => word.replaceAll('?', '\\?')).join('[^\\p{L}\\p{N}?]+');
-    return own ? text.replace(
-      new RegExp('(?<![\\p{L}\\p{N}])' + own + '(?![\\p{L}\\p{N}])', 'giu'), ' ') : text;
-  };
+    return words && new RegExp('(?<![\\p{L}\\p{N}])' + words + '(?![\\p{L}\\p{N}])', 'giu');
+  });
+  // What a text says besides that: "Pause the" of "Pause the product walkthrough".
+  const besides = (text, media) => ownName(media) ? text.replace(ownName(media), ' ') : text;
   const saysItsName = (text, media) => besides(text, media) !== text;
   // A button that starts and stops can keep one name, whatever the video does.
   // "Toggle navigation" is a menu.
@@ -289,16 +288,18 @@ PAUSE_CONTROL_JS = r"""
     return out;
   };
   // What is left of one side of an element, [from, to], in a box that cuts it off. What is
-  // outside a box that scrolls can be scrolled into it.
-  const cut = (side, from, to, overflow) => overflow === 'visible' ? side
-    : /auto|scroll/.test(overflow) && (side[1] <= from || side[0] >= to) ? [from, to]
+  // outside a box that scrolls can be scrolled into it, but it does not show "now".
+  const cut = (side, from, to, overflow, now) => overflow === 'visible' ? side
+    : !now && /auto|scroll/.test(overflow) && (side[1] <= from || side[0] >= to) ? [from, to]
     : [Math.max(side[0], from), Math.min(side[1], to)];
   // The part of an element that the boxes around it leave to be seen: across, and down.
-  const shownPart = el => {
+  // "now" leaves out what is beside the window or a box that scrolls: the motion check asks
+  // which slide of a slideshow shows. A page is read downwards, so that way all counts.
+  const shownPart = (el, now) => {
     const r = el.getBoundingClientRect();
     let across = [r.left, r.right], down = [r.top, r.bottom], placed = el;
     const crop = (left, right, top, bottom, style) => {
-      across = cut(across, left, right, style?.overflowX);
+      across = cut(across, left, right, style?.overflowX, now);
       down = cut(down, top, bottom, style?.overflowY);
     };
     for (const box of above(el)) {
@@ -320,7 +321,7 @@ PAUSE_CONTROL_JS = r"""
     // People can scroll to the right and down, but nothing that is fixed to the window.
     if (getComputedStyle(placed).position === 'fixed' && !placed.offsetParent) {
       crop(0, innerWidth, 0, innerHeight);
-    } else crop(-scrollX, Infinity, -scrollY, Infinity);
+    } else crop(now ? 0 : -scrollX, now ? innerWidth : Infinity, -scrollY, Infinity);
     return [across, down];
   };
   const seen = once(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&

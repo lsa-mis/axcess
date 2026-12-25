@@ -502,6 +502,61 @@ async def test_only_the_slide_that_shows_is_judged(page) -> None:  # type: ignor
     assert [f.rule_id for f in (await VisualProbe().run(page)).findings] == [RULE_MOTION_UNCLEAR]
 
 
+@pytest.mark.parametrize(
+    ("around", "reported"),
+    [
+        pytest.param(
+            "<div style='display:flex;width:800px;overflow-x:auto'>%s%s</div>",
+            ["video#one"],
+            id="a slide to scroll to",
+        ),
+        pytest.param(
+            "<style>body{overflow-x:hidden}</style><div style='display:flex;gap:700px'>%s%s</div>",
+            ["video#one"],
+            id="a slide beside the window",
+        ),
+        pytest.param(
+            """<x-show>%s%s</x-show><script>customElements.define('x-show', class extends
+            HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML =
+            '<div style="width:800px;overflow:hidden"><p style="display:flex"><slot></p></div>'
+            }})</script>""",
+            ["video#one"],
+            id="a slide in a web component",
+        ),
+        pytest.param(
+            "%s<div style='height:0;overflow:hidden'>%s</div>",
+            ["video#one"],
+            id="a closed panel",
+        ),
+        # People read a page downwards, so they come to this one.
+        pytest.param(
+            "<main style='display:block;height:300px;overflow-y:auto'>%s%s</main>",
+            ["video#one", "video#two"],
+            id="further down a page that scrolls in a box",
+        ),
+    ],
+)
+@pytest.mark.asyncio(loop_scope="module")
+async def test_only_a_video_that_shows_is_reported(  # type: ignore[no-untyped-def]
+    page, around: str, reported: list[str]
+) -> None:
+    """The page plays both of its videos."""
+    video = f"""<video id="%s" muted loop src="{_clip("video", "tide-gauge.webm")}"
+        style="flex:0 0 800px;width:800px;height:300px"></video>"""
+    await page.set_content(
+        "<!doctype html><html lang=en><body>"
+        + around % (video % "one", video % "two")
+        + "<script>for (const video of document.querySelectorAll('video')) video.play()</script>"
+    )
+    await page.wait_for_function(
+        "() => [...document.querySelectorAll('video')].every(m => m.currentTime > 0)"
+    )
+    found = (await VisualProbe().run(page)).findings
+    assert [(f.rule_id, f.target_selector) for f in found] == [
+        (RULE_MOTION_NO_PAUSE, selector) for selector in reported
+    ]
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_page_that_moved_on_has_nothing_noted(page) -> None:  # type: ignore[no-untyped-def]
     """It loaded another document after the note was taken. Whether its video started by
