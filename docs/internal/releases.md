@@ -76,8 +76,10 @@ order:
 6. Bundle Tesseract [OCR](../glossary.md#ocr) into `desktop/ocr-runtime`.
    macOS installs it with Homebrew and runs
    `desktop/scripts/bundle-tesseract-macos.sh`. Windows installs it with
-   Chocolatey and runs `desktop/scripts/bundle-tesseract-windows.ps1`. Linux
-   installs it with apt and runs `desktop/scripts/bundle-tesseract-linux.sh`.
+   Chocolatey and runs `desktop/scripts/bundle-tesseract-windows.ps1`, which
+   downloads the English language data itself, checked by SHA-256, because
+   Tesseract's installer can leave it out without an error. Linux installs it
+   with apt and runs `desktop/scripts/bundle-tesseract-linux.sh`.
 7. Freeze the Python backend with PyInstaller (`desktop/backend.spec`) into
    `desktop/backend-dist`.
 8. Package with Electron Forge. macOS runs `npm run make` with up to three
