@@ -37,7 +37,7 @@ async def test_each_form_locator_matches_one_form(browser) -> None:  # type: ign
     )
     try:
         await page.goto("http://twins.test/")
-        results = await ErrorIdentificationProbe().run(page)
+        results = (await ErrorIdentificationProbe().run(page)).findings
         selectors = [r.selector for r in results]
         assert len(selectors) == 2 and selectors[0] != selectors[1], selectors
         for selector in selectors:

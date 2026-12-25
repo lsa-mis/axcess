@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.keyboard.base import (
     RULE_IFRAME,
     RULE_NO_ESCAPE,
@@ -147,7 +148,7 @@ class KeyboardProbe:
     # protected companion opts into terse, non-evidence diagnostics instead.
     suppress_diagnostics: bool = False
 
-    async def run_after_click(self, page: Page) -> list[KeyboardTrap]:
+    async def run_after_click(self, page: Page) -> ProbeResult[KeyboardTrap]:
         """The Tab walk inside what a click opened (``audit.analyzer.revealed``).
 
         Starts at the first thing there that takes focus, and ends once Tab has
@@ -162,26 +163,25 @@ class KeyboardProbe:
         try:
             stops = await page.evaluate(_FOCUS_REVEALED_JS)
             if not stops:
-                return []
+                return ProbeResult([])
             limit = min(int(stops), self.max_focusable) * 2 + 4
-            return await self._walk(page, limit, after_click=True)
+            return ProbeResult(await self._walk(page, limit, after_click=True))
         except Exception as exc:
             self._log_failure("tab_walk", exc, page=page)
-            return []
+            return ProbeResult([], checked=False)
 
-    async def run(self, page: Page) -> list[KeyboardTrap]:
-        """Probe ``page`` for keyboard traps. Returns a (possibly empty) list.
+    async def run(self, page: Page) -> ProbeResult[KeyboardTrap]:
+        """Probe ``page`` for keyboard traps.
 
         Safe to call from inside ``JsFetcher.fetch``, operates on the
         live page before the context closes. Never raises; any failure
-        logs at WARNING and returns the findings collected so far.
+        logs at WARNING, and the page does not count as checked.
         """
-        findings: list[KeyboardTrap] = []
         try:
-            findings.extend(await self._probe_tab_walk(page))
+            return ProbeResult(await self._probe_tab_walk(page))
         except Exception as exc:
             self._log_failure("tab_walk", exc, page=page)
-        return findings
+            return ProbeResult([], checked=False)
 
     # -----------------------------------------------------------------
     # Check 1, Tab walk.
@@ -219,15 +219,15 @@ class KeyboardProbe:
     async def _walk(
         self, page: Page, max_tabs: int, *, after_click: bool = False
     ) -> list[KeyboardTrap]:
-        """Press Tab up to ``max_tabs`` times from where focus is now."""
+        """Press Tab up to ``max_tabs`` times from where focus is now.
+
+        Raises when a key press fails: the walk then says nothing about the rest of
+        the page, and there is no trap to lose, because the first one ends the walk.
+        """
         last_id: int | None = None
         stuck_count = 0
         for _ in range(max_tabs):
-            try:
-                await press_key(page, "Tab")
-            except Exception as exc:
-                self._log_failure("tab_press", exc, page=page)
-                break
+            await press_key(page, "Tab")
             sig = await self._active_element_signature(page)
             if sig is None:
                 # The page detached / navigated away. Stop cleanly.
@@ -320,11 +320,7 @@ class KeyboardProbe:
         an automated SC 2.1.2 review lead from this observation.
         """
         for _ in range(self.stuck_threshold):
-            try:
-                await press_key(page, "Shift+Tab")
-            except Exception as exc:
-                self._log_failure("reverse_tab_press", exc, page=page)
-                return False
+            await press_key(page, "Shift+Tab")
             sig = await self._active_element_signature(page)
             if sig is None or sig.get("opaque") == "true":
                 return False

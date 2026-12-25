@@ -234,15 +234,17 @@ files, and whichever is merged later has to be fitted to the other:
 - Pull requests #175 (`js_fetcher.py`, `companion.py`) and #179
   (`js_fetcher.py`, `session.py`), open on 2026-12-25.
 
-## Decision for the developer
+## Decided: a failed check does not count
 
-Found by reading the code for this plan, and not reproduced in a scan.
+Decided by the developer on 2026-12-25. A page counts as checked only when the
+check gave an answer there. Before, a page where the keyboard, zoom and layout,
+or page code check failed still counted, and so did one where the form error
+check ran out of time. What a check found before it failed is kept.
 
-1. **A failed check can count as done.** When the keyboard, zoom and layout,
-   or page code check fails on a page, the log says so, but the report still
-   counts the page as checked. Focus and motion do not do this. Proposed: count
-   a page only when the check gave an answer. Counts in new reports can then be
-   lower than in old ones.
+Counts in new reports can be lower than in old ones. A new report stores
+`counts_answers_version`, so Compare reports trusts its counts and still says
+"tried" for an older one (`counted_tries_until` in a check's `check.json`). An
+older report that is continued stays without the mark.
 
 A second fault, that the motion check could log a page's address in a sign-in
 scan, is fixed (4405194d).
@@ -259,4 +261,4 @@ scan, is fixed (4405194d).
 | Part two: each check holds its words | done (59e1b12f) |
 | Part two: the settings and the screens read the list | done (747eaa63) |
 | 6. Guide and tests | done; the tests have not been run |
-| Decision above | open |
+| A failed check does not count | done |

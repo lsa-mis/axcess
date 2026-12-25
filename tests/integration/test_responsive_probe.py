@@ -77,7 +77,7 @@ async def page(browser):  # type: ignore[no-untyped-def]
 async def test_clean_page_has_no_findings(page) -> None:  # type: ignore[no-untyped-def]
     """A fluid page must produce zero findings from all three checks."""
     await page.goto(_file_url("clean.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert findings == [], "Expected zero findings on the clean fixture, got: " + ", ".join(
         f"{f.rule_id} on {f.target_selector}" for f in findings
     )
@@ -108,7 +108,7 @@ async def test_text_hidden_on_purpose_is_not_reported(page) -> None:  # type: ig
         }"""
     )
     assert box == [1, True], f"fixture no longer has the 1px box with wider text: {box}"
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert findings == [], "hidden text reported as cut off: " + ", ".join(
         f"{f.rule_id} on {f.target_selector}" for f in findings
     )
@@ -129,7 +129,7 @@ async def test_text_cut_off_at_every_size_is_not_a_zoom_or_spacing_finding(page)
         })"""
     )
     assert cut_off_at_normal_size == [True, True], "fixture boxes no longer cut off their text"
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert findings == [], "reported text that zoom and spacing did not cut off: " + ", ".join(
         f"{f.rule_id} on {f.target_selector}" for f in findings
     )
@@ -138,7 +138,7 @@ async def test_text_cut_off_at_every_size_is_not_a_zoom_or_spacing_finding(page)
 async def test_message_removed_before_the_comparison_is_not_reported(page) -> None:  # type: ignore[no-untyped-def]
     """An element that is gone cannot be compared, and must not break the run."""
     await page.goto(_file_url("zoom_clipped_then_removed.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert await page.evaluate("document.getElementById('passing-message')") is None, (
         "fixture did not remove its message, so the test covered nothing"
     )
@@ -153,7 +153,7 @@ async def test_message_removed_before_the_comparison_is_not_reported(page) -> No
 async def test_detects_reflow_overflow_at_320(page) -> None:  # type: ignore[no-untyped-def]
     """A fixed 900px container → responsive-reflow-overflow, only."""
     await page.goto(_file_url("reflow_overflow.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     rules = {f.rule_id for f in findings}
     assert RULE_REFLOW in rules, f"reflow not detected; got {rules}"
     # The offender should be named (the fixed-width div, not just html).
@@ -172,7 +172,7 @@ async def test_detects_reflow_overflow_at_320(page) -> None:  # type: ignore[no-
 async def test_detects_text_clipping_at_zoom_proxy(page) -> None:  # type: ignore[no-untyped-def]
     """A vw-sized nowrap box that clips only at 640px → text-clipped, only."""
     await page.goto(_file_url("zoom_clipped.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     rules = {f.rule_id for f in findings}
     assert RULE_TEXT_CLIPPED in rules, f"zoom clipping not detected; got {rules}"
     clipped = [f for f in findings if f.rule_id == RULE_TEXT_CLIPPED]
@@ -192,7 +192,7 @@ async def test_detects_real_clipping_on_a_page_with_hidden_text(page) -> None:  
     crowd out both real problems.
     """
     await page.goto(_file_url("zoom_clipped_among_hidden.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert {f.rule_id for f in findings} == {RULE_TEXT_CLIPPED}, [
         f"{f.rule_id} on {f.target_selector}" for f in findings
     ]
@@ -212,7 +212,7 @@ async def test_detects_real_clipping_on_a_page_with_hidden_text(page) -> None:  
 async def test_detects_clipping_under_text_spacing_override(page) -> None:  # type: ignore[no-untyped-def]
     """A height-locked overflow-hidden box → spacing-clipped, only."""
     await page.goto(_file_url("spacing_clipped.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     rules = {f.rule_id for f in findings}
     assert RULE_SPACING_CLIPPED in rules, f"spacing clip not detected; got {rules}"
     clipped = [f for f in findings if f.rule_id == RULE_SPACING_CLIPPED]
@@ -237,7 +237,7 @@ async def test_visually_hidden_text_is_not_clipping(page) -> None:  # type: igno
     hidden label and hidden text in a hidden container must all stay quiet.
     """
     await page.goto(_file_url("sr_only.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert findings == [], "Visually hidden text was reported: " + ", ".join(
         f"{f.rule_id} on {f.target_selector}" for f in findings
     )
@@ -246,7 +246,7 @@ async def test_visually_hidden_text_is_not_clipping(page) -> None:  # type: igno
 async def test_skip_link_clipped_while_focused_is_reported(page) -> None:  # type: ignore[no-untyped-def]
     """A skip link still cut off while it has focus is a real failure."""
     await page.goto(_file_url("skip_link_clipped.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     clipped = [f for f in findings if f.rule_id == RULE_TEXT_CLIPPED]
     assert any("skip" in f.target_selector for f in clipped), (
         "Expected a#skip to be named; got " + str([f.target_selector for f in findings])
@@ -273,17 +273,15 @@ async def test_screenshots_are_taken_while_the_failure_holds(page) -> None:  # t
         return b"png:" + selector.encode()
 
     await page.goto(_file_url("zoom_clipped.html"))
-    zoom = [
-        f for f in await ResponsiveProbe().run(page, shot=shot) if f.rule_id == RULE_TEXT_CLIPPED
-    ]
+    found = (await ResponsiveProbe().run(page, shot=shot)).findings
+    zoom = [f for f in found if f.rule_id == RULE_TEXT_CLIPPED]
     assert zoom and all(f.screenshot == b"png:" + f.target_selector.encode() for f in zoom)
     assert {w for sel, w, _ in taken if "vw-box" in sel} == {640}
 
     taken.clear()
     await page.goto(_file_url("spacing_clipped.html"))
-    spacing = [
-        f for f in await ResponsiveProbe().run(page, shot=shot) if f.rule_id == RULE_SPACING_CLIPPED
-    ]
+    found = (await ResponsiveProbe().run(page, shot=shot)).findings
+    spacing = [f for f in found if f.rule_id == RULE_SPACING_CLIPPED]
     assert spacing and all(f.screenshot for f in spacing)
     # Taken with the spacing stylesheet applied (line-height 1.5 of 16px).
     assert all(lh == "24px" for sel, _, lh in taken if "tight-box" in sel), taken
@@ -299,7 +297,7 @@ async def test_screenshots_are_taken_while_the_failure_holds(page) -> None:  # t
 async def test_finding_repo_kwargs_shape(page) -> None:  # type: ignore[no-untyped-def]
     """to_repo_kwargs() carries the pipeline + SC the Issues view needs."""
     await page.goto(_file_url("reflow_overflow.html"))
-    findings = await ResponsiveProbe().run(page)
+    findings = (await ResponsiveProbe().run(page)).findings
     assert findings
     kwargs = findings[0].to_repo_kwargs()
     assert kwargs["pipeline"] == "responsive"

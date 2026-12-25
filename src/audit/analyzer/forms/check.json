@@ -3,7 +3,7 @@
   "setting": "form_error_checks_enabled",
   "form_field": "skip_forms",
   "off_unless_chosen": true,
-  "counts_tries": true,
+  "counted_tries_until": "counts_answers_version",
   "counted_since": "form_check_coverage_version",
   "code_kept": 600
 }

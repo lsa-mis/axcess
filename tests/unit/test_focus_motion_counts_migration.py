@@ -64,10 +64,18 @@ def test_forward_rollback_forward_and_counting(tmp_db: sqlite3.Connection) -> No
     ],
     ids=["counted from the start", "begun before the counts", "no page yet"],
 )
+@pytest.mark.parametrize("mark", [MARK, "counts_answers_version"])
 def test_a_continued_scan_says_whether_its_counts_are_whole(
-    tmp_db: sqlite3.Connection, stored: dict[str, object], has_pages: bool, keeps_the_mark: bool
+    tmp_db: sqlite3.Connection,
+    mark: str,
+    stored: dict[str, object],
+    has_pages: bool,
+    keeps_the_mark: bool,
 ) -> None:
-    assert json.loads(config_json_for_scan(CrawlConfig(seed_url=SEED)))[MARK] == 1
+    """``counts_answers_version`` says that a page where a check failed was never counted,
+    which is not true of a report whose first pages were counted the old way."""
+    stored = {mark: 1} if stored else {}
+    assert json.loads(config_json_for_scan(CrawlConfig(seed_url=SEED)))[mark] == 1
     scan = _scan(tmp_db, stored)
     if has_pages:
         tmp_db.execute(
@@ -78,4 +86,4 @@ def test_a_continued_scan_says_whether_its_counts_are_whole(
     config = json.loads(
         tmp_db.execute("SELECT config_json FROM scans WHERE id = ?", (scan,)).fetchone()[0]
     )
-    assert (MARK in config) is keeps_the_mark
+    assert (mark in config) is keeps_the_mark

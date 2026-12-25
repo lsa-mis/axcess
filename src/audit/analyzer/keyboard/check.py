@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Self
 
-from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Found, Setup, Visit
+from audit.analyzer.browser_check import BrowserCheck, CheckResult, Setup, Visit
 from audit.analyzer.keyboard.probe import KeyboardProbe
 
 if TYPE_CHECKING:
@@ -34,6 +34,4 @@ class KeyboardCheck(BrowserCheck):
 
     async def run(self, page: Page, visit: Visit) -> CheckResult:
         run = self.probe.run_after_click if visit.in_state else self.probe.run
-        # Counted where it was tried, also when it failed there
-        # (``comparison._COUNTS_ATTEMPTS`` says so in Compare reports).
-        return CheckResult(tuple(Found(item) for item in await run(page)), answered=(PAGES,))
+        return CheckResult.of(await run(page))

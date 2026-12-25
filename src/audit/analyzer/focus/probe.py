@@ -66,6 +66,7 @@ from typing import Any
 from playwright.async_api import Page
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.focus.base import (
     RULE_FOCUS_OBSCURED,
     RULE_POSITIVE_TABINDEX,
@@ -469,19 +470,6 @@ def _direction_phrases(raw: Any) -> tuple[str, str]:
     return _DIRECTION_PHRASES.get(tuple(seen), _DIRECTION_PHRASES[("forward", "backward")])
 
 
-@dataclass(frozen=True)
-class FocusResult:
-    """What the focus check found on one page, and whether it gave an answer.
-
-    ``checked`` is False when one of its two parts failed, or ran out of time
-    before the end of the page, so a report never counts that page as checked.
-    What the check did find there is still true, and is kept.
-    """
-
-    findings: list[FocusFinding]
-    checked: bool
-
-
 @dataclass
 class FocusProbe:
     """Runs the SC 2.4.11 focus-obscured check against a live page."""
@@ -491,7 +479,7 @@ class FocusProbe:
     # can include an authenticated route or page-provided diagnostic.
     suppress_diagnostics: bool = False
 
-    async def run(self, page: Page) -> FocusResult:
+    async def run(self, page: Page) -> ProbeResult[FocusFinding]:
         """Run both focus checks. Never raises, each check is isolated so
         one failing doesn't lose the other's findings."""
         findings: list[FocusFinding] = []
@@ -506,7 +494,7 @@ class FocusProbe:
         except Exception as exc:
             checked = False
             self._log_failure("tabindex", exc, page=page)
-        return FocusResult(findings, checked)
+        return ProbeResult(findings, checked)
 
     def _log_failure(self, check: str, exc: Exception, *, page: Any = None) -> None:
         """Log, as ``check.not_run``, which part of the check failed and why."""

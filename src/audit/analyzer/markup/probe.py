@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.markup.base import (
     MAX_SNIPPET_CHARS,
@@ -391,14 +392,16 @@ class MarkupProbe:
     # carry an authenticated route or page text (as the focus check).
     suppress_diagnostics: bool = False
 
-    async def run(self, page: Page) -> list[MarkupFinding]:
+    async def run(self, page: Page) -> ProbeResult[MarkupFinding]:
         """Run each rule. Never raises: each rule is isolated, so one that
         fails does not lose the others' occurrences."""
         findings: list[MarkupFinding] = []
+        checked = True
         for rule_id, body in _RULE_JS.items():
             try:
                 findings.extend(await self._run_rule(page, rule_id, body))
             except Exception as exc:
+                checked = False
                 protected = self.suppress_diagnostics
                 check_log.not_run(
                     "markup",
@@ -410,7 +413,7 @@ class MarkupProbe:
                         f"The page code check's rule {rule_id}", exc, protected=protected
                     ),
                 )
-        return findings
+        return ProbeResult(findings, checked)
 
     async def _run_rule(self, page: Page, rule_id: str, body: str) -> list[MarkupFinding]:
         rule = RULES[rule_id]

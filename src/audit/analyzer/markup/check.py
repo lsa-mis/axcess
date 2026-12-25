@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Self
 
-from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Found, Setup, Visit
+from audit.analyzer.browser_check import BrowserCheck, CheckResult, Setup, Visit
 from audit.analyzer.markup.probe import MarkupProbe
 
 if TYPE_CHECKING:
@@ -23,5 +23,4 @@ class MarkupCheck(BrowserCheck):
         return cls(MarkupProbe(suppress_diagnostics=setup.private))
 
     async def run(self, page: Page, visit: Visit) -> CheckResult:
-        found = await self.probe.run(page)
-        return CheckResult(tuple(Found(item) for item in found), answered=(PAGES,))
+        return CheckResult.of(await self.probe.run(page))

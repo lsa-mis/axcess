@@ -14,7 +14,7 @@ import structlog
 from playwright.async_api import TimeoutError as BrowserTimeout
 
 from audit.analyzer.browser_check import BrowserCheck
-from audit.analyzer.focus import FocusResult
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.focus.check import FocusCheck
 from audit.analyzer.forms.check import FormsCheck
 from audit.analyzer.interaction import InteractionResult
@@ -166,10 +166,10 @@ async def test_a_page_is_used_from_the_first_key_press_on(ends_at: str) -> None:
     by_itself: dict[str, bool] = {}
 
     def check(name: str, page_goes_to: str = "") -> Any:
-        async def run(tab: _Page, **_options: Any) -> list[Any]:
+        async def run(tab: _Page, **_options: Any) -> ProbeResult[Any]:
             by_itself[name] = await asks_by_itself(request)
             tab.url = page_goes_to or tab.url
-            return []
+            return ProbeResult([])
 
         return SimpleNamespace(run=run)
 
@@ -201,12 +201,12 @@ async def test_a_page_is_used_from_the_first_key_press_on(ends_at: str) -> None:
 @pytest.mark.parametrize(
     ("check", "finds"),
     [
-        (MarkupCheck, []),
-        (KeyboardCheck, []),
-        (FocusCheck, FocusResult(findings=[], checked=True)),
+        (MarkupCheck, ProbeResult([])),
+        (KeyboardCheck, ProbeResult([])),
+        (FocusCheck, ProbeResult([])),
         (VisualCheck, VisualResult([], motion_checked=True, reading_order_checked=False)),
         (None, InteractionResult()),
-        (ResponsiveCheck, []),
+        (ResponsiveCheck, ProbeResult([])),
     ],
 )
 async def test_a_page_that_no_check_used_may_go_on_by_itself(

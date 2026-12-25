@@ -2,7 +2,7 @@
   "label": "Keyboard check",
   "setting": "keyboard_probe_enabled",
   "form_field": "skip_keyboard",
-  "counts_tries": true,
+  "counted_tries_until": "counts_answers_version",
   "older_than_its_setting": true,
   "counted_since": "method_coverage_version",
   "code_kept": 240

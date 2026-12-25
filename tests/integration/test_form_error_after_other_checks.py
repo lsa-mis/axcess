@@ -50,7 +50,7 @@ async def test_a_field_marked_on_blur_by_the_keyboard_check_still_fails(browser:
         assert await page.evaluate(
             "() => document.getElementById('number').classList.contains('error')"
         ), "the keyboard check no longer leaves the field marked; this test proves nothing"
-        results = await ErrorIdentificationProbe().run(page)
+        results = (await ErrorIdentificationProbe().run(page)).findings
     finally:
         await context.close()
     assert [r.outcome for r in results] == ["fail"], results
@@ -76,7 +76,7 @@ async def test_a_form_built_after_load_is_still_judged_after_the_reload(browser:
     try:
         await page.goto(_URL)
         await page.wait_for_selector("#f")
-        results = await ErrorIdentificationProbe().run(page)
+        results = (await ErrorIdentificationProbe().run(page)).findings
     finally:
         await context.close()
     assert [r.outcome for r in results] == ["fail"], results

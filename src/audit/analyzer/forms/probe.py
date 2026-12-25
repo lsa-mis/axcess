@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.forms.base import (
     Attempt,
@@ -712,27 +713,39 @@ class ErrorIdentificationProbe:
 
     async def run(
         self, page: Page, *, capture: Capture | None = None, opened: Opened | None = None
-    ) -> list[FormResult]:
-        """Check the page's forms. ``capture``, when given, photographs each
-        form pressed, before and after the press (``FormResult.before_png``,
-        ``after_png``). ``opened``: the page is in a state a click opened, and
-        this opens it again after the page is loaded."""
+    ) -> ProbeResult[FormResult]:
+        """Check the page's forms, whatever each one's outcome. ``capture``,
+        when given, photographs each form pressed, before and after the press
+        (``FormResult.before_png``, ``after_png``). ``opened``: the page is in a
+        state a click opened, and this opens it again after the page is loaded."""
         results: list[FormResult] = []
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(self.timeout_s):
-                await self._run(page, results, capture, opened)
-        return results
+        waiting: set[str] = set()
+        complete = False
+        try:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(self.timeout_s):
+                    complete = await self._run(page, results, waiting, capture, opened)
+        finally:
+            # The forms it did not get to are not checked yet, whatever ended it: its
+            # time limit, or the tab or the scan that stopped. Until 2026-12-25 they
+            # counted as checked, and no other page, nor this one when it was tried
+            # again, looked at them.
+            self._seen -= waiting
+        return ProbeResult(results, checked=complete)
 
     async def _run(
         self,
         page: Page,
         results: list[FormResult],
+        waiting: set[str],
         capture: Capture | None,
         opened: Opened | None,
-    ) -> None:
+    ) -> bool:
+        """Check the forms. False when it could not get to all of them. ``waiting`` holds
+        the ones it has planned and not got to yet."""
         pinned = page.url
         attempted = 0
-        plan = await self._plan(page)
+        plan = await self._plan(page, waiting)
         if any(info.get("changed") or self._skip(info) is None for _, _, info in plan):
             # The check runs last, on the page the other checks already used,
             # and it judges a press against the page as it loaded. Before its
@@ -747,18 +760,23 @@ class ErrorIdentificationProbe:
             # be pressed, or a field was changed, which can turn a form that
             # looked filled in back into one to press.
             if not await self._reload(page, pinned, opened):
-                return
+                return False
             # The forms just planned are this page's own: plan them again,
             # once the page has built them again.
             planned = {self._key(info) for _, _, info in plan}
             await self._wait_for_forms(page, planned)
-            plan = await self._plan(page, again=planned)
+            plan = await self._plan(page, waiting, again=planned)
+            # One that is gone after the reload has nothing left to check.
+            waiting.intersection_update(self._key(info) for _, _, info in plan)
         for frame_index, form_index, info in plan:
+            key = self._key(info)
             reason = self._skip(info)
             if reason:
+                waiting.discard(key)
                 results.append(self._result("skipped", reason, info, page, frame_index))
                 continue
             if attempted >= self.max_forms:
+                waiting.discard(key)
                 results.append(
                     self._result(
                         "skipped",
@@ -773,11 +791,12 @@ class ErrorIdentificationProbe:
                 # Start from the page as it first loaded, not as the last
                 # attempt left it. Outside the guard, which blocks navigation.
                 if not await self._reload(page, pinned, opened):
-                    return
+                    return False
                 await self._wait_for_forms(page, {self._key(info)})
             attempted += 1
             frame = self._frame(page, frame_index)
             if frame is None:
+                waiting.discard(key)
                 continue
             try:
                 outcome = await self._attempt(
@@ -785,6 +804,7 @@ class ErrorIdentificationProbe:
                 )
             except Exception as exc:
                 self._not_run(page, "Pressing one form's submit control", exc)
+                waiting.discard(key)
                 # Counted, not dropped: shoelace.style covers its forms with
                 # an announcement dialog, the press timed out, and the form
                 # vanished from the scan's counts.
@@ -823,6 +843,8 @@ class ErrorIdentificationProbe:
                         reply_status=outcome.reply_status,
                         reply_title=outcome.reply_title[:80],
                     )
+            waiting.discard(key)
+        return True
 
     async def _reload(self, page: Page, address: str, opened: Opened | None = None) -> bool:
         """Load the page as it first was, and open the state being checked again.
@@ -855,10 +877,11 @@ class ErrorIdentificationProbe:
             await page.wait_for_timeout(200)
 
     async def _plan(
-        self, page: Page, *, again: Set[str] = frozenset()
+        self, page: Page, waiting: set[str], *, again: Set[str] = frozenset()
     ) -> list[tuple[int, int, dict[str, Any]]]:
         """The forms on the page not yet checked in this scan, marked as
-        checked. ``again``: forms this page already marked, planned anew."""
+        checked, and as ``waiting`` until each is done. ``again``: forms this page
+        already marked, planned anew."""
         plan: list[tuple[int, int, dict[str, Any]]] = []
         planned: set[str] = set()
         for frame_index, frame in enumerate(page.frames):
@@ -872,6 +895,8 @@ class ErrorIdentificationProbe:
             try:
                 forms = await frame.evaluate(_COLLECT_JS)
             except Exception as exc:
+                if frame is page.main_frame:
+                    raise  # Then nothing is known of the page's forms.
                 self._not_run(page, f"Reading the forms in frame {frame_index}", exc)
                 continue
             for form_index, info in enumerate(forms):
@@ -880,6 +905,7 @@ class ErrorIdentificationProbe:
                     continue
                 planned.add(key)
                 self._seen.add(key)
+                waiting.add(key)
                 plan.append((frame_index, form_index, info))
         return plan
 

@@ -494,8 +494,10 @@ def _never_ran_without_setting(pipeline: str) -> bool:
     return pipeline in _CHECKS and not _CHECKS[pipeline].older_than_its_setting
 
 
-def _counts_tries(pipeline: str) -> bool:
-    return pipeline in _CHECKS and _CHECKS[pipeline].counts_tries
+def _counts_tries(pipeline: str, cfg: dict[str, Any]) -> bool:
+    """The report's page count includes pages where the check failed."""
+    mark = _CHECKS[pipeline].counted_tries_until if pipeline in _CHECKS else None
+    return mark is not None and not cfg.get(mark)
 
 
 def _kept_no_count(pipeline: str, cfg: dict[str, Any]) -> bool:
@@ -609,7 +611,7 @@ def _coverage(
                 by_pipeline[_READING_ORDER] = [
                     note(f"The reading order was compared on {compared} of {_pages(len(rows))}.")
                 ]
-        if _counts_tries(pipeline) and not _was_off(pipeline, cfg):
+        if _counts_tries(pipeline, cfg) and not _was_off(pipeline, cfg):
             # The table marks these counts "tried" and explains the word.
             limitations.append(
                 note(
@@ -693,7 +695,7 @@ def _method_coverage(
         state: Literal["complete", "incomplete", "unknown", "disabled"] = "disabled"
     elif (
         not counted
-        or _counts_tries(pipeline)
+        or _counts_tries(pipeline, cfg)
         or (pipeline == "semantic" and not cfg.get("method_coverage_version"))
     ):
         state = "unknown"

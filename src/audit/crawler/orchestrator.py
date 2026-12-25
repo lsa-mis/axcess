@@ -1122,9 +1122,11 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
         # leaves out, so it goes on without the check's mark: "Not recorded", never
         # the count of its later pages alone.
         if conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone():
+            # So does one whose earlier pages counted where a check was only tried.
             for check in browser_checks.every().values():
-                if check.counted_since is not None and check.counted_since not in stored:
-                    new.pop(check.counted_since, None)
+                for mark in (check.counted_since, check.counted_tries_until):
+                    if mark is not None and mark not in stored:
+                        new.pop(mark, None)
     return json.dumps(new, sort_keys=True)
 
 
@@ -1250,6 +1252,10 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # 1: the same for the focus check and the Motion and reading-order
             # check (migration 0058).
             "focus_visual_coverage_version": 1,
+            # 1: a page where a browser check failed or ran out of time is not in the
+            # check's count (the developer's decision, 2026-12-25). Before, the keyboard,
+            # zoom and layout, page code and form error checks counted it.
+            "counts_answers_version": 1,
             "interaction_safety_version": 1,
             "interaction_max_clicks": config.interaction_max_clicks,
             "interaction_max_repeated": config.interaction_max_repeated,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Self
 
-from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Found, Setup, Visit
+from audit.analyzer.browser_check import BrowserCheck, CheckResult, Setup, Visit
 from audit.analyzer.focus.probe import FocusProbe
 
 if TYPE_CHECKING:
@@ -28,8 +28,4 @@ class FocusCheck(BrowserCheck):
         return holds.focusable
 
     async def run(self, page: Page, visit: Visit) -> CheckResult:
-        result = await self.probe.run(page)
-        return CheckResult(
-            tuple(Found(item) for item in result.findings),
-            answered=(PAGES,) if result.checked else (),
-        )
+        return CheckResult.of(await self.probe.run(page))

@@ -60,9 +60,30 @@ async def test_busy_page_is_checked_in_time(browser) -> None:  # type: ignore[no
         await page.goto("http://busy.test/")
         probe = ErrorIdentificationProbe()
         started = time.perf_counter()
-        results = await probe.run(page)
+        results = (await probe.run(page)).findings
         elapsed = time.perf_counter() - started
     finally:
         await context.close()
     assert [r.outcome for r in results] == ["pass", "pass", "pass"], results
     assert elapsed < probe.timeout_s
+
+
+async def test_a_form_it_had_no_time_for_is_checked_on_the_next_page(browser) -> None:  # type: ignore[no-untyped-def]
+    """It is not checked yet, and neither is the page. Until 2026-12-25 it counted as
+    checked, and no other page with the same form looked at it."""
+    context = await browser.new_context(service_workers="block")
+    page = await context.new_page()
+    await page.route("http://busy.test/", lambda r: r.fulfill(body=_PAGE, content_type="text/html"))
+    try:
+        await page.goto("http://busy.test/")
+        probe = ErrorIdentificationProbe()
+        whole, probe.timeout_s = probe.timeout_s, 1.0
+        cut_off = await probe.run(page)
+        probe.timeout_s = whole
+        await page.goto("http://busy.test/")
+        rest = await probe.run(page)
+    finally:
+        await context.close()
+    assert not cut_off.checked and len(cut_off.findings) < 3
+    assert rest.checked
+    assert len(cut_off.findings) + len(rest.findings) == 3

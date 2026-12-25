@@ -109,7 +109,7 @@ async def test_precision_and_recall(browser, tmp_path: Path) -> None:  # type: i
             try:
                 await page.goto(f"{base}/{case.id}.html", wait_until="load")
                 started = time.perf_counter()
-                results = await ErrorIdentificationProbe().run(page)
+                results = (await ErrorIdentificationProbe().run(page)).findings
                 seconds.append(time.perf_counter() - started)
                 predicted = results[0].outcome if results else "none"
                 reason = results[0].reason if results else ""

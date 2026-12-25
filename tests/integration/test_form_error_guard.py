@@ -102,7 +102,7 @@ async def test_nothing_leaves_the_page_while_a_form_is_pressed(browser: Any) -> 
                 page = await context.new_page()
                 await page.goto(url, wait_until="load")
                 await page.wait_for_function("window.ws.readyState === 1")
-                results = await ErrorIdentificationProbe().run(page)
+                results = (await ErrorIdentificationProbe().run(page)).findings
                 await asyncio.sleep(0.5)
                 open_at_press = await page.evaluate("window.openAtPress === true")
             finally:

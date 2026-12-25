@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from audit import browser_checks
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.markup import RULES, MarkupFinding, MarkupProbe
 from audit.analyzer.markup import probe as markup_probe
 from audit.db import repo
@@ -156,7 +157,7 @@ class _JunkPage:
 async def test_the_check_never_raises_and_keeps_going(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(markup_probe._RULE_JS, "markup-test", "return [];")
     monkeypatch.setitem(markup_probe._SUMMARIES, "markup-test", lambda _d: "")
-    assert await MarkupProbe().run(_BrokenPage()) == []  # type: ignore[arg-type]
+    assert await MarkupProbe().run(_BrokenPage()) == ProbeResult([], checked=False)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("value", [None, "text", 5, [None, "x", {"selector": ""}]])

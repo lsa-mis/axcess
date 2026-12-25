@@ -180,6 +180,10 @@ merge.
 
 - When a page breaks one of the browser checks, such as the keyboard check, the
   page loses only that check, and the log says so. The other checks still run.
+- A page where a check failed or ran out of time no longer counts as checked, in
+  **What was checked** and in Compare reports. A new report can show a lower
+  number than an older one of the same site. The form error check also no longer
+  skips a form it had no time for, when another page has the same form.
 - The audit report's **Coverage and method** table and the Product roadmap page
   now list the form error check. Both had left it out.
 - **What was checked** in the report of a hosted sign-in scan now says that this

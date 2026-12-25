@@ -10,7 +10,8 @@ earlier reports (Compare reports, first seen).
 from __future__ import annotations
 
 import hashlib
-from typing import Any, ClassVar, Final
+from dataclasses import dataclass
+from typing import Any, ClassVar, Final, Generic, TypeVar
 
 #: Where a criterion's own Understanding page is not listed, the index of
 #: the WCAG 2.2 ones. The zoom and layout check fell back to WCAG 2.1's.
@@ -25,6 +26,22 @@ PICTURE_OPTIONS: Final[dict[str, Any]] = {
     "caret": "initial",
     "style": "*{caret-color:transparent !important}",
 }
+
+
+_Found = TypeVar("_Found")
+
+
+@dataclass(frozen=True)
+class ProbeResult(Generic[_Found]):
+    """What a probe found on one page, and whether it gave an answer.
+
+    ``checked`` is False when a part of it failed, or it ran out of time before the
+    end of the page, so a report never counts that page as checked. What it did find
+    there is still true, and is kept.
+    """
+
+    findings: list[_Found]
+    checked: bool = True
 
 
 class BrowserCheckFinding:

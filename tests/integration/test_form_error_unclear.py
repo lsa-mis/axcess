@@ -43,7 +43,7 @@ async def _result(browser: Any, case_id: str) -> Any:
     page = await context.new_page()
     try:
         await page.goto(url)
-        results = await ErrorIdentificationProbe().run(page)
+        results = (await ErrorIdentificationProbe().run(page)).findings
     finally:
         await context.close()
     assert len(results) == 1, results

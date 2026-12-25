@@ -52,11 +52,11 @@ class FormsCheck(BrowserCheck):
             on_page = not visit.in_state
             return await photograph(page, selector, center=on_page, stay=on_page)
 
-        results = await self.probe.run(
+        checked = await self.probe.run(
             page, capture=capture if photograph else None, opened=visit.open_again
         )
         found = []
-        for result in results:
+        for result in checked.findings:
             if result.outcome != "fail":
                 continue
             if visit.opened_by is not None:
@@ -71,10 +71,10 @@ class FormsCheck(BrowserCheck):
                     before_picture=result.before_png,
                 )
             )
-        outcomes = Counter(result.outcome for result in results)
+        outcomes = Counter(result.outcome for result in checked.findings)
         return CheckResult(
             tuple(found),
-            answered=(PAGES,),
+            answered=(PAGES,) if checked.checked else (),
             counts={
                 PRESSED: outcomes.total() - outcomes["skipped"],
                 SKIPPED: outcomes["skipped"],

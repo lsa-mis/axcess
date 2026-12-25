@@ -68,6 +68,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.responsive.base import (
     RULE_REFLOW,
     RULE_SPACING_CLIPPED,
@@ -373,7 +374,9 @@ class ResponsiveProbe:
     # Keep logs terse when the companion asks for a private diagnostic mode.
     suppress_diagnostics: bool = False
 
-    async def run(self, page: Page, *, shot: ShotFn | None = None) -> list[ResponsiveFinding]:
+    async def run(
+        self, page: Page, *, shot: ShotFn | None = None
+    ) -> ProbeResult[ResponsiveFinding]:
         """Probe ``page``; returns findings, never raises.
 
         Restores the original viewport on exit regardless of failures —
@@ -384,24 +387,28 @@ class ResponsiveProbe:
         shows the overflow or the cut-off text rather than the restored page.
         """
         findings: list[ResponsiveFinding] = []
+        checked = True
         try:
             findings.extend(await self._photograph(page, await self._check_reflow(page), shot))
         except Exception as exc:
+            checked = False
             self._log_failure("reflow", exc, page=page)
         try:
             findings.extend(await self._check_zoom_clipping(page, shot))
         except Exception as exc:
+            checked = False
             self._log_failure("zoom_clipping", exc, page=page)
         try:
             findings.extend(await self._check_text_spacing(page, shot))
         except Exception as exc:
+            checked = False
             self._log_failure("text_spacing", exc, page=page)
         # Always restore the crawl's standard viewport.
         with contextlib.suppress(Exception):
             await page.set_viewport_size(
                 {"width": self.base_viewport_width, "height": self.base_viewport_height}
             )
-        return findings
+        return ProbeResult(findings, checked)
 
     async def _photograph(
         self, page: Page, findings: list[ResponsiveFinding], shot: ShotFn | None

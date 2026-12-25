@@ -43,9 +43,10 @@ class CheckInfo(BaseModel):
     form_field: str
     #: It runs only when the scan asks for it.
     off_unless_chosen: bool = False
-    #: Its page count includes pages where a time limit or an error ended it early, so
-    #: a full count does not show that a problem is gone.
-    counts_tries: bool = False
+    #: The stored setting that says the check's page count leaves out the pages where a
+    #: time limit or an error ended it early. In a report without it, a full count does
+    #: not show that a problem is gone. None: it never counted those.
+    counted_tries_until: str | None = None
     #: Reports exist from before its setting was stored, and those may have run it. For
     #: the others, a report without the setting never did.
     older_than_its_setting: bool = False

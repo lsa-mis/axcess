@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
 if TYPE_CHECKING:
     from playwright.async_api import Page
 
+    from audit.analyzer.browser_check_finding import ProbeResult
     from audit.analyzer.revealed import Needs
     from audit.analyzer.vlm.vision import OllamaVisionProvider
     from audit.crawler.orchestrator import CrawlConfig
@@ -90,6 +91,20 @@ class CheckResult:
     answered: tuple[str, ...] = ()
     #: What else the report counts, by name: how many forms were pressed.
     counts: Mapping[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def of(
+        cls,
+        result: ProbeResult[Any],
+        *,
+        picture: Callable[[Any], bytes | None] = lambda _found: None,
+    ) -> CheckResult:
+        """A probe's result, for a check that has one part. ``picture`` gives the one
+        that the probe took of an occurrence itself."""
+        return cls(
+            tuple(Found(item, picture=picture(item)) for item in result.findings),
+            answered=(PAGES,) if result.checked else (),
+        )
 
     def with_counts(self, more: Mapping[str, int]) -> CheckResult:
         return replace(self, counts=dict(Counter(self.counts) + Counter(more)))

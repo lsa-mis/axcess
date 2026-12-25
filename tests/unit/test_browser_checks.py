@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import json
 import re
 from pathlib import Path
 from typing import Any, ClassVar, Self
@@ -24,8 +25,9 @@ from audit import browser_checks, check_log
 from audit.actions.catalogue import ScanChoices
 from audit.analyzer import page_checks
 from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Setup, Visit
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.focus.probe import MAX_FOCUSABLE
-from audit.crawler.orchestrator import CrawlConfig
+from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.web import server
 from audit.web.scan_settings import ScanFormSettings
@@ -157,3 +159,16 @@ async def test_a_check_that_fails_costs_the_page_only_that_check(
     # A sign-in scan's log says nothing the page wrote, and not which page it was.
     assert (said["url"] is None) is private
     assert ("secret" in said["reason"]) is not private
+
+
+def test_a_check_that_ended_early_keeps_what_it_found_and_does_not_count_the_page() -> None:
+    result = CheckResult.of(ProbeResult(["a problem"], checked=False))
+    assert [found.occurrence for found in result.found] == ["a problem"]
+    assert result.answered == ()
+    assert CheckResult.of(ProbeResult([])).answered == (PAGES,)
+
+
+def test_a_mark_for_the_counts_is_one_that_a_new_scan_stores() -> None:
+    stored = json.loads(config_json_for_scan(CrawlConfig(seed_url="https://x.test/")))
+    marks = {info.counted_tries_until for info in EVERY.values()} - {None}
+    assert marks and marks <= set(stored)

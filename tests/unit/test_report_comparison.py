@@ -486,9 +486,12 @@ def test_complete_and_unknown_method_coverage_are_explicit(tmp_db: sqlite3.Conne
     assert result.rows == []
 
 
-def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
+def _counted_scan(
+    conn: sqlite3.Connection, day: int, *, answers: bool = False, **counts: int
+) -> int:
     """A one-page report that kept the counts of these checks, each of them 1
-    page unless ``counts`` says otherwise."""
+    page unless ``counts`` says otherwise. ``answers``: made since a page where
+    a check failed is left out of its count."""
     scan_id = scan(
         conn,
         date=f"2026-09-{day:02} 12:00:00",
@@ -499,6 +502,7 @@ def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
             "form_error_checks_enabled": True,
             "focus_visual_coverage_version": 1,
             "form_check_coverage_version": 1,
+            **({"counts_answers_version": 1} if answers else {}),
         },
     )
     given = {"focus": 1, "motion": 1, "reading_order": 1, **counts}
@@ -551,14 +555,20 @@ def test_a_button_nobody_has_pressed_yet_does_not_make_the_problem_gone(
 
 
 def test_the_form_check_cannot_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
-    """Its page count includes a page where a form could not be pressed, or where
-    its time ran out before the form that had the problem."""
+    """In a report from before 2026-12-25, whose page count includes a page where its
+    time ran out before the form that had the problem."""
     old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2)
     finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
     result = compare_reports(tmp_db, new)
     assert [row.category for row in result.rows] == ["cannot_compare"]
     [forms] = [entry.after for entry in result.coverage if entry.pipeline == "forms"]
     assert (forms.state, forms.checked) == ("unknown", 1)
+
+
+def test_a_count_of_answers_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2, answers=True)
+    finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
+    assert [row.category for row in compare_reports(tmp_db, new).rows] == ["no_longer_detected"]
 
 
 @pytest.mark.parametrize(

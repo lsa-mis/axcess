@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Self
 
-from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Found, Setup, Visit
+from audit.analyzer.browser_check import BrowserCheck, CheckResult, Setup, Visit
 from audit.analyzer.responsive.probe import ResponsiveProbe
 
 if TYPE_CHECKING:
@@ -37,8 +37,5 @@ class ResponsiveCheck(BrowserCheck):
             # Not in a state: many menus close when the page scrolls.
             return await photograph(page, selector, center=not visit.in_state)
 
-        found = await self.probe.run(page, shot=shot if photograph else None)
-        # Counted where it was tried, as the keyboard check is.
-        return CheckResult(
-            tuple(Found(item, picture=item.screenshot) for item in found), answered=(PAGES,)
-        )
+        result = await self.probe.run(page, shot=shot if photograph else None)
+        return CheckResult.of(result, picture=lambda item: item.screenshot)
