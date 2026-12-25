@@ -28,6 +28,8 @@ class _Windows:
     #: Windows whose minimize requests are ignored, as on a build that cannot.
     stubborn: set[int] = field(default_factory=set)
     calls: list[tuple[str, Any]] = field(default_factory=list)
+    #: Windows that were minimized and came back on screen, in order.
+    shown_again: list[int] = field(default_factory=list)
 
 
 @dataclass(eq=False)
@@ -84,6 +86,11 @@ class _Page:
 
     async def bring_to_front(self) -> None:
         self.fronted += 1
+        # As on macOS: the window of a tab brought to the front comes back.
+        states = self.context.windows.states
+        if states[self.window_id] == "minimized":
+            states[self.window_id] = "normal"
+            self.context.windows.shown_again.append(self.window_id)
 
     async def set_content(self, html: str) -> None:
         self.content = html
@@ -399,6 +406,28 @@ async def test_each_worker_window_opens_at_the_start_and_is_minimized_at_once() 
         # No viewport, or Playwright would resize (and so show) the window.
         assert context.options == {"no_viewport": True, "user_agent": "Axcess test"}
         assert "Axcess is scanning in this window" in context.pages[0].content
+
+
+async def test_a_window_shows_once_not_again_when_the_watch_begins() -> None:
+    """On a Mac, every window of a scan came back on screen as the scan began.
+
+    The first pass of the watch brought each cover tab to the front. It is its
+    window's only tab then, so it is in front already.
+    """
+    browser = _Browser()
+    pool = _reused(browser)
+    keeper = pool._minimizer
+    await pool.open(2)
+    try:
+        assert await keeper.start()
+        for _ in range(3):
+            await pool.acquire()  # No window is idle for the third: it opens one.
+        assert await keeper.start()  # A pass of the watch, without waiting for it.
+
+        assert browser.windows.shown_again == []
+        assert browser.windows.states == {1: "minimized", 2: "minimized", 3: "minimized"}
+    finally:
+        await keeper.stop()
 
 
 async def test_pages_reuse_the_windows_in_new_background_tabs() -> None:

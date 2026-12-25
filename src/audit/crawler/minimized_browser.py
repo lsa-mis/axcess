@@ -56,6 +56,13 @@ data are cleared after each page. Checked with a real page that stores
 cookies, local and session storage, IndexedDB and cache storage: each load
 in the reused window found none of them. Clearing an origin also cleared
 what a frame of that origin stored inside another site's page.
+
+On macOS those windows showed twice. Fronting a tab puts its minimized window
+back on screen, and the first pass of the watch fronted every cover tab, just
+after each window was minimized. A cover that is its window's only tab is in
+front already, so :meth:`MinimizedWindows.watch` takes it as fronted. Measured
+with 8 windows on GitHub's Mac, five times each way (2026-12-25): shown twice
+and away after 16 seconds before, once and away after 7 seconds with this.
 """
 
 from __future__ import annotations
@@ -417,6 +424,10 @@ class MinimizedWindows:
         """Keep ``context``'s windows minimized, with ``cover`` in front."""
 
         self._covers[context] = cover
+        if context.pages == [cover]:
+            # A window's only tab is its front tab. Fronting it again would
+            # change nothing but put the window back on screen (macOS).
+            self._fronted.add(cover)
         self._scan_pages.update(scan_pages)
         context.on("page", self._on_page)
         context.on("close", self._forget_context)

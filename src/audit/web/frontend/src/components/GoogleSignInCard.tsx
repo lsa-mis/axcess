@@ -1,12 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { ApiError, api } from "../api/client";
-import type { GoogleSignInState, NewScanPayload } from "../api/types";
+import { useMutation } from "@tanstack/react-query";
+import { api } from "../api/client";
+import type { NewScanPayload } from "../api/types";
+import { useSignIn, type SignInEnd } from "../hooks/useSignIn";
 import { Button, Card, StatusMessage } from "./ui";
 import { GOOGLE_SIGN_IN } from "./newScan/copy";
-import type { SignInEnd } from "./LocalLoginScan";
-
-const ENDED = new Set<GoogleSignInState["status"]>(["cancelled", "expired", "failed"]);
 
 const ERROR_BOX =
   "mt-4 rounded-xs border border-edge bg-sev-critical-bg p-3 text-sm text-sev-critical";
@@ -29,7 +27,8 @@ function errorText(error: unknown): string {
  * moving to the heading when the face changes (SC 2.4.3 Focus Order, Level
  * A), the face's explanation in a polite live region (SC 4.1.3 Status
  * Messages, Level AA), errors as text in an alert, and one primary button
- * beside the secondary ones.
+ * beside the secondary ones. How a card follows its sign-in, starts its scan
+ * and learns that it ended is one piece of code for both (`useSignIn`).
  *
  * A closed window works like a closed site sign-in window (the developer's
  * request, 2026-11-26: "There should be a button to open the window again,
@@ -59,54 +58,19 @@ export function GoogleSignInCard({
   onEnded: (reason: SignInEnd, settings: NewScanPayload | null, keepMinutes: number) => void;
   onStarted: (scanId: number) => void;
 }) {
-  const status = useQuery({
+  const { status, gone, start, starting, cancel } = useSignIn({
     queryKey: ["google-sign-in", signInId],
-    queryFn: () => api.getGoogleSignIn(signInId),
-    refetchInterval: 1000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    retry: false,
-  });
-  const last = useRef<{ settings: NewScanPayload | null; minutes: number }>({
-    settings: null,
-    minutes: 30,
-  });
-  useEffect(() => {
-    if (!status.data) return;
-    last.current = {
-      settings: status.data.settings ?? last.current.settings,
-      minutes: status.data.keep_minutes,
-    };
-  }, [status.data]);
-
-  const ended = useRef(false);
-  const end = (reason: SignInEnd) => {
-    if (ended.current) return;
-    ended.current = true;
-    onEnded(reason, last.current.settings, last.current.minutes);
-  };
-  const serverStatus = status.data?.status;
-  const gone = status.error instanceof ApiError && status.error.status === 404;
-  useEffect(() => {
-    if (serverStatus && ENDED.has(serverStatus)) end(serverStatus as SignInEnd);
-    else if (gone) end("gone");
-    // `end` reads refs only; re-running it for a new identity changes nothing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverStatus, gone]);
-
-  const start = useMutation({
-    mutationFn: () => api.startGoogleSignInScan(signInId),
-    onSuccess: ({ scan_id }) => onStarted(scan_id),
+    load: () => api.getGoogleSignIn(signInId),
+    startScan: () => api.startGoogleSignInScan(signInId),
+    cancelSignIn: () => api.cancelGoogleSignIn(signInId),
+    onStarted,
+    onEnded,
   });
   const reopen = useMutation({
     mutationFn: () => api.reopenGoogleSignIn(signInId),
     onSettled: () => void status.refetch(),
   });
-  const cancel = useMutation({
-    mutationFn: () => api.cancelGoogleSignIn(signInId),
-    onSuccess: () => end("cancelled"),
-  });
-  const busy = start.isPending || reopen.isPending || cancel.isPending;
+  const busy = starting || reopen.isPending || cancel.isPending;
 
   const data = status.data;
   const face: "opening" | "open" | "closed" =
@@ -190,7 +154,7 @@ export function GoogleSignInCard({
       <div className="mt-5 flex flex-wrap gap-3">
         {face !== "opening" && (
           <Button variant="primary" onClick={() => start.mutate()} disabled={busy}>
-            {start.isPending ? GOOGLE_SIGN_IN.starting : GOOGLE_SIGN_IN.start}
+            {starting ? GOOGLE_SIGN_IN.starting : GOOGLE_SIGN_IN.start}
           </Button>
         )}
         {face === "closed" && (

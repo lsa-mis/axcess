@@ -1,17 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ApiError, api } from "../api/client";
-import type {
-  LocalSignInState,
-  NewScanPayload,
-} from "../api/types";
+import { api } from "../api/client";
+import type { NewScanPayload } from "../api/types";
+import { useSignIn, type SignInEnd } from "../hooks/useSignIn";
 import { Button, Card, StatusMessage } from "./ui";
 import { SIGN_IN } from "./newScan/copy";
-
-/** Why a sign-in ended: the server's word for it, or "gone" when the server no longer knows it. */
-export type SignInEnd = "cancelled" | "expired" | "failed" | "gone";
-
-const ENDED = new Set<LocalSignInState["status"]>(["cancelled", "expired", "failed"]);
 
 const ERROR_BOX =
   "mt-4 rounded-xs border border-edge bg-sev-critical-bg p-3 text-sm text-sev-critical";
@@ -64,8 +57,10 @@ function errorText(error: unknown): string {
  * one primary button beside Cancel), while their buttons, endpoints and
  * faces differ; the Google wording is reused from `GOOGLE_SIGN_IN`, so the
  * same thing has the same words (SC 3.2.4 Consistent Identification, Level
- * AA). A Google window that could not open, or whose sign-in could not be
- * moved to the scan, returns the card to step 1 with the reason as text.
+ * AA). How a card follows its sign-in, starts its scan and learns that it
+ * ended is one piece of code for both (`useSignIn`). A Google window that
+ * could not open, or whose sign-in could not be moved to the scan, returns
+ * the card to step 1 with the reason as text.
  *
  * The window's state is said in the heading and the text, never by colour
  * or an icon alone (SC 1.4.1 Use of Color, Level A).
@@ -98,50 +93,13 @@ export function LocalSignInCard({
   ) => void;
   onStarted: (scanId: number) => void;
 }) {
-  const status = useQuery({
+  const { status, gone, start, starting, cancel } = useSignIn({
     queryKey: ["local-sign-in", signInId],
-    queryFn: () => api.getLocalSignIn(signInId),
-    refetchInterval: 1000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    retry: false,
-  });
-  // The settings and limit from the last answer, so the form can be refilled
-  // and the message worded even after the server has forgotten the sign-in.
-  // `hadGoogle`: a Google window was opened, so the ended notice also says
-  // Axcess signed out of Google and deleted that browser's data.
-  const last = useRef<{ settings: NewScanPayload | null; minutes: number; hadGoogle: boolean }>({
-    settings: null,
-    minutes: 30,
-    hadGoogle: false,
-  });
-  useEffect(() => {
-    if (!status.data) return;
-    last.current = {
-      settings: status.data.settings ?? last.current.settings,
-      minutes: status.data.keep_minutes,
-      hadGoogle: last.current.hadGoogle || Boolean(status.data.google),
-    };
-  }, [status.data]);
-
-  const ended = useRef(false);
-  const end = (reason: SignInEnd) => {
-    if (ended.current) return;
-    ended.current = true;
-    onEnded(reason, last.current.settings, last.current.minutes, last.current.hadGoogle);
-  };
-  const serverStatus = status.data?.status;
-  const gone = status.error instanceof ApiError && status.error.status === 404;
-  useEffect(() => {
-    if (serverStatus && ENDED.has(serverStatus)) end(serverStatus as SignInEnd);
-    else if (gone) end("gone");
-    // `end` reads refs only; re-running it for a new identity changes nothing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverStatus, gone]);
-
-  const start = useMutation({
-    mutationFn: () => api.startLocalSignInScan(signInId),
-    onSuccess: ({ scan_id }) => onStarted(scan_id),
+    load: () => api.getLocalSignIn(signInId),
+    startScan: () => api.startLocalSignInScan(signInId),
+    cancelSignIn: () => api.cancelLocalSignIn(signInId),
+    onStarted,
+    onEnded,
   });
   const reopen = useMutation({
     mutationFn: () => api.reopenLocalSignIn(signInId),
@@ -155,12 +113,8 @@ export function LocalSignInCard({
     mutationFn: () => api.reopenSignInGoogle(signInId),
     onSettled: () => void status.refetch(),
   });
-  const cancel = useMutation({
-    mutationFn: () => api.cancelLocalSignIn(signInId),
-    onSuccess: () => end("cancelled"),
-  });
   const busy =
-    start.isPending ||
+    starting ||
     reopen.isPending ||
     openGoogle.isPending ||
     reopenGoogle.isPending ||
@@ -360,7 +314,7 @@ export function LocalSignInCard({
         {((step === "site" && face !== "opening" && !withGoogle) ||
           (step === "google" && googleFace !== "opening")) && (
           <Button variant="primary" onClick={() => start.mutate()} disabled={busy}>
-            {start.isPending
+            {starting
               ? SIGN_IN.starting
               : step === "google"
                 ? SIGN_IN.google.start

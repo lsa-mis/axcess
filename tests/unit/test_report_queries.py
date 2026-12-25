@@ -21,6 +21,7 @@ NO_NAME = {
     "IDENTITY_CONTEXT_QUERY_KEY",  # with the protected ones
     "list",  # usePagedQuery's own: its callers have the name
     "protectedQueryKey",  # a protected report: any failure hides it
+    "readonly",  # a type, not a name: useSignIn's callers have the name
 }
 
 NOT_A_REPORT = {

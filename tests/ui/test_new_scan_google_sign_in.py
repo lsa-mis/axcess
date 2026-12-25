@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 
+from ._crossed_start import start_with_a_check_on_its_way
 from ._fake_google_sign_in import FakeGoogleSession
 from .test_accessibility_axe import _open_scan_groups, _render_violations, _run_axe
 
@@ -371,6 +372,40 @@ async def test_start_from_a_closed_google_window_starts_the_scan(
     assert session.reopens == 0
     assert started and started[0] is session
     assert session.scanning
+
+
+async def test_a_scan_that_starts_is_not_taken_for_a_google_sign_in_that_ended(
+    fake_google: type[FakeGoogleSession],
+    live_server: tuple[str, int],
+    new_page: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As on the site's sign-in card (test_new_scan_sign_in.py).
+
+    A start closes the Google window first. The card does not take that for the
+    person's doing either: it keeps its words until the scan is there.
+    """
+    from audit.web import server
+
+    async def _no_crawl(_db: Any, _config: Any, *, google_files: Any = None) -> None:
+        return None
+
+    monkeypatch.setattr(server, "_run_background_crawl", _no_crawl)
+    fake_google.signed_in = True
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _start_with_google(page, base)
+    card = page.get_by_role("heading", name="Sign in to Google", exact=True)
+    await expect(card).to_be_visible()
+
+    answer_the_start = await start_with_a_check_on_its_way(
+        page, page.get_by_role("button", name=START, exact=True)
+    )
+    await expect(card).to_be_visible()
+    await expect(page.get_by_role("button", name="Starting the scan\u2026")).to_be_disabled()
+
+    answer_the_start()
+    await expect(page).to_have_url(re.compile(r"/app/scans/\d+$"))
 
 
 # -- a sign-in scan with the Google sign-in (2026-11-26) ---------------------

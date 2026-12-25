@@ -10,6 +10,8 @@ these tests are about what the page says and does, not about Chromium.
   with Reopen, and back on the form after Cancel and after expiry, with the
   person's entries kept.
 - Reports shows nothing for a sign-in that has not started a scan.
+- Once its scan has started, the window stays with the scan, whatever the
+  card still hears about the sign-in.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from ._crossed_start import start_with_a_check_on_its_way
 from .test_accessibility_axe import _render_violations, _run_axe
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
@@ -403,3 +406,68 @@ async def test_start_turns_the_sign_in_into_a_numbered_sign_in_scan(
     await expect(page).to_have_url(re.compile(rf"/app/scans/{scan_id}$"))
     scans = await (await page.request.get(f"{base}/api/scans")).json()
     assert scan_id in {scan["id"] for scan in scans}
+
+
+async def test_a_scan_that_starts_is_not_taken_for_a_sign_in_that_ended(
+    fake_sign_in: type,
+    monkeypatch: pytest.MonkeyPatch,
+    seeded_db: tuple[Path, Path, int],
+    new_page: Any,
+    request: pytest.FixtureRequest,
+) -> None:
+    """The server no longer knows a sign-in once its scan has it.
+
+    The card asked for the sign-in just then, and took "not found" for its end:
+    the window went back to the form and said so, while the scan ran on.
+    """
+    import asyncio
+
+    from audit.web import server
+
+    async def _scan_that_keeps_preparing(*_args: object) -> None:
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(server, "_run_local_login_background", _scan_that_keeps_preparing)
+    base, _ = request.getfixturevalue("live_server")
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _fill_and_submit_the_login_form(page, base)
+    card = page.get_by_role("heading", name=OPEN_TITLE)
+    await expect(card).to_be_visible()
+
+    answer_the_start = await start_with_a_check_on_its_way(
+        page, page.get_by_role("button", name=START)
+    )
+    await expect(card).to_be_visible()
+    await expect(page.get_by_role("button", name="Starting the scan\u2026")).to_be_disabled()
+
+    answer_the_start()
+    await expect(page.get_by_role("heading", name=re.compile("^Sign-in scan #"))).to_be_visible()
+    await expect(page).to_have_url(re.compile(r"/app/scans/\d+$"))
+
+
+async def test_a_refused_start_leaves_the_card_following_its_sign_in(
+    fake_sign_in: type, live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Another scan is running, so this one waits, and then its sign-in ends."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    sign_in_id = await _open_sign_in_through_the_api(page, base)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await expect(page.get_by_role("heading", name=OPEN_TITLE)).to_be_visible()
+
+    async def refuse(route: Any) -> None:
+        await route.fulfill(status=409, json={"error": "A scan is already running."})
+
+    await page.route("**/api/local-sign-ins/*/start", refuse)
+    start = page.get_by_role("button", name=START)
+    await start.click()
+    await expect(page.get_by_role("alert")).to_have_text("A scan is already running.")
+    await expect(start).to_be_enabled()
+
+    # Cancelled somewhere else: in another window, or with the axcess command.
+    await page.request.post(
+        f"{base}/api/local-sign-ins/{sign_in_id}/cancel", headers={"origin": base}
+    )
+    await expect(
+        page.get_by_role("status").filter(has_text="You cancelled the sign-in.")
+    ).to_be_visible()

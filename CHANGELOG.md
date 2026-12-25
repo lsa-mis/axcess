@@ -604,6 +604,8 @@ merge.
   included while the vision model is off, because it cannot run without it.
 - New scan: when Rule check (Alfa) is not available, the message says what to
   do. In the desktop app, that is to install Axcess again.
+- New scan: with **Open but minimized** on a Mac, each scan window shows once as
+  the scan starts. It showed twice.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
@@ -866,6 +868,9 @@ merge.
   a screen reader now reads that link as "Open image #12". It had no name.
 - Reports: while a scan runs, its row says how many pages it has so far. It said
   0 until the scan ended.
+- Reports: a scan started with the `axcess` command, by an AI agent or in another
+  window now shows by itself, within about five seconds. Before, it showed only
+  after you opened Reports again. A screen reader now says that a scan is running.
 - Public site, Get started: the yellow note in the download card had grey
   text, below the 7:1 contrast the site keeps for text. It is dark now,
   like the same note everywhere else.
@@ -925,6 +930,9 @@ merge.
 - Sign-in scans in the app: **New scan** says at once that a search page cannot have
   such a parameter in its address, as in `search?state=MI`. Before, you signed in, and
   then that page could not be loaded.
+- Sign-in scans in the app: the window stays with a scan that has just started.
+  Rarely, it went back to **New scan** and said "This sign-in has ended", while the
+  scan went on.
 - Hosted Axcess behind a sign-in proxy: when Axcess looks for text in images, it no
   longer opens a page again for each of its images.
 - Hosted Axcess behind a sign-in proxy: a page that sends the browser on to another
