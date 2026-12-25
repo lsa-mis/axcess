@@ -11,6 +11,7 @@
       {
         "address": "string",
         "can_continue": "boolean",
+        "continue_sign_in": "null",
         "dom_state_count": "integer",
         "finding_count": "integer",
         "finished_at": "null|string",
@@ -22,6 +23,7 @@
         "start_address_sign_in": "boolean",
         "started_at": "string",
         "status": "string",
+        "waiting_for_bot_check": "boolean",
         "waiting_for_connection": "boolean"
       }
     ]
@@ -34,6 +36,7 @@
         "most_recent": {
           "address": "string",
           "can_continue": "boolean",
+          "continue_sign_in": "null",
           "dom_state_count": "integer",
           "finding_count": "integer",
           "finished_at": "null|string",
@@ -45,11 +48,13 @@
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
+          "waiting_for_bot_check": "boolean",
           "waiting_for_connection": "boolean"
         },
         "most_recent_report": {
           "address": "string",
           "can_continue": "boolean",
+          "continue_sign_in": "null",
           "dom_state_count": "integer",
           "finding_count": "integer",
           "finished_at": "null|string",
@@ -61,6 +66,7 @@
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
+          "waiting_for_bot_check": "boolean",
           "waiting_for_connection": "boolean"
         },
         "most_recent_report_issue_count": "integer",
@@ -73,6 +79,7 @@
           {
             "address": "string",
             "can_continue": "boolean",
+            "continue_sign_in": "null",
             "dom_state_count": "integer",
             "finding_count": "integer",
             "finished_at": "null|string",
@@ -84,6 +91,7 @@
             "start_address_sign_in": "boolean",
             "started_at": "string",
             "status": "string",
+            "waiting_for_bot_check": "boolean",
             "waiting_for_connection": "boolean"
           }
         ],
@@ -104,6 +112,29 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
+      "continuing": {
+        "browser_window": "string",
+        "documents": {
+          "google_sign_in": "integer",
+          "limit": "integer",
+          "not_checked": "integer",
+          "timed_out": "integer",
+          "waiting": "integer"
+        },
+        "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
+        "max_depth": "integer",
+        "max_documents": "integer",
+        "max_pages": "integer",
+        "pages_beyond_depth": [{"depth": "integer", "pages": "integer"}],
+        "pages_failed": "integer",
+        "pages_not_scanned": [{"bot_check": "string", "pages": "integer", "reason": "string", "tried_again": "boolean"}],
+        "pages_waiting": "integer",
+        "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
+        "sitemaps_not_read": "integer"
+      },
       "coverage": {
         "counts_known_pages": "boolean",
         "depth_limit": "integer",
@@ -111,6 +142,19 @@
         "page_limit": "integer",
         "pages_found": "null",
         "pages_visited": "integer",
+        "runs": [
+          {
+            "depth_limit": "integer",
+            "document_limit": "integer",
+            "ended": "string",
+            "finished_at": "string",
+            "page_limit": "integer",
+            "pages_added": "integer",
+            "pages_at_start": "integer",
+            "run": "integer",
+            "started_at": "string"
+          }
+        ],
         "unvisited": {
           "blocked": "integer",
           "depth_limit": "integer",
@@ -151,6 +195,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
@@ -168,6 +213,8 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
+      "continuing": "null",
       "coverage": {
         "counts_known_pages": "boolean",
         "depth_limit": "null",
@@ -175,6 +222,7 @@
         "page_limit": "null",
         "pages_found": "integer",
         "pages_visited": "integer",
+        "runs": [],
         "unvisited": "null"
       },
       "dom_state_count": "integer",
@@ -203,6 +251,7 @@
       "page_count": "integer",
       "previous_scan_id": "null",
       "progress": {
+        "bot_check": "null",
         "completed": "integer",
         "connection": "null",
         "discovered": "integer",
@@ -243,6 +292,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
@@ -257,9 +307,39 @@
       "alfa_pages_scanned": "integer",
       "axe_pages_scanned": "integer",
       "axe_violations_total": "integer",
-      "blocked": {"page_count": "integer", "seed_url": "string", "status_code": "integer", "title": "string"},
+      "blocked": {
+        "bot_check": "boolean",
+        "bot_check_service": "string",
+        "page_count": "integer",
+        "seed_url": "string",
+        "status_code": "integer",
+        "title": "string"
+      },
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
+      "continuing": {
+        "browser_window": "string",
+        "documents": {
+          "google_sign_in": "integer",
+          "limit": "integer",
+          "not_checked": "integer",
+          "timed_out": "integer",
+          "waiting": "integer"
+        },
+        "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
+        "max_depth": "integer",
+        "max_documents": "integer",
+        "max_pages": "integer",
+        "pages_beyond_depth": [],
+        "pages_failed": "integer",
+        "pages_not_scanned": [{"bot_check": "string", "pages": "integer", "reason": "string", "tried_again": "boolean"}],
+        "pages_waiting": "integer",
+        "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
+        "sitemaps_not_read": "integer"
+      },
       "coverage": {
         "counts_known_pages": "boolean",
         "depth_limit": "null",
@@ -267,6 +347,7 @@
         "page_limit": "null",
         "pages_found": "null",
         "pages_visited": "integer",
+        "runs": [],
         "unvisited": "null"
       },
       "dom_state_count": "integer",
@@ -302,6 +383,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
@@ -319,6 +401,29 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
+      "continuing": {
+        "browser_window": "string",
+        "documents": {
+          "google_sign_in": "integer",
+          "limit": "integer",
+          "not_checked": "integer",
+          "timed_out": "integer",
+          "waiting": "integer"
+        },
+        "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
+        "max_depth": "integer",
+        "max_documents": "integer",
+        "max_pages": "integer",
+        "pages_beyond_depth": [],
+        "pages_failed": "integer",
+        "pages_not_scanned": [],
+        "pages_waiting": "integer",
+        "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
+        "sitemaps_not_read": "integer"
+      },
       "coverage": {
         "counts_known_pages": "boolean",
         "depth_limit": "null",
@@ -326,6 +431,7 @@
         "page_limit": "null",
         "pages_found": "null",
         "pages_visited": "integer",
+        "runs": [],
         "unvisited": "null"
       },
       "dom_state_count": "integer",
@@ -361,6 +467,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }

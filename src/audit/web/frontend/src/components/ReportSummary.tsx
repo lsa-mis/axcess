@@ -5,9 +5,12 @@ import type { IssueRow, ScanDetail } from "../api/types";
 import MethodCoverageLedger, { methodsRan } from "./MethodCoverageLedger";
 import { Card, Disclosure } from "./ui";
 import { cn } from "../lib/cn";
+import { BOT_CHECK_NAMES } from "../lib/pageLabels";
 import { CLICK_THROUGH_STATES_LABEL, unvisitedPagesText } from "../lib/labels";
 import { SCAN_END_LABEL } from "../lib/terms";
 import { NUMBERS } from "./newScan/copy";
+import { ContinueMissed, scanWhen } from "./ContinueScanButton";
+import type { ScanRun } from "../api/types";
 
 const pages = (n: number) => `${n.toLocaleString()} ${n === 1 ? "page" : "pages"}`;
 
@@ -128,6 +131,14 @@ export function SummaryStat({
  * 2.4.3 Focus Order, Level A). It is a text link with a 44px target (SC
  * 2.5.5 Target Size (Enhanced), Level AAA); a negative margin as tall as the
  * extra height keeps it on the same line as the other numbers' labels.
+ *
+ * Last, what the report missed and Continue scan (`ContinueMissed`; the
+ * developer's placement, 2026-12-18), one sentence since 2026-12-19: "72
+ * pages not visited yet, 45 documents not checked yet, continue scan."
+ * Under the number it adds to, after the facts about that number, so the
+ * reader meets the gap before the action that fills it (SC 2.4.3 Focus
+ * Order, Level A). See ContinueScanButton for why it is here and not in the
+ * header.
  */
 function PagesVisitedAfter({ scan }: { scan: ScanDetail }) {
   return (
@@ -145,6 +156,7 @@ function PagesVisitedAfter({ scan }: { scan: ScanDetail }) {
           List the pages visited
         </Link>
       )}
+      <ContinueMissed scan={scan} part="pages" />
     </>
   );
 }
@@ -332,7 +344,11 @@ export function ReportSummary({
             scan.coverage.pages_found != null ? `of ${scan.coverage.pages_found.toLocaleString()}` : undefined
           }
           labelBeside
-          after={scan.page_count > 0 || scan.error_count > 0 ? <PagesVisitedAfter scan={scan} /> : undefined}
+          after={
+            scan.page_count > 0 || scan.error_count > 0 || scan.continuing ? (
+              <PagesVisitedAfter scan={scan} />
+            ) : undefined
+          }
           className="col-span-2 sm:col-span-1"
         />
       </SummaryNumbers>
@@ -420,9 +436,56 @@ export function ReportCoverageNote({ scan, rows }: { scan: ScanDetail; rows: Iss
  * Identification, Level AA). An inline ``dl``, the pattern Compare's legend
  * uses. Titled "How this scan ran", not "notes": "Issue notes" are what a
  * person writes (docs/plain-language.md).
+ *
+ * A report Continue scan carried on (2026-12-18) has more than one run,
+ * each with its own limits, so "Maximum pages" and "Maximum link depth"
+ * give way to "Runs": a numbered list, one sentence per run, saying when
+ * it started, its limits, the pages it added and how it ended (``runText``).
+ * One "Maximum pages: 50" over a report of 150 pages would have told the
+ * reader something false (Interface language rule 5), and the list keeps
+ * every limit chosen (rule 4). A list, not a table: three or four short
+ * facts per run read as a sentence, and a table would not fit at 320 px
+ * without sideways scrolling (SC 1.4.10 Reflow, Level AA).
  */
+/**
+ * One run as a sentence: "18 December 2026, 09:10: Continue scan, up to 50
+ * more pages, Maximum link depth 4. Added 30 pages. Visited every page it
+ * was allowed to." The first run "visited", a later one "added"; a run
+ * that only checked documents says so instead of page limits. The ending
+ * uses the report's own words (SCAN_END_LABEL), with the page limit's
+ * number when it stopped there, as ``endText`` does.
+ */
+function runText(run: ScanRun, documentsChecked: boolean): string {
+  const when = scanWhen(run.started_at) ?? "Date not recorded";
+  const later = run.run > 1;
+  const documents = documentsChecked
+    ? run.document_limit == null
+      ? "every document"
+      : `up to ${run.document_limit.toLocaleString()} ${run.document_limit === 1 ? "document" : "documents"}`
+    : null;
+  if (run.page_limit === 0) {
+    const ended = run.ended === "stopped" || run.ended === "failed" ? ` ${SCAN_END_LABEL[run.ended]}.` : "";
+    return `${when}: Continue scan, documents only${documents ? `, ${documents}` : ""}.${ended}`;
+  }
+  const count = run.page_limit == null ? "" : run.page_limit.toLocaleString();
+  const pageLimit =
+    run.page_limit == null
+      ? "no page limit"
+      : `up to ${later ? `${count} more` : count} ${run.page_limit === 1 ? "page" : "pages"}`;
+  const limits = [pageLimit, run.depth_limit != null ? `${NUMBERS.max_depth.label} ${run.depth_limit}` : null, documents]
+    .filter(Boolean)
+    .join(", ");
+  const ended =
+    run.ended === "page_limit" && run.page_limit != null
+      ? `${SCAN_END_LABEL.page_limit} of ${pages(run.page_limit)}`
+      : SCAN_END_LABEL[run.ended];
+  return `${when}: ${later ? "Continue scan, " : ""}${limits}. ${later ? "Added" : "Visited"} ${pages(run.pages_added)}. ${ended}.`;
+}
+
 export function ReportScanNote({ scan }: { scan: ScanDetail }) {
   const { coverage } = scan;
+  const runs = coverage.runs ?? [];
+  const severalRuns = runs.length > 1;
   const facts: [string, string][] = [
     ["How it ended", endText(coverage)],
     ["Pages found", coverage.pages_found != null ? coverage.pages_found.toLocaleString() : "Not recorded"],
@@ -439,8 +502,15 @@ export function ReportScanNote({ scan }: { scan: ScanDetail }) {
     // is a limitation the reader needs.
     ["Pages that could not be loaded", scan.error_count.toLocaleString()],
     [CLICK_THROUGH_STATES_LABEL, (scan.dom_state_count ?? 0).toLocaleString()],
-    [NUMBERS.max_pages.label, coverage.page_limit != null ? coverage.page_limit.toLocaleString() : "No limit"],
-    [NUMBERS.max_depth.label, coverage.depth_limit != null ? coverage.depth_limit.toLocaleString() : "Not recorded"],
+    ...(severalRuns
+      ? []
+      : ([
+          [NUMBERS.max_pages.label, coverage.page_limit != null ? coverage.page_limit.toLocaleString() : "No limit"],
+          [
+            NUMBERS.max_depth.label,
+            coverage.depth_limit != null ? coverage.depth_limit.toLocaleString() : "Not recorded",
+          ],
+        ] as [string, string][])),
     ...(scan.failure_reason ? [["Why it failed", scan.failure_reason] as [string, string]] : []),
     ...(scan.scan_note ? [["Note from Axcess", scan.scan_note] as [string, string]] : []),
   ];
@@ -454,6 +524,16 @@ export function ReportScanNote({ scan }: { scan: ScanDetail }) {
           </div>
         ))}
       </dl>
+      {severalRuns && (
+        <div className="mt-3 max-w-prose text-sm text-fg">
+          <p className="font-semibold">Runs</p>
+          <ol className="list-decimal space-y-1 pl-5">
+            {runs.map((run) => (
+              <li key={run.run}>{runText(run, scan.continuing?.documents_checked ?? false)}</li>
+            ))}
+          </ol>
+        </div>
+      )}
       {/* Two versions, because reports made before the sitemap and
           not-visited counts were added counted pages found differently
           (coverage.counts_known_pages), and each paragraph must say what
@@ -568,6 +648,29 @@ export function GlossaryList({
   );
 }
 
+/**
+ * The start page did not load: what stopped the scan, and what to try.
+ *
+ * Shown over a report's summary on Issues (and on "No report was
+ * produced"). Until 2026-12-19 it was drawn only on the second, which shows
+ * only for a scan that saved no page, while the server sends it only for a
+ * scan that saved its start page: it never showed. A report stopped at
+ * Cloudflare's "Just a moment..." said so nowhere.
+ *
+ * A bot check (the developer's request, 2026-12-19: the text says a bot
+ * check such as Cloudflare stopped the scan, and suggests a visible browser
+ * window) is named, with the service when its page named it, and explained
+ * in one sentence, since "bot check" is not an everyday term (SC 3.1.3
+ * Unusual Words, Level AAA). The suggestion names the control it means,
+ * "Scanning browser window" in Continue scan, by its own words (SC 3.3.3
+ * Error Suggestion, Level AA), and says it may not work: a shown window
+ * gets past some checks and not all (AGENTS.md Interface language rule 4).
+ * It points at Continue scan in the summary below rather than adding a
+ * second Continue scan button here (one control, one job).
+ *
+ * Coverage is said as a fact, the pages the report holds, never as
+ * "incomplete" (AGENTS.md: a report is never called partial).
+ */
 export function BlockedScanNotice({
   scanId,
   blocked,
@@ -575,6 +678,8 @@ export function BlockedScanNotice({
   scanId: number;
   blocked: NonNullable<ScanDetail["blocked"]>;
 }) {
+  const holds = `report ${scanId} holds ${blocked.page_count.toLocaleString()} ${blocked.page_count === 1 ? "page" : "pages"}`;
+  const name = blocked.bot_check_service ? BOT_CHECK_NAMES[blocked.bot_check_service] : null;
   return (
     <Card className="mb-4 bg-sev-critical-bg p-4">
       <div className="flex items-start gap-3">
@@ -582,16 +687,31 @@ export function BlockedScanNotice({
           className="mt-0.5 h-5 w-5 text-sev-critical"
           aria-hidden
         />
-        <div className="text-sm">
-          <strong className="text-sev-critical">
-            The website returned an error (HTTP {blocked.status_code})
-          </strong>
-          {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}. Axcess could
-          not get past the start page, so report {scanId} is incomplete. Try
-          again on a different network: <Link to="/scans/new">start a new scan</Link>.
-          If the site needs you to sign in, and you have permission, use a
-          sign-in scan.
-        </div>
+        {blocked.bot_check ? (
+          <div className="text-sm">
+            <strong className="text-sev-critical">
+              A bot check{name ? ` (${name})` : ""} stopped Axcess at the start page
+            </strong>{" "}
+            (HTTP {blocked.status_code}
+            {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}). A bot
+            check is a page some sites show to tell people from programs.
+            The scan did not get past it, so {holds}. To try again, use
+            Continue scan below and choose &ldquo;Shown&rdquo; under
+            &ldquo;Scanning browser window&rdquo;. The scan then waits for
+            you to pass the check in that window. Some checks cannot be
+            passed this way.
+          </div>
+        ) : (
+          <div className="text-sm">
+            <strong className="text-sev-critical">
+              The website returned an error (HTTP {blocked.status_code})
+            </strong>
+            {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}. Axcess could
+            not get past the start page, so {holds}. Try again on a different
+            network: <Link to="/scans/new">start a new scan</Link>. If the site
+            needs you to sign in, and you have permission, use a sign-in scan.
+          </div>
+        )}
       </div>
     </Card>
   );

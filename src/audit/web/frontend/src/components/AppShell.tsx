@@ -343,12 +343,14 @@ const SIDEBAR_ROW_ACTIVE =
  * the same control for the same job, everywhere.
  *
  * Its colours are the app's blue, not the `action` pair the other main buttons
- * take: navy with white in light (the same as theirs), light blue with dark
- * words in dark, where theirs is maize. The plus is the colour of the word. A
- * maize plus, and a maize button in dark, were tried in December 2026 and the
- * developer asked for the old colours back (2026-12-16). In dark it has the
- * fill of the chosen tab, 11:1 with its words (SC 1.4.6 Contrast
- * (Enhanced), Level AAA).
+ * take: navy with white in light, light blue with dark words in dark. Since
+ * 2026-12-19 the two pairs are the same colours (the developer made every main
+ * button blue in dark, styles.css --c-action), but they stay two names: New
+ * scan keeps the app's blue whatever the main buttons become. The plus is the
+ * colour of the word. A maize plus, and a maize button in dark, were tried in
+ * December 2026 and the developer asked for the old colours back
+ * (2026-12-16). In dark it has the fill of the chosen tab, 11:1 with its
+ * words (SC 1.4.6 Contrast (Enhanced), Level AAA).
  */
 const NEW_SCAN_COLOURS =
   "border-umich-blue bg-umich-blue text-fg-inverse hover:border-umich-blue-600 hover:bg-umich-blue-600";

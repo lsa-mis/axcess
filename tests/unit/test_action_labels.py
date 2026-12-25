@@ -149,9 +149,20 @@ def test_how_far_a_scan_is_can_be_shown_in_words() -> None:
     row |= dict.fromkeys(("site_url", "finished_at", "blocked", "failure_reason", "scan_note"))
     row |= {"status": "running", "started_at": "2026-12-24T22:39:45", "progress": {}}
     row |= {"can_continue": False, "waiting_for_connection": False}
+    row["waiting_for_bot_check"] = False
     row["coverage"] = {"pages_found": 20, "pages_visited": 2, "page_limit": 60, "ended": "running"}
     words = list(plain.report(given, catalogue._scan_status(given, row)))
     assert words[0] == "Report #1: https://*.a.example/"
+
+
+def test_the_waiting_for_you_label_matches_the_apps() -> None:
+    from audit.actions import plain
+
+    assert f'SCAN_BOT_CHECK_LABEL = "{labels.SCAN_BOT_CHECK_LABEL}"' in TERMS.read_text(
+        encoding="utf-8"
+    )
+    held = {"status": "running", "waiting_for_bot_check": True}
+    assert plain._scan_status(held) == labels.SCAN_BOT_CHECK_LABEL
 
 
 def test_every_label_can_be_typed() -> None:

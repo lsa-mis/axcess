@@ -497,7 +497,7 @@
         "name": "api_continue_scan",
         "async": true,
         "params": {"path": ["scan_id"], "body": ["body"]},
-        "request_param": null,
+        "request_param": "request",
         "background_tasks_param": null
       },
       {
@@ -507,6 +507,36 @@
         "name": "api_cancel_scan",
         "async": true,
         "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue",
+        "methods": ["GET"],
+        "name": "api_scan_queue",
+        "async": true,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue/{waiting_id:int}/cancel",
+        "methods": ["POST"],
+        "name": "api_cancel_waiting_scan",
+        "async": true,
+        "params": {"path": ["waiting_id"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -1128,7 +1158,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
@@ -1649,7 +1684,7 @@
         "name": "api_continue_scan",
         "async": true,
         "params": {"path": ["scan_id"], "body": ["body"]},
-        "request_param": null,
+        "request_param": "request",
         "background_tasks_param": null
       },
       {
@@ -1659,6 +1694,36 @@
         "name": "api_cancel_scan",
         "async": true,
         "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue",
+        "methods": ["GET"],
+        "name": "api_scan_queue",
+        "async": true,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue/{waiting_id:int}/cancel",
+        "methods": ["POST"],
+        "name": "api_cancel_waiting_scan",
+        "async": true,
+        "params": {"path": ["waiting_id"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -2280,7 +2345,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
@@ -2787,7 +2857,7 @@
         "name": "api_continue_scan",
         "async": true,
         "params": {"path": ["scan_id"], "body": ["body"]},
-        "request_param": null,
+        "request_param": "request",
         "background_tasks_param": null
       },
       {
@@ -2797,6 +2867,36 @@
         "name": "api_cancel_scan",
         "async": true,
         "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue",
+        "methods": ["GET"],
+        "name": "api_scan_queue",
+        "async": true,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue/{waiting_id:int}/cancel",
+        "methods": ["POST"],
+        "name": "api_cancel_waiting_scan",
+        "async": true,
+        "params": {"path": ["waiting_id"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -3418,7 +3518,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
@@ -3939,7 +4044,7 @@
         "name": "api_continue_scan",
         "async": true,
         "params": {"path": ["scan_id"], "body": ["body"]},
-        "request_param": null,
+        "request_param": "request",
         "background_tasks_param": null
       },
       {
@@ -3949,6 +4054,36 @@
         "name": "api_cancel_scan",
         "async": true,
         "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue",
+        "methods": ["GET"],
+        "name": "api_scan_queue",
+        "async": true,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scan-queue/{waiting_id:int}/cancel",
+        "methods": ["POST"],
+        "name": "api_cancel_waiting_scan",
+        "async": true,
+        "params": {"path": ["waiting_id"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4570,7 +4705,12 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker",
+      "_start_kept_waiting_scans"
+    ],
     "on_shutdown": [
       "_stop_running_crawl",
       "_end_waiting_sign_ins",

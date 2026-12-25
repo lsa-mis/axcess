@@ -60,20 +60,29 @@ from audit.analyzer.vlm.ollama import OllamaProvider
 from audit.analyzer.vlm.vision import OllamaVisionProvider
 from audit.blob_store import BlobStore
 from audit.config import get_settings
-from audit.crawler import live_progress, url_policy
+from audit.crawler import live_progress, load_problems, url_policy
+from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.connection import ConnectionLostError, ConnectionWatch
 from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFetcher
-from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.js_fetcher import JsFetcher, TabLostError
 from audit.crawler.links import discover_links
+from audit.crawler.load_problems import TryPageAgain
 from audit.crawler.rate_limit import HostLimiter
 from audit.crawler.render_detect import (
+    BotCheckService,
     is_challenge_response,
     is_js_only,
     looks_like_authentication_page,
 )
 from audit.crawler.robots import RobotsChecker
 from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
-from audit.crawler.sitemap import read_site_sitemaps
+from audit.crawler.sitemap import (
+    FolderQueue,
+    SitemapHints,
+    SitemapPlace,
+    SitemapReader,
+    sitemap_hints,
+)
 from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
 from audit.crawler.url_policy import (
@@ -82,7 +91,7 @@ from audit.crawler.url_policy import (
     stored_host_pattern,
     stored_subdomain_rule,
 )
-from audit.db import crawl_coverage, queue, repo
+from audit.db import crawl_coverage, queue, repo, scan_runs, sitemap_places
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
 from audit.extractor.downloader import (
@@ -136,13 +145,29 @@ class CrawlConfig:
     # ``None`` is no page limit: the crawl ends when it runs out of in-scope
     # pages within ``max_depth`` (New scan's "Scan every page it finds").
     max_pages: int | None = 500
+    # False for a Continue scan run that only checks the documents the
+    # report missed (audit.web.continuing): no page is queued or visited,
+    # the sitemap is not read, and the counts of pages not visited stay as
+    # the last run that visited pages left them. Not stored on the scan:
+    # it describes one run, and scan_runs records it (max_pages 0).
+    visit_pages: bool = True
     max_depth: int = 10
-    # Read sitemap.xml, and the sitemaps robots.txt names. A page that
-    # nothing links to is otherwise invisible to the crawl. Links come first
-    # and the sitemap fills in: the sitemap's addresses are recorded at the
-    # start, and the ones no link reached are queued only when the links run
-    # out, in the order the sitemap lists them, counting toward
-    # ``max_pages`` like any other page. The coverage ticket first queued
+    # Read the site's sitemaps: the ones robots.txt names, then every name in
+    # ``sitemap.SITEMAP_NAMES`` in the scan's folder, each folder above it
+    # and the root, and, while the crawl runs, where its pages point (a
+    # sitemap file a page names, a folder a page names as its site's home)
+    # and, last, a few folders found pages are in (``audit.crawler.sitemap``:
+    # a sitemap can be in any folder). A page that nothing links to is
+    # otherwise invisible to the crawl. Links come first and the sitemap fills in: the sitemap's
+    # addresses are recorded when read, and the ones no link reached are
+    # queued only when the links run out, in the order the sitemaps list
+    # them, counting toward ``max_pages`` like any other page. The pages
+    # past the page limit stay "found, not visited" for Continue scan: the
+    # developer chose not to visit them past the limit (2026-12-19). The
+    # sitemap search itself goes on past the limit, reading sitemaps only,
+    # so the pages found do not depend on when the limit was reached
+    # (_read_folder_sitemaps).
+    # The coverage ticket first queued
     # them right after the starting address; a sitemap longer than the page
     # limit then filled it, and pages found only by links were never visited,
     # so the developer changed the order (2026-11-30). Ignored by a
@@ -268,7 +293,7 @@ class CrawlConfig:
     # Local operators can opt into a headed window to watch page navigation.
     browser_headless: bool = True
     # "Open but minimized" (New scan, 2026-12-14): with the headed window,
-    # keep every window of the scan's browser minimized
+    # keep the scan browser's window minimized
     # (``crawler.minimized_browser``). Ignored without the headed window.
     browser_minimized: bool = False
     # Authenticated scans must not make an anonymous HTTP request before the
@@ -606,6 +631,16 @@ async def run_crawl(
     # stored config. Read them back so every engine below uses the version
     # the report will claim, and the scope covers what the report covered.
     config = _keep_stored_fixed_settings(conn, scan_id, config)
+    # Each run keeps its own limits: the page and document limits count one
+    # run (``CrawlSummary.pages_fetched`` starts at 0), so a continued
+    # report's "How this scan ran" lists them run by run (migration 0053).
+    scan_runs.begin(
+        conn,
+        scan_id,
+        max_pages=config.max_pages if config.visit_pages else 0,
+        max_depth=config.max_depth,
+        max_documents=config.max_documents,
+    )
     scope = url_policy.build_scope(
         normalized_seed,
         whole_host=config.whole_host,
@@ -621,7 +656,8 @@ async def run_crawl(
     # Only with work still waiting, the same rule ``_ensure_scan`` adopts an
     # interrupted scan by: Stop empties the queue but keeps failed jobs, and
     # a stopped scan taken over by a new run must not start crawling again.
-    _retry_failed_pages(conn, scan_id)
+    if config.visit_pages:
+        _retry_failed_pages(conn, scan_id)
     # If we're reusing a scan whose queue was built under different scope
     # rules (e.g. path-scope was added after the scan started, or the user
     # re-submitted the seed with a tighter prefix), drop pending jobs that
@@ -655,8 +691,9 @@ async def run_crawl(
                     "to scan it."
                 ),
             )
-    _seed_queue(conn, scan_id, entry_url)
-    if config.search and config.search.page_url:
+    if config.visit_pages:
+        _seed_queue(conn, scan_id, entry_url)
+    if config.visit_pages and config.search and config.search.page_url:
         if not search_url_allowed(config.search, config.seed_url, whole_host=config.whole_host):
             raise ValueError("Search page must be inside the scan scope.")
         _seed_queue(conn, scan_id, url_policy.normalize(config.search.page_url))
@@ -713,6 +750,10 @@ async def run_crawl(
         private=signed_in_fetcher is not None,
         alfa_in_tab=config.js_enabled and js_fetcher is None,
     )
+    # A bot check is put to the person only where there is a window to answer
+    # it in (audit.crawler.bot_check_pause).
+    bot_check_pause = None if config.browser_headless else BotCheckPause(scan_id)
+    checks = replace(checks, bot_check_pause=bot_check_pause)
     axe_analyzer = checks.axe_analyzer
     alfa_worker = checks.alfa_worker
     interaction_probe = checks.interaction_probe
@@ -726,7 +767,7 @@ async def run_crawl(
             checks=checks,
             headless=config.browser_headless,
             minimized=config.browser_minimized,
-            minimized_windows=config.workers,
+            tabs=config.workers,
             sign_in=config.start_sign_in,
             address_rule=address_rule,
         )
@@ -781,6 +822,7 @@ async def run_crawl(
             else None
         ),
         connection=connection,
+        bot_check_pause=bot_check_pause,
     )
     _log_check_plan(
         config,
@@ -826,9 +868,13 @@ async def run_crawl(
                     # Cleared before any worker starts, so none passes the
                     # wait before the reader has begun.
                     ctx.sitemap_read.clear()
-                    tg.create_task(_read_sitemap_pages(ctx, client, normalized_seed))
+                    _start_sitemap_reading(ctx, client, normalized_seed)
+                    tg.create_task(_read_sitemap_pages(ctx, normalized_seed))
+                    if ctx.sitemap_folders is not None:
+                        ctx.sitemap_task = tg.create_task(_read_folder_sitemaps(ctx))
+                ctx.workers_running = config.workers
                 for _ in range(config.workers):
-                    tg.create_task(_worker(ctx))
+                    tg.create_task(_counted_worker(ctx))
             # After the last page and before synthesis: the PDF checks the
             # pages queued and still running, then anything still waiting.
             # Inside this block so a stop during it is an interrupted scan
@@ -884,7 +930,10 @@ async def run_crawl(
                 summary.resolved = synth.resolved
             except Exception as exc:
                 log.warning("synthesize.failed", scan_id=scan_id, error=str(exc))
-        _count_unvisited(ctx)
+        # A documents-only run learned nothing about the pages, so the
+        # counts of pages not visited stay as the last run left them.
+        if config.visit_pages:
+            _count_unvisited(ctx)
         _finalize_scan(conn, scan_id, summary)
         _log_crawl_ended(
             conn,
@@ -895,6 +944,8 @@ async def run_crawl(
             browser_closed=ctx.browser_closed,
         )
         live_progress.forget(scan_id)
+        if bot_check_pause is not None:
+            bot_check_pause.forget()
         if ocr_pool is not None:
             ocr_pool.shutdown()
         if js_holder is not None:
@@ -1057,8 +1108,10 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
 
     A report made with a sign-in stays one when it is continued without it: its
     first pages and files came through the sign-in, and that decides whether
-    programs may use it (``audit.web.program_access``). Continue scan always
-    goes on without the Google sign-in, which ended with the first run.
+    programs may use it (``audit.web.program_access``). The same holds for a
+    Google sign-in: a run signs in to Google only when the person asks
+    (Continue scan, since 2026-12-19), and once any run did, the report
+    stays one made with a sign-in.
     """
     new = json.loads(config_json_for_scan(_keep_stored_fixed_settings(conn, scan_id, config)))
     row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
@@ -1263,6 +1316,61 @@ def _retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
     return retried
 
 
+def queue_missed_pages(conn: sqlite3.Connection, scan_id: int, *, max_depth: int) -> int:
+    """Queue the pages a report found but did not visit, for Continue scan.
+
+    Pages over its page limit (never queued: ``_consider_url`` stops at the
+    limit) and pages not reached before it was stopped (Stop empties the
+    queue) are only in ``crawl_known_urls``. Each linked page within
+    ``max_depth`` is queued at its own depth, shallowest first, as the scan
+    found them. Pages only the sitemap names are left to
+    ``_queue_sitemap_pages``, which queues them after the links run out, as
+    in any scan. Its failed pages go back separately (``queue.retry_failed``).
+
+    A page already in the queue keeps its place (the dedupe key). Returns
+    how many were queued.
+    """
+    queued = 0
+    for page in crawl_coverage.unvisited_pages(conn, scan_id=scan_id):
+        if not page.linked or page.min_depth > max_depth:
+            continue
+        job_id = queue.enqueue(
+            conn,
+            JOB_KIND,
+            {"url": page.url, "depth": page.min_depth, "scan_id": scan_id},
+            dedupe_key=_dedupe_key(scan_id, page.url),
+        )
+        if job_id is not None:
+            queued += 1
+    if queued:
+        log.info("crawl.missed_pages_queued", scan_id=scan_id, count=queued)
+    return queued
+
+
+def retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Put a report's pages that could not be loaded back in the queue.
+
+    For Continue scan: pages whose checks failed (``queue.retry_failed``),
+    and saved pages that got no answer, a "not now" answer or a bot check
+    (``load_problems.continue_tries_again``), each with its tries back. Their
+    jobs were completed when they were saved, and kept, so each goes back
+    to pending under its own dedupe key. Returns how many.
+    """
+    retried = queue.retry_failed(conn, JOB_KIND, scan_id=scan_id)
+    retried += queue.retry_completed(
+        conn,
+        [
+            _dedupe_key(scan_id, str(row["url"]))
+            for row in conn.execute(
+                "SELECT p.url_normalized AS url FROM pages p WHERE p.scan_id = ? AND "  # noqa: S608
+                + load_problems.CONTINUE_TRIES_AGAIN_SQL,
+                (scan_id,),
+            ).fetchall()
+        ],
+    )
+    return retried
+
+
 def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
     """True while ``scan_id`` has a page waiting or checked out by a worker."""
     row = conn.execute(
@@ -1365,6 +1473,9 @@ class PageChecks:
     alfa_worker: AlfaWorker | None
     capture_screenshots: bool
     idle_timeout_ms: int
+    # Not a check: how one waits for a person at a bot check. Here so both
+    # kinds of scan pass it to their fetcher the same way.
+    bot_check_pause: BotCheckPause | None = None
 
     def fetcher_kwargs(self) -> dict[str, Any]:
         """The page fetcher's arguments for these checks: ``JsFetcher``'s,
@@ -1384,6 +1495,7 @@ class PageChecks:
             "alfa_worker": self.alfa_worker,
             "capture_screenshots": self.capture_screenshots,
             "idle_timeout_ms": self.idle_timeout_ms,
+            "bot_check_pause": self.bot_check_pause,
         }
 
 
@@ -1556,7 +1668,7 @@ class _LazyJs:
         make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
         minimized: bool = False,
-        minimized_windows: int = 1,
+        tabs: int = 1,
         sign_in: StartSignIn | None = None,
         address_rule: ScanAddressRule | None = None,
     ) -> None:
@@ -1569,9 +1681,22 @@ class _LazyJs:
         self._make = make
         self._headless = headless
         self._minimized = minimized
-        self._minimized_windows = minimized_windows
+        self._tabs = tabs
+        # One browser per crawl. Without the lock, every worker that asked
+        # while the browser was still starting started a browser of its own:
+        # a continued scan's queue is full from its first moment, so all its
+        # workers ask at once. Only the last one was kept and closed, and in
+        # "Open but minimized" each opened a window per worker then, so 10
+        # workers left 100 windows open (2026-12-21).
+        self._starting = asyncio.Lock()
 
     async def get(self) -> JsFetcher:
+        if self._fetcher is not None:
+            return self._fetcher
+        async with self._starting:
+            return await self._start()
+
+    async def _start(self) -> JsFetcher:
         if self._fetcher is None:
             if self._checks is None:
                 raise RuntimeError("A crawl that builds its own page fetcher needs its checks")
@@ -1582,7 +1707,7 @@ class _LazyJs:
                     user_agent=self._user_agent,
                     headless=self._headless,
                     minimized=self._minimized,
-                    minimized_windows=self._minimized_windows,
+                    tabs=self._tabs,
                     http_credentials=(
                         self._sign_in.playwright_credentials() if self._sign_in else None
                     ),
@@ -1703,8 +1828,8 @@ class _WorkerContext:
     # browser crashing). Workers stop and the scan ends interrupted, so it
     # can be continued (see _worker).
     browser_closed: bool = False
-    # The sitemap's pages: set when the sitemaps have been read, and whether
-    # they have been queued, which happens once, when the links run out
+    # The sitemap's pages: set when the start's sitemaps have been read. The
+    # pages they list are queued when the links run out
     # (_queue_sitemap_pages). Set from the start, so a context with no
     # sitemap reader never waits for one; the crawl clears it only when it
     # starts the reader. Unset by default, a worker built without the reader
@@ -1712,7 +1837,26 @@ class _WorkerContext:
     # out.
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    sitemap_queued: bool = False
+    # The crawl's sitemap reader, and the folders it still has to look in
+    # for sitemaps (_read_folder_sitemaps). None when the crawl reads no
+    # sitemap, as in a context built for a test.
+    sitemap_reader: SitemapReader | None = None
+    sitemap_folders: FolderQueue | None = None
+    # A report made before migration 0055 kept no list of where its pages
+    # pointed: the folder reader first finds it again in the page code the
+    # report saved (``_recall_sitemap_places``).
+    recall_saved_pages: bool = False
+    # Set once the folder reader has read the places an earlier run of the
+    # report left unread (_read_kept_places). The start's sitemaps wait for
+    # it in a continued run. Set from the start, so a crawl that has none,
+    # or a context built for a test, never waits.
+    kept_places_read: asyncio.Event = field(default_factory=lambda: _set_event())
+    # Set while the folder reader is not reading (waiting, or not started).
+    sitemap_idle: asyncio.Event = field(default_factory=lambda: _set_event())
+    sitemap_task: asyncio.Task[None] | None = None
+    # Workers not finished. Once none is, the folder reader finishes what is
+    # waiting, guesses included, and ends.
+    workers_running: int = 0
     # Whether the site can still be reached. A page that fails to load is
     # checked against it before it is recorded; when the site cannot be
     # reached the page goes back to the queue and the workers wait
@@ -1720,6 +1864,9 @@ class _WorkerContext:
     # holds a worker: a context built without it (as in the worker tests)
     # records failed pages at once, as before.
     connection: ConnectionWatch = field(default_factory=ConnectionWatch)
+    # Holds the workers while a person passes a bot check; None in a scan
+    # with no window (``audit.crawler.bot_check_pause``).
+    bot_check_pause: BotCheckPause | None = None
 
 
 async def _build_vlm(
@@ -1851,6 +1998,9 @@ async def _build_semantic_analyzers(
 
 async def _worker(ctx: _WorkerContext) -> None:
     """Lease and process jobs until both queue and peers are idle."""
+    # A documents-only run visits no page; the document check runs after.
+    if not ctx.config.visit_pages:
+        return
     while True:
         if ctx.browser_closed:
             return
@@ -1858,6 +2008,10 @@ async def _worker(ctx: _WorkerContext) -> None:
         # it every few seconds, the rest wait here, and all go on when it
         # answers (audit.crawler.connection).
         await ctx.connection.wait_until_back()
+        # Nor while a person passes a bot check: the next page would meet it
+        # too (audit.crawler.bot_check_pause).
+        if ctx.bot_check_pause is not None:
+            await ctx.bot_check_pause.wait_until_over()
         # Pages being loaded count as taken. Counting only loaded pages let
         # each idle worker start another page while the first ones were
         # still loading or in their checks: a 2-page scan saved 7, and a
@@ -1871,19 +2025,24 @@ async def _worker(ctx: _WorkerContext) -> None:
             continue
         job = queue.lease(ctx.conn, JOB_KIND, lease_secs=120, scan_id=ctx.scan_id)
         if job is None:
-            if (
-                ctx.in_flight == 0
-                and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
-            ):
+            # Pages waiting to be tried again (load_problems) are pending but
+            # not ready: they do not hold back the sitemap's pages, and they
+            # keep the crawl open until their last try.
+            if ctx.in_flight == 0 and _ready_pages(ctx) == 0:
                 # The links have run out: the sitemap's pages no link led
-                # to come next, once (_queue_sitemap_pages). The crawl ends
-                # only when they are done too.
+                # to come next (_queue_sitemap_pages). The crawl ends only
+                # when they are done too, and the folder reader has no more
+                # folders to look in: a folder's sitemap may list more.
                 await _queue_sitemap_pages(ctx)
-                if (
-                    ctx.in_flight == 0
-                    and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
-                ):
-                    return
+                pending = queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id)
+                if ctx.in_flight == 0 and pending == 0:
+                    if not _finding_sitemap_pages(ctx):
+                        return
+                    await asyncio.sleep(0.2)
+                elif _ready_pages(ctx) == 0:
+                    # Only pages waiting for their next try: check twice a
+                    # second, not twenty times.
+                    await asyncio.sleep(0.5)
                 continue
             await asyncio.sleep(0.05)
             continue
@@ -1893,6 +2052,19 @@ async def _worker(ctx: _WorkerContext) -> None:
             with live_progress.page(ctx.scan_id, str(job.payload["url"]), _tracked_checks(ctx)):
                 await _process_job(ctx, job)
             queue.complete(ctx.conn, job.id)
+        except TryPageAgain as again:
+            # The page did not load and has tries left (load_problems). It
+            # goes back in the queue to wait, the try counted, and this
+            # worker takes the next page meanwhile.
+            queue.try_later(ctx.conn, job.id, wait_seconds=again.wait_seconds, error=again.why)
+            live_progress.forget_page(ctx.scan_id, str(job.payload["url"]))
+            log.info(
+                "crawl.page_try_again",
+                id=job.id,
+                tries=job.attempts,
+                wait_seconds=again.wait_seconds,
+                why=again.why,
+            )
         except ConnectionLostError:
             # The site could not be reached when this page failed, so the
             # page is not recorded as one that could not be loaded. It goes
@@ -1933,6 +2105,15 @@ async def _worker(ctx: _WorkerContext) -> None:
         finally:
             ctx.in_flight -= 1
             ctx.unfetched.discard(job.id)
+
+
+def _ready_pages(ctx: _WorkerContext) -> int:
+    """Pages waiting in the queue that may be taken now, not waiting for
+    their next try (``queue.try_later``)."""
+    pending = queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id)
+    if pending == 0:
+        return 0
+    return pending - queue.waiting_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id)
 
 
 def _tracked_checks(ctx: _WorkerContext) -> list[str]:
@@ -2293,6 +2474,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # rather than save this one without its browser checks.
             if ctx.js.browser_closed:
                 raise
+            _try_in_another_tab(job, exc)
             # Nor fall back when the site cannot be reached at all: the
             # page waits for the connection instead (_worker).
             await ctx.connection.check_after_failure()
@@ -2307,8 +2489,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 except FetchError as static_exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
-                    ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="static")
+                    _no_answer(ctx, job, url, static_exc, render_mode="static")
                     return
             render_mode = "static"
     else:
@@ -2326,6 +2507,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     # and neither is a site that cannot be reached at all.
                     if ctx.js.browser_closed:
                         raise
+                    _try_in_another_tab(job, exc)
                     await ctx.connection.check_after_failure()
                     # The class only, never the message or the URL. A protected
                     # target's address and a failure string can both carry session
@@ -2340,8 +2522,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         protected_context=True,
                         error_type=type(exc).__name__,
                     )
-                    ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="js")
+                    _no_answer(ctx, job, url, exc, render_mode="js")
                     return
             else:
                 try:
@@ -2349,8 +2530,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 except FetchError as exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
-                    ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="static")
+                    _no_answer(ctx, job, url, exc, render_mode="static")
                     return
                 render_mode = "static"
 
@@ -2367,9 +2547,21 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # is checked again, with its browser checks, once it answers.
             if ctx.js.browser_closed:
                 raise
+            _try_in_another_tab(job, exc)
             await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
+
+    problem, bot_check = _answer_problem(url, result)
+    if load_problems.tries_again_in_run(result, problem) and load_problems.has_tries_left(
+        job.attempts
+    ):
+        # "Not now" from the site: wait as long as it asks, or longer each
+        # try, and let other pages go on (load_problems).
+        raise TryPageAgain(
+            load_problems.wait_before_next_try(job.attempts, result.retry_after),
+            f"http_{result.status_code}",
+        )
 
     duplicate_of = _fetched_duplicate(ctx, url, result)
     if duplicate_of is not None:
@@ -2377,7 +2569,13 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         return
 
     page_id = _record_page(
-        ctx, url, status_code=result.status_code, result=result, render_mode=render_mode
+        ctx,
+        url,
+        status_code=result.status_code,
+        result=result,
+        render_mode=render_mode,
+        problem=problem,
+        bot_check=bot_check,
     )
     ctx.summary.pages_fetched += 1
     # The site answered, so a later failure may mean the connection is lost.
@@ -2693,6 +2891,8 @@ def _record_page(
     status_code: int | None,
     result: FetchResult | None,
     render_mode: str,
+    problem: str | None = None,
+    bot_check: str | None = None,
 ) -> int | None:
     title = _extract_title(result.body) if result and result.is_html else None
     html_hash = hashlib.sha256(result.body).hexdigest() if result and result.body else None
@@ -2723,6 +2923,8 @@ def _record_page(
         render_mode=render_mode,
         html_hash=html_hash,
         rendered_html=rendered_html,
+        load_problem=problem,
+        bot_check=bot_check,
     )
     crawl_coverage.set_outcome(ctx.conn, scan_id=ctx.scan_id, url=url, outcome="visited")
     if ctx.config.store_rendered_html:
@@ -2747,6 +2949,65 @@ def _record_page(
             # The inspector shows a note in place of each frame without them.
             log.warning("frames.persist_failed", page_id=page_id, error_type=type(exc).__name__)
     return page_id
+
+
+def _try_in_another_tab(job: queue.Job, exc: FetchError) -> None:
+    """Put a page back in the queue when it lost its tab part way.
+
+    Without this it was read again without a browser, so it got no browser
+    checks, and at a bot check that plain answer was the check's own page: a
+    person who closed one tab had its page saved as blocked, though they
+    passed the check a moment later (2026-12-24). At once, not after a wait:
+    nothing is wrong with the site.
+    """
+    if (
+        isinstance(exc, TabLostError)
+        and exc.try_again
+        and load_problems.has_tries_left(job.attempts)
+    ):
+        raise TryPageAgain(0, "tab_lost")
+
+
+def _no_answer(
+    ctx: _WorkerContext, job: queue.Job, url: str, exc: FetchError, *, render_mode: str
+) -> None:
+    """A page that got no answer while its site could still be reached.
+
+    Raises :class:`TryPageAgain` while the page has tries left; after its
+    last, saves it as not loaded, with why when the error says
+    (``load_problems.problem_of_error``).
+    """
+    froze = isinstance(exc, TabLostError) and not exc.try_again
+    if load_problems.has_tries_left(job.attempts) and not froze:
+        raise TryPageAgain(load_problems.wait_before_next_try(job.attempts), "no_answer")
+    ctx.summary.errors += 1
+    _record_page(
+        ctx,
+        url,
+        status_code=None,
+        result=None,
+        render_mode=render_mode,
+        problem=load_problems.problem_of_error(exc),
+    )
+
+
+def _landed_normalized(url: str, result: FetchResult) -> str:
+    """Where the request for ``url`` ended, normalized as page addresses are."""
+    landed = result.url or url
+    try:
+        return url_policy.normalize(landed)
+    except ValueError:
+        return landed
+
+
+def _answer_problem(
+    url: str, result: FetchResult
+) -> tuple[load_problems.LoadProblem | None, BotCheckService | None]:
+    """What the page's answer says its code cannot: a bot check or a sign-in."""
+    return load_problems.problem_of_answer(
+        result,
+        sent_to_sign_in=load_problems.sent_to_sign_in(url, _landed_normalized(url, result), result),
+    )
 
 
 def _store_styles(ctx: _WorkerContext, snapshot: StyleSnapshot) -> StoredStyles | None:
@@ -2808,6 +3069,12 @@ async def _enqueue_children(
             continue
         seen.add(normalized)
         await _consider_url(ctx, normalized, depth=depth, via="link", source=base_url)
+    # Where the page says its site's sitemaps are: a sitemap file it names,
+    # or its site's home folder (_read_folder_sitemaps).
+    if ctx.sitemap_folders is not None:
+        taken = ctx.sitemap_folders.add_hints(sitemap_hints(base_url, body))
+        # Kept, so a continued run reads what this one does not get to.
+        sitemap_places.record(ctx.conn, ctx.scan_id, taken)
 
 
 async def _consider_url(
@@ -2868,6 +3135,9 @@ async def _consider_url(
     known = crawl_coverage.note_known(
         ctx.conn, scan_id=ctx.scan_id, url=normalized, depth=depth, via=via
     )
+    # Its folders may have sitemaps of their own (_read_folder_sitemaps).
+    if ctx.sitemap_folders is not None:
+        ctx.sitemap_folders.add_address(normalized)
     if known.outcome is not None:
         return known.new
     # Checked once, when first known, rather than queued and refused at lease
@@ -2905,10 +3175,126 @@ async def _consider_url(
 _SITEMAP_DEPTH = 1
 
 
-async def _read_sitemap_pages(
-    ctx: _WorkerContext, client: httpx.AsyncClient, seed_url: str
-) -> None:
-    """Record the in-scope pages the site's sitemaps list, without queueing them.
+def _start_sitemap_reading(ctx: _WorkerContext, client: httpx.AsyncClient, seed_url: str) -> None:
+    """Give the crawl its sitemap reader, and the places to look in later.
+
+    One reader for the whole crawl, so its caps are the crawl's and no file
+    is read twice. Names tried in a folder, and a sitemap a page links to,
+    follow robots.txt unless the scan ignores it. A crawl whose link depth
+    reaches no sitemap page reads only the start's sitemaps, as before, for
+    the report's counts.
+
+    A crawl that continues a report (the developer, 2026-12-19: "when doing
+    continue scans, if sitemap is not scanned you need to scan it") starts
+    with what the report's pages pointed to and no run read yet: a run that
+    was stopped, reached its sitemap caps or time limit, or closed with the
+    app, left them (``sitemap_places``, migration 0055). They are read
+    first, even before the start's sitemaps (``_read_kept_places``). The
+    ones read are not read again, nor guessed: their pages are already in
+    the report, and Continue scan visits them. Then the folders of every
+    address the report found, as guesses. A report made before 0055 kept
+    no such list; the folder reader finds it again in the page code the
+    report saved (``_recall_sitemap_places``).
+    """
+    allowed = ctx.robots.allowed if not ctx.config.ignore_robots else _always_allowed
+    ctx.sitemap_reader = SitemapReader(client, throttle=ctx.limiter.throttle, allowed=allowed)
+    if ctx.config.max_depth < _SITEMAP_DEPTH:
+        return
+    folders = FolderQueue(seed_url, ctx.scope.path_prefix)
+    for url in sitemap_places.read_places(ctx.conn, ctx.scan_id):
+        folders.drop(url)
+    not_read = sitemap_places.not_read(ctx.conn, ctx.scan_id)
+    folders.add_hints(not_read)
+    for url in crawl_coverage.known_addresses(ctx.conn, scan_id=ctx.scan_id):
+        folders.add_address(url)
+    if not sitemap_places.kept(ctx.conn, ctx.scan_id):
+        if _has_saved_pages(ctx.conn, ctx.scan_id):
+            ctx.recall_saved_pages = True
+        else:
+            sitemap_places.mark_kept(ctx.conn, ctx.scan_id)
+    ctx.sitemap_folders = folders
+    if not_read.sitemaps or not_read.homes or ctx.recall_saved_pages:
+        # The folder reader reads them before the start's sitemaps.
+        ctx.kept_places_read.clear()
+
+
+def _has_saved_pages(conn: sqlite3.Connection, scan_id: int) -> bool:
+    """Whether a page of ``scan_id`` has its page code saved."""
+    row = conn.execute(
+        "SELECT 1 FROM pages WHERE scan_id = ? AND rendered_html IS NOT NULL LIMIT 1", (scan_id,)
+    ).fetchone()
+    return row is not None
+
+
+#: Saved pages read at a time when a report's places are found again.
+_RECALL_BATCH = 50
+
+
+async def _recall_sitemap_places(ctx: _WorkerContext, places: FolderQueue) -> None:
+    """Find again where a report's pages point, from the page code it saved.
+
+    For a report made before migration 0055, which kept no list: without
+    it, its continued run would never come back to the sitemaps its first
+    run did not get to. Each saved page is read as it was when visited
+    (``sitemap_hints``), off the event loop, a batch at a time; what is
+    found is kept, so the next run does not read the pages again. A page
+    with no saved copy (the scan chose not to store rendered pages) adds
+    nothing. Stopped before the end, it starts again next time.
+    """
+    after = 0
+    found = 0
+    while True:
+        batch = list(
+            sitemap_places.saved_pages(ctx.conn, ctx.scan_id, after=after, limit=_RECALL_BATCH)
+        )
+        if not batch:
+            break
+        for hints in await asyncio.to_thread(_hints_of_saved_pages, batch):
+            taken = places.add_hints(hints)
+            sitemap_places.record(ctx.conn, ctx.scan_id, taken)
+            found += len(taken.sitemaps) + len(taken.homes)
+        after = batch[-1][0]
+    sitemap_places.mark_kept(ctx.conn, ctx.scan_id)
+    log.info("crawl.sitemap_places_recalled", scan_id=ctx.scan_id, places=found)
+
+
+def _hints_of_saved_pages(batch: list[tuple[int, str, bytes]]) -> list[SitemapHints]:
+    """Where each saved page points; a copy that cannot be read is skipped."""
+    hints: list[SitemapHints] = []
+    for _page_id, url, saved in batch:
+        try:
+            body = gzip.decompress(saved)
+        except (OSError, EOFError):
+            continue
+        hints.append(sitemap_hints(url, body))
+    return hints
+
+
+async def _always_allowed(_url: str) -> bool:
+    return True
+
+
+async def _record_sitemap_addresses(ctx: _WorkerContext, urls: list[str]) -> int:
+    """Record the in-scope addresses a sitemap listed, without queueing them.
+
+    How many were new to the crawl.
+    """
+    new = 0
+    for raw in urls:
+        try:
+            normalized = url_policy.normalize(raw)
+        except ValueError:
+            continue
+        if await _consider_url(
+            ctx, normalized, depth=_SITEMAP_DEPTH, via="sitemap", source="sitemap"
+        ):
+            new += 1
+    ctx.summary.pages_from_sitemap += new
+    return new
+
+
+async def _read_sitemap_pages(ctx: _WorkerContext, seed_url: str) -> None:
+    """Record the in-scope pages the start's sitemaps list, without queueing them.
 
     Runs beside the workers, so reading the sitemaps never delays the first
     page. Each sitemap file takes its own turn of the host's rate limit, like
@@ -2916,30 +3302,227 @@ async def _read_sitemap_pages(
     links. ``ctx.sitemap_read`` is set however it ends.
     """
     try:
+        if ctx.sitemap_reader is None:
+            return
+        # In a continued run, the places the report's pages pointed to and
+        # no run read come first: the report already has the start's
+        # sitemap pages, and reading those again first could use up the
+        # reader's caps every time (_read_kept_places).
+        await ctx.kept_places_read.wait()
+        if ctx.sitemap_task is not None and ctx.sitemap_task.cancelled():
+            return  # the sitemap search's time ran out while it read them
+        live_progress.reading_sitemaps(ctx.scan_id, reading=True)
         info = await ctx.robots.get_info(seed_url)
-        urls = await read_site_sitemaps(
-            client,
-            seed_url,
-            info.sitemaps,
-            path_prefix=ctx.scope.path_prefix,
-            throttle=ctx.limiter.throttle,
+        urls = list(
+            dict.fromkeys(
+                await ctx.sitemap_reader.read_site(
+                    seed_url, info.sitemaps, path_prefix=ctx.scope.path_prefix
+                )
+            )
         )
-        new = 0
-        for raw in urls:
-            try:
-                normalized = url_policy.normalize(raw)
-            except ValueError:
-                continue
-            if await _consider_url(
-                ctx, normalized, depth=_SITEMAP_DEPTH, via="sitemap", source="sitemap"
-            ):
-                new += 1
-        ctx.summary.pages_from_sitemap += new
+        new = await _record_sitemap_addresses(ctx, urls)
         log.info("crawl.sitemaps_read", listed=len(urls), new=new)
     except Exception as exc:
         log.warning("crawl.sitemap_failed", error_type=type(exc).__name__)
     finally:
+        live_progress.reading_sitemaps(ctx.scan_id, reading=False)
         ctx.sitemap_read.set()
+
+
+async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
+    """Look for sitemaps where the crawl leads: where pages point, then folders.
+
+    A sitemap can be in any folder (the developer, 2026-12-19): each WordPress
+    site in a folder of rossweb.bus.umich.edu has its own, and the root's
+    lists none of them. So the reader takes, in this order
+    (``sitemap.FolderQueue``): a sitemap file a visited page names, each
+    other host in scope (the start's set), each folder a visited page names
+    as its site's home, and, last, the shallowest folders found addresses
+    are in, as guesses. In a continued run, the places an earlier run left
+    unread come before all of these, and before the start's sitemaps
+    (``_read_kept_places``). A guess waits until no page is waiting to be
+    visited (``_may_guess``), so the pages have said all they will first.
+    The pages found are recorded like the start's sitemap pages and queued
+    with them, when the links run out.
+
+    Runs beside the workers and takes the site's rate limit like a page.
+    When the workers end (the page limit is reached, or nothing is left) it
+    goes on with what is waiting, guesses included, and then ends, so the
+    pages found do not depend on when the limit was reached and Continue
+    scan gets them all (the developer, 2026-12-19). It reads sitemaps only;
+    no page is visited then. Its caps (``sitemap.MAX_SITEMAP_FOLDERS``,
+    ``MAX_SITEMAP_GUESSES``, ``MAX_SITEMAP_FILES``) bound that time, and
+    ``_SITEMAP_SEARCH_AFTER_PAGES_SECONDS`` ends it if a slow site
+    stretches it. Stop scan ends it with the crawl. A failure in one place only loses that
+    place. While it reads, the progress page says so
+    (``live_progress.reading_sitemaps``).
+    """
+    reader, places = ctx.sitemap_reader, ctx.sitemap_folders
+    if reader is None or places is None:
+        return
+    try:
+        try:
+            if ctx.recall_saved_pages:
+                await _recall_sitemap_places(ctx, places)
+            await _read_kept_places(ctx, reader, places)
+        finally:
+            ctx.kept_places_read.set()
+        await ctx.sitemap_read.wait()
+        # A closed browser ends the crawl (the app quitting, or a crash):
+        # the search does not hold it open.
+        while not reader.spent() and not ctx.browser_closed:
+            if not reader.folders_left(guess=True):
+                places.close("guess")
+            if not reader.folders_left():
+                places.close("home")
+            place = places.pop(guesses=_may_guess(ctx))
+            if place is None:
+                if ctx.workers_running <= 0:
+                    break
+                _sitemap_reader_idle(ctx, idle=True)
+                # Woken by a new place, or by the last worker ending; checked
+                # again every half second in case guesses may start.
+                places.waiting.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(places.waiting.wait(), timeout=0.5)
+                continue
+            _sitemap_reader_idle(ctx, idle=False)
+            await _read_one_place(ctx, reader, place)
+        if reader.spent():
+            log.info("crawl.folder_sitemaps_cap_reached")
+    finally:
+        _sitemap_reader_idle(ctx, idle=True)
+
+
+async def _read_kept_places(
+    ctx: _WorkerContext, reader: SitemapReader, places: FolderQueue
+) -> None:
+    """Read, before anything else, the places an earlier run left unread.
+
+    A continued run's places from ``sitemap_places``: what the report's
+    pages pointed to that no run read. Read before the start's sitemaps,
+    which the report has already read: read again first, they could use up
+    the reader's caps (``MAX_SITEMAP_FILES``, ``MAX_SITEMAP_URLS``) every
+    run on a large site, and Continue scan would never get to these. Sitemap
+    files first, then homes, while the caps allow; what is left waits in
+    ``places`` for the rest of the search. Nothing in a crawl's first run.
+    """
+    kept = sitemap_places.not_read(ctx.conn, ctx.scan_id)
+    todo = [SitemapPlace(url, "sitemap") for url in kept.sitemaps]
+    todo += [SitemapPlace(url, "home") for url in kept.homes]
+    for place in todo:
+        if reader.spent() or ctx.browser_closed:
+            return
+        if place.kind == "home" and not reader.folders_left():
+            return  # only homes are left, and no folder may be tried
+        places.drop(place.url)
+        _sitemap_reader_idle(ctx, idle=False)
+        await _read_one_place(ctx, reader, place)
+
+
+async def _read_one_place(ctx: _WorkerContext, reader: SitemapReader, place: SitemapPlace) -> None:
+    """Read the sitemaps at one place and record the pages they list.
+
+    Kept as read (``sitemap_places``), so a continued run does not read it
+    again, unless the reader's caps ran out during it: some of it may not
+    have been read, and a continued run, with caps of its own, reads it
+    again. A failure only loses the place, which stays unread.
+    """
+    await ctx.connection.wait_until_back()
+    try:
+        urls = await _read_place(ctx, reader, place)
+        if not reader.spent():
+            sitemap_places.mark_read(ctx.conn, ctx.scan_id, place.url)
+        if urls:
+            new = await _record_sitemap_addresses(ctx, urls)
+            log.info(
+                "crawl.folder_sitemaps_read",
+                place=place.url,
+                kind=place.kind,
+                listed=len(urls),
+                new=new,
+            )
+    except Exception as exc:
+        log.warning(
+            "crawl.folder_sitemap_failed",
+            place=place.url,
+            kind=place.kind,
+            error_type=type(exc).__name__,
+        )
+
+
+async def _read_place(ctx: _WorkerContext, reader: SitemapReader, place: SitemapPlace) -> list[str]:
+    """The addresses the sitemaps at one place list."""
+    if place.kind == "sitemap":
+        return await reader.read(place.url, site=place.url, ask_robots=True)
+    if place.kind == "host":
+        info = await ctx.robots.get_info(place.url)
+        return await reader.read_site(place.url, info.sitemaps, path_prefix=ctx.scope.path_prefix)
+    return await reader.read_folder(place.url, guess=place.kind == "guess")
+
+
+def _may_guess(ctx: _WorkerContext) -> bool:
+    """Whether the folder reader may try a folder no page pointed to.
+
+    Only once no page is waiting to be visited or being visited: the pages
+    still to come may name the folder's site, or show that it has none.
+    """
+    if ctx.workers_running <= 0:
+        return True
+    return ctx.in_flight == 0 and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
+
+
+def _sitemap_reader_idle(ctx: _WorkerContext, *, idle: bool) -> None:
+    """Mark the folder reader idle or reading, for the workers and the progress page."""
+    if idle:
+        ctx.sitemap_idle.set()
+    else:
+        ctx.sitemap_idle.clear()
+    live_progress.reading_sitemaps(ctx.scan_id, reading=not idle)
+
+
+def _finding_sitemap_pages(ctx: _WorkerContext) -> bool:
+    """Whether the folder reader may still record sitemap pages."""
+    task, folders = ctx.sitemap_task, ctx.sitemap_folders
+    if task is None or task.done() or folders is None:
+        return False
+    return not ctx.sitemap_idle.is_set() or len(folders) > 0
+
+
+# The longest the sitemap search goes on once no page is left to visit. Its
+# caps bound its requests (about 440 at most), but a site that answers each
+# one slowly could still hold a finished scan open for an hour; three
+# minutes is the caps' requests at the default two a second, with room.
+_SITEMAP_SEARCH_AFTER_PAGES_SECONDS = 180.0
+
+
+async def _counted_worker(ctx: _WorkerContext) -> None:
+    """A worker; the last one to finish wakes the folder reader.
+
+    Once no worker will visit a page (the page limit is reached, or nothing
+    is left), the folder reader finishes the places waiting and ends
+    (_read_folder_sitemaps); woken here, it sees that no worker is left. It
+    is stopped if it is still reading after
+    ``_SITEMAP_SEARCH_AFTER_PAGES_SECONDS``.
+    """
+    try:
+        await _worker(ctx)
+    finally:
+        ctx.workers_running -= 1
+        if ctx.workers_running <= 0 and ctx.sitemap_folders is not None:
+            ctx.sitemap_folders.waiting.set()
+            task = ctx.sitemap_task
+            if task is not None and not task.done():
+                asyncio.get_running_loop().call_later(
+                    _SITEMAP_SEARCH_AFTER_PAGES_SECONDS, _stop_sitemap_search, task
+                )
+
+
+def _stop_sitemap_search(task: asyncio.Task[None]) -> None:
+    """End a sitemap search that outlasted its time after the last page."""
+    if not task.done():
+        log.info("crawl.sitemap_search_time_up", seconds=_SITEMAP_SEARCH_AFTER_PAGES_SECONDS)
+        task.cancel()
 
 
 def _reads_sitemaps(config: CrawlConfig) -> bool:
@@ -2952,8 +3535,16 @@ def _reads_sitemaps(config: CrawlConfig) -> bool:
     through the signed-in browser's request client), but it is
     ``documents_signed_in``, so both are checked. The report says "A scan
     that signs in does not read the sitemap".
+
+    Nor for a Continue scan run that only checks documents: it visits no
+    page, so it has no use for the sitemap's addresses.
     """
-    return config.read_sitemaps and not config.browser_only and not config.documents_signed_in
+    return (
+        config.read_sitemaps
+        and config.visit_pages
+        and not config.browser_only
+        and not config.documents_signed_in
+    )
 
 
 def _set_event() -> asyncio.Event:
@@ -2964,7 +3555,7 @@ def _set_event() -> asyncio.Event:
 
 
 async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
-    """Queue the sitemap's pages not visited yet, once, when the links run out.
+    """Queue the sitemap's pages not visited yet, when the links run out.
 
     Links first, the sitemap fills in (the developer's decision,
     2026-11-30): a scan visits every page its links lead to, within its
@@ -2973,15 +3564,14 @@ async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
     limit filled it, and a page found only by its links was never visited.
     A sitemap page the page limit then leaves out is counted as not visited.
 
-    Every worker that finds the queue empty calls this; the lock makes the
-    first one do the work and the others wait for it, then find the queue
-    filled (or still empty, and stop).
+    Every worker that finds the queue empty calls this, each time it does:
+    a folder's sitemap read since (_read_folder_sitemaps) may have listed
+    more. A page already queued is not queued again (the job's dedupe key).
+    The lock makes the first worker do the work and the others wait for it,
+    then find the queue filled (or still empty).
     """
     async with ctx.sitemap_lock:
-        if ctx.sitemap_queued:
-            return
         await ctx.sitemap_read.wait()
-        ctx.sitemap_queued = True
         if ctx.config.max_depth < _SITEMAP_DEPTH:
             return
         queued = 0
@@ -2994,7 +3584,8 @@ async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
             )
             if job_id is not None:
                 queued += 1
-        log.info("crawl.sitemap_pages_queued", queued=queued)
+        if queued:
+            log.info("crawl.sitemap_pages_queued", queued=queued)
 
 
 def _is_queued(ctx: _WorkerContext, url: str) -> bool:
@@ -3056,12 +3647,9 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
       case. Different content under such an address stays its own page.
     """
     landed = result.url or url
-    try:
-        landed_normalized = url_policy.normalize(landed)
-    except ValueError:
-        landed_normalized = landed
+    landed_normalized = _landed_normalized(url, result)
     if landed_normalized != url:
-        if result.is_html and looks_like_authentication_page(landed, result.body):
+        if load_problems.sent_to_sign_in(url, landed_normalized, result):
             return None
         existing = crawl_coverage.page_for_address(
             ctx.conn, scan_id=ctx.scan_id, url=landed_normalized, raw=landed
@@ -3256,7 +3844,7 @@ def _should_escalate_to_js(ctx: _WorkerContext, result: FetchResult) -> bool:
     body = result.body or b""
     if result.is_html and result.is_ok and is_js_only(body):
         return True
-    return is_challenge_response(result.status_code, body)
+    return is_challenge_response(result.status_code, body, header=result.bot_check_header)
 
 
 def _store_screenshot(

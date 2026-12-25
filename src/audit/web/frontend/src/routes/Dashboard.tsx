@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, PlusCircle, ServerCrash } from "lucide-react";
 import { api } from "../api/client";
 import { siteLabel } from "../components/ReportCrumb";
+import { scanHold } from "../lib/scanProgress";
 import { REVIEW_TYPE_LABEL, isReport } from "../lib/terms";
 import {
   Card,
@@ -216,7 +217,7 @@ export default function DashboardRoute() {
                         image{s.finding_count === 1 ? "" : "s"} with text
                       </span>
                     </span>
-                    <ScanStatusBadge value={s.status} canContinue={s.can_continue} waiting={s.waiting_for_connection} />
+                    <ScanStatusBadge value={s.status} canContinue={s.can_continue} hold={scanHold(s)} />
                     <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
                       {relativeTime(s.started_at)}
                     </span>

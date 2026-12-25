@@ -39,6 +39,7 @@ from audit.labels import (
     MANUAL_RESULT_LABEL,
     REVIEW_DECISION_LABEL,
     REVIEW_LANE_LABELS,
+    SCAN_BOT_CHECK_LABEL,
     SCAN_END_LABEL,
     SCAN_NOT_FINISHED_LABEL,
     SCAN_STATUS_LABEL,
@@ -128,6 +129,8 @@ def _scan_status(report: dict[str, Any]) -> str:
         return SCAN_NOT_FINISHED_LABEL
     if report["status"] == "running" and report.get("waiting_for_connection"):
         return SCAN_WAITING_LABEL
+    if report["status"] == "running" and report.get("waiting_for_bot_check"):
+        return SCAN_BOT_CHECK_LABEL
     return SCAN_STATUS_LABEL.get(report["status"], text(report["status"]))
 
 
@@ -182,6 +185,12 @@ def report(_given: Any, result: Any) -> Iterator[str]:
     limit = coverage["page_limit"]
     yield f"Report #{result['id']}: {text(result['address'])}"
     yield f"Status: {_scan_status(result)}"
+    if result.get("waiting_for_bot_check"):
+        yield (
+            "A bot check stopped a page. A person passes it in the scan's browser window on this "
+            "computer, and the scan goes on by itself. If it cannot be passed: "
+            f"axcess scan skip-bot-checks {result['id']}"
+        )
     if result["status"] != "running":
         yield f"How it ended: {SCAN_END_LABEL.get(coverage['ended'], text(coverage['ended']))}"
     yield f"Pages visited: {coverage['pages_visited']:,}"
@@ -523,8 +532,51 @@ def _changed(what: str, result: Any) -> Iterator[str]:
 # -------------------------------------------------------------------- scans
 
 
+#: Said wherever a scan waits in line (``audit.web.scan_queue``): the line
+#: is kept when Axcess quits (2026-12-22), as the app says
+#: (``WAITING_KEPT`` in the frontend's lib/scanQueue.ts).
+WAITING_KEPT = (
+    "If Axcess quits, it keeps the scans that are waiting and starts them when it opens again."
+)
+#: Said of a waiting scan whose start address has a user name and password,
+#: which Axcess never saves (review M5).
+WAITING_SIGN_IN_FORGOTTEN = (
+    "If Axcess quits before this scan starts, it forgets this scan, because it never saves "
+    "the password in a start address."
+)
+#: The scan running when Axcess quits goes first in line (2026-12-22), unless
+#: it needs a person to sign in.
+RUNNING_AT_QUIT = (
+    "A scan that is running when Axcess quits carries on first. One that uses a sign-in waits "
+    "until you sign in again: axcess scan continue <report number>"
+)
+
+
+def _waiting_lines(waiting: Any, *, first: str) -> Iterator[str]:
+    """A scan that was put in line, because another scan runs."""
+    place = waiting["place"]
+    yield first
+    yield (
+        "It starts next, when the running scan ends."
+        if place == 1
+        else f"It is number {place} in line. It starts when the scans before it end."
+    )
+    yield f"Waiting scan number: {waiting['id']} (not a report number)"
+    yield "To see the line: axcess scan waiting"
+    yield f"To cancel it: axcess scan cancel-waiting {waiting['id']}"
+    yield WAITING_KEPT if waiting["kept_if_axcess_quits"] else WAITING_SIGN_IN_FORGOTTEN
+
+
 def scan_started(_given: Any, result: Any) -> Iterator[str]:
     number = result["scan_id"]
+    if number is None and result.get("waiting"):
+        yield from _waiting_lines(
+            result["waiting"],
+            first="Another scan is running, so this scan waits in line. Its report is made "
+            "when it starts.",
+        )
+        yield f"In the app: {result['app_address']}"
+        return
     if number is None:
         yield "The scan has not started yet: it waits for a person to sign in to Google."
         yield from google_sign_in(_given, result["google_sign_in"])
@@ -534,10 +586,84 @@ def scan_started(_given: Any, result: Any) -> Iterator[str]:
     yield f"In the app: {result['app_address']}"
 
 
-def scan_continued(_given: catalogue.OneReport, result: Any) -> Iterator[str]:
+def scan_continued(given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
     number = result["scan_id"]
+    if number is None and result.get("waiting"):
+        yield from _waiting_lines(
+            result["waiting"],
+            first=f"Another scan is running, so report #{given.report} waits in line to continue.",
+        )
+        yield f"In the app: {result['app_address']}"
+        return
+    if number is None and result.get("local_sign_in"):
+        yield (
+            f"Report #{given.report} is not continued yet: it waits for a person to sign in to "
+            "the site."
+        )
+        yield from sign_in(given, result["local_sign_in"])
+        return
+    if number is None:
+        yield (
+            f"Report #{given.report} is not continued yet: it waits for a person to sign in to "
+            "Google."
+        )
+        yield from google_sign_in(given, result["google_sign_in"])
+        return
     yield f"The scan goes on. It adds to report #{number}."
     yield f"To see how far it is: axcess scan status {number}"
+    yield f"In the app: {result['app_address']}"
+
+
+def scan_line(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    running = result["running_scan_id"]
+    if running is None:
+        yield "No scan is running."
+    else:
+        yield (
+            f"Running now: report #{running}, {text(result['running_address'])} "
+            f"{result['running_app_address']}"
+        )
+        if result.get("running_carried_on"):
+            yield "It carried on by itself after Axcess closed during the scan."
+    waiting = result["waiting"]
+    if not waiting:
+        yield "No scan is waiting."
+        return
+    yield f"Waiting to start, in order (at most {result['max_waiting']}):"
+    for entry in waiting:
+        what = (
+            f"continue report #{entry['continues_report']}"
+            if entry["continues_report"]
+            else "new report"
+        )
+        forgotten = "" if entry["kept_if_axcess_quits"] else "; forgotten if Axcess quits"
+        yield (
+            f"{entry['place']}. {text(entry['address'])} ({what}; waiting scan number "
+            f"{entry['id']}, added {_when(entry['added_at'])}{forgotten})"
+        )
+    yield "To cancel one: axcess scan cancel-waiting <waiting scan number>"
+    yield WAITING_KEPT
+    if any(not entry["kept_if_axcess_quits"] for entry in waiting):
+        yield (
+            "A scan marked “forgotten if Axcess quits” has a password in its start address, "
+            "which Axcess never saves."
+        )
+    if running is not None:
+        yield RUNNING_AT_QUIT
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def waiting_cancelled(given: catalogue.WaitingScan, result: Any) -> Iterator[str]:
+    yield f"Waiting scan {given.waiting} is cancelled. It will not start."
+    yield f"In the app: {result['app_address']}"
+
+
+def bot_checks_skipped(given: catalogue.OneReport, result: Any) -> Iterator[str]:
+    yield (
+        f"The scan of report #{given.report} goes on. It will not wait at another bot check. "
+        "Pages a bot check stops are listed, and Continue scan tries them again."
+    )
     yield f"In the app: {result['app_address']}"
 
 
@@ -1246,12 +1372,13 @@ def _sign_in_lines(group: str, result: Any) -> Iterator[str]:
     what = "Google sign-in" if group == "google-sign-in" else "Sign-in"
     where = f" to {text(result['site'])}" if result.get("site") else ""
     yield f"{what}{where}: {_SIGN_IN_STATUS[result['status']]}"
+    if result.get("continues_report"):
+        yield f"It continues report #{result['continues_report']}."
     if result["error"]:
         yield text(result["error"])
     if result["already_waiting"]:
-        yield (
-            "It was already waiting. Axcess keeps one at a time, so no new window was opened. Its "
-            f"scan would start at {text(result['address'])}"
+        yield "It was already waiting. Axcess keeps one at a time, so no new window was opened." + (
+            f" Its scan would start at {text(result['address'])}" if result["address"] else ""
         )
     waiting = result["status"] == "awaiting_authentication"
     google = result.get("google")
@@ -1297,7 +1424,12 @@ _SIGN_IN_STATUS = {
 
 
 def signed_in_scan_started(given: Any, result: Any) -> Iterator[str]:
-    yield from scan_started(given, result)
+    if result.get("continued"):
+        yield f"The scan goes on. It adds to report #{result['scan_id']}."
+        yield f"To see how far it is: axcess scan status {result['scan_id']}"
+        yield f"In the app: {result['app_address']}"
+    else:
+        yield from scan_started(given, result)
     yield (
         "It is a report made with a sign-in. This command and AI agents can use it only if you "
         "allow it in the app: Settings, Command and AI agents."

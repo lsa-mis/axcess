@@ -111,11 +111,14 @@
   --c-umich-maize: 255 203 5;
   --c-umich-maize-600: 230 183 4;
   /* The main action on a screen (the primary button), one loud colour used
-     rarely. Navy with white words in light mode. In dark mode it is maize
-     with navy words (9.9:1), the developer's choice on 2026-12-15 over the
-     light blue it was: a maize fill is clear on a dark page (12:1), and it
-     is the same turn Wise makes from dark green to bright green. New scan is
-     the exception: it keeps the app's blue (AppShell.tsx, NewScanAction). */
+     rarely. Navy with white words in light mode. In dark mode it is the
+     app's light blue with near-black words (11:1), the same as New scan in
+     the side bar (AppShell.tsx, NewScanAction): the developer's choice on
+     2026-12-19, for every main button, after two days of maize with navy
+     words (their choice on 2026-12-15, after Wise's dark-to-bright green).
+     The light blue already means "something to press" in dark mode, so the
+     main button now says it in the same colour as the links and the chosen
+     tab, and stands out by its fill (about 9:1 on a card). */
   --c-action: 0 39 76;
   --c-action-hover: 0 58 108;
   --c-action-fg: 255 255 255;
@@ -298,9 +301,11 @@
   --c-umich-blue: 166 203 243;
   --c-umich-blue-600: 190 217 247;
   --c-umich-blue-700: 143 186 235;
-  --c-action: 255 203 5;
-  --c-action-hover: 255 218 82;
-  --c-action-fg: 0 39 76;
+  /* The app's blue (see --c-action above), so a contrast setting that
+     changes the blue changes the main button with it. */
+  --c-action: var(--c-umich-blue);
+  --c-action-hover: var(--c-umich-blue-600);
+  --c-action-fg: var(--c-fg-inverse);
   /* 7.5:1 on surface-muted (dark), 8.5:1 on surface-subtle. */
   --c-umich-blue-soft: 174 203 233;
   /* Coverage's ramp turned round: the most automated kind is the lightest,
@@ -621,13 +626,18 @@
     }
   }
 
-  a.report-link {
+  /* A button gets the same look (Button's `link` variant, 2026-12-19):
+     Continue scan opens a dialog, so it is a button that reads as a link. */
+  a.report-link,
+  button.report-link {
     @apply rounded-xs text-umich-blue underline decoration-1 underline-offset-4;
   }
-  a.report-link:hover {
+  a.report-link:hover,
+  button.report-link:hover {
     @apply bg-surface-muted decoration-2;
   }
-  a.report-link:focus-visible {
+  a.report-link:focus-visible,
+  button.report-link:focus-visible {
     @apply bg-umich-maize/20 outline-none shadow-focus;
   }
 

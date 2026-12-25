@@ -204,6 +204,7 @@ class _FakeResponse:
         self.disposed = True
 
 
+#: Compared by identity, as Playwright's own objects: tabs are kept in sets.
 @dataclass(eq=False)
 class _FakePage:
     url: str = "about:blank"
@@ -270,7 +271,7 @@ class _FakeCdpSession:
         self.detached = True
 
 
-@dataclass
+@dataclass(eq=False)
 class _FakeContext:
     page: _FakePage
     cdp_session: _FakeCdpSession = field(default_factory=_FakeCdpSession)
@@ -434,8 +435,10 @@ async def test_manual_session_is_headed_ephemeral_and_scans_after_verification()
     assert "--disable-background-timer-throttling" in chromium.context_options["args"]
     assert "--disable-backgrounding-occluded-windows" in chromium.context_options["args"]
     assert "--disable-renderer-backgrounding" in chromium.context_options["args"]
-    assert len(context.init_scripts) == 1
-    assert "RTCPeerConnection" in context.init_scripts[0]
+    # No UDP path past the request check, and no print dialog to hold the scan.
+    web_rtc, no_print = context.init_scripts
+    assert "RTCPeerConnection" in web_rtc
+    assert '"print"' in no_print
     assert chromium.user_data_dir is not None
     assert os.path.isdir(chromium.user_data_dir)
     assert os.stat(chromium.user_data_dir).st_mode & 0o777 == 0o700

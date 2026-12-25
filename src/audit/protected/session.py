@@ -48,6 +48,7 @@ from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.responsive import ResponsiveProbe
 from audit.analyzer.visual import VisualProbe
 from audit.blob_store import BlobStore
+from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import AuthenticatedStaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.minimized_browser import (
@@ -55,6 +56,7 @@ from audit.crawler.minimized_browser import (
     open_cover_tab,
     prepare_minimized_context,
     prepare_scan_tab,
+    refuse_print_dialogs,
 )
 from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.crawler.search import SearchExplorer
@@ -630,6 +632,8 @@ class ManualAuthenticationSession:
             # script runs; Chromium's launch policy above remains the
             # transport-level enforcement.
             await self._context.add_init_script(_WEBRTC_BLOCK_INIT_SCRIPT)
+            # A Shown scan goes on in this window.
+            await refuse_print_dialogs(self._context)
             self._route_guard.observe_auth_pages(self._adopt_auth_page)
             await self._route_guard.install_on_context(self._context)
             # Closing the window of a persistent context ends the browser, and
@@ -965,6 +969,9 @@ class ManualAuthenticationSession:
         # (``CrawlConfig.js_idle_timeout_ms``). Not passed until 2026-12-04,
         # so a sign-in scan waited the fetcher's own 10 s, not the scan's.
         idle_timeout_ms: int | None = None,
+        # Asks the person to pass a bot check in the scan's window; None when
+        # it has none (``audit.crawler.bot_check_pause``).
+        bot_check_pause: BotCheckPause | None = None,
     ) -> JsFetcher:
         """Return a fetcher that reuses this in-memory authenticated context.
 
@@ -999,6 +1006,9 @@ class ManualAuthenticationSession:
             # Alfa snapshots this signed-in tab like axe, so no cookie or
             # browser state is handed to another process for Alfa.
             alfa_worker=alfa_worker,
+            bot_check_pause=bot_check_pause,
+            # Brings the minimized window up for that, and down again.
+            minimizer=self._minimizer,
         )
 
     def create_authenticated_static_fetcher(self) -> AuthenticatedStaticFetcher:

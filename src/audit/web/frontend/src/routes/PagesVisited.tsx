@@ -415,8 +415,11 @@ function PageRow({
   scanId: number;
   backTo: string;
 }) {
-  const failed = row.load_result !== "loaded";
+  // A page sent to a sign-in page loaded, but not the page asked for: it
+  // is marked as a problem too, with its reason (pageLoadLabel).
+  const failed = row.load_result !== "loaded" || row.reason != null;
   const checked = row.load_result !== "not_loaded";
+  const loadLabel = pageLoadLabel(row.load_result, row.status_code, row.reason, row.bot_check);
   const display = row.title?.trim() || row.url;
   const count = (value: number) => (checked ? value.toLocaleString() : <span className="text-fg-muted">Not checked</span>);
   return (
@@ -436,10 +439,10 @@ function PageRow({
         {failed ? (
           <span className="inline-flex items-start gap-1.5 font-semibold text-fg">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-sev-major" aria-hidden />
-            {pageLoadLabel(row.load_result, row.status_code)}
+            {loadLabel}
           </span>
         ) : (
-          <span className="text-fg-muted">{pageLoadLabel(row.load_result, row.status_code)}</span>
+          <span className="text-fg-muted">{loadLabel}</span>
         )}
       </Cell>
       <Cell numeric>{count(row.occurrence_count)}</Cell>

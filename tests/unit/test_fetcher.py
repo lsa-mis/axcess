@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from audit.crawler.fetcher import FetchError, StaticFetcher, _parse_retry_after
+from audit.crawler.fetcher import FetchError, StaticFetcher, parse_retry_after
 
 
 @pytest.mark.asyncio
@@ -112,15 +112,15 @@ async def test_fetch_truncates_oversized_body() -> None:
 
 
 def test_parse_retry_after_none() -> None:
-    assert _parse_retry_after(None) is None
-    assert _parse_retry_after("") is None
-    assert _parse_retry_after("not-a-date") is None
+    assert parse_retry_after(None) is None
+    assert parse_retry_after("") is None
+    assert parse_retry_after("not-a-date") is None
 
 
 def test_parse_retry_after_seconds() -> None:
-    assert _parse_retry_after("15") == 15.0
+    assert parse_retry_after("15") == 15.0
 
 
 def test_parse_retry_after_http_date_in_past_is_zero() -> None:
     past = "Wed, 21 Oct 2015 07:28:00 GMT"
-    assert _parse_retry_after(past) == 0.0
+    assert parse_retry_after(past) == 0.0

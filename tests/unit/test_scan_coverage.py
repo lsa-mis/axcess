@@ -58,6 +58,9 @@ def test_stopped_scan_keeps_pages_found_after_stop_empties_the_queue(
         # found comes from the jobs, and the not-visited counts were never made.
         "counts_known_pages": False,
         "unvisited": None,
+        # No scan_runs rows either (a scan row made without the crawl): no
+        # run to list (migration 0053).
+        "runs": [],
     }
 
 

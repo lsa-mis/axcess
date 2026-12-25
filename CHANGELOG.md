@@ -37,11 +37,17 @@ merge.
   before), **Shown**, and **Open but minimized**, a real browser window kept
   minimized for the whole scan. In a sign-in scan it keeps scanning in the
   window you signed in to, without copying your sign-in to a hidden
-  browser. In a public scan it opens one window for each of the
-  Pages at once as the scan starts. They show for about a second then, and
-  stay minimized after; each page still starts with no cookies or stored
-  data from the page before. On the command line and for AI agents it
-  is `minimize_browser`.
+  browser. On the command line and for AI agents it is `minimize_browser`.
+- A public scan with a browser window (Shown, or Open but minimized) opens
+  one window, with a tab for each of its Pages at once, as a sign-in scan
+  does. Shown opened a window for every page before. The pages share cookies
+  and stored data, so what is chosen on one page can change the next; in a
+  Hidden scan each page still starts fresh.
+- A scan with a browser window waits for you at a **bot check**, such as
+  Cloudflare's, instead of saving the page as blocked and going on. The
+  window comes up with that page, and the scan goes on by itself once you
+  pass the check. **Skip bot checks** on the scan's page, or
+  `axcess scan skip-bot-checks`, goes on without passing it.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and never in sign-in
   scans. It presses
@@ -428,6 +434,15 @@ merge.
 - Click-Through presses links that run a script instead of naming a page
   (`href="javascript:void(0)"`). It skipped them, so a scan could miss every
   page behind one, such as a class listed in a course site's menu.
+- A page that crashes its browser tab, or whose own script never ends, no
+  longer keeps a scan running for ever, in any kind of scan. Axcess closes
+  the tab and goes on: a page that crashed is tried again in a new tab, and
+  one that did not answer for 3 minutes is read without a browser, with the
+  reason in the log. In a sign-in scan, which cannot read it that way, it is
+  listed as not loaded.
+- A scan with its browser window shown no longer opens print dialogs. A page
+  that prints itself as it opens stopped the scan until someone closed the
+  dialog.
 - Reports: the table's columns keep their widths from one page of sites to
   the next. They moved by up to 35px when a page had a longer address or a
   different rule check. The table also no longer has a scroll bar of its

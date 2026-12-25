@@ -41,6 +41,33 @@ def test_login_scan_with_captured_pages_preserves_completed_state() -> None:
     assert _local_login_completion(summary) == ("completed", None)
 
 
+def test_a_continued_login_scan_may_add_no_page() -> None:
+    """A run that only checks documents, on a report that has pages."""
+    summary = CrawlSummary(
+        scan_id=9,
+        seed_url="https://app.example.test/secure/",
+        pages_fetched=0,
+        status="completed",
+    )
+
+    assert _local_login_completion(summary, continued=True) == ("completed", None)
+
+
+def test_a_continued_login_scan_that_met_only_sign_in_pages_keeps_the_report() -> None:
+    summary = CrawlSummary(
+        scan_id=9,
+        seed_url="https://app.example.test/secure/",
+        pages_fetched=2,
+        pages_auth_wall=2,
+        status="completed",
+    )
+
+    status, error = _local_login_completion(summary, continued=True)
+
+    assert status == "failed"
+    assert error is not None and "pages saved before this run are still in the report" in error
+
+
 def test_local_login_ollama_normalizes_localhost_to_literal_loopback() -> None:
     assert loopback_url("http://localhost:11434") == "http://127.0.0.1:11434"
     assert loopback_url("http://127.0.0.1:11434") == ("http://127.0.0.1:11434")

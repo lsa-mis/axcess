@@ -46,6 +46,7 @@ import {
   ReportNote,
   ReportNotes,
   ReportScanNote,
+  BlockedScanNotice,
   ReportSummary,
 } from "../components/ReportSummary";
 import { cn } from "../lib/cn";
@@ -277,6 +278,8 @@ export default function IssuesRoute() {
         // edge its panel hangs from (see ExportMenu).
         actions={exportMenu}
       />
+
+      {scan.blocked && <BlockedScanNotice scanId={scan.id} blocked={scan.blocked} />}
 
       <ReportSummary
         scan={scan}

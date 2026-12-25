@@ -190,6 +190,57 @@ def test_a_second_scan_names_the_one_that_is_running() -> None:
     assert caught.value.problem == Problem.REFUSED
 
 
+def test_a_scan_started_while_another_runs_waits_in_line() -> None:
+    """Since 2026-12-19 a second scan waits (audit.web.scan_queue): no report
+    yet, its place in line, and how to see or cancel it."""
+    waiting = {
+        "id": 3,
+        "address": "https://a.test/",
+        "continues_report": None,
+        "place": 2,
+        "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": True,
+    }
+    result = _run(
+        "scan start", _answer(202, {"scan_id": None, "waiting": waiting}), address="https://a.test/"
+    )
+    assert result == {"scan_id": None, "waiting": waiting, "app_address": "/scans"}
+    lines = list(plain.scan_started(None, result))
+    assert "It is number 2 in line. It starts when the scans before it end." in lines
+    assert "To cancel it: axcess scan cancel-waiting 3" in lines
+    assert plain.WAITING_KEPT in lines
+
+
+def test_a_waiting_scan_with_a_password_in_its_address_says_a_quit_forgets_it() -> None:
+    """Axcess never saves a start address's password (review M5), so that
+    waiting scan is the one a quit forgets (2026-12-22)."""
+    waiting = {
+        "id": 3,
+        "address": "https://a.test/",
+        "continues_report": None,
+        "place": 1,
+        "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": False,
+    }
+    started = {"scan_id": None, "waiting": waiting, "app_address": "/scans"}
+    lines = list(plain.scan_started(None, started))
+    assert plain.WAITING_SIGN_IN_FORGOTTEN in lines
+    assert plain.WAITING_KEPT not in lines
+
+    line = {
+        "running_scan_id": 4,
+        "running_address": "https://r.test/",
+        "running_app_address": "/scans/4",
+        "waiting": [waiting],
+        "max_waiting": 10,
+        "app_address": "/scans",
+    }
+    said = list(plain.scan_line(None, line))
+    assert any("https://a.test/" in text and "forgotten if Axcess quits" in text for text in said)
+    assert plain.WAITING_KEPT in said
+    assert plain.RUNNING_AT_QUIT in said
+
+
 def test_a_refusal_says_everything_that_is_missing() -> None:
     detail = {
         "code": "evaluation_not_ready",
@@ -400,6 +451,119 @@ def test_a_site_password_is_asked_for_by_name_and_sent_once() -> None:
     )
     assert json.loads(seen[0].content) == {"user_name": "ann", "password": "s3cret"}
     assert "s3cret" not in str(seen[0].url)
+
+
+def test_continuing_sends_only_the_choices_changed_under_the_server_names() -> None:
+    """``axcess scan continue 2 --no-pages --every-document``: the server's
+    defaults are the command's, so only what was changed is sent."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(202, json={"scan_id": 2})
+
+    action = _action("scan continue")
+    run_action(
+        action,
+        action.input(report=2, pages=False, every_document=True, max_depth=4),
+        SERVER,
+        client="command-line",
+        transport=httpx.MockTransport(handler),
+    )
+    assert seen[0].url.path == "/api/scans/2/continue"
+    assert json.loads(seen[0].content) == {
+        "visit_pages": False,
+        "all_documents": True,
+        "max_depth": 4,
+    }
+
+
+def test_continuing_refuses_two_answers_for_one_limit() -> None:
+    with pytest.raises(ValidationError, match="page limit or every page"):
+        _action("scan continue").input(report=2, max_pages=10, every_page=True)
+
+
+def test_continuing_with_google_waits_for_the_person_to_sign_in() -> None:
+    """``axcess scan continue 2 --google-sign-in`` (2026-12-19): the server
+    opens the Google window and answers with the sign-in; the command says
+    what to do next and where, and that it continues report 2."""
+    seen: list[httpx.Request] = []
+    waiting = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 2,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(202, json={"google_sign_in": waiting})
+
+    action = _action("scan continue")
+    given = action.input(report=2, google_sign_in=True)
+    result = run_action(
+        action, given, SERVER, client="command-line", transport=httpx.MockTransport(handler)
+    )
+    assert json.loads(seen[0].content) == {"google_sign_in": True}
+    assert result["scan_id"] is None
+    lines = list(action.lines(given, result))
+    assert lines[0] == "Report #2 is not continued yet: it waits for a person to sign in to Google."
+    assert "It continues report #2." in lines
+    assert "When you are signed in: axcess google-sign-in start-scan" in lines
+    # It waits in that report's Continue scan dialog, not on New scan.
+    assert lines[-1] == "In the app: /scans/2"
+
+
+def test_continuing_a_sign_in_report_waits_for_the_person_to_sign_in() -> None:
+    """The server opens the site's sign-in window again (2026-12-22)."""
+    waiting = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 2,
+    }
+    action = _action("scan continue")
+    result = _run("scan continue", _answer(202, {"local_sign_in": waiting}), report=2)
+    assert result["scan_id"] is None
+    lines = list(action.lines(action.input(report=2), result))
+    assert (
+        lines[0] == "Report #2 is not continued yet: it waits for a person to sign in to the site."
+    )
+    assert any("axcess sign-in start-scan" in line for line in lines)
+
+
+def test_a_sign_in_that_continued_a_report_says_which() -> None:
+    result = {"scan_id": 2, "status": "running", "continued": True, "app_address": "/scans/2"}
+    lines = list(plain.signed_in_scan_started(None, result))
+    assert lines[0] == "The scan goes on. It adds to report #2."
+
+
+def test_the_line_says_that_a_scan_carried_on_by_itself() -> None:
+    line = {
+        "running_scan_id": 4,
+        "running_address": "https://r.test/",
+        "running_app_address": "/scans/4",
+        "running_carried_on": True,
+        "waiting": [],
+        "max_waiting": 10,
+        "app_address": "/scans",
+    }
+    said = "It carried on by itself after Axcess closed during the scan."
+    assert said in list(plain.scan_line(None, line))
+    assert said not in list(plain.scan_line(None, {**line, "running_carried_on": False}))
+
+
+def test_continuing_with_google_needs_the_documents() -> None:
+    with pytest.raises(ValidationError, match="Google sign-in is for documents"):
+        _action("scan continue").input(report=2, documents=False, google_sign_in=True)
 
 
 # ------------------------------------------------------- finding the server

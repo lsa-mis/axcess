@@ -292,6 +292,76 @@ class OneReport(ActionInput):
     report: int = ReportNumber
 
 
+class ContinueScan(ActionInput):
+    report: int = ReportNumber
+    pages: bool = Field(
+        default=True,
+        serialization_alias="visit_pages",
+        description="Visit the pages the report found and did not visit.",
+    )
+    documents: bool = Field(
+        default=True,
+        serialization_alias="check_documents",
+        description="Check the documents the report did not get to.",
+    )
+    # The limits for this run, under New scan's names; the server checks
+    # them, as for ``scan start``. Left out: the report's own.
+    max_pages: int | None = Field(
+        default=None,
+        description="Stop after this run adds this many pages. Default: the report's own, "
+        "raised to the number of pages waiting.",
+    )
+    every_page: bool = Field(
+        default=False,
+        serialization_alias="all_pages",
+        description="No page limit for this run.",
+    )
+    max_depth: int | None = Field(
+        default=None,
+        description="How many clicks from the start page to follow. A deeper one adds the pages "
+        "the report found beyond its link depth. Default: the report's own.",
+    )
+    max_documents: int | None = Field(
+        default=None,
+        description="Stop after this run downloads this many documents. Default: the report's own.",
+    )
+    every_document: bool = Field(
+        default=False,
+        serialization_alias="all_documents",
+        description="No document limit for this run.",
+    )
+    google_sign_in: bool = Field(
+        default=False,
+        description="Sign in to Google first, to check the Google files that need a sign-in. A "
+        "person signs in, in a window on this computer, and the run starts once they have said "
+        "that they are signed in.",
+    )
+    browser_window: Literal["hidden", "shown", "minimized"] | None = Field(
+        default=None,
+        description="Where the browser that loads the pages is for this run: hidden, shown, or "
+        "minimized. With a shown or minimized window, the scan waits at a bot check for a person "
+        "to pass it in that window. Default: the report's own.",
+    )
+
+    @model_validator(mode="after")
+    def _no_two_answers(self) -> Self:
+        if self.every_page and self.max_pages is not None:
+            raise ValueError("Choose a page limit or every page, not both.")
+        if self.every_document and self.max_documents is not None:
+            raise ValueError("Choose a document limit or every document, not both.")
+        if self.google_sign_in and not self.documents:
+            raise ValueError("The Google sign-in is for documents: leave out --no-documents.")
+        if self.browser_window is not None and not self.pages:
+            raise ValueError("The browser window is for pages: leave out --no-pages.")
+        return self
+
+    def wire(self) -> dict[str, Any]:
+        # Only what the person changed: the server's defaults are these
+        # fields' defaults, and a report that needs its sign-in again gets
+        # nothing else beside it.
+        return self.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True)
+
+
 class ReportCompare(ActionInput):
     report: int = ReportNumber
     earlier: int | None = Field(
@@ -350,6 +420,15 @@ class ScanStatus(ActionInput):
         serialization_alias="scan_id",
         ge=1,
         description="The report's number. Left out: the scan that is running, or the newest one.",
+    )
+
+
+class WaitingScan(ActionInput):
+    waiting: int = Field(
+        serialization_alias="waiting_id",
+        ge=1,
+        description="The waiting scan's number, from the list of scans waiting. It is not a "
+        "report number: a waiting scan gets its report when it starts.",
     )
 
 
@@ -1113,10 +1192,15 @@ class ScanChoices(ActionInput):
         "Keep a saved copy of each page. Without one, the page inspector cannot show an "
         "occurrence found after a click.",
     )
-    show_browser: bool | None = _choice("show_browser", "Show the scanning browser window.")
+    show_browser: bool | None = _choice(
+        "show_browser",
+        "Show the scanning browser window. The scan then waits at a bot check for a person to "
+        "pass it in that window. In a public scan, pages share cookies and stored data.",
+    )
     minimize_browser: bool | None = _choice(
         "minimize_browser",
-        "Open the scanning browser but keep its window minimized; turns on show_browser. A "
+        "Open the scanning browser but keep its window minimized; turns on show_browser. The "
+        "window comes up when a person has to pass a bot check. A "
         "sign-in scan then stays in the browser you signed in to.",
     )
     requests_per_second: float | None = _choice(
@@ -1916,6 +2000,7 @@ _SCAN_STATUS_FIELDS = (
     "status",
     "can_continue",
     "waiting_for_connection",
+    "waiting_for_bot_check",
     "started_at",
     "finished_at",
     "coverage",
@@ -2491,21 +2576,53 @@ def _started(_given: ActionInput, answer: Any) -> Any:
     waiting = answer.get("google_sign_in")
     if waiting:
         return {"scan_id": None, "google_sign_in": _sign_in(_given, waiting)}
+    site = answer.get("local_sign_in")
+    if site:
+        # Continue scan of a sign-in scan's report: the person signs in first.
+        return {"scan_id": None, "local_sign_in": _sign_in(_given, site)}
+    in_line = answer.get("waiting")
+    if in_line:
+        # Another scan runs: this one waits, with no report yet
+        # (``audit.web.scan_queue``). Reports shows the line in the app.
+        return {"scan_id": None, "waiting": in_line, "app_address": REPORTS}
     return _with_address(answer, report_address(answer["scan_id"]))
+
+
+#: The Reports page, where the app shows the scan running now and the scans
+#: waiting to start.
+REPORTS = "/scans"
+
+
+def _cancelled_waiting(given: WaitingScan, _answer: Any) -> Any:
+    return {"waiting": given.waiting, "cancelled": True, "app_address": REPORTS}
+
+
+def _scan_line(_given: NoInput, answer: Any) -> Any:
+    running = answer["running_scan_id"]
+    return {
+        **answer,
+        "running_app_address": report_address(running) if running else None,
+        "app_address": REPORTS,
+    }
 
 
 NEW_SCAN = "/scans/new"
 
 
 def _sign_in(_given: ActionInput, answer: Any) -> Any:
-    """A sign-in as a program needs it: no scan settings, only the address."""
+    """A sign-in as a program needs it: no scan settings, only the address.
+
+    A Google sign-in that continues a report (``continues_report``) waits in
+    that report's Continue scan dialog, not on New scan.
+    """
     settings = answer.get("settings")
     kept = {name: value for name, value in answer.items() if name != "settings"}
+    continues = answer.get("continues_report")
     return {
         **kept,
         "address": settings and settings["url"],
         "needs_google": bool(settings and settings["google_sign_in"]),
-        "app_address": NEW_SCAN,
+        "app_address": report_address(continues) if continues else NEW_SCAN,
     }
 
 
@@ -2523,6 +2640,18 @@ def _stopped(given: OneReport, answer: Any) -> Any:
     return {
         "report": given.report,
         "stopped": True,
+        "app_address": report_address(given.report),
+    }
+
+
+def _skipped_bot_checks(given: OneReport, answer: Any) -> Any:
+    if not answer["skipped"]:
+        raise RefusedError(
+            f"Report #{given.report} is not waiting at a bot check, so nothing changed."
+        )
+    return {
+        "report": given.report,
+        "skipped": True,
         "app_address": report_address(given.report),
     }
 
@@ -3459,7 +3588,7 @@ ACTIONS: tuple[Action[Any], ...] = (
     Action(
         name="sign-in start-scan",
         summary="Start the scan, once the person has said that they are signed in. It makes a new "
-        "report.",
+        "report, or adds to the one that scan continue opened this sign-in for.",
         input=WaitingSignIn,
         method="POST",
         path="/api/local-sign-ins/{sign_in_id}/start",
@@ -3552,7 +3681,7 @@ ACTIONS: tuple[Action[Any], ...] = (
     Action(
         name="google-sign-in start-scan",
         summary="Start the scan, once the person has said that they are signed in to Google. It "
-        "makes a new report.",
+        "makes a new report, or continues the report the sign-in was opened for.",
         input=WaitingSignIn,
         method="POST",
         path="/api/google-sign-ins/{sign_in_id}/start",
@@ -3589,7 +3718,8 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="scan start",
-        summary="Start a scan of a website that needs no sign-in. It makes a new report.",
+        summary="Start a scan of a website that needs no sign-in. It makes a new report. "
+        "While another scan runs, it waits in line and starts when the scans before it end.",
         input=ScanStart,
         method="POST",
         path="/api/scans",
@@ -3637,17 +3767,34 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="scan continue",
-        summary="Continue a scan that was cut off when Axcess closed (Not finished). It adds to "
-        "the same report.",
-        input=OneReport,
+        summary="Continue a scan: visit the pages a report found but did not visit, and check the "
+        "documents it did not check (over its limits, or not reached before it ended), and add "
+        "them to the same report. While another scan runs, it waits in line. For a report made "
+        "with a sign-in to the site, it opens the sign-in window again first, and the scan goes on "
+        "once the person has said that they are signed in.",
+        input=ContinueScan,
         method="POST",
         path="/api/scans/{scan_id:int}/continue",
         missing=_NO_REPORT,
         result=_started,
         lines=plain.scan_continued,
         confirm=lambda given: (
-            f"Continue report #{given.report}? Axcess visits the pages this report had not "
-            "reached yet, with the settings it started with, and adds them to the same report."
+            f"Continue report #{given.report}? Axcess "
+            + {
+                (True, True): "visits the pages this report found but did not visit and "
+                "checks the documents it did not check",
+                (True, False): "visits the pages this report found but did not visit",
+                (False, True): "checks the documents this report did not check",
+                (False, False): "has nothing to do: choose pages, documents or both",
+            }[(given.pages, given.documents)]
+            + ", with the settings it started with and the limits you gave, and adds them to "
+            "the same report."
+            + (
+                " First a Google window opens on this computer for a person to sign in. The "
+                "report then counts as made with a sign-in."
+                if given.google_sign_in
+                else ""
+            )
         ),
         visits_site=True,
     ),
@@ -3662,6 +3809,44 @@ ACTIONS: tuple[Action[Any], ...] = (
         lines=plain.report,
         page_text=_REPORT_PAGE_TEXT,
         fill=("/api/scans", _running_or_newest),
+    ),
+    Action(
+        name="scan waiting",
+        summary="Show the scan running now and the scans waiting to start after it, in order.",
+        input=NoInput,
+        method="GET",
+        path="/api/scan-queue",
+        result=_scan_line,
+        lines=plain.scan_line,
+        page_text=("running_address", "waiting"),
+    ),
+    Action(
+        name="scan cancel-waiting",
+        summary="Cancel a scan that is waiting to start, before it starts. Nothing was "
+        "saved for it, so no report changes.",
+        input=WaitingScan,
+        method="POST",
+        path="/api/scan-queue/{waiting_id:int}/cancel",
+        missing="This scan is not waiting any more. It may have started: axcess scan waiting",
+        result=_cancelled_waiting,
+        lines=plain.waiting_cancelled,
+        confirm=lambda given: (
+            f"Cancel waiting scan {given.waiting}? It will not start, and its settings are "
+            "not kept."
+        ),
+        for_good=True,
+    ),
+    Action(
+        name="scan skip-bot-checks",
+        summary="Skip bot checks: a scan that waits at one goes on without passing it, "
+        "and does not wait at another. A person passes a bot check in the scan's browser window, "
+        "and the scan goes on by itself, so use this only when it cannot be passed.",
+        input=OneReport,
+        method="POST",
+        path="/api/scans/{scan_id:int}/bot-check/skip",
+        missing=_NO_REPORT,
+        result=_skipped_bot_checks,
+        lines=plain.bot_checks_skipped,
     ),
     Action(
         name="scan stop",

@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight, ScanEye } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "../lib/cn";
 import type { Severity, FindingStatus, ReviewDecision, ScanStatus } from "../api/types";
+import type { ScanHold } from "../lib/scanProgress";
 import {
   OPENS_NEW_WINDOW,
   REVIEW_DECISION_HELP,
@@ -515,7 +516,7 @@ export function EmptyState({
  * earlier Phase 2 fix only addressed the checkbox; this sweep finishes
  * the job for the entire button surface.
  */
-type Variant = "primary" | "secondary" | "danger" | "ghost";
+type Variant = "primary" | "secondary" | "danger" | "ghost" | "link";
 type Size = "sm" | "md" | "lg";
 
 const BUTTON_BASE =
@@ -532,8 +533,9 @@ const SIZE_CLASSES: Record<Size, string> = {
 };
 
 /*
- * The main button is solid: navy in light mode, maize in dark
- * (--c-action, styles.css; the developer's choice, 2026-12-15),
+ * The main button is solid: navy in light mode, the app's light blue in dark
+ * (--c-action, styles.css; the developer's choice, 2026-12-19, after maize
+ * from 2026-12-15),
  * so one thing on the screen is loud. It is flat: one colour, no gradient and
  * no shadow, like the pager's current page. It had a light down its face and a
  * shadow of its own colour for a day; the developer found that too much
@@ -556,6 +558,18 @@ const VARIANT_CLASSES: Record<Variant, string> = {
     "border border-sev-critical bg-sev-critical text-fg-inverse shadow-sm hover:brightness-110",
   ghost:
     "border border-transparent bg-transparent text-fg hover:bg-surface-muted",
+  /*
+   * A button that looks like the quiet underlined link (`report-link`,
+   * styles.css), for an action that ends a sentence or sits beside such
+   * links: Continue scan (the developer's choice, 2026-12-19; see
+   * ContinueScanButton). It is still a `<button>`, so it is said as one
+   * (WAI-ARIA APG Button pattern,
+   * https://www.w3.org/WAI/ARIA/apg/patterns/button/). Use it only for an
+   * action that cannot be a link: one that goes to an address is a `<Link>`.
+   * The size's 44px height stays (SC 2.5.5 Target Size (Enhanced), Level
+   * AAA); only the side padding shrinks to a link's 4px.
+   */
+  link: "report-link border-0 bg-transparent px-1 py-0 underline motion-safe:active:scale-100",
 };
 
 /** Flat button variants. */
@@ -973,27 +987,31 @@ const SCAN_STATUS_CLASS: Record<ScanStatus, string> = {
 export function ScanStatusBadge({
   value,
   canContinue,
-  waiting,
+  hold,
+  still = false,
 }: {
   value: ScanStatus;
   canContinue?: boolean;
-  /** Running, but waiting for its site to answer (`waiting_for_connection`). */
-  waiting?: boolean;
+  /** Running, but held: its site does not answer, or a bot check needs a person (`scanHold`). */
+  hold?: ScanHold;
+  /** No pulse, for a badge that stays beside text being read (StillScanningNote). */
+  still?: boolean;
 }) {
   // "Not finished" keeps the interrupted amber: it is the same state seen
   // from the reader's side, one that Continue scan can carry on.
-  // "Waiting for connection" takes the amber too, without the running
+  // "Waiting for connection" and "Waiting for you" take the amber too, without the running
   // pulse: the pulse says pages are moving, and none are until the site
-  // answers. Rejected: keeping the blue pulse, which reads as progress
+  // answers or the person passes the bot check. Rejected: keeping the blue pulse, which reads as progress
   // while the scan is held. The words, not the colour, tell it from
   // "Stopped" (SC 1.4.1 Use of Color, Level A).
-  const held = value === "running" && waiting;
-  const label = scanStatusLabel(value, canContinue, waiting);
+  const held = value === "running" && hold;
+  const label = scanStatusLabel(value, canContinue, hold);
   return (
     <span
       className={cn(
         "inline-flex items-center rounded-xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
+        still && "animate-none",
       )}
     >
       {/* Real text, not an `aria-label`: a plain span cannot have a name, and
