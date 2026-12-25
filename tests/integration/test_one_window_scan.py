@@ -147,8 +147,13 @@ async def _at_the_check(
     while not crawl.done():
         for scan_id in list(bot_check_pause._pauses):
             if live_progress.waiting_for_bot_check(scan_id):
+                wait = live_progress.bot_check(scan_id) or {}
                 await person(scan_id)
+                # Until this wait is over, not until none is on: the next
+                # tab's can start at once, and nobody would answer it.
                 while live_progress.waiting_for_bot_check(scan_id) and not crawl.done():
+                    if (live_progress.bot_check(scan_id) or {}).get("since") != wait["since"]:
+                        break
                     await asyncio.sleep(0.05)
         await asyncio.sleep(0.05)
 
