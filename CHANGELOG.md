@@ -176,6 +176,7 @@ merge.
 
 ### Changed
 
+- Desktop app: the loading screen is dark when Axcess opens in dark mode.
 - A report whose address had wildcards, such as `*.mheducation.com`, is
   listed and named by that address everywhere: in Reports, where it is a site
   of its own, in its title and breadcrumb, and in `axcess report list`. Before,
