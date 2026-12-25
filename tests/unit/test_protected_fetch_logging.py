@@ -23,6 +23,7 @@ import structlog
 
 from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import RenderedPageTooLargeError
+from audit.crawler.load_problems import PAGE_TRIES
 from audit.crawler.orchestrator import CrawlConfig, _process_job, _WorkerContext
 from audit.crawler.url_policy import build_scope
 from audit.db import queue
@@ -91,7 +92,11 @@ def _context(conn: sqlite3.Connection, scan_id: int, error: Exception) -> _Worke
 def _run(conn: sqlite3.Connection, error: Exception) -> list[dict[str, Any]]:
     scan_id = _scan(conn)
     ctx = _context(conn, scan_id, error)
-    job = queue.Job(id=1, kind="fetch", payload={"url": SECRET_URL, "depth": 0}, attempts=0)
+    # Its last try, so the page is saved, not queued to try again
+    # (load_problems.PAGE_TRIES).
+    job = queue.Job(
+        id=1, kind="fetch", payload={"url": SECRET_URL, "depth": 0}, attempts=PAGE_TRIES
+    )
     with structlog.testing.capture_logs() as logs:
         asyncio.run(_process_job(ctx, job))
     return [entry for entry in logs if entry["event"] == "crawl.js_fetch_failed"]

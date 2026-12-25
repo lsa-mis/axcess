@@ -12,7 +12,10 @@ and the page title.
 
 - **403 with the title "Just a moment..."**: a Cloudflare bot check. Axcess
   opens pages in a real browser by default, but a heavier bot check can still
-  block it. If you turned on **Fast crawl without a browser** (or used
+  block it. Under **Speed and browser window**, set **Scanning browser
+  window** to **Shown** and scan again: the scan then waits for you to pass
+  the check in that window. Some checks cannot be passed this way. If you
+  turned on **Fast crawl without a browser** (or used
   `--fast`), Axcess opens only some pages in the browser: those that
   look like a bot check, or like an app that shows its content only through
   scripts. Turn fast crawl off and scan again.
@@ -36,14 +39,13 @@ and the page title.
   Before you start, the line under the address says what will be scanned.
 - **Too little.** The path leaves out pages you want. Enter a shorter path, or
   turn on **Crawl the entire host**. Also check **Max pages** (10,000 by default) and **Max link depth** (10 by default).
-- **A new scan continued an old one.** If an earlier scan of the same address
-  ended early, starting that address again in the app continues the earlier
-  report instead of making a new one. That includes a scan you stopped with
-  **Stop scan**. Axcess drops queued pages that fall outside the new scope.
-  Login scans always start a new report. On the command line, an earlier scan
-  continues only while pages are still waiting, so scanning again after a stop
-  starts a new report. If you want a separate report and no longer need the
-  earlier one, delete it first with **Delete** on the **Reports** list.
+- **The report is made, but it left pages out.** Under **Pages visited**,
+  **Continue scan** visits the pages the report found but did not visit, with
+  a new page limit and link depth if you choose, and adds them to the same
+  report. It works for a stopped scan too, but not for a sign-in scan. See
+  [Continue scan](./reading-your-report.md#continue-scan-visit-the-pages-and-check-the-documents-left).
+  A new scan of the same address always makes a new report: it never
+  continues an earlier one (since 2026-11-20).
 
 ## The scan is stuck or very slow
 

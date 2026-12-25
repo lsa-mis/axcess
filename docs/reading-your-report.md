@@ -6,7 +6,9 @@ found, and the [evidence](glossary.md#evidence) behind each result. Under
 **Pages visited**, the report says how many pages the scan found and how it
 ended, and **How this scan ran** lists its maximum pages and maximum link
 depth. A stopped scan's report covers the pages it visited, the same way a
-report with a page limit does. This guide
+report with a page limit does, and
+[Continue scan](#continue-scan-visit-the-pages-and-check-the-documents-left)
+can add the pages and documents it did not get to. This guide
 explains every screen, column, and export, and what to do next. Terms link to
 the [Axcess glossary](glossary.md). A report is evidence for people to review;
 it never proves [WCAG](glossary.md#wcag) conformance or legal compliance.
@@ -264,6 +266,73 @@ that could not be loaded reads "Not checked" in those columns, because no
 check ran on it. An element that repeats on many pages, such as a menu,
 counts on each page in this table, but only once in the Issues table.
 
+### While the scan still runs
+
+A report whose scan is running opens on the scan's progress page. Once a
+page is saved, **See the issues found so far** there opens the report. While
+the scan runs, every page of the report has a **Scanning** label and the note
+"This scan is still running, so these numbers will change." **View
+progress** goes back to the progress page. The numbers do not move while you
+read. When the scan ends, the page loads the final results once and says so.
+An export made before then holds only what was found so far.
+
+### Continue scan: visit the pages and check the documents left
+
+When the scan found pages it did not visit, or documents it did not check,
+the last line under **Pages visited** says how many and ends with
+**continue scan**, such as "72 pages not visited yet, 45 documents not
+checked yet, continue scan." The Documents tab has the same line under
+**Could not check**, such as "45 not checked yet, 3 need a Google sign-in,
+continue scan." **Continue scan** looks like a link, but it opens a dialog
+and goes nowhere else. It adds those pages and documents to this report; it
+does not make a new report. The line does not show while the scan runs, or
+when nothing is left.
+
+The pages it can visit are the ones [found but not
+visited](glossary.md#pages-found-but-not-visited): over the page limit,
+beyond the link depth, or not reached before the scan was stopped or ended.
+The documents are the ones over the document limit, not checked before the
+scan ended, or whose download got no answer in time, and Google files that
+need a Google sign-in.
+
+**Continue scan** opens a dialog. It says what is left and lets you change
+the limits for this [run](glossary.md#run):
+
+| Choice | What it does |
+| --- | --- |
+| Visit the pages found but not visited | Visits the pages left, and the pages it finds on the way. Pages that could not be loaded are tried again. |
+| Maximum pages to add | How many pages this run adds, not the report's total. It starts at the number of pages waiting, or at the report's page limit when that is higher. **Scan every page it finds** removes the limit. |
+| Maximum link depth | Pages deeper than this stay not visited. The dialog says how many pages were found at each depth beyond the report's own, so you can see what a larger number adds. |
+| Check the documents not checked yet | Downloads and checks the documents left, and the documents the new pages link to. Shown only when the report checked documents. |
+| Sign in to Google for Google files | Off unless you turn it on. A Google window opens before the run, for you to sign in. The run then checks the Google Docs, Slides and Drive files that need a sign-in, in this report and on the new pages. When the run ends, Axcess signs out of Google and deletes that browser's data. The report then counts as made with a sign-in (Settings, "Reports made with a sign-in"). |
+| Maximum documents to download | How many documents this run downloads. **Download every document it finds** removes the limit. |
+
+Turn one of the two off to leave that part as it is. With documents off, the
+documents left stay as they are, but the documents the new pages link to
+are still checked, as they were on the report's other pages. With pages
+off, no page is visited. Every other setting stays the report's own: its
+checks, WCAG version, scope and browser name. The
+report's results so far were found with them, and the new pages are checked
+the same way. Pages the site asked scanners to stay out of (robots.txt) stay
+blocked.
+
+With **Sign in to Google for Google files** on, **Continue scan** opens the
+Google window, and the dialog shows the same Google sign-in steps as New
+scan. Sign in, then press **I'm signed in to Google, continue scan**. If you
+close the dialog, the Google window stays open; open the dialog again to
+return to it.
+
+For a report made with a sign-in to the site, **Continue scan** opens the
+sign-in window again, because Axcess never keeps your sign-in. Sign in, then
+press **I'm signed in, continue scan**. A report whose start address held a
+password asks for it again.
+The command is `axcess scan continue`.
+
+Each time Continue scan runs, the report gets a new run. When it has more
+than one, **How this scan ran** lists the **Runs** in place of the maximum
+pages and link depth: when each started, its limits, how many pages it
+added, and how it ended. The numbers above the table count every run.
+
 Below the numbers, two closed rows open more detail. **What was checked**
 shows how many checks ran, such as "10 of 14 checks ran". It opens a table with
 one row per check, such as Rule check (axe) and Click-Through, and the checks
@@ -355,6 +424,10 @@ The tab is laid out like the Issues tab. Four numbers above the table count
 the documents, then how many are Mostly sure (it has accessibility problems),
 Not sure (if it has accessibility problems) and Could not check (for
 accessibility problems).
+When some of the Could not check documents were left over the document
+limit, not checked before the scan ended, or got no answer in time, a line
+under that number counts them and **Continue scan** follows it (see
+[Continue scan](#continue-scan-visit-the-pages-and-check-the-documents-left)).
 Under the table, two closed rows open more detail. **What was checked** shows
 "3 types checked" and opens what the list covers, what the Word and
 PowerPoint checks look at, what Axcess downloaded and kept, and what the list

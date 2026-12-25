@@ -2140,3 +2140,59 @@ async def test_click_through_found_line_counts_occurrences_past_the_three_sample
         "Found: no occurrence in this report appears only after a click."
     )
     await playwright_async.expect(see_them).to_have_count(0)
+
+
+async def test_a_report_says_that_its_scan_still_runs(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """On every page of the report, with a button to the scan's progress (the
+    developer's request, 2026-12-24). When the scan ends, the page loads the
+    final results once and says so, and focus on the button is not lost."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 320, "height": 900})
+    running: int | None = scan_id
+    loads = 0
+
+    async def queue(route: Any) -> None:
+        await route.fulfill(
+            json={
+                "running_scan_id": running,
+                "running_address": "https://example.edu/" if running else None,
+                "waiting": [],
+                "max_waiting": 10,
+            }
+        )
+
+    async def issues(route: Any) -> None:
+        nonlocal loads
+        loads += 1
+        await route.continue_()
+
+    await page.route("**/api/scan-queue", queue)
+    await page.route(f"**/api/scans/{scan_id}/issues", issues)
+    note = page.get_by_text("This scan is still running, so these numbers will change.")
+    for view in ("images", "documents", "pages", "issues"):
+        await page.goto(f"{base}/app/scans/{scan_id}/{view}", wait_until="networkidle")
+        await playwright_async.expect(note).to_be_visible()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+    assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth")
+
+    button = page.get_by_role("link", name="View progress", exact=True)
+    await playwright_async.expect(button).to_have_attribute("href", f"/app/scans/{scan_id}")
+    await button.focus()
+    before = loads
+    running = None
+    ended = page.get_by_role("status").filter(
+        has_text="The scan has ended. This page now shows its final numbers."
+    )
+    await playwright_async.expect(ended).to_be_visible()
+    await playwright_async.expect(ended).to_be_focused()
+    await playwright_async.expect(button).to_have_count(0)
+    await page.wait_for_load_state("networkidle")
+    assert loads > before
+
+    # Another scan runs, not this report's: nothing to say.
+    running = scan_id + 1000
+    await page.reload(wait_until="networkidle")
+    await playwright_async.expect(note).to_have_count(0)

@@ -25,6 +25,8 @@ def _first_scan_running() -> list[dict[str, Any]]:
     scan = {
         "id": 99,
         "seed_url": NEW_SITE,
+        "address": NEW_SITE,
+        "site_url": NEW_SITE,
         "status": "running",
         "page_count": 0,
         "dom_state_count": 0,

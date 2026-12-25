@@ -14,14 +14,19 @@ from audit.db import repo
 from audit.db.reports import end_scan
 from audit.labels import REVIEW_LANES
 from audit.web import issues, sites
-from audit.web.comparison import compare_reports, site_history
+from audit.web.comparison import compare_reports, report_site, site_history
 from audit.web.sites import group_scans
 
 
-def _summary(scan_id: int, seed_url: str, status: str, pages: int = 1) -> dict[str, Any]:
+def _summary(
+    scan_id: int, seed_url: str, status: str, pages: int = 1, *, host_pattern: str | None = None
+) -> dict[str, Any]:
+    config = json.dumps({"host_pattern": host_pattern} if host_pattern else {})
     return {
         "id": scan_id,
         "seed_url": seed_url,
+        "address": seed_url,
+        "site_url": report_site({"seed_url": seed_url, "config_json": config}),
         "status": status,
         "page_count": pages,
         "dom_state_count": 0,
@@ -47,6 +52,41 @@ def test_groups_by_normalized_scope_most_recent_site_first(tmp_db: sqlite3.Conne
     assert [s.id for s in groups[1].scans] == [3, 2]
     # A stopped scan that saved pages is a report like a completed one.
     assert (groups[0].scan_count, groups[0].report_count) == (2, 2)
+
+
+def test_an_address_with_wildcards_is_a_site_of_its_own(tmp_db: sqlite3.Connection) -> None:
+    """``*.a.example`` is its own row, named by its pattern, apart from a scan
+    of a.example alone, whichever site the pattern's scans started at."""
+    groups = group_scans(
+        tmp_db,
+        [
+            _summary(1, "https://a.example/", "completed"),
+            _summary(2, "https://a.example/", "completed", host_pattern="*.a.example"),
+            _summary(3, "https://www.a.example/", "completed", host_pattern="*.a.example"),
+        ],
+    )
+    assert [g.site_url for g in groups] == ["https://*.a.example/", "https://a.example/"]
+    assert [s.id for s in groups[0].scans] == [3, 2]
+    assert [s.id for s in groups[1].scans] == [1]
+
+
+def test_a_summary_names_a_wildcard_report_by_its_pattern() -> None:
+    """The address as typed for naming it; where it started for Scan again."""
+    from audit.web.server import _scan_row_to_summary
+
+    row = {
+        "id": 37,
+        "seed_url": "https://mheducation.com/",
+        "status": "completed",
+        "config_json": json.dumps({"host_pattern": "*.mheducation.com"}),
+    }
+    summary = _scan_row_to_summary(row)
+    assert summary["seed_url"] == "https://mheducation.com/"
+    assert summary["address"] == "https://*.mheducation.com/"
+    assert summary["site_url"] == "https://*.mheducation.com/"
+    plain = _scan_row_to_summary({**row, "seed_url": "https://a.example/docs", "config_json": "{}"})
+    assert plain["address"] == "https://a.example/docs"
+    assert plain["site_url"] == "https://a.example/docs/"
 
 
 def test_headline_scan_is_most_recent_report_not_most_recent(

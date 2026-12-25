@@ -37,6 +37,7 @@ import { withoutUserinfo } from "../components/ReportCrumb";
 import { scanStatusLabel, isReport } from "../lib/terms";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
+import { useShowWaitingScan } from "../hooks/useScanQueue";
 
 export default function ScanDetailRoute() {
   const { scanId } = useParams<{ scanId: string }>();
@@ -90,6 +91,7 @@ export default function ScanDetailRoute() {
     staleTime: Infinity,
   });
   const loginScan = previousSettings.data?.mode === "login";
+  const showWaitingScan = useShowWaitingScan();
   // A retry may produce a new scan id. When it does, navigate to it,
   // replacing history so Back does not return to a report that is now
   // superseded.
@@ -99,12 +101,18 @@ export default function ScanDetailRoute() {
         // A report loaded without a version falls back to the new-scan default.
         quickRetrySettings(data?.seed_url ?? "", data?.wcag_version ?? PUBLIC_DEFAULTS.wcag_version),
       ),
-    onSuccess: async ({ scan_id }) => {
+    onSuccess: async (result) => {
+      // Another scan runs: the retry waits in line, with no report yet,
+      // and Reports lists it, as for New scan (useShowWaitingScan).
+      if (result.waiting) {
+        showWaitingScan(result.waiting);
+        return;
+      }
       setPaused(false);
       qc.removeQueries({ queryKey: ["issues", id] });
       await qc.invalidateQueries({ queryKey: ["scan", id] });
       await qc.invalidateQueries({ queryKey: ["scans"] });
-      if (scan_id !== id) navigate(`/scans/${scan_id}`, { replace: true });
+      if (result.scan_id !== id) navigate(`/scans/${result.scan_id}`, { replace: true });
     },
   });
 
@@ -135,12 +143,17 @@ export default function ScanDetailRoute() {
   }
 
   if (isReport(data)) {
+    // The status may be a copy saved before the scan went on (Continue scan,
+    // or a scan that carried on by itself): leaving on it opened Issues in
+    // the middle of a run, where nothing says that it runs (2026-12-24). So
+    // the report opens only once the server has said that the scan ended.
+    if (isFetching) return <div className="text-fg-muted">Loading the scan…</div>;
     return <Navigate replace to={`/scans/${data.id}/issues`} />;
   }
 
   return (
     <>
-      <PageHeader title={`Report #${data.id}`} subtitle={withoutUserinfo(data.seed_url)} />
+      <PageHeader title={`Report #${data.id}`} subtitle={withoutUserinfo(data.address)} />
 
       {data.blocked && (
         <BlockedScanNotice scanId={data.id} blocked={data.blocked} />

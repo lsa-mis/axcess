@@ -215,6 +215,11 @@ SCAN_NOT_FINISHED_LABEL = "Not finished"
 #: in ``terms.ts``.
 SCAN_WAITING_LABEL = "Waiting for connection"
 
+#: A running scan held until a person passes a bot check in its window
+#: (``audit.crawler.bot_check_pause``). Mirrors ``SCAN_BOT_CHECK_LABEL`` in
+#: ``terms.ts``.
+SCAN_BOT_CHECK_LABEL = "Waiting for you"
+
 SCAN_END_LABEL: dict[str, str] = {
     "running": "Still scanning",
     "all_found": "Visited every page it was allowed to",
@@ -488,8 +493,9 @@ DOCUMENT_REASON_TEXT: dict[str, str] = {
     ),
     "limit": (
         "Not downloaded: the scan had already downloaded as many documents as it was set to. "
-        "To check it, scan again with a higher “Maximum documents to download”, or with "
-        "“Download every document it finds” turned on."
+        "To check it in this report, use Continue scan on the Documents tab. Or scan again "
+        "with a higher “Maximum documents to download”, or with “Download every document it "
+        "finds” turned on."
     ),
     "not_checked": (
         "Axcess did not finish checking this file. The scan stopped first, or the check ran "

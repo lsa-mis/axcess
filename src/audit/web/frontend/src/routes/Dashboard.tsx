@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, PlusCircle, ServerCrash } from "lucide-react";
 import { api } from "../api/client";
 import { siteLabel } from "../components/ReportCrumb";
+import { scanHold } from "../lib/scanProgress";
 import { REVIEW_TYPE_LABEL, isReport } from "../lib/terms";
 import {
   Card,
@@ -78,7 +79,7 @@ export default function DashboardRoute() {
             <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-umich-maize" aria-hidden />
             <strong className="text-fg">Scan {running.id}</strong>
             <span className="break-all text-fg-muted">
-              is scanning {siteLabel(running.seed_url)}
+              is scanning {siteLabel(running.address)}
             </span>
           </div>
           {/* Plain inline Link is correct here, this is a body text link, not
@@ -100,7 +101,7 @@ export default function DashboardRoute() {
               <p className="text-2xs font-semibold text-fg-subtle">
                 Waiting for you · Report #{latest.id} ·{" "}
                 <span className="break-all normal-case tracking-normal text-fg-muted">
-                  {siteLabel(latest.seed_url)}
+                  {siteLabel(latest.address)}
                 </span>
               </p>
               {/* The headline is the decision, not the total. A count of
@@ -208,7 +209,7 @@ export default function DashboardRoute() {
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold text-umich-blue">
-                        {siteLabel(s.seed_url)}
+                        {siteLabel(s.address)}
                       </span>
                       <span className="block text-xs text-fg-subtle">
                         <ScanTag id={s.id} /> · {s.page_count.toLocaleString()} page
@@ -216,7 +217,7 @@ export default function DashboardRoute() {
                         image{s.finding_count === 1 ? "" : "s"} with text
                       </span>
                     </span>
-                    <ScanStatusBadge value={s.status} canContinue={s.can_continue} waiting={s.waiting_for_connection} />
+                    <ScanStatusBadge value={s.status} canContinue={s.can_continue} hold={scanHold(s)} />
                     <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
                       {relativeTime(s.started_at)}
                     </span>

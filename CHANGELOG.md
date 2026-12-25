@@ -20,6 +20,11 @@ merge.
   critical.
 - Websites open in your browser can no longer give commands to Axcess, such as
   starting a scan or deleting a report.
+- Someone signed in to the same computer with another account can no longer open
+  your Axcess. Each start makes a key that only your account can read. On Windows,
+  the zip and a copy from source are as private as the folder they are in. If you
+  run Axcess from source, use the link that `make run` prints, or
+  `uv run axcess open`. The address alone now says "Axcess did not open".
 - A file that a scanned site sent as an image can no longer run as a page in
   Axcess. Opened by its own address, a drawing (SVG) or a file that is not an
   image is downloaded instead.
@@ -45,6 +50,23 @@ merge.
 - Settings, **Workspace**: **Open first in the page inspector** chooses what
   is open above every page you inspect, such as **Manual review**. It starts
   as **Last one used**, which works as before.
+- New scan: a website address can name several sites, with `*`, `?` or `[12]`.
+  `*.bus.umich.edu` scans bus.umich.edu and every site under it that a scanned
+  page links to. An address such as `bus*.umich.edu` names no one site to begin
+  at, so Axcess asks for **Site to start at**. The organization's name must be
+  written out: `bus*` and `*.edu` are refused.
+- Scans wait for a lost internet connection. The scan shows **Waiting for
+  connection** and checks every 10 seconds whether the site answers. Then it goes
+  on by itself, and loads again the pages, images and documents that were cut off.
+  Before, it listed every page it tried as one that could not be loaded. In one
+  real scan that was 508 pages in 7 minutes. A scan of a site on your own network
+  does not wait.
+- Axcess keeps a record of each change, export and refused request, in
+  `security-events.jsonl` in its log folder. Each line says when it was and what
+  asked for it: the app window, the `axcess` command, an AI agent or another
+  program. It holds no codes, typed reasons or page text. Only your account can
+  read it. On Windows, the zip and a copy from source are as private as the folder
+  they are in.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
@@ -58,11 +80,17 @@ merge.
   before), **Shown**, and **Open but minimized**, a real browser window kept
   minimized for the whole scan. In a sign-in scan it keeps scanning in the
   window you signed in to, without copying your sign-in to a hidden
-  browser. In a public scan it opens one window for each of the
-  Pages at once as the scan starts. They show for about a second then, and
-  stay minimized after; each page still starts with no cookies or stored
-  data from the page before. On the command line and for AI agents it
-  is `minimize_browser`.
+  browser. On the command line and for AI agents it is `minimize_browser`.
+- A public scan with a browser window (Shown, or Open but minimized) opens
+  one window, with a tab for each of its Pages at once, as a sign-in scan
+  does. Shown opened a window for every page before. The pages share cookies
+  and stored data, so what is chosen on one page can change the next; in a
+  Hidden scan each page still starts fresh.
+- A scan with a browser window waits for you at a **bot check**, such as
+  Cloudflare's, instead of saving the page as blocked and going on. The
+  window comes up with that page, and the scan goes on by itself once you
+  pass the check. **Skip bot checks** on the scan's page, or
+  `axcess scan skip-bot-checks`, goes on without passing it.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and off in sign-in scans
   unless you turn it on. It presses
@@ -148,6 +176,12 @@ merge.
 
 ### Changed
 
+- A report whose address had wildcards, such as `*.mheducation.com`, is
+  listed and named by that address everywhere: in Reports, where it is a site
+  of its own, in its title and breadcrumb, and in `axcess report list`. Before,
+  it was named and listed by the one site it started at, such as
+  `mheducation.com`, beside scans of that site alone. Compare reports now
+  compares it only with other reports of the same address.
 - **Export report** now offers two files, the **LSA audit report (Excel)**
   and the **ITS technical review (Excel)**. Both list only the problems a
   person confirmed. Before you download, the menu says how
@@ -257,6 +291,17 @@ merge.
   which sites can tell apart. This covers public scans, sign-in scans after
   you sign in, and the Google Drive download. It uses a little more memory
   and starts a little more slowly.
+- New scan: **Follow links to subdomains** stays under the address you start from.
+  A scan of www.bus.umich.edu follows links to bus.umich.edu and the sites under
+  it. It used to go on to lsa.umich.edu and the rest of umich.edu. So a new report
+  can have fewer pages than an older one. An older report that you continue keeps
+  the old rule.
+- New scan: **Fast scan** works with Rule check (axe) too. Neither rule check, axe
+  or Alfa, checks a page that was read without a browser, and the report says so.
+  Alfa used to open such a page in a browser of its own.
+- The commands `audit crawl`, `audit export`, `audit status` and
+  `audit synthesize` are gone. Use `axcess scan start`, `axcess report export`,
+  `axcess scan status` and `axcess report list`.
 - Scans check a page faster: 9 seconds instead of 11, in a test with 27 saved
   pages of 11 websites. Occurrences that show together, such as the links of a
   menu, are now cut out of one screenshot instead of one each. In the report,
@@ -515,6 +560,22 @@ merge.
 
 ### Fixed
 
+- A scan with its browser window shown no longer opens print dialogs. A page
+  that prints itself as it opens stopped the scan until someone closed the
+  dialog.
+- AI review: a form field that must be filled in is now given to the AI model
+  as required, however the page writes it. The most common way was missed.
+- A page whose code names an older encoding, such as ISO-8859-1 or Shift_JIS, is
+  now read with the right letters. Before, a scan that uses the browser garbled
+  accented and non-Latin letters in its title, alt text and links, and could miss
+  the pages behind such links. Older reports keep the wrong letters until the
+  site is scanned again.
+- Fast scan: a page that is not in UTF-8 is now read with the right letters when
+  only the server names its encoding, and a page in a Western European language
+  also when nothing does. Its links lose no letters. In new reports, the page
+  inspector shows the right letters too: it showed wrong ones for every such page.
+- Fix suggestions: on a page that still names an older encoding, the text around
+  an element now reaches the AI model with the right letters.
 - The address of an image is now the one its own page has for it, on every
   screen and in every export. Axcess keeps a file that several sites share
   once, so it used to give the address where a scan first found it, often on
@@ -573,6 +634,14 @@ merge.
   another link, and the years in `Plan%202024-2028.pdf` as a phone number.
 - Files with **Remove private details** hide a few more secrets in links, such
   as a password with a bracket or an "&" in it.
+- AI features and files with **Remove private details** hide one more kind of
+  secret in a link: a named code that opens a private file for anyone who has the
+  link, such as `sig` (Azure), `X-Amz-Signature` (Amazon), `verifier` (Canvas) or
+  `rlkey` (Dropbox). In a redacted file, such a link may no longer open. The log
+  file of a sign-in scan hides these codes too. Which links such a scan opens has
+  not changed. What Axcess takes out of the notes you save has not changed either,
+  so a Dropbox link there still opens. A code in the path of a link, as SharePoint
+  and Box have it, can still show.
 - Scans: one image with an address that cannot be read, such as
   `http://example.edu:port/logo.png`, no longer costs its page everything else.
   The report showed the page as loaded, with no issues, and without its links
@@ -666,8 +735,12 @@ merge.
   shows the real page, the scan goes on with that copy.
 - A scan no longer waits for ever on a page whose style sheets (CSS) load each
   other, or on a style sheet that loads itself.
+- A website that keeps sending a page, an image, robots.txt or a sitemap, and
+  never ends it, no longer holds the scan for ever. Axcess stops waiting for it
+  after 2 minutes.
 - One page can no longer hold a scan for ever. A page that crashes, or does not
   answer for 10 minutes, is given up, and the scan goes on with the next one.
+  A page that crashed is tried again in a new tab, except in a sign-in scan.
   When only a part from another site (an iframe) is stuck, the page around it
   is still checked. **Stop scan** works at once while Axcess waits for such a
   page.
@@ -770,6 +843,10 @@ merge.
   field, and a page that checks a field when it loses focus marked it in
   error before the press, so the press changed nothing (Section 508's test
   pages). Click-Through left radio buttons ticked (W3C's BAD survey).
+- All scans: a "Back" button on a page led Click-Through off that page. So
+  Click-Through missed the rest of the page, and so did the checks after it, such as
+  the **Zoom and layout check**. Now the scan stays on the page. The checks after
+  Click-Through also missed a page with tabs that change its address. Now they do not.
 - Form error check: the scan's log now has one line per form with its
   result, its reason, and, for a form sent empty, the reply's status and
   title.
@@ -790,6 +867,18 @@ merge.
 - Axcess works while the computer has no internet. Reports said "No reports
   yet", and **Save status** did nothing and said nothing until the connection
   was back. When a status cannot be saved, Axcess now says so at once.
+- Desktop app: on some networks, the first start ended with "Axcess could not
+  start". Axcess looked up the computer's name 53 times to set up the reports
+  database. Where each lookup is slow, that took 79 seconds, and the app waits for
+  60. It now takes 0.6 seconds.
+- **What was checked** no longer says Not selected for **Image text check** when
+  only the image model was off. The scan had read the text in the images.
+- Issues: a search also finds an issue type by the name of its WCAG criterion,
+  such as "contrast".
+- Sign-in scans wait 2.5 seconds at most for a page to go quiet, as public scans
+  do. They waited up to 10.
+- Sign-in scans save what the frames (iframes) of a page hold, as public scans do,
+  so the page inspector can show it.
 - Stopping a scan: the page now says "Partial report", with "Review what
   the scan found", as soon as you press Stop. It said "No report was
   produced" for about 15 seconds, even when the scan had saved pages,
@@ -841,6 +930,35 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a page that adds an anchor to its own
   address, such as `#overview` on a page with tabs, no longer ends the whole scan as
   failed. Links with an anchor, such as `help#contact`, are now followed too.
+- Hosted Axcess behind a sign-in proxy: a page whose address has a parameter such as
+  `state`, `session` or `key`, as in `courses?state=MI`, no longer ends the whole scan
+  as failed. If the sign-in ends on such a page, for example one with `?ticket=`, the
+  scan now starts there. Before, it asked for a new sign-in every time.
+- Sign-in scans, in the app and hosted: a page can now load an address with such a
+  parameter by itself, as in any browser. Many sites check that way whether you are
+  signed in. Axcess blocked it, so their pages could look signed out. A page that moves
+  itself to such an address was reported with the issues of the browser's own error
+  page. On a page that does so, the form error check does not run, because it would
+  have to open that address again.
+- Sign-in scans in the app: a link to an address with such a parameter counts as
+  blocked under "How this scan ran". It counted as a page that could not be loaded.
+  Axcess does not open these links, because a token in a link can change something.
+  Now that includes links with the parameter after a `#`, as in `#/confirm?token=1`.
+- Sign-in scans, in the app and hosted: a link with such a parameter inside another
+  address, as in `go?next=/confirm?token=1`, now stays closed too.
+- Sign-in scans in the app: if the sign-in ended on an address with a ticket, such as
+  `home?ticket=...`, the report had no pages, and its settings kept the ticket. The
+  scan now starts on that page without the ticket. It also no longer keeps a token that
+  a sign-in leaves after a `#`. The log file shows `[redacted]` in place of a ticket or
+  a token in an address.
+- Sign-in scans in the app: **New scan** says at once that a search page cannot have
+  such a parameter in its address, as in `search?state=MI`. Before, you signed in, and
+  then that page could not be loaded.
+- Hosted Axcess behind a sign-in proxy: when Axcess looks for text in images, it no
+  longer opens a page again for each of its images.
+- Hosted Axcess behind a sign-in proxy: a page that sends the browser on to another
+  website still ends the scan as failed. But no check runs on that website first.
+  Before, the keyboard check pressed keys there.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

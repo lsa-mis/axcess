@@ -155,7 +155,7 @@ them.
 | --- | --- | --- | --- |
 | `playwright` | Drives the scan browser, and decides its Chromium version | 1.66.1 | Up to date |
 | `httpx` | Downloads pages, images and documents | 0.29.0 | Up to date |
-| `selectolax` | Reads page code (HTML) | 0.4.7 | 1.0.2 (major) |
+| `selectolax` | Reads page code (HTML) | 1.0.2 | Up to date |
 | `beautifulsoup4` | Reads the page code of one occurrence, for AI suggestions | 4.15.0 | Up to date |
 | `pillow` | Opens images | 13.0.0 | Up to date |
 | `pytesseract` | Hands images to Tesseract, which reads the text in them | 0.3.13 | Up to date |
@@ -229,6 +229,7 @@ In `src/audit/alfa_runner/`.
 | Node.js, inside Playwright | 26.15.1 | The Python `playwright` package | Up to date |
 | Python | 3.13.17 on Mac and Windows, 3.13.18 on Linux | The newest 3.13 when the installer is built | 3.13.18 |
 | Tesseract, which reads text in images | 5.5.5 on Mac, 5.5.3 on Windows, 4.1.1 on Linux | Homebrew, Chocolatey and Ubuntu 22.04 when the installer is built | 5.5.6 |
+| Tesseract's English language data | `tessdata_fast` 4.1.0 on Windows | `desktop/scripts/bundle-tesseract-windows.ps1`, checked by SHA-256. On Mac and Linux, it comes from the same place as Tesseract. | Up to date |
 | llama.cpp, the AI program | b12284 | `src/audit/ai/catalog.json`, checked by SHA-256 | 1.2.0. None of its published advisories affects b12284. |
 | AI models: Ternary Bonsai 2, in 4B, 9B and 27B | Fixed revisions | `src/audit/ai/catalog.json`, checked by SHA-256 | Not checked. Downloaded only when a person sets up AI. |
 | axe-core | 4.10.2 | A copy in `src/audit/web/static/axe.min.js` | 4.14.1. No known problem in ours. A new one changes what scans find, and needs `node scripts/build_axe_rule_catalog.mjs`. |
@@ -398,6 +399,7 @@ and `@types/sarif` 2.1.7, `colorjs.io` 0.7.1, `playwright-core` 1.66.1
 
 | Date | What was checked | What changed |
 | --- | --- | --- |
+| 24 December 2026 | `selectolax` only | Upgraded from 0.4.7 to 1.0.2, a major version. It dropped the engine Axcess used, so pages are now read in one place, `src/audit/html_tree.py`. |
 | 24 December 2026 | The scan browser, the Node.js inside Playwright, every Python package, and every npm package in the app | The old Chromium of item 1 is gone from `main`: Playwright 1.66.1 brings Chromium 161 and Node.js 26.15.1. The missing sandbox stays open as finding H4. 13 other Python packages were upgraded with Playwright (d7197a38). Eight of the 14 versions had been out for less than two weeks. The developer chose not to wait. Then the npm packages and the GitHub Actions of the weekly updates, `httpx` and `uvicorn` (4d8a2c7f). Among those, `react-router`, the two `@tanstack` packages, `uvicorn` and Alfa's `playwright` had been out for less than two weeks. The check of 23 December had missed a flaw used in attacks, CVE-2026-111497 in Brotli. It is now in item 2. |
 | 23 December 2026 | Every package in the six lock files, against the OSV and npm advisory lists. The programs outside them, by hand. | This file started. The same day, on `manual-review-pills`: seven packages upgraded (f2bbc8a9), and Electron (baf73b86). |
 | 4 December 2026 | Finding H5 of the OWASP review | Seven packages upgraded, among them Pillow and Starlette. The CI check and Dependabot's settings added (da7c1130). |

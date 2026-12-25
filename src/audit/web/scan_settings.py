@@ -211,7 +211,8 @@ def snapshot_from_config(
     level = config.get("axe_level")
     axe_level: Literal["A", "AA", "AAA"] = level if level in ("A", "AA", "AAA") else "AA"
     # A scan whose address was a pattern gets the pattern back, as typed,
-    # with its Start at; the report itself is listed under the start.
+    # with its Start at. The report is listed and named by the pattern too
+    # (``comparison.site_scope``).
     url, start_at = stored_address(strip_userinfo(seed_url), stored_host_pattern(config))
     settings = ScanFormSettings(
         url=url,

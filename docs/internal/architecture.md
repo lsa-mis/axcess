@@ -99,12 +99,15 @@ it accepts requests.
    login scan is browser-only, except when it loads pages without running
    scripts: then the plain fetch goes through the signed-in browser's own
    request client (`AuthenticatedStaticFetcher`), never an anonymous one.
+   Where the plain copy is the one used, it is first put into UTF-8
+   (`FetchResult.in_utf_8`).
    A page that fails to load is not recorded yet: the connection watch
    (`src/audit/crawler/connection.py`) first checks that the site still
    answers. If it does not, the page goes back to the queue without using a
    try and the workers wait (see "When the connection is lost" below).
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
+   For a page put into UTF-8, the bytes that its server sent count.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
    the vision model.
 5. **Rule engines.** axe-core results are persisted, then Alfa's. On a page
@@ -594,11 +597,14 @@ How it works:
    that window minimized for the whole scan, with no default viewport, a
    cover tab in front and new tabs refused in the page
    (`src/audit/crawler/minimized_browser.py`, from Regan Maharjan's
-   commit 21bc0e59). A public scan can be minimized the same way. It opens
-   one window per worker as it starts, minimizes each at once, and reuses
-   them: each page gets a new tab, and the window's cookies, permissions
-   and stored site data are cleared after it (`ReusedWindows`). The windows
-   show for about a second at the start, and not after.
+   commit 21bc0e59). A public scan with a window works the same way since
+   2026-12-22: one window, one tab per worker, one session shared by its
+   pages (`JsFetcher._open_window`, `audit.crawler.tab_pool`). A public scan
+   with no window still gives each page a session of its own. Either kind of
+   scan, with a window, waits there for a person to pass a bot check
+   (`src/audit/crawler/bot_check_pause.py`). In every kind of scan, a tab
+   that crashed or stopped answering is closed, so that no check waits on it
+   for ever (`src/audit/crawler/stuck_page.py`).
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by
@@ -619,8 +625,8 @@ How it works:
    is closed, no new one takes its place, and the scan goes on with the tabs
    that are left. Without the last one the scan ends early, as if its browser
    had closed, and a note on the report says why.
-6. The crawl starts where sign-in landed, and the scope still comes from the
-   URL you typed.
+6. The crawl starts where sign-in landed, without a ticket or a token that the
+   sign-in left in the address. The scope still comes from the URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
    temporary profile.
 
@@ -630,6 +636,22 @@ Rules that are fixed for login scans:
 - The start URL must use HTTPS and a DNS name, not an IP address,
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
+- The scan itself opens no address with a parameter that can hold a secret, such
+  as `token`, `state` or `key`: before or after a `#`, or inside another address, as
+  in `?next=/confirm?token=1`. A token in an address can change something. The
+  report counts a link to one as blocked, and the form does not take one as the
+  search page. If a page puts one in its own address bar, its forms are not checked,
+  because that check opens the page again.
+- The start URL may have one inside another address, as in `/login?next=...`,
+  because you chose it. The sign-in window opens it as you typed it. The scan starts
+  without that part.
+- A page may load such an address by itself, as in any browser. That ends when
+  Axcess first uses the page: presses a key, moves the focus, scrolls or clicks
+  (`mark_operated` in `analyzer/interaction/safety.py`). It begins again when
+  Axcess opens the next page (`open_page`), and not sooner, because what a click
+  sets off can come much later, or on the page that the click led to. One gap is
+  left: Chromium does not always ask Axcess about a request that a page sends while
+  the browser leaves it.
 - The scan cannot be resumed.
 - The AI checks, when chosen, run only on a model service on this computer
   (`_local_login_model_endpoint` in `src/audit/web/server.py`).
@@ -642,7 +664,8 @@ A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By
 default it stores rendered HTML and element screenshots of signed-in pages in
 the normal, unencrypted database and blob folder; "Don't store rendered pages"
-turns both off. The server log records each page's URL and title.
+turns both off. The server log records each page's title and URL. In a URL it
+shows `[redacted]` in place of what can be a secret.
 
 ### Protected companion (off by default)
 

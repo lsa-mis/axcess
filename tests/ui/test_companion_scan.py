@@ -127,6 +127,9 @@ async def _scan(
     signed_in = MagicMock(spec=companion.ManualAuthenticationSession)
     signed_in.enter_scan_mode.return_value = "https://app.example.test/secure/"
     signed_in.create_shared_js_fetcher.return_value.fetch = page_loader or fetch
+    signed_in.context.new_page = AsyncMock()  # Every picture is read in a tab of its own.
+    picture = {"kind": "ok", "status": 200, "contentType": "image/png", "bodyBase64": "AAAA"}
+    signed_in.context.new_page.return_value.evaluate.return_value = picture
     monkeypatch.setattr(companion, "ManualAuthenticationSession", lambda **_: signed_in)
     # The fixture has given the service a policy that asks no DNS server.
     monkeypatch.setattr(companion, "ProtectedEgressPolicy", protected_api.ProtectedEgressPolicy)
@@ -250,28 +253,78 @@ async def test_a_scan_goes_on_past_pages_that_it_cannot_keep(
     ]
 
 
-async def test_a_scan_goes_on_when_a_page_adds_an_anchor_to_its_own_address(
+async def test_a_scan_that_is_sent_to_the_sign_in_page_asks_for_a_sign_in(
     protected_client: Hosted,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pages with tabs do. It ended the scan as failed, because a sign-in can leave
-    a token there."""
+    """It ended as failed when the address of that page had a secret in it."""
+
+    async def load(url: str) -> FetchResult:
+        sign_in = "https://app.example.test/secure/account?SAMLRequest=secret"
+        return FetchResult(sign_in, 200, "text/html", b"<input type=password>", None)
+
+    with pytest.raises(companion.AuthenticationRequiredError):
+        await _scan(protected_client, monkeypatch, page_loader=load)
+
+
+async def test_a_scan_that_is_sent_to_another_website_checks_nothing_there(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The checks pressed keys there first, and only then the scan ended."""
+    elsewhere = "https://elsewhere.example.test/?state=MI"
+
+    async def load(_url: str) -> FetchResult:
+        return FetchResult(elsewhere, 200, "text/html", b"", None)
+
+    with pytest.raises(companion.UnsafeProtectedNavigationError):
+        await _scan(protected_client, monkeypatch, page_loader=load)
+
+    # What the page loader asks before the first check.
+    page_loader = companion.ManualAuthenticationSession().create_shared_js_fetcher
+    may_check = page_loader.call_args.kwargs["may_check"]
+    assert not may_check(elsewhere)
+    assert may_check("https://app.example.test/secure/?state=MI")
+
+
+async def test_a_scan_goes_on_when_a_page_changes_its_own_address(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pages with tabs or filters do. It ended the scan as failed, because a sign-in
+    can leave a secret there."""
     site = "https://app.example.test/secure/"
-    ends_on = {"tabs": "tabs#overview", "old": "new", "signed-in": "welcome#access_token=secret"}
+    ends_on = {
+        "tabs": "tabs#overview",
+        "old": "new",
+        "signed-in": "welcome#access_token=secret",
+        "filters": "filters?state=MI",
+        "routes": "routes#/courses?state=MI",
+        "michigan": "courses?state=MI",
+        "ohio": "courses?state=OH",
+    }
     links = b'<a href="help#contact">1</a> <a href="tabs">2</a> <a href="old">3</a>'
     links += b'<a href="signed-in">4</a> <a href="#top">5</a> <a href="tabs#details">6</a>'
+    links += b'<a href="filters">7</a> <a href="routes">8</a> <a href="courses?state=OH">9</a>'
+    links += b'<a href="michigan">10</a> <a href="ohio">11</a> <img src="logo.png">'
+    links += b'<a href="help?view=all;ticket=1">12</a> <a href="help?next=/go?token=1">13</a>'
     opened: list[str] = []
 
     async def load(url: str) -> FetchResult:
         page = url.removeprefix(site)
         opened.append(page)
-        return FetchResult(site + ends_on.get(page, page), 200, "text/html", links, None)
+        more = b'<a href="courses">All</a>' if page == "ohio" else b""
+        return FetchResult(site + ends_on.get(page, page), 200, "text/html", links + more, None)
 
     stats, scan_id = await _scan(protected_client, monkeypatch, page_loader=load)
 
     # Each page once: "#top" on "new" does not open it again after the redirect.
-    assert opened == ["", "help", "tabs", "old", "signed-in"]
-    assert stats.pages_indexed == len(opened)
+    # The link to "courses?state=OH" stays closed: a secret could be in its address. So
+    # do the last two, with one inside a value.
+    assert opened[:7] == ["", "help", "tabs", "old", "signed-in", "filters", "routes"]
+    # Michigan, Ohio and all courses are three pages. They counted as one.
+    assert opened[7:] == ["michigan", "ohio", "courses"]
+    assert stats.pages_indexed == stats.images_checked == len(opened)
     assert _noted(protected_client, scan_id)[-1] == ("companion.completed", None)
 
 

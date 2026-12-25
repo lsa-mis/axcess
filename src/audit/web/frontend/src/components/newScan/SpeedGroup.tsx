@@ -51,9 +51,13 @@ const USER_AGENT_OPTIONS = [
  * the three need a sentence each to tell apart, which segments on one line
  * cannot hold. The hint says what each choice costs, and what differs
  * behind a sign-in. Offered on both forms: the developer chose to offer
- * "Open but minimized" for public scans too (2026-12-14). A public scan opens
- * one window per "Pages at once (workers)" as it starts, so they show for a
- * moment then, and only then; the hint says so, naming the field it counts.
+ * "Open but minimized" for public scans too (2026-12-14). Since
+ * 2026-12-22 a public scan, too, has one window with a tab per worker
+ * (the developer's decision, after windows per page and per worker), so its
+ * pages share cookies, which a Hidden scan's do not. Both windowed choices'
+ * hints say so on the public form: the results can differ, and the person
+ * choosing should know. They also say the scan waits at a bot check, since
+ * that needs them to be there.
  *
  * The browser the site sees (user agent) is last, after the choice about
  * the browser window: it is a browser setting too, and it is the one most
@@ -97,8 +101,8 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
         />
         {/* One name on both forms, "Pages at once (workers)": to the person
             it is the same choice, how many pages are worked on at the same
-            time. A sign-in scan does that with signed-in browser tabs and a
-            public scan with a fresh window per page, but that is how it
+            time. A scan does that with browser tabs, or in a hidden public
+            scan with a fresh session per page, but that is how it
             works, not what the person decides. It used to be "Signed-in
             tabs" here, a second name for one setting (W3C COGA, "Making
             Content Usable": use the same word for the same thing,
@@ -148,7 +152,11 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
                 ? `${BROWSER_WINDOW.hidden.hint} ${BROWSER_WINDOW.hidden.loginNote}`
                 : BROWSER_WINDOW.hidden.hint,
             },
-            { value: "shown", label: BROWSER_WINDOW.shown.label, hint: BROWSER_WINDOW.shown.hint },
+            {
+              value: "shown",
+              label: BROWSER_WINDOW.shown.label,
+              hint: login ? BROWSER_WINDOW.shown.hint : `${BROWSER_WINDOW.shown.hint} ${BROWSER_WINDOW.shown.publicNote}`,
+            },
             {
               value: "minimized",
               label: BROWSER_WINDOW.minimized.label,

@@ -508,6 +508,11 @@ def _decode_stored_html(blob: bytes | None) -> str | None:
     Returns ``None`` when there is nothing stored or the bytes are not a valid
     gzip stream (e.g. an empty/zero-length page), the caller then falls back
     to an on-demand render.
+
+    A scan now saves every page in UTF-8. Only an older report can hold one as its
+    server sent it. In another encoding, its letters show as "\N{REPLACEMENT CHARACTER}"
+    here until the site is scanned again. ``html_tree.as_text`` would read that page,
+    but misreads one in UTF-8 that has a stray byte and still names another encoding.
     """
     if not blob:
         return None

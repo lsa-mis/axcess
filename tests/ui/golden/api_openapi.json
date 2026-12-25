@@ -1098,7 +1098,7 @@
     "/api/scans/{scan_id}/continue": {
       "post": {
         "summary": "Api Continue Scan",
-        "description": "Continue a report that is not finished (``audit.web.continuing``).\n\nThe same report, with the settings it started with, picks up the\naddresses still waiting. Files an older build closed only because it\ncould not check them yet are checked too. Refused for a report that\nwas stopped, finished or failed: those have nothing waiting, and\n\"Scan again\" makes a new report. A report whose start address had a\n``user:password@`` needs it again in ``body`` (review M5).",
+        "description": "Continue a report: visit the pages and check the documents it\nmissed, and add them to it (``audit.web.continuing``).\n\nThe same report, with the settings it started with, except the\nlimits ``body`` gives for this run. It visits the pages it found and\ndid not visit, the pages that failed to load, and checks the\ndocuments it did not get to, unless ``body`` leaves pages or\ndocuments out. Refused for a report that missed nothing. A sign-in\nscan's report opens the sign-in window again (2026-12-22): the answer\nis that sign-in (``{\"local_sign_in\": ...}``, 202), and \"I'm signed\nin, continue scan\" (``/api/local-sign-ins/{id}/start``) starts the\nrun. A report whose start\naddress had a ``user:password@`` needs it again in ``body`` (review\nM5).\n\nWith ``google_sign_in`` (2026-12-19) nothing starts yet: the Google\nwindow opens, as for a new scan, and the answer is the Google\nsign-in (``{\"google_sign_in\": ...}``, 202). \"I'm signed in to Google,\ncontinue scan\" (``/api/google-sign-ins/{id}/start``) starts the run.\n\nWhile another scan runs (2026-12-19) the run waits in line\n(``audit.web.scan_queue``; ``WaitingAdded``, 202) and is prepared\nwhen its turn comes, unless it signs in to Google: that is refused.",
         "operationId": "api_continue_scan_api_scans__scan_id__continue_post",
         "parameters": [
           {
@@ -1137,6 +1137,63 @@
             "in": "path",
             "required": true,
             "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scans/{scan_id}/bot-check/skip": {
+      "post": {
+        "summary": "Api Skip Bot Checks",
+        "description": "End a running scan's wait at a bot check, unpassed. The scan goes\non and does not wait at another (``audit.crawler.bot_check_pause``).",
+        "operationId": "api_skip_bot_checks_api_scans__scan_id__bot_check_skip_post",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scan-queue": {
+      "get": {
+        "summary": "Api Scan Queue",
+        "description": "The scan running now and the scans waiting to start after it, in\norder (``audit.web.scan_queue``). The app's Reports page, New scan\nand a running scan's page show them; ``axcess scan waiting`` lists\nthem. A program not allowed to see sign-in reports does not see\nsuch a scan, running or waiting (``program_access``).",
+        "operationId": "api_scan_queue_api_scan_queue_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScanQueueView"}}}
+          }
+        }
+      }
+    },
+    "/api/scan-queue/{waiting_id}/cancel": {
+      "post": {
+        "summary": "Api Cancel Waiting Scan",
+        "description": "Take a scan out of the line before it starts. It has no report\nyet, so nothing else changes. 404 once it has started, or was\ncancelled already.",
+        "operationId": "api_cancel_waiting_scan_api_scan_queue__waiting_id__cancel_post",
+        "parameters": [
+          {
+            "name": "waiting_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Waiting Id"}
           }
         ],
         "responses": {
@@ -3325,12 +3382,24 @@
       "ContinueScanRequest": {
         "properties": {
           "user_name": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "User Name"},
-          "password": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "Password"}
+          "password": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "Password"},
+          "visit_pages": {"type": "boolean", "title": "Visit Pages", "default": true},
+          "check_documents": {"type": "boolean", "title": "Check Documents", "default": true},
+          "max_pages": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Max Pages"},
+          "all_pages": {"type": "boolean", "title": "All Pages", "default": false},
+          "max_depth": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Max Depth"},
+          "max_documents": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Max Documents"},
+          "all_documents": {"type": "boolean", "title": "All Documents", "default": false},
+          "google_sign_in": {"type": "boolean", "title": "Google Sign In", "default": false},
+          "browser_window": {
+            "anyOf": [{"type": "string", "enum": ["hidden", "shown", "minimized"]}, {"type": "null"}],
+            "title": "Browser Window"
+          }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "ContinueScanRequest",
-        "description": "``POST /api/scans/{id}/continue``: the start address's sign-in, given\nagain for a report that had one. Empty for every other report."
+        "description": "``POST /api/scans/{id}/continue``: what this run does, and the start\naddress's sign-in, given again for a report that had one.\n\nEvery field may be left out: the run then visits the pages and checks\nthe documents the report missed, with the report's own limits, except\nthe page limit, which starts where the dialog starts it\n(:func:`starting_page_limit`)."
       },
       "CoverageChecksResponse": {
         "properties": {
@@ -3726,7 +3795,8 @@
           "error": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Error"},
           "keep_minutes": {"type": "integer", "title": "Keep Minutes", "default": 30},
           "already_waiting": {"type": "boolean", "title": "Already Waiting", "default": false},
-          "settings": {"anyOf": [{"$ref": "#/components/schemas/ScanFormSettings"}, {"type": "null"}]}
+          "settings": {"anyOf": [{"$ref": "#/components/schemas/ScanFormSettings"}, {"type": "null"}]},
+          "continues_report": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Continues Report"}
         },
         "type": "object",
         "required": ["sign_in_id", "status"],
@@ -4118,6 +4188,7 @@
           "forget_in_seconds": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Forget In Seconds"},
           "already_waiting": {"type": "boolean", "title": "Already Waiting", "default": false},
           "settings": {"anyOf": [{"$ref": "#/components/schemas/ScanFormSettings"}, {"type": "null"}]},
+          "continues_report": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Continues Report"},
           "google": {"anyOf": [{"$ref": "#/components/schemas/SignInGoogleStep"}, {"type": "null"}]}
         },
         "type": "object",
@@ -4744,6 +4815,34 @@
             "enum": ["loaded", "error_status", "not_loaded"],
             "title": "Load Result"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "bot_check",
+                  "sign_in",
+                  "timed_out",
+                  "connection_failed",
+                  "not_loaded",
+                  "too_many_requests",
+                  "server_error",
+                  "not_found",
+                  "access_refused",
+                  "error_status"
+                ]
+              },
+              {"type": "null"}
+            ],
+            "title": "Reason"
+          },
+          "bot_check": {
+            "anyOf": [
+              {"type": "string", "enum": ["cloudflare", "aws_waf", "datadome", "other"]},
+              {"type": "null"}
+            ],
+            "title": "Bot Check"
+          },
           "occurrence_count": {"type": "integer", "title": "Occurrence Count"},
           "image_count": {"type": "integer", "title": "Image Count"},
           "page_state_count": {"type": "integer", "title": "Page State Count"}
@@ -4801,6 +4900,29 @@
         ],
         "title": "ScanPagesResponse",
         "description": "One page of a report's visited pages, with the report-wide totals."
+      },
+      "ScanQueueView": {
+        "properties": {
+          "running_scan_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Running Scan Id"},
+          "running_address": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Running Address"},
+          "running_carried_on": {
+            "type": "boolean",
+            "title": "Running Carried On",
+            "description": "The running scan was cut off when Axcess closed, and carried on by itself when Axcess opened again.",
+            "default": false
+          },
+          "waiting": {
+            "items": {"$ref": "#/components/schemas/WaitingScanView"},
+            "type": "array",
+            "title": "Waiting"
+          },
+          "max_waiting": {"type": "integer", "title": "Max Waiting", "default": 10}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["running_scan_id", "running_address", "waiting"],
+        "title": "ScanQueueView",
+        "description": "``GET /api/scan-queue``: the scan running now and the scans waiting."
       },
       "SearchConfig": {
         "properties": {
@@ -5181,6 +5303,45 @@
         "type": "object",
         "required": ["loc", "msg", "type"],
         "title": "ValidationError"
+      },
+      "WaitingScanView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "The waiting scan's number, for cancelling it."
+          },
+          "address": {
+            "type": "string",
+            "title": "Address",
+            "description": "The address as it was typed, without any user name or password."
+          },
+          "continues_report": {
+            "anyOf": [{"type": "integer"}, {"type": "null"}],
+            "title": "Continues Report",
+            "description": "The report Continue scan adds to; null for a new report."
+          },
+          "place": {
+            "type": "integer",
+            "title": "Place",
+            "description": "1 starts next, when the running scan ends."
+          },
+          "added_at": {
+            "type": "string",
+            "title": "Added At",
+            "description": "When it was added, in UTC (ISO 8601)."
+          },
+          "kept_if_axcess_quits": {
+            "type": "boolean",
+            "title": "Kept If Axcess Quits",
+            "description": "Whether it still waits after Axcess quits and opens again. False when its start address has a user name and password, which Axcess never saves."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["id", "address", "continues_report", "place", "added_at", "kept_if_axcess_quits"],
+        "title": "WaitingScanView",
+        "description": "One waiting scan, as the app, the command and agents see it."
       }
     }
   }

@@ -21,13 +21,14 @@ import gzip
 import io
 import math
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
 from weakref import WeakSet
 
 from PIL import Image, ImageDraw
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as BrowserTimeout
 
 from audit import check_log
@@ -42,15 +43,28 @@ from audit.analyzer.interaction import (
     InteractionResult,
     StateCapture,
 )
+from audit.analyzer.interaction.safety import mark_operated, open_page
 from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
 from audit.analyzer.visual import VisualProbe, VisualResult
 from audit.crawler import live_progress
-from audit.crawler.fetcher import FetchError, FetchResult
+from audit.crawler.bot_check_pause import BotCheckPause
+from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
-from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
-from audit.crawler.render_detect import looks_like_authentication_page
+from audit.crawler.minimized_browser import (
+    MinimizedWindows,
+    open_cover_tab,
+    prepare_minimized_context,
+    prepare_scan_tab,
+    refuse_print_dialogs,
+)
+from audit.crawler.render_detect import (
+    bot_check_from_headers,
+    bot_check_service,
+    is_challenge_response,
+    looks_like_authentication_page,
+)
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
 from audit.crawler.stuck_page import (
@@ -74,6 +88,7 @@ if TYPE_CHECKING:
         Page,
         Playwright,
         Response,
+        Route,
         ViewportSize,
     )
 
@@ -421,6 +436,78 @@ def _draw_issue_outline(
     return output.getvalue()
 
 
+#: How long a page waits for a bot check to clear by itself. In a scan with a
+#: window, a person is asked after that (``JsFetcher._past_bot_check``).
+BOT_CHECK_WAIT_SECONDS = 15.0
+
+
+async def _let_through(route: Route) -> None:
+    """Send a request on as it is, after every other rule has seen it."""
+    with contextlib.suppress(PlaywrightError):
+        await route.fallback()
+
+
+async def _bot_check_cleared(
+    page: Page, answers: list[Response], *, waiting: Callable[[], bool]
+) -> Response | None:
+    """The real page's answer once the bot check on ``page`` has gone.
+
+    None when ``waiting`` turned false first. A bot check such as
+    Cloudflare's "Just a moment..." answers 403 or 503 with a page of its own
+    (``render_detect.bot_check_service``). In a browser it may clear by itself
+    after a few seconds, or once a person answers it; the site then loads the
+    real page, with an answer of its own. Until 2026-12-19 the page was read
+    at once: a check that cleared was saved with the check's 403 and the real
+    page's code, so no browser check ran on it, and one that did not clear
+    had no chance to. Now the page is read once a second until the check has
+    gone, and the answer kept is the latest one for the page itself
+    (``answers``, main-frame navigations). A check is known by its page's
+    words or by its answer's header: AWS WAF's sends an empty page with HTTP
+    202 (``render_detect.bot_check_from_headers``).
+    """
+    while waiting():
+        await asyncio.sleep(1.0)
+        if page.is_closed():
+            raise FetchError("The browser tab closed at a bot check.")
+        body = await _page_bytes(page)
+        if body and not _is_bot_check(answers[-1], body):
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("load", timeout=10_000)
+            return answers[-1]
+    return None
+
+
+def _for_seconds(seconds: float) -> Callable[[], bool]:
+    """True until ``seconds`` from now."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    return lambda: loop.time() < deadline
+
+
+def _same_page(address: str, other: str) -> bool:
+    """Whether two addresses differ at most after their path: a bot check may
+    add its own query to the page's address and leave it there."""
+    one, two = urlsplit(address), urlsplit(other)
+    return (one.scheme, one.netloc.lower(), one.path or "/") == (
+        two.scheme,
+        two.netloc.lower(),
+        two.path or "/",
+    )
+
+
+def _is_bot_check(answer: Response, body: bytes) -> bool:
+    """Whether a page's answer, with the page's code as it is now, is a bot check."""
+    return is_challenge_response(answer.status, body, header=bot_check_from_headers(answer.headers))
+
+
+async def _page_bytes(page: Page) -> bytes:
+    """The page's code as it is now; empty while it is between two pages."""
+    try:
+        return (await page.content()).encode("utf-8", errors="replace")
+    except Exception:
+        return b""
+
+
 def _empty_error_answer(
     exc: Exception, answers: Sequence[Response], url: str
 ) -> FetchResult | None:
@@ -443,7 +530,8 @@ def _empty_error_answer(
         status_code=answer.status,
         content_type=answer.headers.get("content-type", "text/html"),
         body=b"",
-        retry_after=None,
+        retry_after=parse_retry_after(answer.headers.get("retry-after")),
+        bot_check_header=bot_check_from_headers(answer.headers),
     )
 
 
@@ -488,10 +576,14 @@ class JsFetcher:
         shared_pages: tuple[Page, ...] = (),
         copied_session: bool = False,
         private_context: bool = False,
+        may_open: Callable[[str], bool] = lambda _address: True,
+        may_check: Callable[[str], bool] = lambda _address: True,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
-        minimized_windows: int = 1,
+        tabs: int = 1,
+        minimizer: MinimizedWindows | None = None,
+        bot_check_pause: BotCheckPause | None = None,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
@@ -579,22 +671,34 @@ class JsFetcher:
         # into the application log. Public crawling keeps the useful existing
         # diagnostics; the companion receives a generic FetchError instead.
         self._private_context = private_context
+        # Whether the scan may open an address. A shared (signed-in) context lets
+        # its pages load more than that by themselves
+        # (``ManualAuthenticationSession.create_shared_js_fetcher``).
+        self._may_open = may_open
+        # Whether it may check the page that an address led to. The site can send the
+        # browser on to another website.
+        self._may_check = may_check
         # Public local scans can opt into a visible browser so the auditor can
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
         self._headless = headless
-        # "Open but minimized" (New scan): a visible browser whose windows
-        # are kept minimized (``crawler.minimized_browser``). Only with a
-        # visible browser of this fetcher's own; a sign-in scan's session
-        # minimizes its own browser.
+        # "Open but minimized" (New scan): a visible browser whose window is
+        # kept minimized (``crawler.minimized_browser``). Only with a visible
+        # browser of this fetcher's own; a sign-in scan's session minimizes
+        # its own browser, and passes what does it as ``minimizer``.
         self._minimized = minimized and not headless and shared_context is None
-        # How many to open at the start: one per worker ("Pages at once").
-        self._minimized_windows = minimized_windows
-        self._minimizer: MinimizedWindows | None = None
-        # The minimized browser's windows, one per worker, reused for every
-        # page (``ReusedWindows``): a new context per page would open, and
-        # show, a new window per page.
-        self._windows: ReusedWindows | None = None
+        self._minimizer = minimizer
+        # A visible browser of this fetcher's own has one window with this
+        # many tabs, one per worker ("Pages at once"), as a sign-in scan has
+        # (the developer's decision, 2026-12-22; see ``_open_window``).
+        self._tabs = tabs
+        # What each of those tabs refused, and the popups it left open.
+        self._guards: dict[Page, PageGuard] = {}
+        self._popups: dict[Page, list[Page]] = {}
+        # The tab in front of the person at a bot check (``_on_screen``).
+        self._asking: Page | None = None
+        # Asks the person to pass a bot check; None in a scan with no window.
+        self._bot_check_pause = bot_check_pause
         self._search_explorer = search_explorer
         # Save the page's CSS beside its saved copy (and each captured
         # state's), so the inspector need not fetch it from the live site.
@@ -616,26 +720,85 @@ class JsFetcher:
 
         self._pw = await async_playwright().start()
         self._browser = await launch_scan_browser(self._pw, headless=self._headless)
-        if self._minimized:
-            browser = self._browser
-            self._minimizer = MinimizedWindows(
-                lambda: [page for context in browser.contexts for page in context.pages]
-            )
-            self._windows = ReusedWindows(
-                browser,
-                self._minimizer,
-                viewport=self._viewport,
-                # What a page's own context gets below, except the viewport.
-                context_options={
-                    "user_agent": self._user_agent,
-                    "service_workers": "block",
-                    "accept_downloads": False,
-                    "http_credentials": self._http_credentials,
-                },
-            )
-            await self._windows.open(self._minimized_windows)
-            await self._minimizer.start()
+        if not self._headless:
+            try:
+                await self._open_window(self._browser)
+            except BaseException:
+                # The crawl never gets this fetcher, so nothing else closes it.
+                await self.__aexit__(None, None, None)
+                raise
         return self
+
+    async def _open_window(self, browser: Browser) -> None:
+        """Open the scan's one window, with a tab for each worker.
+
+        Its tabs share one session, so pages share cookies and stored data
+        for the whole scan. The developer chose that over a window per page
+        (Shown) and a window per worker (Open but minimized), 2026-12-22: the
+        reasons and the cost are in ``crawler.minimized_browser``. A scan
+        with no window still gives each page a session of its own (``_fetch``).
+        """
+        context = await browser.new_context(
+            user_agent=self._user_agent,
+            service_workers="block",
+            accept_downloads=False,
+            http_credentials=self._http_credentials,
+            # A minimized window has no viewport of its own: Playwright would
+            # resize it, which shows it. Its tabs are sized one by one.
+            **({"no_viewport": True} if self._minimized else {"viewport": self._viewport}),
+        )
+        if self._minimized:
+            await prepare_minimized_context(context)
+        else:
+            await refuse_print_dialogs(context)
+        # On for as long as the window is open. The browser turns this on and off
+        # in every tab at once, and waits for each: Click-Through, which has a
+        # rule of its own (``safety.exploration_guard``), waited in one tab until
+        # a page stuck in another was given up, 10 minutes later (2026-12-25).
+        await context.route("**/*", _let_through)
+
+        async def open_tab() -> Page:
+            page = await context.new_page()
+            if self._minimized:
+                await prepare_scan_tab(page, self._viewport)
+                if self._minimizer is not None:
+                    self._minimizer.add_scan_tab(page)
+            if self._address_rule is not None:
+                self._guards[page] = await guard_page(
+                    page, self._address_rule, credentials=self._http_credentials
+                )
+            popups: list[Page] = []
+            self._popups[page] = popups
+            # Functions of our own: Playwright takes no built-in method.
+            page.on("popup", lambda popup: popups.append(popup))
+            if self._asking is not None:
+                # A new tab opens in front, over the check a person is at.
+                with contextlib.suppress(PlaywrightError):
+                    await self._asking.bring_to_front()
+            return page
+
+        tabs = [await open_tab() for _ in range(max(self._tabs, 1))]
+        self.tab_pool = TabPool(tuple(tabs), open_tab=open_tab)
+        if self._minimized:
+            cover = await open_cover_tab(context)
+            self._minimizer = MinimizedWindows(lambda: context.pages)
+            self._minimizer.watch(context, scan_pages=tabs, cover=cover)
+            await self._minimizer.start()
+        else:
+            # The first tab gets the first page, so show that one.
+            await tabs[0].bring_to_front()
+
+    async def _tidy_tab(self, page: Page) -> None:
+        """Ready one of this fetcher's own tabs for its next page."""
+        popups = self._popups.get(page)
+        if popups is None:
+            return  # A sign-in scan's tab: its session closes popups itself.
+        while popups:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(popups.pop().close(run_before_unload=False), CLOSE_LIMIT_S)
+        if page.is_closed():
+            self._popups.pop(page, None)
+            self._guards.pop(page, None)
 
     async def __aexit__(
         self,
@@ -643,10 +806,11 @@ class JsFetcher:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        if self._minimizer is not None:
-            await self._minimizer.stop()
-            self._minimizer = None
         if self._browser is not None:
+            # Only this fetcher's own window; a sign-in session stops its own.
+            if self._minimizer is not None:
+                await self._minimizer.stop()
+                self._minimizer = None
             await self._browser.close()
             self._browser = None
         if self._pw is not None:
@@ -655,7 +819,9 @@ class JsFetcher:
 
     @property
     def browser_closed(self) -> bool:
-        """True once the browser this fetcher renders with has gone away.
+        """True once the browser this fetcher renders with has gone away,
+        or the person closed its window: the scan has one window, and the
+        browser can go on running without it.
 
         Every page after that fails at once, through no fault of the page,
         so the crawl stops rather than spend each waiting page's tries
@@ -671,11 +837,137 @@ class JsFetcher:
             browser = self._browser
         return browser is not None and not browser.is_connected()
 
+    async def _past_bot_check(
+        self, page: Page, url: str, resp: Response, answers: list[Response]
+    ) -> Response:
+        """The page's answer once a bot check on it has gone, or the check's.
+
+        A page that is no bot check returns at once, so this costs nothing
+        elsewhere. A check that does not clear by itself is put to the person
+        when the scan has a window (``audit.crawler.bot_check_pause``).
+        """
+        if not answers:
+            answers.append(resp)
+        if not _is_bot_check(resp, await _page_bytes(page)):
+            return resp
+        pause = self._bot_check_pause
+        passes = pause.passes if pause is not None else 0
+
+        def a_moment() -> Callable[[], bool]:
+            # For the check to clear by itself. Not once the person chose to
+            # skip bot checks: 15 seconds a page would add hours to a large
+            # site that blocks every page, after they were told no page waits.
+            in_time = _for_seconds(BOT_CHECK_WAIT_SECONDS)
+            return lambda: in_time() and (pause is None or pause.asks)
+
+        cleared = await self._page_after_check(page, url, answers, waiting=a_moment())
+        if cleared is not None or pause is None:
+            return cleared or resp
+        async with pause.turn:
+            if pause.passes != passes:
+                # Passed in another tab while this one waited its turn: the
+                # window's session is let in now, so ask the site again.
+                resp = await self._load_again(page, url) or resp
+                if not _is_bot_check(resp, await _page_bytes(page)):
+                    return resp
+                cleared = await self._page_after_check(page, url, answers, waiting=a_moment())
+                if cleared is not None:
+                    return cleared
+            if not pause.asks:
+                return resp
+            if page.is_closed():
+                raise FetchError("The browser tab closed at a bot check.")
+            service = bot_check_service(
+                resp.status, await _page_bytes(page), header=bot_check_from_headers(resp.headers)
+            )
+            with pause.ask(page.url, service):
+                async with self._on_screen(page):
+                    cleared = await self._page_after_check(
+                        page, url, answers, waiting=lambda: pause.asks
+                    )
+            if cleared is None:
+                return resp
+            pause.passed()
+            return cleared
+
+    async def _page_after_check(
+        self, page: Page, url: str, answers: list[Response], *, waiting: Callable[[], bool]
+    ) -> Response | None:
+        """The answer for ``url`` once the bot check in its tab has gone.
+
+        None when ``waiting`` turned false first. The tab is in front of a
+        person, who can open another address in it. That is not the check
+        passed: until 2026-12-24 whatever they opened was saved as this page.
+        So a tab that ends up at another address loads ``url`` again, and if
+        the check is still there the wait goes on. A site that sends the page
+        on after its check costs one more load, and shows the same page.
+        """
+        while True:
+            cleared = await _bot_check_cleared(page, answers, waiting=waiting)
+            if cleared is None or _same_page(page.url, url):
+                return cleared
+            with contextlib.suppress(PlaywrightError):
+                again = await self._load_again(page, url)
+                if again is not None and not _is_bot_check(again, await _page_bytes(page)):
+                    return again
+
+    async def _load_again(self, page: Page, url: str) -> Response | None:
+        """Load ``url`` in a tab that may be at it already, or anywhere else."""
+        answer = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
+        # None for an address that differs from the tab's only after its "#".
+        return answer or await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
+
+    @contextlib.asynccontextmanager
+    async def _on_screen(self, page: Page) -> AsyncIterator[None]:
+        """``page`` in front of its window, on screen, for the block.
+
+        A tab another worker's checks open meanwhile takes the front, and
+        when it closes Chromium fronts the tab that opened it, so ``page`` is
+        put back in front then: the person may be in the middle of the check.
+        """
+        minimizer = self._minimizer
+        tasks: set[asyncio.Task[None]] = set()
+        self._asking = page
+
+        async def front() -> None:
+            # Not once the check is over: it would raise a minimized window.
+            if self._asking is page:
+                with contextlib.suppress(Exception):
+                    await page.bring_to_front()
+
+        def front_again(_closed: Page) -> None:
+            task = asyncio.create_task(front())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        def opened(other: Page) -> None:
+            other.on("close", front_again)
+
+        page.context.on("page", opened)
+        try:
+            if minimizer is not None:
+                await minimizer.show(page)
+            else:
+                await front()
+            yield
+        except asyncio.CancelledError:
+            # The scan is being stopped: its browser is about to close.
+            minimizer = None
+            raise
+        finally:
+            self._asking = None
+            page.context.remove_listener("page", opened)
+            # Before any check reads the page: a minimized window does not
+            # draw its front tab.
+            if minimizer is not None:
+                await minimizer.hide_again()
+
     async def fetch(self, url: str, *, pace: Pace | None = None) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
-        Raises :class:`FetchError` on navigation failure or timeout, and when
-        the page stops answering (``audit.crawler.stuck_page``).
+        Raises :class:`FetchError` on navigation failure or timeout, when the
+        page stops answering (``audit.crawler.stuck_page``), and for an address
+        that the scan may not open (``may_open``).
 
         A sign-in page in a tab holding a copied session is not believed until
         the other tabs show it too: the page is loaded again in each, before
@@ -684,6 +976,8 @@ class JsFetcher:
         awaited before each of these extra loads, because the caller's turn
         of the request limit covers one load.
         """
+        if not self._may_open(url):
+            raise FetchError("the scan may not open this address")
         asked: dict[Page, bool] = {}  # What each tab showed (``TabPool.settles``).
         while True:
             with contextlib.suppress(_AskAnotherTabError):
@@ -696,7 +990,7 @@ class JsFetcher:
         owns_context = False
         if self._shared_context is not None:
             ctx = self._shared_context
-        elif self._windows is None:
+        elif self.tab_pool is None:
             browser = self._browser
             if browser is None:  # Defensive narrowing for static type checking.
                 raise RuntimeError("JsFetcher browser is unavailable")
@@ -718,12 +1012,11 @@ class JsFetcher:
                 if asked and pace is not None:
                     # With the tab in hand, so the load starts when its turn comes.
                     await pace(url)
+                guard = self._guards.get(page)
+                if guard is not None:
+                    guard.refused = None  # The last page's.
             else:
-                if self._windows is not None:
-                    # A new tab in a reused, minimized window, its own
-                    # isolation kept (``ReusedWindows``).
-                    page = await self._windows.acquire()
-                elif ctx is not None:
+                if ctx is not None:
                     page = await ctx.new_page()
                 else:  # Defensive narrowing for static type checking.
                     raise RuntimeError("JsFetcher has no browser context")
@@ -733,19 +1026,26 @@ class JsFetcher:
                     )
             # Watched from here: the waits above are not the page's doing.
             visit = self._visit(page, guard, url, asked)
-            fetched, in_doubt = await visit_while_it_answers(page, visit)
+            pause = self._bot_check_pause
+            try:
+                fetched, in_doubt = await visit_while_it_answers(
+                    page, visit, for_a_person=lambda: pause is not None and pause.waiting
+                )
+            except PageGivenUpError as given_up:
+                if pool is not None and not pool.opens_new_tabs:
+                    # Each try could cost the scan one more signed-in tab.
+                    given_up.try_again = False
+                raise
             return fetched
         finally:
             # A shared authenticated context belongs to the companion, which
             # wipes it only when the scan reaches a terminal state.  Close the
-            # per-page tab, never the session itself.  Public scans retain the
-            # old "new context per fetch" isolation guarantee.
+            # per-page tab, never the session itself.  A public scan with no
+            # window keeps the "new context per fetch" isolation guarantee.
             if pool is not None:
                 if page is not None:
+                    await self._tidy_tab(page)
                     await pool.release(page, in_doubt=in_doubt)
-            elif self._windows is not None:
-                if page is not None:
-                    await self._windows.release(page)
             elif owns_context and ctx is not None:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(ctx.close(), CLOSE_LIMIT_S)
@@ -777,17 +1077,12 @@ class JsFetcher:
 
             page.on("response", note_answer)
             try:
-                resp = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
-                if resp is None:
-                    # A pooled login tab can navigate within one SPA document
-                    # (e.g. #/about -> #/projects). Playwright returns None for
-                    # that navigation, not an HTTP failure. Reload the selected
-                    # route so it gets the same load/settle lifecycle as a
-                    # public scan, retaining this tab's authenticated storage.
-                    # Never invent a 200: preserve the real response status.
-                    resp = await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
-                if resp is None:
+                resp = await open_page(page, url, timeout_ms=self._nav_timeout_ms)
+                if resp is None:  # Never invent a 200.
                     raise FetchError("Browser navigation returned no document response.")
+                # While the answers are still noted: a bot check that clears
+                # loads the real page with an answer of its own.
+                resp = await self._past_bot_check(page, url, resp, answers)
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
                 if pool is not None and asked and not pool.settles(page, asked, sign_in=False):
@@ -871,6 +1166,16 @@ class JsFetcher:
             # routes such as ``#/projects`` and also reflects client-side
             # redirects, so it is the rendered document identity we need.
             final_url = page.url
+            if not self._may_check(final_url):
+                # Before the checks, which would press keys there. Nothing of the page is
+                # kept. The caller decides what this means for the scan.
+                return FetchResult(
+                    url=final_url,
+                    status_code=status,
+                    content_type=headers.get("content-type", "text/html"),
+                    body=b"",
+                    retry_after=None,
+                )
             # Run axe against the fully-rendered DOM. We do this *before*
             # closing the context so the page is still live; the analyzer
             # injects axe.min.js and calls `axe.run` over the document.
@@ -951,6 +1256,21 @@ class JsFetcher:
             # Same gating as axe (success page, HTML content). Probe
             # itself never raises (it catches internally).
             keyboard_traps: list[KeyboardTrap] = []
+            # The next checks use the page: they press keys, move the focus, scroll and
+            # click. So each of them can be why the page asks for something, also later.
+            # With none of them on, the page is left alone, and may go on by itself.
+            uses_the_page = any(
+                probe is not None
+                for probe in (
+                    self._keyboard_probe,
+                    self._focus_probe,
+                    self._visual_probe,
+                    self._interaction_probe,
+                    self._responsive_probe,
+                )
+            )
+            if uses_the_page and _not_checked_reason(status, headers) is None:
+                mark_operated(page)
             if (
                 self._keyboard_probe is not None
                 and 200 <= status < 300
@@ -1155,6 +1475,7 @@ class JsFetcher:
                 self._form_error_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
+                and self._may_open_again(page)
             ):
                 # The form, outlined, before and after its submit press, when
                 # the scan keeps screenshots; centred, so the picture has the
@@ -1188,7 +1509,8 @@ class JsFetcher:
                 status_code=status,
                 content_type=headers.get("content-type", "text/html"),
                 body=html.encode("utf-8", errors="replace"),
-                retry_after=None,
+                retry_after=parse_retry_after(headers.get("retry-after")),
+                bot_check_header=bot_check_from_headers(headers),
                 axe_violations=tuple(axe_violations),
                 axe_checked=axe_checked,
                 keyboard_traps=tuple(keyboard_traps),
@@ -1318,6 +1640,25 @@ class JsFetcher:
                     page, (saved_states or {})[state_key], targets, screenshots
                 )
 
+    def _may_open_again(self, page: Page) -> bool:
+        """Whether the form check may open the page's address again. Logged if not.
+
+        The scan opened an address that it may open. But the page can have put a token
+        into its own address since, as in "#/form?token=...".
+        """
+        if self._may_open(page.url):
+            return True
+        check_log.not_run(
+            "forms",
+            scope="page",
+            protected=self._private_context,
+            reason=(
+                "The page's address now has a part that can be a secret, so the scan did "
+                "not open the page again, which this check does before it presses anything."
+            ),
+        )
+        return False
+
     async def _capture_in_saved_state(
         self,
         page: Page,
@@ -1343,6 +1684,8 @@ class JsFetcher:
                 gzip.decompress(capture.html).decode("utf-8", errors="replace"), capture.styles
             )
             scratch = await page.context.new_page()
+            # What this copy asks for came up when Axcess clicked.
+            mark_operated(scratch)
             if page.viewport_size:
                 await scratch.set_viewport_size(page.viewport_size)
             main = scratch.main_frame
@@ -1431,6 +1774,7 @@ class JsFetcher:
         pictures: dict[str, bytes] = {}
         waiting = list(dict.fromkeys(selectors))
         view = page.viewport_size or _DEFAULT_VIEWPORT
+        mark_operated(page)  # It scrolls, and a page can ask for something then.
         with contextlib.suppress(Exception):
             while waiting:
                 places = await page.evaluate(
@@ -1513,6 +1857,7 @@ class JsFetcher:
             # Keep enough nearby page context for the marker to be useful.
             # Annotation happens on the PNG, never in the audited page DOM.
             vp = page.viewport_size or _DEFAULT_VIEWPORT
+            mark_operated(page)  # As in ``_capture_elements``.
             with contextlib.suppress(Exception):
                 if center:
                     await loc.evaluate(_BRING_JS, stay)

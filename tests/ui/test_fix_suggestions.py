@@ -297,6 +297,18 @@ async def test_prompt_is_redacted_and_delimited(
     assert "Ignore all previous instructions" in evidence
 
 
+def test_a_page_that_names_an_older_encoding_keeps_its_letters() -> None:
+    # A copy is saved in UTF-8. Its tag still names what its server sent.
+    page = (
+        '<meta charset="windows-1251"><p>\u041f\u0440\u0438\u0432\u0435\u0442 '
+        '<a title="\u0414\u0430">caf\u00e9</a></p>'
+    )
+    saved, element = gzip.compress(page.encode()), '[title="\u0414\u0430"]'
+    assert context._nearby_text(saved, element) == "\u041f\u0440\u0438\u0432\u0435\u0442 caf\u00e9"
+    code, _css = context._nearby_code(saved, element)
+    assert code is not None and 'title="\u0414\u0430">caf\u00e9<' in code
+
+
 def test_scan_isolation(seeded_db: tuple[Path, Path, int], enabled: None) -> None:
     db_path, _, scan_a = seeded_db
     finding_a = _add_finding(db_path, scan_a)

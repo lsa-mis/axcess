@@ -35,7 +35,7 @@ Asked for on 2026-12-16, after seeing the new look in the app:
 | The shadow is too much and the numbers are slightly too big. Look at how the three handle desktop, then iterate. | The bars' shadow is less than half as strong, and a card's two wide layers are about half. The numbers went from 56 px to 40 px (28 px since the next request). See "How the three handle desktop". |
 | The title and the numbers are too large and too bold. | Title 32 px, numbers 28 px, both bold. They were 40 px extra bold, all four alike, so nothing led. Screens that set the old size by hand now use the shared `big-number`. |
 | Everything is too rounded. Keep the rest, and put each component's corners back to what they were before the overhaul. | 8 px for cards, buttons, fields and most tags; 5 px for a part inside another shape (a menu's option, a chip on its track). See "Corners" under "The design". |
-| New scan in its old colours. | Navy with a white plus in the light theme, light blue with dark words in the dark theme. It had a maize plus, and was maize in dark. Only New scan: the other main buttons are still maize in dark. |
+| New scan in its old colours. | Navy with a white plus in the light theme, light blue with dark words in the dark theme. It had a maize plus, and was maize in dark. Since 2026-12-19 every main button is light blue in dark too (the developer's choice). |
 | Should the box of scans under an open site be lighter or darker in dark? | Lighter, as a thing that stands up is in dark, and as it is in the light theme. The new dark colours had turned it darker than the shade round it, and it read as a hole. |
 | Research the best palette for the dark theme. | From navy to ink: half the blue in every surface, and a little darker. See "The dark colours". |
 | Is the separation between an open site and its scans too low in dark? | Yes: 1.13:1. The shade round the box is now darker than the card (`surface-well`), so the box stands 1.43:1 off it. It is what the light theme does: a darker shade, a brighter box. Light is unchanged. |
@@ -288,7 +288,7 @@ one very dark colour and one very bright one (9.9:1).
 | Page | `#F7F9FC` | `#F0F3F8` with a soft light at the top, so white cards stand out without a grey outline |
 | Card | 8 px, grey outline, small shadow | 8 px, hairline, wide layered shadow |
 | Dark card | nearly the page's colour, outlined | clearly lighter, a thin light along its top |
-| Button | 8 px rectangle, outlined | 8 px rectangle; the main one flat solid navy (in dark: New scan light blue, the rest maize), the others a quiet fill, no outline |
+| Button | 8 px rectangle, outlined | 8 px rectangle; the main one flat solid navy (in dark: light blue, since 2026-12-19; maize before), the others a quiet fill, no outline |
 | Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 8 px, outline at 3:1 or more |
 | Page title | 28 px semibold | 32 px bold, tight, at every width |
 | Report numbers | 30 px semibold | 28 px bold, tight, a step under the title |

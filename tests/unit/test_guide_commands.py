@@ -35,6 +35,13 @@ RECORDS = {
         "audit status",
     },
     "docs/internal/document-check.md": {"audit crawl"},
+    # Says that these are gone.
+    "docs/internal/release-notes/0.2.15.md": {
+        "audit crawl",
+        "audit export",
+        "audit status",
+        "audit synthesize",
+    },
     "docs/internal/system-design-and-coverage-gap.md": {"audit diff", "audit ollama-serve"},
 }
 

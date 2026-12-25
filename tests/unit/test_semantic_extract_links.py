@@ -112,6 +112,19 @@ def test_aria_labelledby_ignores_missing_ref_silently() -> None:
     assert rows[0].accessible_name_source == "aria-labelledby"
 
 
+def test_aria_labelledby_finds_an_id_that_is_no_css_name() -> None:
+    """React writes ids such as ``:r1:``, which ``#id`` cannot name."""
+    rows = _e('<span id=":r1:">Tuition fees</span><a href="/fees" aria-labelledby=":r1:">More</a>')
+    assert rows[0].accessible_name == "Tuition fees"
+    assert rows[0].accessible_name_source == "aria-labelledby"
+
+
+def test_link_drawn_in_an_svg_is_read() -> None:
+    """Older drawings write the address as ``xlink:href`` and the title as ``xlink:title``."""
+    rows = _e('<svg><a xlink:href="/map" xlink:title="Campus map"><path d="M0 0"/></a></svg>')
+    assert (rows[0].href, rows[0].accessible_name) == ("/map", "Campus map")
+
+
 def test_image_only_link_uses_img_alt() -> None:
     rows = _e('<a href="/home"><img src="logo.png" alt="Acme home"></a>')
     assert rows[0].accessible_name == "Acme home"

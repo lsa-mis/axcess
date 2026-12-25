@@ -13,7 +13,8 @@ A report counts four reasons, and only these:
 * ``depth_limit``: known, never visited, and found only more steps from the
   start than the depth limit allows.
 * ``blocked``: refused by robots.txt, the blocked-address patterns (a sign-out
-  link) or the operator's excluded addresses.
+  link) or the operator's excluded addresses, or, behind a sign-in, because of a
+  parameter that can hold a secret (``?token=``).
 * ``stopped``: known, within the depth limit, never visited, and the scan
   ended before it reached its page limit: someone pressed Stop, Axcess
   closed, or the scan failed.
@@ -225,6 +226,46 @@ def finalize(
     return counts
 
 
+@dataclass(frozen=True, slots=True)
+class UnvisitedPage:
+    """A page the scan found and has not visited (``outcome`` still NULL)."""
+
+    url: str
+    min_depth: int
+    #: 1 when a link (or the start address) led to it; 0 for a page only
+    #: the sitemap names.
+    linked: bool
+
+
+def unvisited_pages(conn: sqlite3.Connection, *, scan_id: int) -> list[UnvisitedPage]:
+    """Every page found and not visited, shallowest first, then as first found.
+
+    The same pages ``finalize`` counts as waiting or beyond the link depth:
+    a folder address beside its known twin with the slash is one page, and
+    only the twin is listed. Continue scan counts these and queues them
+    (``audit.web.continuing``), so what the dialog offers and what the run
+    visits are one list.
+    """
+    rows = conn.execute(
+        "SELECT url_normalized, min_depth, linked, outcome FROM crawl_known_urls "
+        "WHERE scan_id = ? ORDER BY min_depth, rowid",
+        (scan_id,),
+    ).fetchall()
+    known = {str(r["url_normalized"]) for r in rows}
+    pages: list[UnvisitedPage] = []
+    for r in rows:
+        if r["outcome"] is not None:
+            continue
+        url = str(r["url_normalized"])
+        twin = directory_twin(url)
+        if twin is not None and twin in known:
+            continue
+        pages.append(
+            UnvisitedPage(url=url, min_depth=int(r["min_depth"]), linked=bool(r["linked"]))
+        )
+    return pages
+
+
 def has_known(conn: sqlite3.Connection, scan_id: int) -> bool:
     """Whether the scan recorded the addresses it knew of (migration 0051 on)."""
     try:
@@ -282,6 +323,15 @@ def sitemap_not_visited(conn: sqlite3.Connection, *, scan_id: int) -> list[str]:
          WHERE scan_id = ? AND in_sitemap = 1 AND outcome IS NULL
          ORDER BY rowid
         """,
+        (scan_id,),
+    ).fetchall()
+    return [str(r["url_normalized"]) for r in rows]
+
+
+def known_addresses(conn: sqlite3.Connection, *, scan_id: int) -> list[str]:
+    """Every address the scan has found, in the order first learned of."""
+    rows = conn.execute(
+        "SELECT url_normalized FROM crawl_known_urls WHERE scan_id = ? ORDER BY rowid",
         (scan_id,),
     ).fetchall()
     return [str(r["url_normalized"]) for r in rows]

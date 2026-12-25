@@ -114,7 +114,7 @@ export default function GroupedFindingsRoute() {
     <>
       <PageHeader
         title="Images, grouped by issue type"
-        subtitle={withoutUserinfo(scan.seed_url)}
+        subtitle={withoutUserinfo(scan.address)}
         actions={
           <LinkButton to={`/scans/${scan.id}/findings`} variant="secondary">
             Show all images in one table

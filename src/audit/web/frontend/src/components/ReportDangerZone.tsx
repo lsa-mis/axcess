@@ -69,7 +69,7 @@ export default function ReportDangerZone({ scan }: { scan: ScanDetail }) {
         onClick={() => {
           setError(null);
           const ok = confirmDestructive(
-            `Delete report #${scan.id} (${siteLabel(scan.seed_url)})?\n\n` +
+            `Delete report #${scan.id} (${siteLabel(scan.address)})?\n\n` +
               "This removes the report for good, with its pages, issues, and history. " +
               "Image files that other reports also use may stay in storage. You cannot undo this.",
           );

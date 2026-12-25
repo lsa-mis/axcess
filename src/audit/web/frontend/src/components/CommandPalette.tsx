@@ -5,6 +5,7 @@ import { Check, CornerDownLeft, Search } from "lucide-react";
 import { api } from "../api/client";
 import { siteLabel } from "./ReportCrumb";
 import { cn } from "../lib/cn";
+import { scanHold } from "../lib/scanProgress";
 import { CHECK_LABEL, CHECK_METHOD_LABEL, scanStatusLabel } from "../lib/terms";
 import { ALL_SETTINGS } from "../lib/settingsCatalog";
 import type { Preferences } from "../lib/preferences";
@@ -175,13 +176,13 @@ export default function CommandPalette({
     }
 
     for (const s of scansQuery.data ?? []) {
-      const label = siteLabel(s.seed_url);
+      const label = siteLabel(s.address);
       if (!q || label.toLowerCase().includes(q) || `#${s.id}`.includes(q) || `report #${s.id}`.includes(q) || `scan ${s.id}`.includes(q) || String(s.id).includes(q)) {
         out.push({
           id: `scan-${s.id}`,
           group: "Reports",
           label,
-          sublabel: `Report #${s.id} · ${scanStatusLabel(s.status, s.can_continue, s.waiting_for_connection)}`,
+          sublabel: `Report #${s.id} · ${scanStatusLabel(s.status, s.can_continue, scanHold(s))}`,
           to: `/scans/${s.id}`,
         });
       }

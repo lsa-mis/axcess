@@ -276,6 +276,31 @@ def test_other_report_counts_later_reports_too(tmp_db: sqlite3.Connection) -> No
     assert has_other_report(tmp_db, row(later)) is False
 
 
+def test_an_address_with_wildcards_is_a_site_of_its_own(tmp_db: sqlite3.Connection) -> None:
+    """``*.example.com`` covered every site under example.com, so it is
+    compared only with reports of the same pattern, never with a scan of
+    example.com alone (the developer's decision, 2026-12-21)."""
+
+    def row(scan_id: int) -> dict[str, Any]:
+        return dict(tmp_db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone())
+
+    wildcard = {"method_coverage_version": 1, "host_pattern": "*.example.com"}
+    plain = scan(tmp_db, date="2026-09-01 12:00:00")
+    first = scan(tmp_db, date="2026-09-02 12:00:00", config=wildcard)
+    assert previous_scan_id(tmp_db, row(first)) is None
+    assert has_other_report(tmp_db, row(first)) is False
+    assert has_other_report(tmp_db, row(plain)) is False
+    # Started at another site the pattern matches: still the same site.
+    later = scan(
+        tmp_db, seed="https://www.example.com/", date="2026-09-03 12:00:00", config=wildcard
+    )
+    assert previous_scan_id(tmp_db, row(later)) == first
+    assert [point.id for point in site_history(tmp_db, later).scans] == [first, later]
+    assert site_history(tmp_db, later).site_url == "https://*.example.com/"
+    with pytest.raises(ComparisonError, match="same site"):
+        compare_reports(tmp_db, later, compare_to=plain)
+
+
 def test_timestamp_ties_use_lower_id(tmp_db: sqlite3.Connection) -> None:
     old, new = scan(tmp_db), scan(tmp_db)
     assert compare_reports(tmp_db, new).baseline.id == old  # type: ignore[union-attr]

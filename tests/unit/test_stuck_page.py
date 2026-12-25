@@ -16,7 +16,12 @@ import pytest
 from audit.analyzer.alfa_states import AlfaPageChecks
 from audit.crawler import stuck_page
 from audit.crawler.fetcher import FetchResult
-from audit.crawler.stuck_page import PageGivenUpError, visit_while_it_answers
+from audit.crawler.stuck_page import (
+    PageGivenUpError,
+    TabClosedError,
+    visit_while_it_answers,
+    was_given_up,
+)
 from audit.protected.companion import _ProtectedBrowserCrawler
 from audit.protected.egress import ProtectedEgressPolicy
 from audit.protected.models import CompanionEvent
@@ -39,13 +44,18 @@ class _Page:
         self.crashed = False
         self.closed = asyncio.Event()
         self.listeners: list[Any] = []
+        self.popup_listeners: list[Any] = []
 
     def on(self, event: str, listener: Any) -> None:
-        assert event == "crash"
-        self.listeners.append(listener)
+        listeners = {"crash": self.listeners, "popup": self.popup_listeners}
+        listeners[event].append(listener)
 
     def remove_listener(self, event: str, listener: Any) -> None:
-        self.listeners.remove(listener)
+        listeners = {"crash": self.listeners, "popup": self.popup_listeners}
+        listeners[event].remove(listener)
+
+    def is_closed(self) -> bool:
+        return self.closed.is_set()
 
     def crash(self, *, only_a_frame: bool = False) -> None:
         """The browser says the same, whichever process is gone."""
@@ -112,7 +122,7 @@ async def _end(page: _Page, visit: asyncio.Task[Any]) -> Any:
 async def _nothing_runs_on(page: _Page) -> bool:
     """Neither the visit nor the watcher, and nothing listens to the page."""
     await asyncio.sleep(0.05)  # the watcher is cancelled last, and not waited for
-    return len(asyncio.all_tasks()) == 1 and not page.listeners
+    return len(asyncio.all_tasks()) == 1 and not (page.listeners or page.popup_listeners)
 
 
 @pytest.fixture(autouse=True)
@@ -184,6 +194,21 @@ async def test_a_visit_that_ends_with_the_crash_is_no_result(fails: bool) -> Non
 
     with pytest.raises(PageGivenUpError, match="crashed"):
         await _end(page, _start(page, ends))
+    assert await _nothing_runs_on(page)
+
+
+async def test_a_crash_that_is_told_after_the_load_failed_is_a_crash() -> None:
+    """A tab whose process was killed as it loaded a page said ERR_ABORTED first.
+    Its page was then read with no browser, and had no checks (2026-12-25)."""
+    page = _Page()
+
+    async def load(_page: _Page) -> Any:
+        asyncio.get_running_loop().call_later(0.02, page.crash)
+        raise RuntimeError("Page.goto: net::ERR_ABORTED")
+
+    with pytest.raises(PageGivenUpError, match="crashed") as given_up:
+        await _end(page, _start(page, load))
+    assert given_up.value.try_again
     assert await _nothing_runs_on(page)
 
 
@@ -312,3 +337,67 @@ async def test_the_companion_goes_on_after_a_page_given_up() -> None:
     assert (stats.pages_indexed, stats.left_out.pages["page_stopped_answering"]) == (2, 1)
     indexed = CompanionEvent.PAGE_INDEXED
     assert told == [indexed, CompanionEvent.PAGE_GIVEN_UP, indexed]
+
+
+async def test_a_wait_for_a_person_is_not_the_pages_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bot check waits for a person as long as it takes, also overnight."""
+    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.01)
+    monkeypatch.setattr(stuck_page, "MOST_MINUTES", 5)
+    page = _Page()
+    waits = True
+
+    async def visit() -> Any:
+        nonlocal waits
+        await asyncio.sleep(0.3)  # six times the limit
+        waits = False
+        return RESULT
+
+    result, lost = await visit_while_it_answers(
+        page,  # type: ignore[arg-type]
+        visit(),
+        for_a_person=lambda: waits,
+    )
+    assert (result, lost) == (RESULT, False)
+
+
+async def test_a_tab_the_person_closed_gives_no_result() -> None:
+    """Its checks got an error for an answer, and took it as nothing found."""
+    page = _Page()
+
+    async def visit(page: _Page) -> Any:
+        await page.close()
+        return RESULT
+
+    with pytest.raises(TabClosedError):
+        await _end(page, _start(page, visit))
+    assert not was_given_up(page)  # type: ignore[arg-type]
+
+
+async def test_only_a_crash_is_worth_another_tab_and_both_tabs_are_ours() -> None:
+    crashed, stuck = _Page(), _Page()
+
+    async def crash(page: _Page) -> Any:
+        page.crash()
+        await asyncio.sleep(60)
+
+    with pytest.raises(PageGivenUpError) as crash_error:
+        await _end(crashed, _start(crashed, crash))
+    with pytest.raises(PageGivenUpError) as stuck_error:
+        await _end(stuck, _start(stuck, _held))
+    assert (crash_error.value.try_again, stuck_error.value.try_again) == (True, False)
+    assert was_given_up(crashed) and was_given_up(stuck)  # type: ignore[arg-type]
+
+
+async def test_a_popup_that_crashed_is_closed_at_once() -> None:
+    """Left open, it kept Click-Through from starting in every other tab."""
+    page, popup = _Page(), _Page()
+
+    async def visit(page: _Page) -> Any:
+        for tell in page.popup_listeners:
+            tell(popup)
+        popup.crash()
+        await asyncio.sleep(0.02)
+        return RESULT
+
+    await _end(page, _start(page, visit))
+    assert popup.closed.is_set() and not page.closed.is_set()

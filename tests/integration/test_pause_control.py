@@ -395,6 +395,12 @@ def _for_the_mouse(inside: str, attributes: str = "") -> str:
     return _hero(f'<div {attributes} style="{_ON_IT};cursor:pointer">{inside}</div>')
 
 
+def _points_to_it(name: str, attributes: str = "") -> str:
+    """A video, and a button under it that points to it."""
+    video = _hero("", video='id="v" autoplay muted')
+    return f'{video}<button aria-controls="v" {attributes}>{name}</button>'
+
+
 def _for_the_ear(words: str) -> str:
     return f'<span style="{HIDDEN_TEXT}">{words}</span>'
 
@@ -463,28 +469,54 @@ WRITTEN = [
         id="points to the video and is switched off",
     ),
     pytest.param(
-        _hero("", video='id="v" autoplay muted')
-        + '<button aria-controls="v">Pause the product walkthrough</button>',
+        _points_to_it("Pause the product walkthrough"),
         ["clear"],
         id="points to the video, with a name of its own",
     ),
     pytest.param(
-        _hero("", video='id="v" autoplay muted')
-        + '<button aria-controls="v">Pause slideshow</button>',
+        _points_to_it("Pause slideshow"),
         ["subject"],
         id="points to the video, and the name is about a slideshow",
     ),
     pytest.param(
-        _hero("", video='id="v" autoplay muted')
-        + '<button aria-controls="v">How to pause the video</button>',
+        _points_to_it("How to pause the video"),
         ["shows"],
         id="points to the video, and the name is about help text",
     ),
     pytest.param(
-        _hero("", video='id="v" autoplay muted')
-        + '<button aria-controls="v">Pause the tour about our history</button>',
+        _points_to_it("Pause the tour about our history"),
         ["clear"],
         id="points to the video, and the name says what it is about",
+    ),
+    pytest.param(
+        _points_to_it("Pause video", 'aria-description="Pause announcements"'),
+        ["subject"],
+        id="points to the video, and is described as a button for announcements",
+    ),
+    pytest.param(
+        _points_to_it("Pause announcements", 'aria-label="Pause video"'),
+        ["subject"],
+        id="points to the video, and people read that it pauses announcements",
+    ),
+    pytest.param(
+        _points_to_it("Pause", 'title="Pause announcements"'),
+        ["subject"],
+        id="points to the video, with a title about announcements",
+    ),
+    pytest.param(
+        _points_to_it("Pause", 'title="Product walkthrough"'),
+        ["clear"],
+        id="points to the video, with a title that does not say what stops",
+    ),
+    pytest.param(
+        _points_to_it("Pause the product walkthrough", 'aria-description="Stops the walkthrough"'),
+        ["clear"],
+        id="points to the video, described in the words of its name",
+    ),
+    pytest.param(
+        _points_to_it("Stop sound"),
+        ["subject"],
+        id="points to the video, and stops a sound",
     ),
     # --- on or beside the video
     pytest.param(
@@ -996,6 +1028,11 @@ WRITTEN = [
         ["shows"],
         id="a word that ends with pause",
     ),
+    pytest.param(_hero(_button("Pause background")), ["clear"], id="Pause background"),
+    pytest.param(
+        _hero(_button("Pause background music")), ["subject"], id="Pause background music"
+    ),
+    pytest.param(_hero(_button("Pause music video")), ["clear"], id="Pause music video"),
     pytest.param(_hero(_button("Stop motion")), ["clear"], id="Stop motion"),
     pytest.param(_hero(_button("Stop motion films")), ["shows"], id="Stop motion films"),
     pytest.param(_hero(_button("Stop-motion")), ["shows"], id="Stop-motion"),
@@ -1036,6 +1073,11 @@ WRITTEN = [
         _hero(_button("Pause", 'title="Pause slideshow"')),
         ["subject"],
         id="the title is about a slideshow",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'title="Campus news"')),
+        ["subject"],
+        id="Pause, and only the title says what",
     ),
     pytest.param(
         _hero(_button("Pause", 'title="About the pause button"')),
@@ -1334,6 +1376,11 @@ WRITTEN = [
         id="Pause, and only the description says what",
     ),
     pytest.param(
+        _hero(_button("Pause video", 'aria-description="Stops the video slideshow"')),
+        ["subject"],
+        id="Pause video, described as a button for a slideshow of videos",
+    ),
+    pytest.param(
         _hero(
             _button("Pause", 'aria-controls="v" aria-description="Stops the slideshow"'),
             video='id="v" autoplay muted loop',
@@ -1494,6 +1541,23 @@ WRITTEN = [
         '<details><summary aria-controls="a">Stop the music</summary>Press M.</details>',
         ["shows"],
         id="sound with help text that folds out",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<button aria-controls="a" title="Pause background music">Pause</button>',
+        ["clear"],
+        id="sound with a button whose title is about music",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<button aria-controls="a" aria-description="Stops the announcements">Stop</button>',
+        ["subject"],
+        id="sound with a button that is described as one for announcements",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Stop the radio</button>',
+        ["clear"],
+        id="sound with a button that says what it plays",
     ),
     pytest.param(
         '<audio id="a" autoplay></audio><button aria-controls="a">Play audio</button>',

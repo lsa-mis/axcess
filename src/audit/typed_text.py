@@ -36,18 +36,18 @@ import sqlite3
 from collections.abc import Collection, Iterable, Mapping
 from itertools import groupby
 from operator import itemgetter
-from typing import Any
-
-# The other parser (``selectolax.parser``) takes seconds to cut thousands of
-# editors out of a page, and an editable table has as many.
-from selectolax.lexbor import LexborHTMLParser, LexborNode
+from typing import TYPE_CHECKING, Any
 
 from audit.db.schema import has_column
 from audit.element_words import element_title, is_typed_in
 from audit.extractor.html_images import ImageElement
 from audit.extractor.places import in_editor
 from audit.extractor.svg_text import SvgElement
+from audit.html_tree import HTMLParser, Node
 from audit.image_addresses import file_address
+
+if TYPE_CHECKING:
+    from audit.evaluation import SavedPage
 
 #: One of these is in the code of every editor (:func:`is_typed_in`). A text area
 #: needs none of them: no element can be in it.
@@ -59,7 +59,9 @@ _LABELS = ("aria-label", "alt", "title", "placeholder")
 _LABELLED = "[aria-label], [alt], [title], [placeholder], input[value]"
 
 
-def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> set[int]:
+def typed_findings(
+    conn: sqlite3.Connection, finding_ids: Collection[int], page: SavedPage | None = None
+) -> set[int]:
     """Those of these rule-check occurrences whose words somebody typed, or may have.
 
     May have: nothing that was saved has its words, on a page with an editor or in any
@@ -73,9 +75,11 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
     Without a saved copy of a page nobody can tell, and what was found as it loaded keeps
     its words. Nearly all of them are the page's own, a problem needs a name, and the
     element's code in the same report has them anyway.
+
+    ``page``: the page they are on, for a caller that reads its copy too.
     """
     # ``evaluation`` imports the modules that import this one.
-    from audit.evaluation import saved_copy, saved_frames
+    from audit.evaluation import SavedPage, saved_copy, saved_frames
 
     if not has_column(conn, "page_a11y_findings", "revealed_state_key"):
         return set()
@@ -92,15 +96,16 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
     found = conn.execute(query, (json.dumps(list(finding_ids)),)).fetchall()
     typed = {int(row["id"]) for row in found if row["read_again"]}
     for (scan_id, page_id), on_page in groupby(found, itemgetter("scan_id", "page_id")):
+        saved = page if page and page.id == page_id else SavedPage(conn, page_id)
         frames = saved_frames(conn, scan_id, page_id)
         in_frames: list[tuple[str, str]] = []
         for state_key, in_state in groupby(on_page, itemgetter("state_key")):
-            copy = saved_copy(conn, page_id, state_key)
-            page = [copy[0]] if copy else []
-            if not state_key and not any(map(_can_have_an_editor, (*page, *frames))):
+            copy = saved_copy(conn, page_id, state_key) if state_key else saved.copy
+            top = [copy[0]] if copy else []
+            if not state_key and not any(map(_can_have_an_editor, (*top, *frames))):
                 continue
             in_frames = in_frames or [_said(code) for code in frames]
-            said = [*map(_said, page), *in_frames]
+            said = [*map(_said, top), *in_frames]
             typed.update(row["id"] for row in in_state if _is_typed(row, said))
     return typed
 
@@ -114,15 +119,19 @@ def _is_typed(row: Mapping[str, Any], said: Collection[tuple[str, str]]) -> bool
     )
 
 
-def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> set[int]:
+def typed_images(
+    conn: sqlite3.Connection, page_image_ids: Collection[int], page: SavedPage | None = None
+) -> set[int]:
     """Those of these images on a page that are in an editor, or may be.
 
     May be: nothing says that the saved copy has this same image at its place.
     Without a saved copy nobody can tell, not even that the page was read again: a scan
     does not keep when it found an image. Nor can they where the image's own address is
     not known and the page has no editor.
+
+    ``page``: as in :func:`typed_findings`.
     """
-    from audit.evaluation import images_on_copy, saved_copy
+    from audit.evaluation import SavedPage
 
     if not has_column(conn, "pages", "rendered_html"):
         return set()
@@ -142,13 +151,14 @@ def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> s
     typed: set[int] = set()
     placed = conn.execute(query, (json.dumps(list(page_image_ids)),)).fetchall()
     for page_id, on_page in groupby(placed, itemgetter("page_id")):
-        rows, copy = list(on_page), saved_copy(conn, page_id)
-        if copy is None:
+        saved = page if page and page.id == page_id else SavedPage(conn, page_id)
+        rows = list(on_page)
+        if saved.copy is None:
             continue
-        if any(row["has_address"] for row in rows) or _can_have_an_editor(copy[0]):
+        if any(row["has_address"] for row in rows) or _can_have_an_editor(saved.copy[0]):
             typed.update(
                 row["id"]
-                for row, element in zip(rows, images_on_copy(*copy, rows), strict=True)
+                for row, element in zip(rows, saved.elements_of(rows), strict=True)
                 if element is None or element.in_editor or not _same_image(row, element)
             )
     return typed.intersection(page_image_ids)
@@ -170,8 +180,8 @@ def _can_have_an_editor(code: bytes) -> bool:
 
     A browser writes them in plain letters. Where none read the page, its own source was
     saved, and the AI checks ran on that. There a role can have the number of a letter,
-    ``text&#98;ox``, and in UTF-16 each letter has an empty byte beside it. What somebody
-    typed then named the problem (2026-12-24).
+    ``text&#98;ox``. In an older report it can be in UTF-16, where each letter has an
+    empty byte beside it. What somebody typed then named the problem (2026-12-24).
     """
     in_small_letters = _NUMBER.sub(_letter, code.replace(b"\0", b"").lower())
     return any(word in in_small_letters for word in _EDITORS)
@@ -184,8 +194,7 @@ def _letter(number: re.Match[bytes]) -> bytes:
 
 def _said(code: bytes) -> tuple[str, str]:
     """What the editors on a page hold, and what the rest of the page says."""
-    encoding = "utf-16" if b"\0" in code[:8] else "utf-8"
-    page = LexborHTMLParser(code.decode(encoding, errors="replace"))
+    page = HTMLParser(code)
     page.strip_tags(["script", "style", "template"])  # Their code is in no title.
     in_editors: list[str] = []
     elsewhere: list[str] = []
@@ -209,7 +218,7 @@ def _said(code: bytes) -> tuple[str, str]:
     return _without_spaces(in_editors), _without_spaces(elsewhere)
 
 
-def _labels(element: LexborNode) -> list[str]:
+def _labels(element: Node) -> list[str]:
     """What an element is called in its own code."""
     attributes = element.attributes
     # A button can have its words as its value. In a text field that is typed.

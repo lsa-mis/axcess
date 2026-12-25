@@ -1,4 +1,9 @@
-"""The signed-in tabs a sign-in scan's workers share.
+"""The tabs a scan's workers share, in the one window its browser has.
+
+Every scan with a window works this way: a sign-in scan, and since
+2026-12-22 a public scan that is Shown or Open but minimized. One tab per
+worker, all in one browser session. The first part is about the sign-in, the
+last about lost tabs.
 
 A sign-in scan reuses tabs that already hold the session, one per worker. A
 site that keeps its sign-in in ``sessionStorage`` keeps it per tab, so
@@ -37,26 +42,33 @@ shows it: as the sign-in form.
 
 A tab can also be lost: its page or a frame in it crashed, or it runs a script
 that never ends (``audit.crawler.stuck_page``), and it opens nothing any more.
-A new tab cannot take its place: on a site that keeps its sign-in per tab it
+In a public scan a new tab takes its place (``open_tab``), so one bad page, or a
+tab the person closed, does not cost the scan a worker. In a sign-in scan none
+can: on a site that keeps its sign-in per tab it
 would show the sign-in page. So a tab in doubt, such as one whose page failed,
 is tried before it is lent again, and before that page is loaded in yet
 another tab: a page costs the scan one tab at most. A lost tab is closed, and
 the scan goes on with the ones that are left. Until 2026-12-23 it was lent for
 page after page, each of which failed in it. Without the last tab no page can
 be opened, so the scan ends as it does when its browser closes: the pages
-still waiting are not reported as pages that could not be loaded.
+still waiting are not reported as pages that could not be loaded. When the
+person closes every tab they have closed the window, and the scan ends too: it
+is not opened again. The browser itself can go on running without one, so its
+own connection does not tell. A tab that Axcess closed because of its page
+(``stuck_page.was_given_up``) is not the person's doing: with one worker there
+is one tab, and one page that crashed it ended the whole scan (2026-12-24).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING
 
 from playwright.async_api import TimeoutError as BrowserTimeout
 
-from audit.crawler.stuck_page import CLOSE_LIMIT_S
+from audit.crawler.stuck_page import CLOSE_LIMIT_S, was_given_up
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -70,13 +82,19 @@ _TRY_LIMIT_MS = 30_000
 
 
 class NoTabLeftError(Exception):
-    """Every signed-in tab was lost, so no page can be opened."""
+    """Every tab was lost or closed, so no page can be opened."""
 
 
 class TabPool:
     """Lend tabs to workers; on request, shrink to one tab for good."""
 
-    def __init__(self, pages: tuple[Page, ...], *, copied_session: bool = False) -> None:
+    def __init__(
+        self,
+        pages: tuple[Page, ...],
+        *,
+        copied_session: bool = False,
+        open_tab: Callable[[], Awaitable[Page]] | None = None,
+    ) -> None:
         if not pages:
             raise ValueError("A tab pool needs at least one tab.")
         #: The tabs in use: all of them, or one after a fall-back, without
@@ -85,6 +103,7 @@ class TabPool:
         self._idle: list[Page] = list(pages)
         #: Idle tabs that may be lost: tried before they are lent.
         self._doubtful: list[Page] = []
+        self._open_tab = open_tab
         self._size = len(pages)
         #: True when the tabs hold copies of the sign-in tab's
         #: sessionStorage, which is what can go stale. Stays true after a
@@ -101,8 +120,14 @@ class TabPool:
 
     @property
     def ran_out(self) -> bool:
-        """True once a page needed a tab and every one had been lost."""
-        return not self._open
+        """True once a page needed a tab and every one had been lost, and as
+        soon as the person has closed them all."""
+        return all(tab.is_closed() and not was_given_up(tab) for tab in self._open)
+
+    @property
+    def opens_new_tabs(self) -> bool:
+        """Whether another tab can take the place of a lost one."""
+        return self._open_tab is not None
 
     def settles(self, page: Page, asked: dict[Page, bool], *, sign_in: bool) -> bool:
         """Whether a tab's sign-in page or error is kept, or another tab is asked.
@@ -131,10 +156,10 @@ class TabPool:
         """
         while True:
             tab = await self._next_idle(asked or {})
-            if tab not in self._doubtful:
-                return tab
-            self._doubtful.remove(tab)
-            if await opens_pages(tab):
+            in_doubt = tab in self._doubtful
+            if in_doubt:
+                self._doubtful.remove(tab)
+            if not tab.is_closed() and (not in_doubt or await opens_pages(tab)):
                 return tab
             await self._lose(tab)
 
@@ -142,9 +167,9 @@ class TabPool:
         async with self._changed:
             while True:
                 # Read again after each wait: a fall-back can have closed tabs.
+                if self.ran_out:
+                    raise NoTabLeftError("Every tab was lost or closed.")
                 wanted = self._left_to_ask(asked) or self._open
-                if not wanted:
-                    raise NoTabLeftError("Every signed-in tab was lost.")
                 for tab in self._idle:
                     if tab in wanted:
                         self._idle.remove(tab)
@@ -166,11 +191,22 @@ class TabPool:
             self._changed.notify_all()
 
     async def _lose(self, tab: Page) -> None:
+        """Close a tab that opens nothing any more; open another if possible."""
+        opened: Page | None = None
         async with self._changed:
+            if self._open_tab is not None and tab in self._open and not self.ran_out:
+                with contextlib.suppress(Exception):
+                    opened = await self._open_tab()
             if tab in self._open:
                 self._open.remove(tab)
+            if opened is not None:
+                self._open.append(opened)
+                self._idle.append(opened)
             self._changed.notify_all()
-        log.warning("signed_in_tabs.lost", left=len(self._open))
+        if self._open_tab is None:
+            log.warning("signed_in_tabs.lost", left=len(self._open))
+        else:
+            log.warning("scan_tabs.lost", left=len(self._open), opened_again=opened is not None)
         await _close(tab)
 
     async def fall_back(self, kept: Page) -> bool:
