@@ -181,6 +181,7 @@ merge.
   shows the "Sign-in" label, the line that names the site, or the box "What
   happens when you start". It still names the site when Axcess shows a sign-in
   that was already in progress instead of opening a new one.
+- A running scan: **Pages and checks** no longer has a paragraph over its table.
 - A report whose address had wildcards, such as `*.mheducation.com`, is
   listed and named by that address everywhere: in Reports, where it is a site
   of its own, in its title and breadcrumb, and in `axcess report list`. Before,
