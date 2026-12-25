@@ -20,6 +20,9 @@ from __future__ import annotations
 import asyncio
 import gzip
 import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -27,7 +30,8 @@ import pytest_asyncio
 from structlog.testing import capture_logs
 
 from audit.analyzer.axe import AxeAnalyzer
-from audit.analyzer.interaction import InteractionProbe
+from audit.analyzer.interaction import InteractionProbe, safety
+from audit.analyzer.interaction.safety import guard_closes_tabs_of
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "site" / "interaction"
 
@@ -609,6 +613,142 @@ async def test_a_frame_that_takes_over_the_tab_costs_nothing_after_it(browser) -
     )
     assert "https://work.fixture.test/open" in result.urls
     assert at == "https://class.fixture.test/" and result.controls_operated == 2
+
+
+_NEW_TAB_FORM = """<form method=post target=_blank action="{action}">
+  <input type=hidden name=user value="José &amp; co"><input type=hidden name=submit value=1>
+  <button type=button onclick="HTMLFormElement.prototype.submit.call(this.form)">{name}</button>
+  </form>"""
+
+
+async def _new_tabs(browser, class_page, *, session=False):  # type: ignore[no-untyped-def]
+    """Click-Through on ``class_page`` at 127.0.0.1, the site scanned, with
+    localhost as another company's site. A real server: Playwright cannot show
+    where a real answer sends the browser on. Returns the result, what was
+    asked of each site, and the tabs left open."""
+    asked: list[tuple[str, str, str]] = []
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            fields = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+            asked.append((self.headers["host"].split(":")[0], self.path.split("?")[0], fields))
+            other = f"http://localhost:{self.server.server_port}/shelf"
+            on = {
+                "/lti": "/pass?token=secret",
+                "/pass": "/book?ready=1",
+                "/sso": other,
+                "/bye": "/logout?all=1",
+            }
+            pages = {
+                "/": class_page.replace("OTHER", other),
+                "/book": "<script>history.replaceState({}, '', '/book/2')</script>",
+                "/hop": f"<script>location.href = '{other}'</script>",
+            }
+            if self.path == "/never":
+                time.sleep(3)
+            if self.path in ("/never", "/cut"):
+                self.close_connection = True
+                return
+            on |= {f"/lti/{n}": f"/shelf/{n}" for n in range(9)}
+            to = on.get(self.path.split("?")[0])
+            self.send_response(302 if to else 200)
+            if to:
+                self.send_header("location", to)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(pages.get(self.path.split("?")[0], "<h1>Hello</h1>").encode())
+
+        do_POST = do_GET  # noqa: N815
+
+        def log_message(self, *_args: object) -> None: ...
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    context = await browser.new_context(service_workers="block")
+
+    async def close_opened(tab):  # type: ignore[no-untyped-def]
+        opener = await tab.opener()
+        if opener and not guard_closes_tabs_of(opener):
+            await tab.close()
+
+    if session:  # what a sign-in scan does with a tab a site opens
+        context.on("page", close_opened)
+    home = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        page = await context.new_page()
+        await page.goto(home)
+        result = await InteractionProbe(
+            axe=_NoopAxe(),  # type: ignore[arg-type]
+            settle_ms=50,
+            may_send=lambda url: url.startswith(home),
+        ).run(page)
+        assert page.url == home
+        return result, [one for one in asked if one[1] != "/favicon.ico"], len(context.pages), home
+    finally:
+        await context.close()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("session", [False, True])
+async def test_a_new_tab_a_form_is_sent_to_is_given_to_the_crawl(browser, session) -> None:  # type: ignore[no-untyped-def]
+    """A course opens its eBook so: an empty tab, then a form sent in it."""
+    result, asked, tabs, home = await _new_tabs(
+        browser,
+        """<title>Class</title><button onclick="const tab = window.open();
+          tab.document.write(`<form method=post action='${location.origin}/lti'>
+          <input name=user value='José &amp; co'><input name=submit value=1></form>`);
+          tab.HTMLFormElement.prototype.submit.call(tab.document.forms[0])">eBook</button>
+        <button onclick="this.after('Reached')">Second</button>""",
+        session=session,
+    )
+    assert set(result.urls) == {f"{home}book/2"}
+    # Sent once, with its fields as they were, and followed to the book.
+    assert asked == [
+        ("127.0.0.1", "/", ""),
+        ("127.0.0.1", "/lti", "user=Jos%C3%A9+%26+co&submit=1"),
+        ("127.0.0.1", "/pass", ""),
+        ("127.0.0.1", "/book", ""),
+    ]
+    assert result.controls_operated == 2 and tabs == 1
+
+
+async def test_a_new_tab_never_reaches_a_site_the_scan_does_not_cover(browser) -> None:  # type: ignore[no-untyped-def]
+    """Not by the form, by where its answer sends the tab, or by a script.
+    Nor does it reach the address that signs the person out."""
+    forms = "".join(
+        _NEW_TAB_FORM.format(action=action, name=name)
+        for action, name in (
+            ("/sso", "Tutor"),
+            ("OTHER", "Shop"),
+            ("/hop", "Game"),
+            ("/bye", "Old book"),
+        )
+    )
+    result, asked, tabs, _ = await _new_tabs(browser, f"<title>Class</title>{forms}")
+    assert {path for _, path, _ in asked} == {"/", "/sso", "/hop", "/bye"}
+    assert not any(host == "localhost" for host, _, _ in asked)
+    assert result.urls == () and result.controls_operated == 4 and tabs == 1
+
+
+async def test_every_book_in_a_list_is_found_not_only_the_first_three(browser) -> None:  # type: ignore[no-untyped-def]
+    """Such a button changes nothing on its own page, which is how controls
+    not worth pressing are told apart."""
+    forms = "".join(_NEW_TAB_FORM.format(action=f"/lti/{n}", name=f"Book {n}") for n in range(9))
+    result, _, _, home = await _new_tabs(browser, f"<title>Class</title>{forms}")
+    assert set(result.urls) == {f"{home}shelf/{n}" for n in range(9)}
+
+
+async def test_a_new_tab_without_an_address_of_its_own_is_not_given_to_the_crawl(  # type: ignore[no-untyped-def]
+    browser, monkeypatch
+) -> None:
+    """The form's own answer, one that never comes, and one that breaks off."""
+    monkeypatch.setattr(safety, "_SEND_TIMEOUT_S", 1.0)
+    paths = ("/answer", "/never", "/cut")
+    forms = "".join(_NEW_TAB_FORM.format(action=path, name=f"Tool {path}") for path in paths)
+    result, asked, tabs, _ = await _new_tabs(browser, f"<title>Class</title>{forms}")
+    assert set(paths) <= {path for _, path, _ in asked}
+    assert result.urls == () and tabs == 1
 
 
 async def test_a_name_a_person_sees_or_hears_keeps_a_button_from_being_pressed(browser) -> None:  # type: ignore[no-untyped-def]

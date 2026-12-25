@@ -42,6 +42,7 @@ from audit.analyzer.axe import Level as AxeLevel
 from audit.analyzer.focus import FocusProbe
 from audit.analyzer.forms import ErrorIdentificationProbe
 from audit.analyzer.interaction import InteractionProbe
+from audit.analyzer.interaction.safety import guard_closes_tabs_of
 from audit.analyzer.keyboard import KeyboardProbe
 from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.responsive import ResponsiveProbe
@@ -371,6 +372,11 @@ class _SessionRouteGuard:
         """
 
         if self._state is ManualAuthState.AUTHENTICATED:
+            opener = None
+            with contextlib.suppress(Exception):
+                opener = await page.opener()
+            if opener is not None and guard_closes_tabs_of(opener):
+                return
             await self._auxiliary.handle_context_page(page)
             return
         # Playwright exposes downloads per page, so the cancellation guard has

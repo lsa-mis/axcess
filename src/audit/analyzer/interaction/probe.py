@@ -48,6 +48,7 @@ from audit.analyzer.interaction.base import (
 from audit.analyzer.interaction.safety import (
     RefusedRequest,
     Sends,
+    address_of_new_tab,
     exploration_guard,
     safe_url,
 )
@@ -803,6 +804,7 @@ class InteractionProbe:
                             shot=capture_screenshot,
                         )
                         await self._explore_frames(page, budget, found)
+                        await self._learn_new_tabs(page, budget)
                 finally:
                     # The time can run out inside a homework. The checks after
                     # this one read the page this tab shows, and would report
@@ -1310,6 +1312,7 @@ class InteractionProbe:
                 await page.wait_for_timeout(self.settle_ms)
                 if budget.sends is not None:
                     await budget.sends.finished(page)
+                    await self._learn_new_tabs(page.page, budget)
             # What the guard stopped this click doing, for its log line. A
             # request the page sends after the wait is named on the next
             # click's line instead.
@@ -1368,7 +1371,9 @@ class InteractionProbe:
                     outcome="no_dom_change",
                     **tried,
                 )
-                if shape:
+                # Opening a new tab is something, though this page stays as it is.
+                opened_tab = any(one.kind == "new_tab" for one in budget.refused[refused_before:])
+                if shape and not opened_tab:
                     budget.inert_counts[shape] = budget.inert_counts.get(shape, 0) + 1
                 return True  # inert control; spent, but nothing to scan
 
@@ -1829,6 +1834,32 @@ class InteractionProbe:
         (seen on a real class, 2026-12-22).
         """
         return 3000 if self.may_send is None else 10_000
+
+    async def _learn_new_tabs(self, page: Page, budget: _Budget) -> None:
+        """Give the crawl the pages that presses open in a new tab by sending
+        a form, such as a course's eBook. Unlike a homework, they are not gone
+        through here: a new tab's page opens again at its address."""
+        if budget.sends is None:
+            return
+        for tab in tuple(budget.sends.tabs):  # A site can open more meanwhile.
+            with contextlib.suppress(Exception):
+                await tab.close()
+        while budget.sends.new_tabs:
+            action, sent = budget.sends.new_tabs.pop(0)
+            try:
+                address, why_not = await address_of_new_tab(page, action, sent, budget.sends.to)
+            except Exception as exc:
+                address, why_not = "", type(exc).__name__
+            if address and not safe_url(address, self.blocked_labels):
+                address, why_not = "", "blocked_word"
+            if address and len(budget.urls) < 1000:
+                budget.urls.add(address)
+            log.info(
+                "interaction.new_tab",
+                sent_to=self._where(action, page.url),
+                address=self._where(address, page.url) if address else "not_kept",
+                **({"reason": why_not} if why_not else {}),
+            )
 
     def _keep_address(self, page: Frame, budget: _Budget) -> None:
         """Give the page a press opened to the crawl, which checks its scope."""

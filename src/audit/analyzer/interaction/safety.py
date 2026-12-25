@@ -23,14 +23,16 @@ every other site stay blocked.
 from __future__ import annotations
 
 import asyncio
+import base64
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
+from audit.crawler.url_policy import DEFAULT_BLOCKED_URL_PATTERNS, is_blocked
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -95,6 +97,8 @@ _SEND_TIMEOUT_S = 10.0
 # Requests to one address after one press before they count as the page asking
 # again and again by itself, which no press started and nothing waits for.
 _MAX_ASKED = 3
+# New tabs opened to learn their address, per page (``address_of_new_tab``).
+_MAX_NEW_TABS = 30
 
 
 @dataclass
@@ -111,6 +115,8 @@ class Sends:
     DELETE too) or site: the same homework asks for its question with a PUT
     (the developer's decision, 2026-12-23). What still does not load here is a
     page the crawl opens itself: a link's page, a new tab, another site's page.
+    A new tab opened by sending a form has no address the crawl could open, so
+    what it sent is kept (``new_tabs``) and Click-Through finds the address out.
     """
 
     #: Whether an address is on a site the scan covers.
@@ -119,6 +125,12 @@ class Sends:
     loaded_page: bool = False
     #: Whether the last press tried to send the site something still refused.
     refused_write: bool = False
+    #: New tabs refused, that a form was sent to: its address and what it held.
+    new_tabs: list[tuple[str, bytes]] = field(default_factory=list, repr=False)
+    #: Every tab a press opened. All they ask for is refused.
+    tabs: set[Page] = field(default_factory=set, repr=False)
+    #: How many forms were kept on this page (``_MAX_NEW_TABS``).
+    _tabs_kept: int = field(default=0, repr=False)
     #: Addresses the tab has shown since the last press, in order.
     _shown: list[str] = field(default_factory=list, repr=False)
     #: Requested since the last press, reads too, and not answered yet.
@@ -135,6 +147,22 @@ class Sends:
         self._shown.clear()
         self._waiting.clear()
         self._asked.clear()
+
+    def keep_new_tab(self, request: Request) -> bool:
+        """Keep what a refused new tab was sent; False when it is not a form
+        sent to a site the scan covers."""
+        kind = request.headers.get("content-type", "")
+        if (
+            request.method != "POST"
+            or not request.is_navigation_request()
+            or not kind.startswith("application/x-www-form-urlencoded")
+            or not self.to(request.url)
+        ):
+            return False
+        if self._tabs_kept < _MAX_NEW_TABS:
+            self._tabs_kept += 1
+            self.new_tabs.append((request.url, request.post_data_buffer or b""))
+        return True
 
     def let_through(self, request: Request) -> None:
         if request.is_navigation_request() and request.frame.parent_frame is None:
@@ -178,6 +206,110 @@ class Sends:
             return address
         document = address.split("#")[0]
         return next((one for one in self._shown if one.split("#")[0] == document), address)
+
+
+# Pages whose guard closes the tabs they open (``guard_closes_tabs_of``).
+_CLOSES_ITS_TABS: set[Page] = set()
+
+
+def guard_closes_tabs_of(page: Page) -> bool:
+    """Whether the tabs ``page`` opens are refused everything, and closed, by
+    its guard. A site can open an empty tab and send a form in it a moment
+    later: closed at once, as a sign-in scan does, nobody sees the form."""
+    return page in _CLOSES_ITS_TABS
+
+
+# Sends an empty form; what the site's own form held replaces its body
+# (``address_of_new_tab``).
+_SEND_FORM_JS = """action => {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = action;
+  document.body.append(form);
+  form.submit();
+}"""
+
+
+async def address_of_new_tab(
+    page: Page, action: str, sent: bytes, covered: Callable[[str], bool]
+) -> tuple[str, str]:
+    """Where a new tab ends up that ``page`` opens by sending a form.
+
+    A course site opens its eBook this way (a real class, 2026-12-24): the
+    form's answer sends the tab on twice, to an address the crawl can open.
+    Returns that address, or "" and why there is none.
+
+    Opened in a tab of our own, so the page being checked stays as it is, and
+    a sign-in scan can go on closing every tab a site opens. The same class
+    page opens another company's tool through an address of its own site, and
+    Playwright does not show a route where an answer sends the browser on. So
+    each step is held in Chromium itself, and one that leaves the sites the
+    scan covers, or that would sign the person out, is not taken.
+    """
+
+    def allowed(address: str) -> bool:
+        return covered(address) and not is_blocked(address, DEFAULT_BLOCKED_URL_PATTERNS)
+
+    tab = await page.context.new_page()
+    try:
+        # The form comes from the page's own address, without loading it again.
+        await tab.route(
+            lambda _url: True,
+            lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"),
+            times=1,
+        )
+        await tab.goto(page.url)
+        opened = Sends(covered, loaded_page=True)
+        left = asyncio.Event()
+        steps: set[asyncio.Task[None]] = set()
+        steps_taken: list[str] = []
+        chromium = await page.context.new_cdp_session(tab)
+        top = (await chromium.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
+
+        async def step(event: dict[str, Any]) -> None:
+            held = {"requestId": event["requestId"]}
+            if event["frameId"] == top and event["request"]["method"] == "POST" and not steps_taken:
+                # Byte for byte: a course signs what it sends.
+                held["postData"] = base64.b64encode(sent).decode()
+            steps_taken.append(event["requestId"])
+            with suppress(Exception):
+                if event["frameId"] != top or allowed(event["request"]["url"]):
+                    await chromium.send("Fetch.continueRequest", held)
+                    return
+                left.set()
+                await chromium.send("Fetch.fulfillRequest", {**held, "responseCode": 204})
+
+        def hold(event: dict[str, Any]) -> None:
+            task = asyncio.ensure_future(step(event))
+            steps.add(task)
+            task.add_done_callback(steps.discard)
+
+        chromium.on("Fetch.requestPaused", hold)
+        await chromium.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
+        tab.on(
+            "framenavigated",
+            lambda frame: opened.shown(frame.url) if frame == tab.main_frame else None,
+        )
+        await tab.evaluate(_SEND_FORM_JS, action)
+        ends = time.monotonic() + _SEND_TIMEOUT_S
+        while not opened._shown and not left.is_set() and time.monotonic() < ends:
+            await tab.wait_for_timeout(100)
+        if opened._shown:
+            with suppress(Exception):
+                await tab.wait_for_load_state("networkidle", timeout=_SEND_TIMEOUT_S * 1000)
+        if left.is_set():
+            return "", "left_the_scan"
+        if not opened._shown or not covered(tab.url):
+            # Nothing came, or Chromium's own error page.
+            return "", "nothing_opened"
+        address = opened.opened_at(tab.url)
+        if address.split("?")[0] == action.split("?")[0]:
+            # The page is the form's own answer: its address opens something else.
+            return "", "no_address"
+        return address, ""
+    finally:
+        with suppress(Exception):
+            await tab.close()
 
 
 def _refusal_kind(
@@ -265,7 +397,7 @@ async def exploration_guard(
     (:class:`Sends`).
     """
     blocked = 0
-    popups: set[Page] = set()
+    popups: set[Page] = sends.tabs if sends is not None else set()
     pinned = urlsplit(page.url)
 
     def note(kind: str, method: str, url: str) -> None:
@@ -304,6 +436,8 @@ async def exploration_guard(
             # DOM for link extraction to find, so dropping the request dropped
             # the page from the crawl entirely, even inside the scan's scope.
             remember(request)
+            if sends is not None:
+                sends.keep_new_tab(request)
             note("new_tab", request.method, request.url)
             blocked += 1
             await route.abort("blockedbyclient")
@@ -362,7 +496,12 @@ async def exploration_guard(
             or not same_origin
         ):
             remember(request)
-            if sends is not None and request.method not in _READ_METHODS and sends.to(request.url):
+            if (
+                sends is not None
+                and request.method not in _READ_METHODS
+                and sends.to(request.url)
+                and not (popup and sends.keep_new_tab(request))
+            ):
                 sends.refused_write = True
             note(
                 _refusal_kind(
@@ -413,6 +552,7 @@ async def exploration_guard(
 
     async def lift() -> None:
         _REFUSED_POPUP_SINKS.pop(page, None)
+        _CLOSES_ITS_TABS.discard(page)
         for popup in popups:
             with suppress(Exception):
                 await popup.close()
@@ -438,6 +578,8 @@ async def exploration_guard(
         # context (seen with the form error check on a real page).
         await page.context.route("**/*", guard)
         _REFUSED_POPUP_SINKS[page] = remember_url
+        if sends is not None:
+            _CLOSES_ITS_TABS.add(page)
         yield
     finally:
         # Finish lifting the guard even when a time limit cancels the caller
