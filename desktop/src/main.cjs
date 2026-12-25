@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, nativeTheme, session, shell } = require("electron");
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -323,7 +323,9 @@ function createWindow() {
     minWidth: 720,
     minHeight: 600,
     show: false,
-    backgroundColor: "#f7f8fa",
+    // What shows before a page has drawn. In dark mode it is the loading
+    // screen's own dark (static/loading.html), so no light flash comes first.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#07090d" : "#f7f8fa",
     title: "Axcess",
     icon: appIcon,
     // Hide the File/Edit/View menu bar by default. `autoHideMenuBar` rather

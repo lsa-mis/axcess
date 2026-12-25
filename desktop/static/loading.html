@@ -16,10 +16,22 @@
       /* Hand-written twin of src/components/Loading.tsx. This screen paints
          before the backend and the React bundle exist, so it cannot import
          that component or the Tailwind tokens; the colours below are
-         surface.subtle / umich.blue / fg.muted copied literally. Atkinson
+         surface.subtle / umich.blue / fg.muted copied literally, and in dark
+         page / umich.blue / fg.muted from styles.css's dark theme. Atkinson
          Hyperlegible is skipped for the same reason — its files ship with the
          frontend and are not servable yet, so the system stack is all we have. */
-      :root { color-scheme: light; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      /* Dark when the app opens in dark (the developer's request,
+         2026-12-25): the light screen flashed white before a dark app. It
+         follows the computer's setting, as the app does when it starts
+         (Settings > Theme is "System" until someone changes it, lib/
+         preferences.ts). The app's near-black page colour, not a card's
+         lighter grey, so nothing changes shade when the app takes over. On
+         #07090D the words (#D9DDE3) are 14.6:1 and the mark (#A6CBF3) is
+         11.8:1: SC 1.4.3 Contrast (Minimum), Level AA, SC 1.4.6 Contrast
+         (Enhanced), Level AAA, and SC 1.4.11 Non-text Contrast, Level AA.
+         desktop/test/branding.test.cjs checks that these three still match
+         styles.css. */
+      :root { color-scheme: light dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
       body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #F7F9FC; color: #374151; }
       main { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 2rem; }
       .mark { width: 5rem; height: 5rem; color: #00274C; }
@@ -39,6 +51,10 @@
          #F7F9FC is about 10:1 (SC 1.4.3 and 1.4.6). */
       .first-launch { display: none; max-width: 22rem; text-align: center; font-weight: 400; }
       .first-launch:target { display: block; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #07090D; color: #D9DDE3; }
+        .mark { color: #A6CBF3; }
+      }
       @media (prefers-reduced-motion: reduce) { .ring { animation: none; } }
     </style>
   </head>
