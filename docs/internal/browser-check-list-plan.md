@@ -1,10 +1,19 @@
 # One list of browser checks: plan
 
-Drafted 2026-12-25 from the code of the `detector-logic` branch (8c08b718).
-Status: a plan. No code has been changed for it. The table at the end keeps
-the status of each step.
+Drafted 2026-12-25 from the code of the `detector-logic` branch (8c08b718), and
+built the same day on the `browser-check-list` branch. **Status: built, not
+merged. Its tests are written but have not been run.** The table at the end has
+the status of each step. How to add a check now is in
+[Adding or tuning a check](adding-a-check.md).
 
-## Goal
+The plan has two parts. Part one is how a check runs. Part two, added at the
+developer's request, is everything the rest of Axcess says about a check: its
+name, its words, how sure Axcess is, and its counts. "What was built" says where
+the code differs from the plan.
+
+## Part one: how a check runs
+
+### Goal
 
 Each browser check describes itself once: its name, when it is needed, and how
 it runs on a loaded page and in a page state that a click opened. The crawler
@@ -15,7 +24,7 @@ code in the page visit, in the page states, or in the saving of its results.
 only. Anything that would change a report is listed under "Decisions" and gets
 its own commit.
 
-## What is covered
+### What is covered
 
 | Part | In the list? | Why |
 | --- | --- | --- |
@@ -24,10 +33,11 @@ its own commit.
 | Click-Through and site search | No | They open the states that the listed checks run in. |
 | Image checks and AI language checks | No | They work on saved content, not in the open page. The AI language checks have a list already. |
 
-Also left alone: the database, the New scan form, the issue list, the exports,
-and all wording. Loading checks from outside packages is not planned.
+Loading checks from outside packages is not planned. A check is part of
+Axcess's own code: it acts in the pages a person scans, and its results stand in
+reports under Axcess's name.
 
-## Today: where one check is named
+### Before: where one check was named
 
 | Place | What is written by hand for each check |
 | --- | --- |
@@ -38,9 +48,9 @@ and all wording. Loading checks from outside packages is not planned.
 | `protected/session.py` | An argument passed through by hand. |
 | `protected/companion.py` | Builds its own three checks and reads their three result fields. |
 
-## Design
+### Design
 
-### The description
+#### The description
 
 New file `src/audit/analyzer/browser_check.py`:
 
@@ -68,7 +78,7 @@ Each check's folder gets a small `check.py` that wraps its existing probe. The
 probes and their `run` methods stay as they are, because about 20 test files
 and the real-page sets call them directly.
 
-### The order
+#### The order
 
 The order is written out in one file, `analyzer/browser_checks.py`, with the
 reason beside it. It is not worked out from the descriptions.
@@ -84,7 +94,7 @@ reason beside it. It is not worked out from the descriptions.
 Keyboard and focus run in opposite orders on a page and in a state. The plan
 keeps that. Changing it could change results.
 
-## Steps
+### Steps
 
 Each step is one commit, and Axcess works after each.
 
@@ -114,7 +124,96 @@ Each step is one commit, and Axcess works after each.
 After steps 3, 4 and 5, compare with the recording from step 1. Any difference
 beyond the known noise is a fault to fix, not a new recording to accept.
 
-## What could go wrong
+## Part two: what a check says
+
+### Goal
+
+A check's folder holds everything that the rest of Axcess says about it. Before,
+a new check also needed a migration, its own save function, a branch in
+`issues.py`, cards in two shared files, and rows in the exports, Compare reports
+and the app. One that was forgotten failed without a word: the form error check
+was missing from the audit report's table and from the Product roadmap page.
+
+### Decisions
+
+1. **Two levels, a check and its rules.** One check has several rules, and they
+   differ in how sure Axcess is and in the criterion they test. So the check says
+   its name, its settings and its limits, and each rule its own group and words.
+2. **The words are in a text file in the check's folder** (`report.yaml`), not in
+   Python. People edit them, and the app and the exports read them without
+   loading a browser.
+3. **Two things stay in one shared place.** The running order, because each check
+   leaves the page as the next one needs it. And the New scan form's layout,
+   because what a switch asks and where it stands is the form's design.
+4. **The database takes any check.** The code refuses a name that is not in the
+   list, so the table does not have to.
+
+## What was built
+
+| File | What it holds |
+| --- | --- |
+| `src/audit/browser_checks.py` | The list of checks (`KEYS`), and the form of the two files below. It loads no browser code. |
+| `src/audit/analyzer/browser_check.py` | The one form of a check that runs. |
+| `src/audit/analyzer/page_checks.py` | The orders, with their reasons, and the loop over them. |
+| `src/audit/analyzer/<key>/check.py` | One check, around its probe. |
+| `src/audit/analyzer/<key>/check.json` | Its name and settings, read by the server and the app. |
+| `src/audit/analyzer/<key>/report.yaml` | Its words, its rules and its cards. |
+| `src/audit/db/migrations/0059_any_check.sql` | Any check name, and one table for every check's counts. |
+
+It differs from the plan in part one in three ways. The list of checks and their
+order are two files, so that a report can read the first without a browser. The
+check is a base class, not a `Protocol`, so one that lacks a part does not start.
+And parts one and two share commits, because `CheckResult` and the counts table
+belong together.
+
+### What a check still needs outside its folder
+
+These are typed lines, so that the type checkers and the API know each name.
+`tests/unit/test_browser_checks.py` fails for one that is missing.
+
+- `KEYS`, `lib/browserChecks.ts`, the orders, and the order of the rows in
+  "What was checked" (`_CHECKED_ORDER`).
+- Its setting: `CrawlConfig`, `ScanFormSettings`, `LocalLoginScanRequest`,
+  `scan_defaults.json`, the command's option, and the New scan form's files.
+
+That test does not cover the words written by hand about WCAG coverage
+(`wcag_coverage.yaml`, the Coverage page's "How it works"), the public site and
+the docs. The guide lists them.
+
+### What changed in reports
+
+- A check that raises an error costs the page only that check. Before, it could
+  cost the page the rest of its visit.
+- The form error check is in the audit report's "Coverage and method" table and
+  on the Product roadmap page. The rows there follow the order of `KEYS`.
+- A hosted sign-in report says of the keyboard, zoom and layout, page code and
+  form error checks that this kind of scan does not record which pages it
+  checked.
+- A report begun before a check kept counts, and continued after, says "not
+  recorded" for it.
+- A motion check result whose rule this version does not know shows its stored
+  help text as its title. The other checks did this already.
+- The old count columns on `scans` stay but are not written. An older Axcess that
+  opens the database shows zeros for a new scan.
+
+Nothing else changed: see "What was run".
+
+### What was run
+
+On local pages, 2026-12-25. No real website was visited, so this shows that
+nothing changed, not how well a check works.
+
+- The same scan with the old and the new code: the same occurrences, clicks,
+  pictures, counts and log lines.
+- Every word of the issue list, "What was checked" and the exports, with the
+  occurrences unconfirmed and confirmed: the same, but for the list above.
+- The real Axcess: every report screen, seven exports, and a scan's switches from
+  New scan to the report. Hidden, shown and minimized windows, one worker and
+  several, with tabs and the whole browser killed, stopped and continued.
+- A scan stopped in the old version, opened and continued in the new one.
+- Not run: the tests, a real sign-in, another operating system, a packaged app.
+
+## What could go wrong, and how it is handled
 
 | Risk | How the plan handles it |
 | --- | --- |
@@ -124,48 +223,40 @@ beyond the known noise is a fault to fix, not a new recording to accept.
 | The form check loads the page itself, under a stricter guard. | Its wrapper keeps its own guard. The loop does not add one. |
 | Page addresses reach the log in a sign-in scan. | `Visit` carries the private setting, so a wrapper cannot leave it out. |
 
-## Before it is finished
+## Before it is merged
 
-- `make lint` and `make typecheck` after each step.
-- The real Axcess, as AGENTS.md asks: a hidden, a shown and a minimized window,
-  one worker and several, a killed tab during a page state, stop and continue.
-- Tests only when a merge is asked for: the gates, and `make test`.
-- Real websites are not needed to show that nothing changed. They would need
-  the developer's approval.
-
-## When to start
-
-After `detector-logic` is merged. Two other changes touch the same files, and
-merging them first avoids doing this work twice:
+The gates in AGENTS.md and `make test`, when the developer asks for the merge.
+`detector-logic` goes in first, or with it. Two other changes touch the same
+files, and whichever is merged later has to be fitted to the other:
 
 - `click-through-sends`: conflicts with `detector-logic` in 11 files,
   `js_fetcher.py` and `session.py` among them.
 - Pull requests #175 (`js_fetcher.py`, `companion.py`) and #179
   (`js_fetcher.py`, `session.py`), open on 2026-12-25.
 
-## Decisions for the developer
+## Decision for the developer
 
-Both faults were found by reading the code for this plan. Neither has been
-reproduced in a scan. Both are left out of steps 1 to 5.
+Found by reading the code for this plan, and not reproduced in a scan.
 
 1. **A failed check can count as done.** When the keyboard, zoom and layout,
    or page code check fails on a page, the log says so, but the report still
    counts the page as checked. Focus and motion do not do this. Proposed: count
-   a page only when the check gave an answer, in a commit after step 5. Counts
-   in new reports can then be lower than in old ones.
-2. **The motion check can log a page's address in a sign-in scan.** When it
-   fails on a loaded page, it logs the address, which the other checks leave
-   out (`VisualProbe.run`; `build_page_checks` does not tell it the scan is
-   private). Proposed: a small fix of its own now, without waiting for this
-   plan.
+   a page only when the check gave an answer. Counts in new reports can then be
+   lower than in old ones.
+
+A second fault, that the motion check could log a page's address in a sign-in
+scan, is fixed (4405194d).
 
 ## Status
 
 | Step | Status |
 | --- | --- |
-| 1. Record what a scan gives today | not started |
-| 2. Description, wrappers, ordered list | not started |
-| 3. Page visit | not started |
-| 4. Page states | not started |
-| 5. Saving and lists of names | not started |
-| 6. Guide and tests | not started |
+| 1. Record what a scan gives today | done; the scripts were for this comparison only and are not kept |
+| 2. Description, wrappers, ordered list | done (34a42e94) |
+| 3. Page visit | done (34a42e94) |
+| 4. Page states | done (34a42e94) |
+| 5. Saving and lists of names | done (34a42e94), with the counts table |
+| Part two: each check holds its words | done (59e1b12f) |
+| Part two: the settings and the screens read the list | done (747eaa63) |
+| 6. Guide and tests | done; the tests have not been run |
+| Decision above | open |

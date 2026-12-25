@@ -40,7 +40,11 @@ src/audit/
     once.py                   OncePerScan: each image's work done once, not once a page
     pipeline.py               process_page: per-page image glue
 
+  browser_checks.py           the list of browser checks, and what each one's files say
   analyzer/
+    browser_check.py          the one form of a browser check (BrowserCheck, CheckResult)
+    page_checks.py            the order they run in, on a page and in a page state
+    state_checks.py           the browser checks in the page states a click opened
     axe.py                    AxeAnalyzer: runs the bundled axe-core
     alfa.py                   Alfa availability, worker environment, result parsing
     alfa_worker.py            AlfaWorker: snapshots in the scan tab, rules in alfa_runner/worker.mjs
@@ -49,6 +53,9 @@ src/audit/
     responsive/               reflow, 200% zoom, and text spacing checks
     focus/                    focus not obscured and positive tabindex checks
     visual/                   motion, autoplay audio, meaningful sequence
+    forms/                    form error check
+    markup/                   page code check
+                              (each of these six: probe.py, check.py, check.json, report.yaml)
     interaction/              click-through check and its network guard
     semantic/                 AI language checks: analyzers/, prompts/, registry.py
     ocr/                      run_tesseract and OcrPool
@@ -114,6 +121,7 @@ src/audit/
   rules/
     wcag_coverage.yaml        per-criterion coverage matrix (WCAG 2.2 A and AA)
     audit_report.yaml         issue cards: titles, why it matters, fix steps
+                              (a browser check's cards are in its own report.yaml)
     lsa_report.yaml           the same cards in a few words, for the LSA audit report
     best_practices.yaml       the page to cite where there is no WCAG criterion (ARIA, W3C)
     remediation.yaml          image hints keyed on (classification, adequacy)
@@ -428,7 +436,8 @@ matching rule wins, so keep the most specific rules at the top and the
 wildcard (`classification: "*"`) last. The loader is
 `audit.synthesizer.rules.RemediationRules.load()`.
 
-Fix text for other checks lives in the issue cards in
+Fix text for other checks lives in the issue cards: a browser check's in
+`src/audit/analyzer/<check>/report.yaml`, the others' in
 `src/audit/rules/audit_report.yaml`. [Adding a check](adding-a-check.md)
 covers those.
 
@@ -449,14 +458,11 @@ A few migrations are one Python file that holds both steps, such as
 `0052_strip_start_address_passwords.py`. Use Python only for a repair that
 SQL alone cannot do.
 
-Write standard SQLite in both SQL files. If you need to widen the
-`page_a11y_findings.pipeline` CHECK constraint, copy the column rebuild in the
-newest migration that did so, today `0038_markup_pipeline.sql`. It lists every
-current value, because SQLite cannot alter a CHECK in place. Drop and recreate
-both indexes on `pipeline` around it (`idx_a11y_pipeline` and
-`idx_a11y_rule_lookup`), or the rebuild fails.
-[Adding a check](adding-a-check.md#checklist-a-new-browser-probe) has the full
-recipe.
+Write standard SQLite in both SQL files. A new browser check needs no migration:
+`page_a11y_findings.pipeline` takes any name, and `scan_check_counts` holds any
+check's counts (`0059_any_check.sql`). SQLite cannot alter a CHECK in place. To
+change one on another column, copy how `0059` rebuilds `pipeline`: it drops the
+indexes that name the column first, or the rebuild fails.
 
 Apply it with `make migrate`. The Makefile describes `make migrate-rollback`
 as rolling back the last migration, so try it on a scratch database rather

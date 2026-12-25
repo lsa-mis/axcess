@@ -114,8 +114,16 @@ other Asana project on behalf of this repo.
 
 - `src/audit/crawler/` scopes, fetches, renders, and queues pages.
 - `src/audit/extractor/` discovers images/SVG text and stores blobs.
-- `src/audit/analyzer/` contains axe, OCR, VLM, semantic, and behavioral
-  probes.
+- `src/audit/analyzer/` contains axe, OCR, VLM, semantic, and browser checks.
+- `src/audit/browser_checks.py` is the one list of browser checks. Each is a
+  folder in `src/audit/analyzer/`: `check.py` is how a scan runs it,
+  `check.json` its name and settings, and `report.yaml` every word a report
+  shows for it and how sure Axcess is of each rule. The crawler, the reports,
+  the exports and the app read these, so do not write a check's name, words or
+  rules in them, or an `if` for one check. The few typed lines a check still
+  needs elsewhere are listed in `docs/internal/adding-a-check.md`. The order
+  they run in is in `analyzer/page_checks.py`. Their counts are in
+  `scan_check_counts` (migration 0059); a new check needs no migration.
 - `src/audit/linked_files/` records the PDF, Office and Google files pages
   link to (the report's Documents tab) and checks PDFs with pypdf. Called
   "linked files" in code because a crawler "document" is an HTML page.

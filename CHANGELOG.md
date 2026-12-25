@@ -37,7 +37,6 @@ merge.
   memory while it scans, and takes them out of older reports. Such a report can
   have fewer pages after that. It could hold a page twice, with and without the
   password, and Axcess keeps one of them.
-
 - A sign-in scan no longer writes a page's address to its log when the motion check
   fails there. The other checks never did.
 
@@ -179,6 +178,13 @@ merge.
 
 ### Changed
 
+- When a page breaks one of the browser checks, such as the keyboard check, the
+  page loses only that check, and the log says so. The other checks still run.
+- The audit report's **Coverage and method** table and the Product roadmap page
+  now list the form error check. Both had left it out.
+- **What was checked** in the report of a hosted sign-in scan now says that this
+  kind of scan does not record which pages the keyboard, zoom and layout, page
+  code and form error checks ran on.
 - Click-Through now runs more checks on the menus, tabs and dialogs it opens:
   page code, keyboard traps, hidden focus, moving content, narrow screens and
   zoom, and form errors. Before, only the rule check ran there. A scan opens some

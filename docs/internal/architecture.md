@@ -76,8 +76,8 @@ it accepts requests.
    journey is configured.
 4. Builds each check once for the whole crawl. `build_page_checks` makes the
    ones that run in the browser, for public and sign-in scans alike: axe-core,
-   Alfa, and the page code, keyboard, responsive, focus, form error, visual,
-   and click-through checks. Then come the lazy Chromium holder and the AI
+   Alfa, the click-through check, and the browser checks that the settings turn
+   on (`build_checks` in `src/audit/analyzer/page_checks.py`). Then come the lazy Chromium holder and the AI
    language checks.
 5. Starts `config.workers` asyncio workers. Each one leases jobs from the
    SQLite queue with a 120 second lease and runs `_process_job`.
@@ -123,8 +123,8 @@ it accepts requests.
    (`AlfaAnalyzer`, `alfa_runner/runner.mjs`) was removed the same day: the
    sign-in companion and the desktop start-up check snapshot their own tab
    too, so Alfa runs one way everywhere.
-6. **Browser checks.** Keyboard, responsive, focus, page code, form error,
-   visual, and click-through results are persisted. These exist only for
+6. **Browser checks.** Each one's results are persisted in the same way
+   (`_persist_check`), then the click-through check's. These exist only for
    rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
    when the page was rendered. They get no screenshots.
@@ -135,7 +135,11 @@ it accepts requests.
 ### Checks inside the browser, in order
 
 The browser checks run inside `JsFetcher.fetch` (`src/audit/crawler/js_fetcher.py`)
-while the page is still open, in a fixed order:
+while the page is still open, in a fixed order. The browser checks are the ones
+listed in `src/audit/analyzer/page_checks.py`, which gives the reason for each
+place. The crawler knows only their one form
+(`src/audit/analyzer/browser_check.py`), and a check that fails costs the page
+only that check:
 
 1. axe-core, first, because it needs a quiet DOM. Alfa takes its snapshot
    right after.
@@ -152,9 +156,10 @@ while the page is still open, in a fixed order:
 9. The configured search journey, only on its entry page.
 10. The form error check, last, because it loads the page again.
 
-Results travel back on `FetchResult` fields (`src/audit/crawler/fetcher.py`).
-Only axe-core and Alfa run again in revealed states. The other checks run
-once, on the page as it loaded.
+Results travel back on `FetchResult` (`src/audit/crawler/fetcher.py`), whose
+`checks` holds each browser check's result by its key. The browser checks run in
+the page states that a click opened too, on the part the click opened
+(`src/audit/analyzer/state_checks.py`).
 
 ## The image-of-text pipeline in detail
 
@@ -309,6 +314,11 @@ at, which can be on another site. The address to show is the page's own,
 `page_images.src_url` (`0054`). Read it through `audit/image_addresses.py`,
 which also says what is shown when it is not known.
 
+`scan_check_counts` (`0059`) holds what each browser check counted: `pages`, the
+pages it gave an answer on, and what else it counts, such as the forms pressed.
+No row means zero. The older count columns on `scans` are no longer read or
+written; they stay so that an older Axcess can still open the database.
+
 `page_dom_states.path_labels` names every control clicked to reach a page
 state, in order. `page_a11y_findings.revealed_by` holds only the last one.
 After two clicks or more, that control is not on the page when it loads. Read
@@ -321,8 +331,9 @@ AI language criteria.
 
 ### The pipeline discriminator
 
-`page_a11y_findings.pipeline` says which check wrote a row. Its CHECK
-constraint (last widened in `0038`) allows exactly these values:
+`page_a11y_findings.pipeline` says which check wrote a row. The column takes any
+name since `0059`; the code refuses a browser check that is not in `KEYS` in
+`src/audit/browser_checks.py`. These are the values:
 
 | Value | Written by | Added in |
 | --- | --- | --- |
@@ -345,11 +356,8 @@ Two things trip people up:
   `pipeline`. A new check must use rule IDs no other check uses, which is why
   the focus check prefixes its IDs.
 
-SQLite cannot change a CHECK constraint in place, so adding a value means
-rebuilding the column. `0038_markup_pipeline.sql` is the latest rebuild. It
-also drops and recreates the two indexes that name `pipeline`, or SQLite
-refuses to drop the column. [Adding a check](adding-a-check.md) has the full
-recipe.
+A new browser check needs no migration. [Adding a check](adding-a-check.md) has
+the full recipe.
 
 ### Content-addressed blobs
 

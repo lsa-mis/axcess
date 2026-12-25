@@ -21,7 +21,7 @@ tables.
 | --- | --- | --- | --- | --- | --- | --- |
 | [axe-core](../glossary.md#axe-core) | Rule violations in the rendered page: missing names, alt text, and labels, ARIA misuse, contrast, language, landmarks, [target size](../glossary.md#target-size) (WCAG 2.2 scans), and more. | A and AA rules at the default level (or A only, or AAA, when chosen), of WCAG 2.1 by default or 2.2 when chosen, plus best-practice rules with no criterion (shown as BP). | `src/audit/analyzer/axe.py`, running the committed bundle `src/audit/web/static/axe.min.js` (axe-core 4.10.2). | `axe`, with `engine_outcome` set to `failed`, or to `cant_tell` for a result axe could not decide. | `failed`: Mostly sure (`likely_barrier`), including best-practice rules. `cant_tell`: Not sure (`expert_review`). | Scans made before 2026-11-10 dropped the results axe could not decide (its `incomplete` results). Experimental and deprecated rules never run, so `label-content-name-mismatch` (2.5.3) is never checked. HTML snippets are capped at 4,000 characters. |
 | [Siteimprove Alfa](../glossary.md#siteimprove-alfa) | Failed and "cannot tell" outcomes from Alfa's [ACT rules](../glossary.md#act-rule), on a snapshot of the crawler's own tab: at load, right after axe, and in each page state Click-Through or site search opens (only what a state added is kept, with the control that revealed it, and the state's page code is saved for the Inspector: taken tentatively while the state is open, kept only if Alfa found something new there). | Per ACT rule, at the level chosen for axe. | `src/audit/analyzer/alfa.py`, `alfa_worker.py` and `alfa_states.py`, and the Node runner in `src/audit/alfa_runner/`. | `alfa`, with `engine_outcome` set to `failed` or `cant_tell`. | `failed`: Mostly sure (`likely_barrier`). `cantTell`: Not sure (`expert_review`). | Needs `make alfa-install` and Node 22 or later. One Node process per crawler worker (`worker.mjs`) checks the snapshots, 75 seconds per snapshot; snapshots up to 8 MB, at most 24 waiting. A page read without the browser is not checked, the same as axe. Scans made before 2026-11-23 used Alfa's own browser, at page load only (`alfa_capture` in the scan's settings). At most 200 findings per page, failures first. `passed` and `inapplicable` outcomes are counted, not stored. |
-| Page code | Problems in the page code that axe does not look for: a field named only by its placeholder, a label tied to no field, a `title` that repeats the text it is on, and text that may look like a heading but is not marked as one. | 3.3.2 (A) `markup-placeholder-only`; 1.3.1 (A) `markup-label-for-missing` and `markup-styled-as-heading`; none (BP) `markup-title-repeats-text`. | `src/audit/analyzer/markup/`. Each rule's group and wording are in `RULES` in `base.py`. | `markup` | Placeholder and label rules: Mostly sure (`likely_barrier`). Heading guess: Not sure (`expert_review`), with low confidence. Repeated title: For information (`informational`). | Reads the page as it loaded and changes nothing. Up to 50 results per rule and page, 20 for the heading guess. |
+| Page code | Problems in the page code that axe does not look for: a field named only by its placeholder, a label tied to no field, a `title` that repeats the text it is on, and text that may look like a heading but is not marked as one. | 3.3.2 (A) `markup-placeholder-only`; 1.3.1 (A) `markup-label-for-missing` and `markup-styled-as-heading`; none (BP) `markup-title-repeats-text`. | `src/audit/analyzer/markup/`. | `markup` | Placeholder and label rules: Mostly sure (`likely_barrier`). Heading guess: Not sure (`expert_review`), with low confidence. Repeated title: For information (`informational`). | Reads the page as it loaded and changes nothing. Up to 50 results per rule and page, 20 for the heading guess. |
 | Keyboard | A [keyboard trap](../glossary.md#keyboard-trap): focus that stays on one element through repeated Tab and Shift+Tab presses. | 2.1.2 (A), rule `keyboard-trap-stuck`. | `src/audit/analyzer/keyboard/` | `keyboard` | Measured (`measured`). Rows from older probe versions: For information (`informational`). | Up to `max_focusable * 2 + 4` Tab presses (104 at the default of 50). Flags an element only when 4 Tabs and then 4 Shift+Tabs all stay on it. Stops at the first trap, so at most one finding per page. Does not test focus order, focus visibility, or reachability. |
 | Focus | A focused control completely hidden behind a solid sticky or fixed header or overlay ([focus not obscured](../glossary.md#focus-not-obscured)), and elements with a positive `tabindex`. | 2.4.11 (AA) `focus-not-obscured`; 2.4.3 (A) `focus-order-positive-tabindex`. | `src/audit/analyzer/focus/` | `focus` | `focus-not-obscured`: Not sure (`expert_review`). Positive `tabindex`: Measured (`measured`). | Moves focus through the first 150 focusable elements, forward and then backward, as Tab and Shift+Tab would, within 15 seconds. Reports an element only when every point sampled on it is covered; a partly covered element or a see-through bar is not reported. Tests the first 150 `[tabindex]` elements. No model. |
 | Form errors | A form that, when submitted empty, marks fields in error (`aria-invalid`, a red or orange colour, or an error class) without saying in words which field is wrong and what is wrong. | 3.3.1 (A) `form-error-identification` (clear), `form-error-identification-unclear` (one of the four undecided kinds); `form-error-not-described` in reports made before 2026-11-05. | `src/audit/analyzer/forms/` | `forms`, with `revealed_by` set to the submit control's name. | Clear: Mostly sure (`likely_barrier`). Unclear, and every row in older reports: Not sure (`expert_review`). | On by default in public scans and off in sign-in scans. Presses each form's submit control once, with nothing typed, inside the network guard; at most 5 forms per page, a repeated form once per scan, about 1.4 s per form. Never presses sign-in, payment, CAPTCHA, search or sensitive-action forms, or forms with nothing empty. A form that tries to send itself is "not checked", unless the scan may send empty forms (`send_empty_forms`). See [Form error check](form-error-check.md). |
@@ -39,7 +39,8 @@ A few rules apply across the table:
 - Every browser check needs a [rendered page](../glossary.md#rendered-page).
   A Fast scan (`static_only`) opens in the browser only the pages that need
   scripts, so its other pages get no browser check, axe and Alfa included.
-- Inside one browser fetch the order is fixed: axe, Alfa's snapshot, page
+- Inside one browser fetch the order is fixed (the browser checks' own order, and
+  the reasons, are in `src/audit/analyzer/page_checks.py`): axe, Alfa's snapshot, page
   code, keyboard, focus, visual, interaction, then responsive (on the page
   loaded again, if Click-Through changed it), then element screenshots, then
   the search journey, then the form error check, which presses submit and
@@ -137,8 +138,8 @@ Every issue row gets exactly one report group, its `review_lane`:
   `markup-label-for-missing`. Nothing else.
 - **[Measured](../glossary.md#measured) (`measured`)**: what a browser check
   measured with no model: a keyboard trap, sideways scrolling at 320 px, a
-  positive `tabindex`, and audio or video measured playing. `_MEASURED_RULES`
-  in `src/audit/web/issues.py` lists the rules. A person must still confirm
+  positive `tabindex`, and audio or video measured playing. Each check's
+  `report.yaml` names its rules. A person must still confirm
   each one, so exports and final-export readiness treat this group like Not
   sure.
 - **[Not sure](../glossary.md#not-sure) (`expert_review`)**: the
@@ -168,21 +169,19 @@ then filters and sorts them. DOM findings are grouped by
 for axe's `cant_tell` results (`grouped_by_rule` in
 `src/audit/web/a11y_queries.py`).
 
-`_axe_issue_rows` handles every row in `page_a11y_findings`. It first marks
-legacy keyboard and visual rows, then sets defaults and branches on the
-pipeline:
+`_axe_issue_rows` handles every row in `page_a11y_findings`, and `_review_lane`
+gives each group of rows its report group:
 
-| Branch | Report group | Confidence |
+| Pipeline | Report group | Confidence |
 | --- | --- | --- |
-| Defaults, before any branch | `expert_review` | medium |
-| `semantic`, `protected_image`, `responsive`, `focus` | default | medium |
-| `keyboard`, `visual` | default; legacy rows `informational` | medium; legacy low |
-| `forms` | default; `form-error-identification` sets `likely_barrier` | medium; clear failures high |
-| `markup` | The rule's own, from `RULES` in `src/audit/analyzer/markup/base.py`; an unknown rule keeps the default | The rule's own |
-| `alfa` | `cant_tell` keeps the default; `failed` sets `likely_barrier` | medium; `failed` high |
-| `axe` with `cant_tell` | default | medium |
-| Final `else`: `axe` failures and any unrecognized pipeline | `likely_barrier` | high |
-| After the branches: a rule in `_MEASURED_RULES` that still has the default | `measured` | unchanged |
+| `axe`, `alfa` | `failed`: `likely_barrier`; `cant_tell`: `expert_review` | `failed` high; `cant_tell` medium |
+| `semantic`, `protected_image` | `expert_review` | medium |
+| A browser check (`KEYS` in `src/audit/browser_checks.py`) | The rule's `review_lane` in the check's `report.yaml`; `expert_review` for a rule with no entry | The rule's `evidence_confidence` there; medium without one |
+| A browser check's rows from before it measured the problem (keyboard and visual) | `informational` | low |
+
+`report.yaml` says which rows are such an older record: a rule the check no
+longer looks for (`only_in_older_reports`), or one where no occurrence has the
+words the check writes since it measures (`measured_when_it_says`).
 
 The image rule lives in `_image_issue_rows`. An image group is `informational`
 when its alt adequacy is `adequate` and `expert_review` otherwise. Unclassified
@@ -194,15 +193,12 @@ then For information. `_sort_rows` applies it to the default `priority_desc`
 sort and to `priority_asc`, so priority only orders rows within a group. The
 `conformance`, `occurrences_desc`, and `pages_desc` sorts ignore the group.
 
-> **Warning:** the final `else` catches `axe` and also every pipeline value
-> that has no branch of its own. Those rows get the issue key
-> `axe:<rule_id>`, the group `likely_barrier`, high confidence, and the
-> summary "The rule check (axe) found the page code breaks this rule." As
-> soon as a migration allows a new `pipeline` value, its rows appear as
-> Mostly sure issues unless `_axe_issue_rows` has an explicit branch for it.
-> Also add the new value to the pipeline tuple in `rule_meta_for`, and to
-> `CHECK_TYPES` in `src/audit/labels.py`, or the issue page looks for its card
-> and its pages in the image tables.
+A browser check that is not in `KEYS` cannot save a row
+(`upsert_check_finding` in `src/audit/db/repo.py` refuses it).
+
+> **Warning:** another rule engine needs its own branch in `_axe_issue_rows`
+> and its own place in `_review_lane`. Without them the app looks for its cards
+> among axe's and describes its rows as axe's, under Not sure.
 
 ### Downstream consumers
 
@@ -266,10 +262,8 @@ These tests pin the rule today:
   `tests/ui/test_issue_filter_menu.py`, `tests/ui/test_report_workflow.py`, and
   `tests/ui/test_routes.py` also read `review_lane`.
 
-Known gaps:
+Known gap:
 
-- No test covers a pipeline value that has no branch of its own (see the
-  warning above).
 - `_LAYER_PIPELINES`, `_REVIEW_ONLY_LAYERS`, and `_FINDING_ONLY_LAYERS` in
   `src/audit/quality_benchmark.py` mirror the group rule for the precision
   gate. A comment there asks you to keep them aligned with `issues.py`, but no
@@ -288,7 +282,7 @@ today.
 
 - **Four report groups.** Model and heuristic output can only reach Not sure
   or For information. A browser measurement is Measured only when
-  `_MEASURED_RULES` lists its rule; any other rule stays Not sure. So none of
+  its check's `report.yaml` says so of the rule; any other rule stays Not sure. So none of
   them inflates Mostly sure totals.
 - **Keyboard: both directions.** The probe reports an element only when 4 Tab
   presses and then 4 Shift+Tab presses all stay on it. The code calls the
@@ -331,8 +325,8 @@ today.
 "synthetic by construction"). Overall and in each layer, the false-discovery
 rate must stay below 5% and recall at 80% or more, and each layer needs at
 least 20 surfaced results and 5 negative controls. The layers are `axe`,
-`alfa`, `behavioral` (keyboard, responsive, focus, visual, forms), `ocr_vlm`
-(image, visual), and `semantic`. No layer takes the page code check's results.
+`alfa`, `behavioral` (every browser check), `ocr_vlm` (image, visual), and
+`semantic`. The corpus has no samples of the page code check yet.
 
 - The loader also checks dispositions: `behavioral`, `ocr_vlm`, and
   `semantic` outputs must be review leads, and `axe` outputs must be findings.
@@ -366,8 +360,8 @@ see [Building a check](../../AGENTS.md#building-a-check-real-pages-first).
 visible diff, for the pipelines their fixtures seed. The rich export fixture
 has no focus, responsive, visual, form error, or page code rows.
 `AUDIT_UPDATE_GOLDEN=1` rewrites the goldens. Most of the tests then fail on
-purpose and refuse to run under CI (the Goldens step of
-[the checklist](adding-a-check.md#checklist-a-new-browser-probe) names the
+purpose and refuse to run under CI (the Tests step of
+[the checklist](adding-a-check.md#checklist-a-new-browser-check) names the
 ones that do not).
 
 **Live semantic calibration (opt-in).** Run it with
@@ -381,8 +375,8 @@ hand.
 ### What the repo enforces today
 
 - **Enforced in code:** only axe and Alfa `failed` outcomes, the form error
-  check's clear failures, and two page code rules can be Mostly sure issues, as
-  long as every pipeline has its own branch (see the warning above).
+  check's clear failures, and two page code rules are Mostly sure issues. A
+  browser check's rule with no entry in its `report.yaml` is Not sure.
 - **Enforced in CI:** the report group unit tests and the corpus gate in
   `tests/quality` run on every pull request.
 - **Enforced for final exports:** an expert decision on every Mostly sure,
