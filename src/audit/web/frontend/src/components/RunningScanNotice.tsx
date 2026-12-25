@@ -21,16 +21,19 @@ import { useScanQuery } from "../hooks/useScanQuery";
  * every few seconds (LIST_REFRESH_MS there). So a screen reader hears of it,
  * politely and once for each scan (WCAG 2.2 SC 4.1.3 Status Messages, Level
  * AA). That status is always here, empty while nothing runs, because one that
- * comes together with its words may not be read. Rejected: the banner itself
- * as the status. Its page count changes every few seconds, and each change
- * would be read out.
+ * comes together with its words may not be read. The report's number is in it
+ * so that the words are new for each scan: when one scan of a site follows
+ * another within those seconds, the same words would be read once for both.
+ * Rejected: the banner itself as the status. Its page count changes every few
+ * seconds, and each change would be read out.
  */
 export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
   const running = sites.flatMap((site) => site.scans).find((scan) => scan.status === "running");
   return (
     <>
       <StatusMessage className="sr-only">
-        {running && `A scan of ${siteLabel(running.seed_url)} is running.`}
+        {running &&
+          `A scan of ${siteLabel(running.seed_url)} is running. It makes report #${running.id}.`}
       </StatusMessage>
       {running && (
         <div className="mb-6">
