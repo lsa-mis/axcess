@@ -279,6 +279,8 @@ def _only_looks_like_utf_8(page: bytes) -> bool:
     # A page in UTF-8 can still have the name of the encoding it had, and can show such
     # an escape. So the letters decide: in ISO-2022-JP most stand between two of them.
     japanese = sum(map(len, _JAPANESE.findall(page)))
+    if not japanese:
+        return False
     others = len(page) - len(page.decode("ascii", "ignore"))
     return japanese > others and _codec_in_page(page) == "iso2022_jp_ext"
 
@@ -371,15 +373,16 @@ def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
     They have the same bytes in all of these but UTF-16, so any of them will do.
     """
     code = page.decode("latin-1")
-    tree = LexborHTMLParser(code, is_fragment=True)
-    _open_templates(tree)
     names = []
-    for meta in [] if xhtml else tree.css("meta"):
-        says = meta.attributes
-        names.append(says.get("charset") or "")
-        older = (says.get("http-equiv") or "").strip().lower() == "content-type"
-        if older and (named := _CHARSET.search(says.get("content") or "")):
-            names.append(named[1])
+    if not xhtml:
+        tree = LexborHTMLParser(code, is_fragment=True)
+        _open_templates(tree)
+        for meta in tree.css("meta"):
+            says = meta.attributes
+            names.append(says.get("charset") or "")
+            older = (says.get("http-equiv") or "").strip().lower() == "content-type"
+            if older and (named := _CHARSET.search(says.get("content") or "")):
+                names.append(named[1])
     if declared := _XML_DECLARATION.match(code):
         names.append(declared[1])
     for name in names:
