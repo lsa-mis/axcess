@@ -67,7 +67,7 @@ export const START_AT = {
 export const GROUPS = {
   coverage: {
     legend: "Pages to scan",
-    description: "How much of the site to visit.",
+    description: "How much of the site to visit, and what to open on each page.",
   },
   checks: {
     legend: "Checks",
@@ -135,11 +135,13 @@ export const SWITCHES = {
   },
   click_through: {
     label: `Open menus, tabs, and pop-up windows (${CLICK_THROUGH})`,
+    // It finds pages as well as page states, and the hint says so since it
+    // moved to Pages to scan (2026-12-25).
     hint:
-      "Axcess opens controls on each page, then checks the content they show. This makes the scan take longer. It never submits forms, pays, or subscribes.",
+      "Axcess opens controls on each page, then checks the content they show. It also visits the pages they lead to, if the scan covers them. This makes the scan take longer. It never submits forms, pays, or subscribes.",
     /** In place of the hint above while `let_buttons_send` is on. */
     hintSends:
-      "Axcess opens controls on each page, then checks the content they show. This makes the scan take longer. It never presses buttons named Submit, Save, Pay, or Subscribe.",
+      "Axcess opens controls on each page, then checks the content they show. It also visits the pages they lead to, if the scan covers them. This makes the scan take longer. It never presses buttons named Submit, Save, Pay, or Subscribe.",
   },
   let_buttons_send: {
     label: "Let the buttons it presses send anything",

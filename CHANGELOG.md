@@ -291,6 +291,10 @@ merge.
   Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
 - A switch with a few choices, as in Settings, shows a tick on the chosen one.
+- New scan: **Open menus, tabs, and pop-up windows (Click-Through)** is under
+  **Pages to scan**, above the site search, no longer under **Checks**. It finds
+  what is behind a page's controls, and adds the pages they lead to. **What this
+  scan will do** lists it under **Pages to scan** too. Scans work as before.
 - New scan: **Checks** is in three parts, each with a heading and an icon:
   **Standard** (the level, the WCAG version and the rule check tool),
   **Checks on each web page**, and **Documents** (the document check and its

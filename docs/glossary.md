@@ -610,10 +610,11 @@ page).
 
 ### Click-Through
 
-The check that opens menus, tabs, dialogs, and other controls, then checks the
-page again in each new [page state](#page-state) it reaches. It is on by
-default. On the New scan form it is **Open menus, tabs, and pop-up windows
-(Click-Through)**.
+The part of a scan that opens menus, tabs, dialogs, and other controls to find
+what is behind them. Axcess checks the page again in each new
+[page state](#page-state) it reaches, and adds the pages the controls lead to,
+if the scan covers them. It is on by default. On the New scan form it is **Open
+menus, tabs, and pop-up windows (Click-Through)**, under **Pages to scan**.
 
 Click-Through presses buttons but stops what they send to the site. Some pages
 open only after a button sends something, such as an online homework after

@@ -2,7 +2,6 @@ import { AppWindow, BookOpenCheck, FileText } from "lucide-react";
 import {
   ALL_DOCUMENTS,
   CHECK_SECTIONS,
-  CLICK_THROUGH_COPY,
   ENGINE,
   FORMS_CHOICE,
   GROUPS,
@@ -21,8 +20,9 @@ import SwitchRow from "./SwitchRow";
 
 /**
  * What each page is tested for and with what: the standard (level and WCAG
- * version), the rule check tool, Click-Through, and the browser checks that
- * need a rendered page.
+ * version), the rule check tool, and the browser checks that need a rendered
+ * page. Click-Through is not here: it is under Pages to scan, and why is on
+ * CoverageGroup.
  *
  * Fast scan leaves the browser checks switchable since 2026-12-07 (the
  * developer's choice: the form tells the truth). Fast scan still opens a
@@ -30,8 +30,7 @@ import SwitchRow from "./SwitchRow";
  * the server runs every switched-on browser check there; the form used to
  * grey these switches out and the summary called them off, which was not
  * what the scan did (SC 3.3.2 Labels or Instructions, Level A; the repo's
- * plain-language rule 5, keep text accurate to the code). Click-Through
- * and site search stay off with Fast scan: the server really turns them off.
+ * plain-language rule 5, keep text accurate to the code).
  *
  * The rule check tool joined this group on 2026-11-02, from "Limits and
  * rule check tool" (see ScanForm): which tool checks the pages is part of
@@ -43,9 +42,8 @@ import SwitchRow from "./SwitchRow";
  * axe"), Alfa checks the crawler's own browser tab, in public and sign-in
  * scans alike, so it checks the page states Click-Through opens just as axe
  * does: choosing Alfa no longer turns Click-Through off. Until then Alfa
- * alone disabled the switch, because Alfa opened its own browser and saw
- * each page only as it loaded. Only Fast scan disables it now, and its hint
- * says why (SC 3.3.2 Labels or Instructions, Level A).
+ * alone disabled that switch, because Alfa opened its own browser and saw
+ * each page only as it loaded.
  *
  * Any rule check tool works with Fast scan since 2026-12-07 (the
  * developer's choice). Axe and Alfa then behave alike: each checks the
@@ -74,8 +72,6 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
   const documentsOn = !isFixed(policy, "skip_documents") && switchOn(settings, "documents");
   const alfaOff = capabilities.alfa?.available === false;
   const alfaReason = alfaOff ? ENGINE.alfa.unavailable(capabilities.alfa?.reason) : undefined;
-  const clickThroughOn = !settings.static_only && switchOn(settings, "click_through");
-  const clickThroughBlocked = settings.static_only ? CLICK_THROUGH_COPY.unavailableStatic : null;
 
   return (
     <SettingsGroup variant="plain" id="checks" legend={GROUPS.checks.legend} description={GROUPS.checks.description}>
@@ -138,42 +134,6 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
           icon={<AppWindow className="h-4 w-4" />}
         >
           <SwitchList>
-            <SwitchRow
-              checked={switchOn(settings, "click_through")}
-              onChange={(on) => update(switchPatch(settings, "click_through", on))}
-              disabled={clickThroughBlocked !== null}
-              label={SWITCHES.click_through.label}
-              hint={
-                clickThroughBlocked ??
-                (settings.let_buttons_send ? SWITCHES.click_through.hintSends : SWITCHES.click_through.hint)
-              }
-            />
-            {/* Let the pressed buttons send (2026-12-22, the developer's
-                request): right under Click-Through, and only while it is on,
-                as the Google switch is under the document check, because it
-                changes only what those presses may do (W3C COGA "Making
-                Content Usable", https://www.w3.org/TR/coga-usable/,
-                paraphrased: group related content; SC 3.2.4 Consistent
-                Identification, Level AA). Off by default and warning-toned:
-                the site really acts on each press, so its hint says that, with
-                examples, before the reader turns it on (SC 3.3.2 Labels or
-                Instructions, Level A). Rejected: on for every scan, which would
-                press real buttons on sites nobody meant to change; and a box
-                to name the buttons (built and dropped, 2026-12-22), which reached more
-                pages but asked the reader to know every button's name first. */}
-            {clickThroughOn && (
-              <SwitchRow
-                tone="warning"
-                checked={switchOn(settings, "let_buttons_send")}
-                onChange={(on) => update(switchPatch(settings, "let_buttons_send", on))}
-                label={SWITCHES.let_buttons_send.label}
-                hint={
-                  login
-                    ? `${SWITCHES.let_buttons_send.hint} ${SIGN_IN_NOTES.letButtonsSend}`
-                    : SWITCHES.let_buttons_send.hint
-                }
-              />
-            )}
             <SwitchRow
               checked={switchOn(settings, "keyboard")}
               onChange={(on) => update(switchPatch(settings, "keyboard", on))}
