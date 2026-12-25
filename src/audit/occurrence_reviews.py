@@ -1190,8 +1190,9 @@ def page_reviews(
 ) -> tuple[ReviewedOccurrence, ...]:
     """This page's reviews, for an inspector that already shows the page.
 
-    It asks again after each answer, so not for the page's evidence: that has
-    them too, but took up to 2.7 seconds on real pages with many images.
+    It asks again after each answer, so not for the page's evidence. That has them too,
+    with all else that the scan found there: 40 ms and 62 kB on a middle page of real
+    reports, where this takes 3 ms (2026-12-24).
     """
     _check_scope(conn, scan_id=scan_id, page_id=page_id, a11y_finding_ids=[], page_image_ids=[])
     return _each(_read(conn, "r.scan_id = ? AND r.page_id = ?", scan_id, page_id))

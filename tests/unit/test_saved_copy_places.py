@@ -11,13 +11,19 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from collections import Counter
+from typing import Any
 
+import pytest
+
+from audit import evaluation
 from audit.analyzer.semantic.extractor import extract_headings, extract_links, locate_ordinals
 from audit.db import repo
 from audit.evaluation import get_page_evidence, saved_copy
 from audit.extractor.html_images import extract_image_refs, locate_image_refs
 from audit.extractor.places import Place
 from audit.extractor.svg_text import find_inline_svg_text, locate_inline_svg_text
+from audit.image_addresses import fill_report
 from audit.web import image_findings_queries, issues
 
 BASE = "https://example.com/page"
@@ -208,6 +214,43 @@ def test_page_evidence_names_each_image_and_ai_review_element(tmp_db: sqlite3.Co
     ]
     (semantic,) = evidence["a11y_findings"]
     assert semantic["element_place"] == {"selector": "a", "index": 1, "total": 2}
+
+
+@pytest.mark.parametrize("results", [1, 0], ids=["an AI result", "none"])
+def test_page_evidence_reads_the_saved_copy_once(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, results: int
+) -> None:
+    """The titles, the images' places and those of the AI review's results all need it.
+    Each read it again, the last one for no result too (2026-12-24)."""
+    scan_id, page_id = _seed_page(tmp_db)
+    # The images are looked up for their titles when their addresses are known.
+    assert fill_report(tmp_db, scan_id) == 4
+    if not results:
+        tmp_db.execute("DELETE FROM page_a11y_findings")
+    read: Counter[str] = Counter()
+
+    def count(name: str) -> None:
+        real = getattr(evaluation, name)
+
+        def counted(*args: Any) -> Any:
+            read[name] += 1
+            return real(*args)
+
+        monkeypatch.setattr(evaluation, name, counted)
+
+    for name in ("saved_copy", "locate_image_refs", "locate_inline_svg_text", "locate_ordinals"):
+        count(name)
+    evidence = get_page_evidence(tmp_db, scan_id=scan_id, page_id=page_id)
+    assert evidence is not None
+    assert [image["words"] for image in evidence["image_occurrences"]] == [
+        "Sale ends Friday",
+        "Example",
+        "Sale ends Friday",
+        "Sale ends Friday",
+    ]
+    assert read == Counter(
+        saved_copy=1, locate_image_refs=1, locate_inline_svg_text=1, locate_ordinals=results
+    )
 
 
 def test_page_evidence_without_a_saved_copy_names_nothing(tmp_db: sqlite3.Connection) -> None:
