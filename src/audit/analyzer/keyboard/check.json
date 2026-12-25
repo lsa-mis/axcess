@@ -4,5 +4,6 @@
   "form_field": "skip_keyboard",
   "counts_tries": true,
   "older_than_its_setting": true,
-  "counted_since": "method_coverage_version"
+  "counted_since": "method_coverage_version",
+  "code_kept": 240
 }

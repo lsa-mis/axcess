@@ -33,6 +33,7 @@ import type {
   SuggestionErrorCode,
   SuggestionStatus,
 } from "../api/types";
+import { eachBrowserCheck } from "./browserChecks";
 import type { ScanHold } from "./scanProgress";
 import { isDesktopApp } from "../hooks/useSwipeNavigation";
 
@@ -451,12 +452,7 @@ export const IMPACT_LABEL: Record<AxeImpact, string> = {
 export const CHECK_LABEL: Record<DetectionPipeline, string> = {
   axe: "Rule check (axe)",
   alfa: "Rule check (Alfa)",
-  keyboard: "Keyboard check",
-  responsive: "Zoom and layout check",
-  focus: "Focus check",
-  visual: "Motion and reading-order check",
-  forms: "Form error check",
-  markup: "Page code check",
+  ...eachBrowserCheck((check) => check.label),
   semantic: "AI review",
   image: "Image text check",
   protected_image: "Image text check",

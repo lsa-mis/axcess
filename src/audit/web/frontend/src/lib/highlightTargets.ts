@@ -36,6 +36,7 @@
 
 import type { ElementPlace, ImageLocator } from "../api/types";
 import { hiddenAtLoad, withoutMotion, type HiddenAtLoad } from "../../../../rules/hidden_at_load.js";
+import { eachBrowserCheck } from "./browserChecks";
 import {
   BOX_OUT,
   CHECKED,
@@ -81,20 +82,13 @@ export type Target = {
 
 /**
  * How many characters of an element's code each browser check keeps
- * (``outerHTML.slice(0, n)`` in ``src/audit/analyzer/<check>/probe.py``).
- * The checks do not mark the cut, so without this a longer element's
- * snippet matched nothing, even where its selector named one element.
+ * (``code_kept`` in ``src/audit/analyzer/<check>/check.json``). The checks do
+ * not mark the cut, so without this a longer element's snippet matched
+ * nothing, even where its selector named one element. The form error check
+ * was once missing here, and the inspector said a long form "may not appear
+ * here", though the form is there at page load.
  */
-const SNIPPET_CUTS: Record<string, number> = {
-  focus: 300,
-  // The form error check (``forms/probe.py``, ``_COLLECT_JS``). Missing, a
-  // form longer than this matched nothing, and the inspector said it "may
-  // not appear here", though the form is there at page load.
-  forms: 600,
-  keyboard: 240,
-  responsive: 240,
-  visual: 240,
-};
+const SNIPPET_CUTS: Record<string, number | undefined> = eachBrowserCheck((check) => check.code_kept);
 
 /** The snippet length a pipeline cuts to, or null when it keeps the whole element. */
 export function snippetCutFor(pipeline: string): number | null {

@@ -36,6 +36,7 @@ import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } fro
 import { Button, Card, LinkButton, relativeTime, StatusMessage } from "./ui";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
+import { eachBrowserCheck } from "../lib/browserChecks";
 import { CLICK_THROUGH } from "../lib/labels";
 import { BOT_CHECK_NAMES } from "../lib/pageLabels";
 import {
@@ -70,16 +71,10 @@ const DOCUMENT_CHECK_COLUMN = "Document check";
 const CHECK_NAME: Record<string, string> = {
   axe: CHECK_LABEL.axe,
   alfa: CHECK_LABEL.alfa,
-  markup: CHECK_LABEL.markup,
-  keyboard: CHECK_LABEL.keyboard,
-  // The focus, motion and reading-order, and form error checks have their
-  // columns since 2026-11-30: without them a page busy in one of them read
-  // as finished but for the document check (report 96).
-  focus: CHECK_LABEL.focus,
-  visual: CHECK_LABEL.visual,
-  responsive: CHECK_LABEL.responsive,
+  // Every browser check has its column (since 2026-11-30): without one, a page
+  // busy in that check read as finished but for the document check (report 96).
+  ...eachBrowserCheck((check) => check.label),
   interaction: CLICK_THROUGH,
-  forms: CHECK_LABEL.forms,
   image: CHECK_LABEL.image,
   semantic: CHECK_LABEL.semantic,
   documents: DOCUMENT_CHECK_COLUMN,

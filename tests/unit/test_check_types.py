@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from audit import browser_checks
 from audit.db import repo
 from audit.exports import audit_report
 from audit.labels import CHECK_TYPES, PAGE_CHECK_TYPES
@@ -90,4 +91,7 @@ def test_check_names_match_the_app() -> None:
     block = text[text.index("export const CHECK_LABEL") :]
     block = block[: block.index("};")]
     app = dict(re.findall(r'^\s*(\w+): "([^"]+)",', block, re.M))
-    assert app == CHECK_LABEL
+    # The browser checks' names are one file for both (test_browser_checks.py).
+    assert "...eachBrowserCheck((check) => check.label)," in block
+    names = {key: check.label for key, check in browser_checks.every().items()}
+    assert app | names == CHECK_LABEL

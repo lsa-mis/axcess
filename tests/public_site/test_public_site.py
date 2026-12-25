@@ -162,9 +162,8 @@ def test_every_check_in_the_app_has_a_card(pages: dict[str, str]) -> None:
     # coverage/#check-<key> (MethodCoverageLedger.tsx). The form error check
     # shipped with no card, so its link landed nowhere.
     source = (ROOT / "src" / "audit" / "web" / "server.py").read_text(encoding="utf-8")
-    body = source[source.index("def _methods_used(") :]
-    body = body[: body.index("\ndef ", 1)]
-    keys = re.findall(r'"key": "([a-z_]+)"', body)
+    body = source[source.index("_CHECKED_ORDER = (") :]
+    keys = re.findall(r'"([a-z_]+)"', body[: body.index("\n)")])
     assert "forms" in keys, keys
     cov = pages["coverage/"]
     missing = [k for k in keys if f'id="check-{k}"' not in cov]

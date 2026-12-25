@@ -5,5 +5,6 @@
   "counts_tries": true,
   "older_than_its_setting": true,
   "counted_since": "method_coverage_version",
-  "seen_in_a_picture": true
+  "seen_in_a_picture": true,
+  "code_kept": 240
 }

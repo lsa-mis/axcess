@@ -1,4 +1,5 @@
 import type { HiddenCause } from "../../../../rules/hidden_at_load.js";
+import type { BrowserCheckKey } from "../lib/browserChecks";
 
 /**
  * Shared types for the /api/* surface the FastAPI backend exposes.
@@ -507,13 +508,8 @@ export interface ScanMethodCoverage {
     | "alfa"
     | "image"
     | "semantic"
-    | "keyboard"
-    | "focus"
-    | "responsive"
-    | "visual"
+    | BrowserCheckKey
     | "interaction"
-    | "forms"
-    | "markup"
     | "documents"
     | "search";
   label: string;
@@ -1206,12 +1202,7 @@ export type DetectionPipeline =
   | "image"
   | "protected_image"
   | "semantic"
-  | "keyboard"
-  | "responsive"
-  | "focus"
-  | "visual"
-  | "forms"
-  | "markup";
+  | BrowserCheckKey;
 
 export interface A11yRuleSummary {
   rule_id: string;

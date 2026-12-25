@@ -4,5 +4,6 @@
   "form_field": "skip_visual",
   "off_unless_chosen": true,
   "counted_since": "focus_visual_coverage_version",
-  "seen_in_a_picture": true
+  "seen_in_a_picture": true,
+  "code_kept": 240
 }

@@ -55,6 +55,9 @@ class CheckInfo(BaseModel):
     #: Its problems are about how the page looks, so a fix suggestion is given the
     #: occurrence's picture.
     seen_in_a_picture: bool = False
+    #: How many characters of an element's code each occurrence keeps, where the check
+    #: cuts it short. The page inspector finds a longer element by this much of it.
+    code_kept: int | None = None
 
 
 @cache

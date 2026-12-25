@@ -38,6 +38,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from audit import browser_checks
 from audit.ai.model_client import ModelEndpoint, endpoint_from_settings
 from audit.ai.state import ai_enabled
 from audit.ai.state import semantic_model as ai_semantic_model
@@ -214,6 +215,12 @@ def snapshot_from_config(
     # with its Start at. The report is listed and named by the pattern too
     # (``comparison.site_scope``).
     url, start_at = stored_address(strip_userinfo(seed_url), stored_host_pattern(config))
+    # A check's setting is absent from scans made before the check existed.
+    # Running one of them again turns it on, unless a scan must ask for it.
+    browser_checks_off: dict[str, Any] = {
+        check.form_field: not _flag(config, check.setting, default=not check.off_unless_chosen)
+        for check in browser_checks.every().values()
+    }
     settings = ScanFormSettings(
         url=url,
         start_at=start_at,
@@ -236,13 +243,8 @@ def snapshot_from_config(
         minimize_browser=_flag(config, "browser_minimized", default=False),
         scan_engine=engine,
         skip_interaction=not _flag(config, "interaction_checks_enabled", default=True),
-        skip_keyboard=not _flag(config, "keyboard_probe_enabled", default=True),
-        skip_responsive=not _flag(config, "responsive_checks_enabled", default=True),
         skip_semantic=not _flag(config, "semantic_enabled", default=False),
-        skip_focus=not _flag(config, "focus_checks_enabled", default=True),
-        # Absent from scans made before the check existed. It only reads the
-        # page, so running one of them again turns it on, as a new scan would.
-        skip_markup=not _flag(config, "markup_checks_enabled", default=True),
+        **browser_checks_off,
         # Absent from scans made before the document check; running one of
         # them again turns it on, as a new scan would.
         skip_documents=not _flag(config, "linked_files_enabled", default=True),
@@ -251,8 +253,6 @@ def snapshot_from_config(
         # an older scan, which downloaded at most 200.
         max_documents=int(_number(config, "max_documents", SCAN_DEFAULTS["max_documents"])),
         all_documents="max_documents" in config and config["max_documents"] is None,
-        skip_visual=not _flag(config, "visual_checks_enabled", default=False),
-        skip_forms=not _flag(config, "form_error_checks_enabled", default=False),
         send_empty_forms=_flag(config, "form_send_empty_forms", default=False),
         skip_rendered_storage=not _flag(config, "store_rendered_html", default=True),
         axe_level=axe_level,
@@ -384,6 +384,11 @@ def build_crawl_config(
     # ``user_agent_refusal``); otherwise the server's own name. robots.txt
     # is matched against the server's own name either way.
     chosen = chosen_user_agent(form)
+    # A form that says nothing of a check gets it, unless a scan must ask for it.
+    browser_checks_on: dict[str, Any] = {
+        check.setting: not form.get(check.form_field, check.off_unless_chosen)
+        for check in browser_checks.every().values()
+    }
     return CrawlConfig(
         seed_url=str(form["url"]).strip(),
         # Set by the caller from the address it read
@@ -442,10 +447,7 @@ def build_crawl_config(
         # just plumbs the flag through so the web form has the same
         # surface as the CLI's `--skip-semantic`.
         semantic_enabled=not bool(form.get("skip_semantic")) and ai_enabled(settings),
-        keyboard_probe_enabled=not bool(form.get("skip_keyboard")),
-        responsive_checks_enabled=not bool(form.get("skip_responsive")),
-        focus_checks_enabled=not bool(form.get("skip_focus")),
-        markup_checks_enabled=not bool(form.get("skip_markup")),
+        **browser_checks_on,
         linked_files_enabled=not bool(form.get("skip_documents")),
         # Only with the document check, which alone uses it.
         google_sign_in=bool(form.get("google_sign_in")) and not bool(form.get("skip_documents")),
@@ -458,9 +460,10 @@ def build_crawl_config(
             if form["max_documents"] is None
             else int(form["max_documents"])
         ),
-        visual_checks_enabled=not bool(form.get("skip_visual")),
-        form_error_checks_enabled=not bool(form.get("skip_forms", True)),
-        form_send_empty_forms=not bool(form.get("skip_forms", True))
-        and bool(form.get("send_empty_forms", False)),
+        # Only with the form error check, which alone uses it.
+        form_send_empty_forms=(
+            browser_checks_on[browser_checks.info("forms").setting]
+            and bool(form.get("send_empty_forms"))
+        ),
         store_rendered_html=not bool(form.get("skip_rendered_storage")),
     )

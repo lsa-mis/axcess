@@ -1,0 +1,159 @@
+"""Every browser check is the same in every place that must know it.
+
+A check is a folder in ``audit.analyzer``: ``check.py`` runs it, ``check.json``
+and ``report.yaml`` say everything else. Most places read those. A few hold a
+typed line for each check (the scan's settings, the New scan form, the command),
+and one that was forgotten there failed without a word: the form error check was
+once missing from the audit report, and a check left out of the command could not
+be turned off there.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import re
+from pathlib import Path
+from typing import Any, ClassVar, Self
+
+import pytest
+from pydantic import ValidationError
+
+import audit
+from audit import browser_checks, check_log
+from audit.actions.catalogue import ScanChoices
+from audit.analyzer import page_checks
+from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Setup, Visit
+from audit.analyzer.focus.probe import MAX_FOCUSABLE
+from audit.crawler.orchestrator import CrawlConfig
+from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
+from audit.web import server
+from audit.web.scan_settings import ScanFormSettings
+
+SRC = Path(audit.__file__).resolve().parent
+ANALYZER = SRC / "analyzer"
+FRONTEND = SRC / "web/frontend/src"
+
+EVERY = browser_checks.every()
+
+
+def _keys(order: page_checks.Order) -> list[str]:
+    return [check.key for check in order]
+
+
+def test_every_check_folder_is_listed_and_has_its_three_files() -> None:
+    for name in ("check.py", "check.json", "report.yaml"):
+        folders = {path.parent.name for path in ANALYZER.glob(f"*/{name}")}
+        assert folders == set(browser_checks.KEYS), name
+
+
+def test_every_check_runs_on_the_page_and_in_a_page_state() -> None:
+    assert sorted(_keys(page_checks.CHECKS)) == sorted(browser_checks.KEYS)
+    states = _keys(page_checks.WHILE_OPEN) + _keys(page_checks.OPENED_AGAIN)
+    assert sorted(states) == sorted(browser_checks.KEYS)
+    for check in page_checks.CHECKS:
+        assert check.__module__ == f"audit.analyzer.{check.key}.check"
+
+
+@pytest.mark.parametrize("key", browser_checks.KEYS)
+def test_every_check_can_be_turned_off_everywhere(key: str) -> None:
+    check = EVERY[key]
+    settings = {f.name: f for f in dataclasses.fields(CrawlConfig)}
+    assert settings[check.setting].type == "bool"
+    assert check.form_field in ScanFormSettings.model_fields
+    assert check.form_field in server.LocalLoginScanRequest.model_fields
+    assert check.form_field in SCAN_DEFAULTS
+    assert check.form_field in SIGN_IN_DEFAULTS
+    options = {option.serialization_alias for option in ScanChoices.model_fields.values()}
+    assert check.form_field in options
+    # The scan's settings and the sign-in scan's; then the list that compares the
+    # form with the defaults, the switch, and what a sign-in scan sends.
+    typed = re.compile(rf"\b{check.form_field}\b")
+    assert len(typed.findall((FRONTEND / "api/types.ts").read_text("utf-8"))) >= 2
+    policy = (FRONTEND / "components/newScan/scanPolicy.ts").read_text("utf-8")
+    for line in (f'  "{check.form_field}",', f'field: "{check.form_field}"'):
+        assert line in policy
+    assert f"{check.form_field}: settings.{check.form_field}," in policy
+
+
+def test_the_app_has_every_check_in_the_same_order() -> None:
+    source = (FRONTEND / "lib/browserChecks.ts").read_text("utf-8")
+    match = re.search(r"const CHECKS = \{([^}]+)\}", source)
+    assert match
+    assert tuple(re.findall(r"\w+", match[1])) == browser_checks.KEYS
+
+
+def test_what_was_checked_has_a_place_for_every_check() -> None:
+    assert set(browser_checks.KEYS) <= set(server._CHECKED_ORDER)
+
+
+@pytest.mark.parametrize("key", browser_checks.KEYS)
+def test_a_checks_words_are_about_rules_it_has(key: str) -> None:
+    base = vars(importlib.import_module(f"audit.analyzer.{key}.base"))
+    rules = {value for name, value in base.items() if name.startswith("RULE_")}
+    assert set(browser_checks.words(key).rules) <= rules
+
+
+def test_an_older_record_needs_words() -> None:
+    words = browser_checks.words("focus").model_dump()
+    words["rules"] = {"focus-not-obscured": {"measured_when_it_says": "Measured:"}}
+    with pytest.raises(ValidationError, match="older_record is missing"):
+        browser_checks.CheckWords.model_validate(words)
+
+
+def test_the_focus_checks_limit_is_the_one_it_has() -> None:
+    assert f"up to {MAX_FOCUSABLE} controls" in browser_checks.words("focus").checked.limit
+
+
+@pytest.mark.parametrize("key", [key for key, check in EVERY.items() if check.code_kept])
+def test_the_length_of_code_kept_is_the_one_the_check_cuts_at(key: str) -> None:
+    """The page inspector finds an element by as much of its code as the check kept."""
+    probe = (ANALYZER / key / "probe.py").read_text("utf-8")
+    cuts = re.findall(r"outerHTML(?: \|\| '')?\)?\.slice\(0, (\d+)\)", probe)
+    assert {int(cut) for cut in cuts} == {EVERY[key].code_kept}
+
+
+def test_the_packaged_app_takes_every_checks_files() -> None:
+    spec = (SRC.parents[1] / "desktop/backend.spec").read_text("utf-8")
+    assert 'for name in ("check.json", "report.yaml")' in spec
+
+
+class _Page:
+    url = "https://x.test/account"
+
+
+class _Fails(BrowserCheck):
+    key: ClassVar[str] = "keyboard"
+
+    @classmethod
+    def build(cls, setup: Setup) -> Self:
+        return cls()
+
+    async def run(self, page: Any, visit: Visit) -> CheckResult:
+        raise RuntimeError("the page says: secret")
+
+
+class _Works(_Fails):
+    key: ClassVar[str] = "focus"
+
+    async def run(self, page: Any, visit: Visit) -> CheckResult:
+        return CheckResult(answered=(PAGES,))
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_a_check_that_fails_costs_the_page_only_that_check(
+    monkeypatch: pytest.MonkeyPatch, private: bool
+) -> None:
+    logged: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(check_log, "not_run", lambda key, **said: logged.append((key, said)))
+    on_page = page_checks.ChecksOnPage(page_checks.by_key(_Fails(), _Works()), private=private)
+
+    for check in on_page.checks.values():
+        await on_page.run(_Page(), check)  # type: ignore[arg-type]
+
+    assert set(on_page.results) == {"focus"}
+    [(key, said)] = logged
+    assert key == "keyboard"
+    # A sign-in scan's log says nothing the page wrote, and not which page it was.
+    assert (said["url"] is None) is private
+    assert ("secret" in said["reason"]) is not private
