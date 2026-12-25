@@ -53,6 +53,7 @@ _KINDS = (
     ("focus", "focus-order-positive-tabindex", "2.4.3", "failed"),
     ("focus", "focus-not-obscured", "2.4.11", "failed"),
     ("visual", "visual-motion-no-pause", "2.2.2", "failed"),
+    ("visual", "visual-motion-no-pause-unclear", "2.2.2", "failed"),
     ("visual", "visual-meaningful-sequence", "1.3.2", "failed"),
     _LINK_PURPOSE,
     ("protected_image", "protected-image-of-text", "1.4.5", "failed"),

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import os
 import re
 import sqlite3
@@ -35,6 +34,7 @@ from audit.analyzer.forms import probe as forms_probe
 from audit.crawler.orchestrator import CrawlConfig, run_crawl
 
 from .form_error_pages import PAGES, RealForm
+from .scoring import upper_95
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("AXCESS_REAL_PAGES") != "1",
@@ -59,20 +59,6 @@ def _config(url: str, *, send: bool) -> CrawlConfig:
     )
 
 
-def _upper_95(errors: int, n: int) -> float | None:
-    """One-sided 95% upper bound on a rate seen ``errors`` times in ``n``
-    (Clopper-Pearson for zero; Wilson otherwise)."""
-    if n == 0:
-        return None
-    if errors == 0:
-        return 1 - 0.05 ** (1 / n)
-    z = 1.645
-    p = errors / n
-    centre = p + z * z / (2 * n)
-    spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return min(1.0, (centre + spread) / (1 + z * z / n))
-
-
 def score(rows: list[dict[str, Any]]) -> dict[str, Any]:
     scored = [r for r in rows if r["expected"] != "disputed" and r["predicted"] != "not found"]
     tp = sum(r["expected"] == "fail" and r["predicted"] == "fail" for r in scored)
@@ -85,7 +71,7 @@ def score(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "fp": fp,
         "fn": fn,
         "precision": tp / (tp + fp) if tp + fp else None,
-        "false_discovery_upper_95": _upper_95(fp, tp + fp),
+        "false_discovery_upper_95": upper_95(fp, tp + fp),
         "recall": tp / (tp + fn) if tp + fn else None,
         "not_found": [r["id"] for r in rows if r["predicted"] == "not found"],
         "confusion": dict(Counter(f"{r['expected']} -> {r['predicted']}" for r in rows)),

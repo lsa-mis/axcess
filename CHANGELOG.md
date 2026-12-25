@@ -728,6 +728,23 @@ merge.
   checked. Before, a check that failed on every page looked like one that found
   nothing. In reports you already have, the first two say Not recorded, beside
   what they found. **Compare reports** uses these counts.
+- Motion check: a video that plays by itself is no longer reported when it has a
+  pause button of its own: one that says pause or stop, that people can see and
+  the Tab key can reach, on or beside the video. Before, Axcess recognized only
+  the browser's own video controls, so a page that did it right was reported.
+- Motion check: when something on the page may pause a video or stop a sound,
+  and Axcess cannot tell, the result is now marked Not sure and names it. For
+  example, a pause button that works with the mouse, but that the Tab key does
+  not reach.
+- Motion check: a sound that plays by itself is no longer reported when a volume
+  slider is linked to it in the page code (`aria-controls`).
+- Motion check: a video at the top of a long page is no longer missed. The
+  keyboard check runs first and leaves the page scrolled down, and the browser
+  stops a silent video that is out of view. The check now looks from the top.
+- Motion check: of two videos on one page, each now has its own element locator.
+  Before, both could be called "video", so only one was reported. It also no
+  longer misses a video that starts again from the beginning just while Axcess
+  measures it.
 - Inspector: a form the form error check flagged is now outlined in the
   page copy. For a form with long code, it said the form "may not appear
   here", though the form is on the page from the start.

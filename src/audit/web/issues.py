@@ -47,6 +47,7 @@ import yaml
 from audit.analyzer.alfa_evidence import humanize_target
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
+from audit.analyzer.visual import base as visual_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
 from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
@@ -107,8 +108,9 @@ _MEASURED_RULES: frozenset[tuple[str, str]] = frozenset(
         ("keyboard", "keyboard-trap-stuck"),
         ("responsive", "responsive-reflow-overflow"),
         ("focus", "focus-order-positive-tabindex"),
-        ("visual", "visual-motion-no-pause"),
-        ("visual", "visual-autoplay-audio-no-control"),
+        # Not their "unclear" twins: there, a person must press a button first.
+        ("visual", visual_base.RULE_MOTION_NO_PAUSE),
+        ("visual", visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL),
     }
 )
 
@@ -1548,13 +1550,20 @@ def _axe_issue_rows(
                     "Check by hand that the media starts on its own and keeps playing.",
                     "Scan again with Check motion and animation turned on to measure playback.",
                 )
-            elif raw_rule_id == "visual-autoplay-audio-no-control":
+            elif raw_rule_id in visual_base.UNCLEAR_TITLES:
+                own_title = visual_base.UNCLEAR_TITLES[raw_rule_id]
+                evidence_summary = (
+                    "It was measured playing on its own. Axcess found a control that may stop "
+                    "it, but could not tell without pressing it. A person presses it to find "
+                    "out."
+                )
+            elif raw_rule_id == visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL:
                 default_title = "Automatically playing audio may lack a usable control"
                 evidence_summary = (
                     "Sound played on its own, and Axcess found no control to pause or stop it. "
                     "Check by hand for a control Axcess could not see."
                 )
-            elif raw_rule_id == "visual-motion-no-pause":
+            elif raw_rule_id == visual_base.RULE_MOTION_NO_PAUSE:
                 default_title = "Moving content may lack pause, stop, or hide controls"
                 evidence_summary = (
                     "Content was measured moving on its own. A person must check how long it "
@@ -1762,7 +1771,7 @@ def _review_lane(
         return "informational"
     if (
         pipeline == "visual"
-        and rule_id == "visual-motion-no-pause"
+        and rule_id == visual_base.RULE_MOTION_NO_PAUSE
         and not wrote("Runtime playback measurement:")
     ):
         return "informational"

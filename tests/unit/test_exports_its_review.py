@@ -547,6 +547,7 @@ def test_severity_list_names_real_issue_types_once() -> None:
         ("alfa:sia-r14:cant_tell", "4  Critical"),
         ("axe:color-contrast:cant_tell", "3  Major"),
         ("keyboard:keyboard-trap-stuck", "5  Blocker"),
+        ("visual:visual-autoplay-audio-no-control-unclear", "5  Blocker"),
         ("semantic:2.4.4", "4  Critical"),
         ("axe:page-has-heading-one", "4  Critical"),  # best practice, listed
         ("axe:region", "4  Critical"),  # best practice, listed
@@ -572,6 +573,7 @@ def test_a_rules_outcome_does_not_change_its_severity(issue_key: str, expected: 
     [
         "axe:target-size",
         "visual:visual-motion-no-pause",
+        "visual:visual-motion-no-pause-unclear",
         "axe:avoid-inline-spacing",
         "responsive:responsive-reflow-overflow",
     ],
