@@ -9,8 +9,9 @@ import pytest
 
 from audit.db.repo import normalize_status_rationale
 from audit.exports import redaction as download
-from audit.occurrence_reviews import normalize_notes
+from audit.occurrence_reviews import normalize_notes, normalize_title
 from audit.protected import redaction as model
+from audit.protected.egress import _SENSITIVE_QUERY_KEYS as REFUSED_BY_THE_GUARD
 from audit.suggest.context import safe_markup
 
 # What each redactor writes in a link where a secret was.
@@ -75,6 +76,26 @@ both_redactors = pytest.mark.parametrize(
         ("/login?next=%252Fme%253Ftoken%253Dabc", "/login?next=%252Fme%253Ftoken%253D{}"),
         ("/go/%2Fme%3Ftoken%3Dabc/end", "/go/%2Fme%3Ftoken%3D{}/end"),
         ("/page;jsessionid=0A1B?tab=1", "/page;jsessionid={}?tab=1"),
+        # The code in a link that opens a private file, by the name it has at Azure,
+        # Amazon, Google storage, Canvas, OneDrive, Google Drive and Dropbox. The codes
+        # are short here, so only the name can tell what they are.
+        ("/a.pdf?sv=2024&sig=aB%2B1%3D&se=2027", "/a.pdf?sv=2024&sig={}&se=2027"),
+        (
+            "/a.pdf?X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=0a1b",
+            "/a.pdf?X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature={}",
+        ),
+        (
+            "/a.pdf?X-Goog-Expires=60&X-Goog-Signature=0a1b",
+            "/a.pdf?X-Goog-Expires=60&X-Goog-Signature={}",
+        ),
+        ("/files/1/download?verifier=aB1&wrap=1", "/files/1/download?verifier={}&wrap=1"),
+        ("/redir?resid=1%2112&authKey=%21aB1", "/redir?resid=1%2112&authKey={}"),
+        ("/file/d/1a/view?resourcekey=0-aB1", "/file/d/1a/view?resourcekey={}"),
+        ("/scl/fi/1a/a.pdf?rlkey=0a1b&dl=0", "/scl/fi/1a/a.pdf?rlkey={}&dl=0"),
+        (
+            "/view?file=https%3A%2F%2Fexample.org%2Fa.pdf%3Fse%3D2027%26sig%3DaB1&page=2",
+            "/view?file=https%3A%2F%2Fexample.org%2Fa.pdf%3Fse%3D2027%26sig%3D{}&page=2",
+        ),
         # A secret of brackets only.
         ("/me?token=()&tab=1", "/me?token={}&tab=1"),
         # An "&" of element code, escaped again each time the code was copied.
@@ -119,6 +140,8 @@ def test_both_redactors_hide_the_same_in_a_link(
         "/go/https://example.org:8080/@name/post",
         "/search?q=women%27s+health&page=2",
         "/list?ids[]=1&ids[]=2&sort=&&next=/me,2:a%2Fb%2B%c3%a9&all",
+        # Names that are only close to the name of a secret.
+        "/list?design=1&signal=2&signed=3&key=4&keyword=5&resource=6&authuser=0&verified=7",
         "/wiki/Page_(help)",
     ],
 )
@@ -128,6 +151,22 @@ def test_a_harmless_link_stays_as_it_is(redactor: ModuleType, marker: str, link:
     assert redactor.redact_text(f"See https://example.com{link} now.") == (
         f"See https://example.com{link} now."
     )
+
+
+@both_redactors
+def test_what_a_sign_in_scan_takes_for_a_secret_is_hidden(
+    redactor: ModuleType, marker: str
+) -> None:
+    """The guard of a sign-in scan has its own list of names, for the links it does not open.
+
+    It also has these five, which many sites use for something harmless. A new name there
+    needs a decision here: until 2026-12-24 "sig" and "X-Amz-Signature" were only there.
+    """
+    link = "https://example.com/a.pdf?{}=0a1b&tab=2"
+    shown = {
+        name for name in REFUSED_BY_THE_GUARD if "0a1b" in redactor.redact_url(link.format(name))
+    }
+    assert shown == {"key", "relaystate", "sid", "state", "ticket"}
 
 
 @both_redactors
@@ -449,6 +488,23 @@ def test_a_saved_note_or_reason_has_no_secret_from_a_link() -> None:
     safe = text.format("%3Credacted%3E")
     assert normalize_notes(text.format("abc")) == safe
     assert normalize_status_rationale("accepted_risk", text.format("abc")) == safe
+
+
+def test_a_link_to_a_file_in_a_saved_note_still_opens_the_file() -> None:
+    """A person put it there on purpose. Only what leaves Axcess redacted is without its code."""
+    note = "See https://www.dropbox.com/a.mov?rlkey=0a1b&dl=0 at 0:30."
+    assert normalize_notes(note) == note
+    assert normalize_title(note) == note
+    assert normalize_status_rationale("accepted_risk", note) == note
+    assert download.redact_text(note) == note.replace("0a1b", "[redacted]")
+    assert model.redact_text(note) == note.replace("0a1b", "%3Credacted%3E")
+
+
+def test_only_in_a_link_is_the_name_of_such_a_code_a_secret() -> None:
+    """Some sites have an attribute with the same name, for something else."""
+    code = '<label resourcekey="plTitle" data-verifier="yes">Title</label>'
+    assert download.redact_text(code) == code
+    assert safe_markup(code) == code
 
 
 @both_redactors

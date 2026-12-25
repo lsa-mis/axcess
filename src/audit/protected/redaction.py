@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
@@ -118,6 +119,8 @@ def _redact_patterns(text: str) -> str:
 _LINKS = SecretsInLinks(
     marker=quote(REDACTED_VALUE), is_secret=is_sensitive_key, hide_patterns=_redact_patterns
 )
+#: The same for what a person writes.
+_LINKS_IN_A_NOTE = replace(_LINKS, file_codes=False)
 
 
 def _redact_query_part(part: str) -> str:
@@ -178,26 +181,37 @@ def redact_page_link(value: str) -> str:
     return redact_url(page) + redact_url(mark + place)
 
 
-def _redact_plain(text: str) -> str:
-    """Redact links, then auth values and direct identifiers, in text that is not code."""
+def redact_text(value: str) -> str:
+    """Redact common auth values, URLs, and direct identifiers from text."""
+
+    return _redact_text(value, _LINKS)
+
+
+def redact_note(value: str) -> str:
+    """The same for what a person writes, such as their notes about an issue.
+
+    The code in a link to a file stays, because the person wants the file to open. A
+    redacted download hides it.
+    """
+
+    return _redact_text(value, _LINKS_IN_A_NOTE)
+
+
+def _redact_text(value: str, links: SecretsInLinks) -> str:
+    """Element code comes first: only its attribute tells that "/reset?token=..."
+    is a link, and a marker in it could hide where the attribute ends.
+    """
 
     def own_steps(text: str) -> str:
         return _redact_patterns(_URL_PATTERN.sub(lambda link: _redact_url_parts(link[0]), text))
 
-    return _LINKS.in_text(text, own_steps)
-
-
-def redact_text(value: str) -> str:
-    """Redact common auth values, URLs, and direct identifiers from text.
-
-    Element code comes first: only its attribute tells that "/reset?token=..."
-    is a link, and a marker in it could hide where the attribute ends.
-    """
+    def in_plain(text: str) -> str:
+        return links.in_text(text, own_steps)
 
     def in_attribute(name: str, item: str) -> str | None:
-        return _LINKS.in_attribute(name, item, _redact_url_parts)
+        return links.in_attribute(name, item, _redact_url_parts)
 
-    return _redact_plain(each_attribute(value, in_attribute, _redact_plain))
+    return in_plain(each_attribute(value, in_attribute, in_plain))
 
 
 def contains_auth_material(value: str) -> bool:

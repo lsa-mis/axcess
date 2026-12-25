@@ -3,7 +3,8 @@
 A link can hold a secret in more places than its own query: the password of an
 address inside it ("?next=https://me:secret@..."), a session in its path
 ("/page;jsessionid=..."), or the token of an address that is a value of this one,
-encoded once or more often ("?next=%2Freset%3Ftoken%3D...").
+encoded once or more often ("?next=%2Freset%3Ftoken%3D..."). It can also be the code
+that opens a private file, as in "?sig=...".
 
 Two redactors share this rule. Each has a marker, patterns for private details
 such as email addresses, and first steps of its own:
@@ -142,6 +143,12 @@ _NAME_IN_ADDRESS = re.compile(
     r"((?:[^%?#&;/=]++|%(?!(?:25)*(?:3F|23|26|3B|2F|3D)))*+)"
     r"(?:=|%(?:25)*3D)",
     re.IGNORECASE,
+)
+# The name of a code that opens a private file for anyone who has the link: "sig"
+# (Azure), "X-Amz-Signature" (Amazon), "X-Goog-Signature" (Google storage), "verifier"
+# (Canvas), "authkey" (OneDrive), "resourcekey" (Google Drive), "rlkey" (Dropbox).
+_FILE_CODE = re.compile(
+    r"(?:^|[_-])(?:sig|signature|verifier|authkey|resourcekey|rlkey)(?:$|[_-])", re.IGNORECASE
 )
 # The "%" of a text that was encoded more than once.
 _NESTED_PERCENT = re.compile(r"%(?:25)+")
@@ -291,6 +298,8 @@ class SecretsInLinks:
     is_secret: Callable[[str], bool]
     #: The redactor's patterns for private details in a text.
     hide_patterns: Callable[[str], str]
+    #: Whether the code that opens a private file is a secret, too.
+    file_codes: bool = True
 
     def in_url(self, url: str, own_steps: Callable[[str], str]) -> str:
         """A link without the secrets in it. ``own_steps`` are the redactor's, for one link."""
@@ -350,7 +359,7 @@ class SecretsInLinks:
 
         for inner in _NAME_IN_ADDRESS.finditer(part):
             named = _NESTED_PERCENT.sub("%", inner[1])
-            if self.is_secret(named) and not _nothing_left(part[inner.end() :]):
+            if self._names_a_secret(named) and not _nothing_left(part[inner.end() :]):
                 part = part[: inner.end()] + self.marker
                 break
         name, sep, value = part.partition("=")
@@ -361,6 +370,12 @@ class SecretsInLinks:
         if sep and (has_user(value) or self._is_private(_decoded(value))):
             return f"{name}={self.marker}"
         return part
+
+    def _names_a_secret(self, name: str) -> bool:
+        """Whether a value of this name signs someone in, or opens a file."""
+
+        is_file_code = _FILE_CODE.search(unquote(name)) is not None
+        return self.is_secret(name) or (self.file_codes and is_file_code)
 
     def _is_private(self, value: str) -> bool:
         """Whether a decoded value has a private detail in it."""
