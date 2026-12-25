@@ -132,6 +132,9 @@ other Asana project on behalf of this repo.
   A page as its server sent it goes through its `as_utf_8` once, before
   anything reads it. Give any other reader of a saved page its `as_text`,
   never the bytes: the page can still name the encoding it had before.
+  An older report can hold a page as its server sent it. Two places read
+  such a page in their own way, and say why: `_own_addresses` in
+  `image_addresses.py` and `_decode_stored_html` in `page_inspector.py`.
 - `src/audit/image_addresses.py` gives an image the address its own page has
   for it (`page_images.src_url`, migration 0054). `images` keeps a file once
   for every report, so `images.src_url_canonical` is where some scan first

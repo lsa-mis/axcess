@@ -54,10 +54,10 @@ def css_in_turn(root: HTMLParser | Node, *selectors: str) -> list[Node]:
 def find_by_id(root: HTMLParser | Node, element_id: str) -> Node | None:
     """The first element whose id is exactly ``element_id``.
 
-    Not ``#id``: Lexbor ignores case there, and cannot read an id such as
-    React's ``:r1:`` or one with an accented letter.
+    Not ``#id``: on a page without a doctype that ignores case, and an id such as
+    React's ``:r1:`` is an error there.
     """
-    quoted = element_id.replace("\\", "\\\\").replace('"', '\\"')
+    quoted = re.sub(r'[\\"\n\r\f]', lambda sign: f"\\{ord(sign[0]):x} ", element_id)
     return root.css_first(f'[id="{quoted}"]')
 
 

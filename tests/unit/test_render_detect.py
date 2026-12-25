@@ -41,6 +41,13 @@ def test_next_data_with_hydrated_root_is_not_flagged() -> None:
     assert is_js_only(_html(body)) is False
 
 
+def test_an_empty_mount_is_found_as_the_app_finds_it() -> None:
+    # Vue's "#app" ignores case on a page without a doctype, as in any browser.
+    filler = "".join(f"<div>{i}</div>" for i in range(30))
+    body = f'<div id="App"></div>{filler}<script>window.__INITIAL_STATE__ = {{}}</script>'
+    assert is_js_only(f"<html><body>{body}</body></html>".encode()) is True
+
+
 def test_challenge_response_cloudflare_interstitial() -> None:
     body = b"<html><head><title>Just a moment...</title></head></html>"
     assert is_challenge_response(403, body) is True

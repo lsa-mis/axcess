@@ -441,7 +441,8 @@ def test_matches_are_listed_selector_by_selector() -> None:
 
 
 @pytest.mark.parametrize(
-    "element_id", ["main", ":r1:", "1st", "a.b", "a/b", "\u00e9t\u00e9", 'say"hi"', "a\\b"]
+    "element_id",
+    ["main", ":r1:", "1st", "a.b", "a/b", "\u00e9t\u00e9", 'say"hi"', "a\\b", "a\nb", "a\fb"],
 )
 def test_an_element_is_found_by_its_exact_id(element_id: str) -> None:
     tree = HTMLParser(
