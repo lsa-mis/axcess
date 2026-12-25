@@ -604,6 +604,8 @@ merge.
   included while the vision model is off, because it cannot run without it.
 - New scan: when Rule check (Alfa) is not available, the message says what to
   do. In the desktop app, that is to install Axcess again.
+- New scan: with **Open but minimized** on a Mac, each scan window shows once as
+  the scan starts. It showed twice.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
