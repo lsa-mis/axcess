@@ -356,24 +356,24 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    session, and requires a new manual sign-in before any continuation.
 
    The run goes on without a page that is too large, crashes, stops answering,
-   answers with an error, or is a file that the browser shows, such as a PDF at an
-   address that does not name it. It also goes on without Alfa on a page where Alfa
-   cannot run, and without AI help when the auditor's computer has no local AI
-   service. The same goes when that service gives no usable answer about an image:
-   it is not running, does not have the model, takes too long, or answers in another
-   form. The report, its redacted summary and the companion's last message count
-   these pages for each reason. They never name one.
+   answers with an error, or is a file at an address that does not name it, whether
+   the browser shows that file or downloads it. It also goes on without Alfa on a
+   page where Alfa cannot run, and without AI help when the auditor's computer has
+   no local AI service. The same goes when that service gives no usable answer about
+   an image: it is not running, does not have the model, takes too long, or answers
+   in another form. The report, its redacted summary and the companion's last
+   message count these pages for each reason. They also count what the crawl leaves
+   out: pages behind links such as Sign out, and documents. They never name one.
 
    After a new sign-in the run starts over at the first page and comes to the same
-   pages again. So the report counts the pages that could not be checked in the
-   latest run only, and the companion's last message is about its own run. A page
-   counts once, with its first result, however many addresses lead to it. Only a page
-   that is too large, crashes or stops answering counts for each address, because the
-   companion does not learn where that address led.
+   pages again. So the report counts the pages and documents that could not be
+   checked in the latest run only, and the companion's last message is about its own
+   run. A page counts once, with its first result, however many addresses lead to it.
+   Only a page that is too large, crashes or stops answering counts for each address,
+   because the companion does not learn where that address led.
 
    Every other page that does not load counts as an ended sign-in, and stops the
-   run. That includes a file that the browser downloads from an address that does
-   not name it. An address that names a document is not opened at all.
+   run. That includes a page that takes too long to load.
 7. Review the protected report through the proxy-authorized UI. Public list,
    token-only, normal export, diff, MCP/chat, webhook, and external-model paths
    must not be used for protected evidence. After a report is completed and
@@ -445,8 +445,15 @@ The companion leaves out every link that the app's own scans leave out
 (`url_policy.link_refusal`): an address with `/logout`, `/sign-out`, `/delete`,
 `/remove` or the like in it, and one that names a document, such as a PDF or a
 Word file. `blocked_url_patterns` and `excluded_scopes` in the work item can add
-to these, and cannot take any away. A link that changes something under another
-word, such as `?action=delete`, is still opened.
+to these, and cannot take any away. The rule sees only the address in the link. So
+a link that changes something under another word, such as `?action=delete`, is still
+opened, and so is one that redirects to a page on the list. Both are true of the
+app's own scans too.
+
+The companion tells the service of each link that it leaves out, once in a run and
+without the address (`PAGE_BLOCKED` and `DOCUMENT_NOT_OPENED` in `CompanionEvent`).
+A document counts wherever it is, as in the Documents tab of the app's own reports.
+A page outside the crawl scope does not count: it is no part of the scan.
 
 The companion takes an anchor such as `#contact` off every page address before it
 checks it, and never keeps it, because a sign-in can leave a token there. A route

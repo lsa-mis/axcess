@@ -489,7 +489,8 @@ class ProtectedAuditEvent(BaseModel):
 #: ``url_policy.link_refusal`` names. One from before opens delete links as the
 #: person who signed in. It sends no number, so it gets no work.
 #: 3 (2026-12-24): ``PAGE_ERROR``, ``PAGE_NOT_HTML`` and ``ai_unanswered``.
-COMPANION_VERSION = 3
+#: 4 (2026-12-24): ``PAGE_BLOCKED`` and ``DOCUMENT_NOT_OPENED``.
+COMPANION_VERSION = 4
 COMPANION_VERSION_HEADER = "X-Axcess-Companion-Version"
 
 
@@ -526,9 +527,13 @@ class CompanionEvent(Enum):
     PAGE_GIVEN_UP = ("companion.page_skipped", None, {"reason": "page_stopped_answering"})
     #: The site answered with an error, such as "not found".
     PAGE_ERROR = ("companion.page_skipped", None, {"reason": "error_status"})
-    #: A file that the browser shows, such as a PDF. Its address did not name it,
-    #: or the companion would not have opened it (``url_policy.link_refusal``).
+    #: A file, which the browser shows (a PDF) or starts to download. Its address
+    #: did not name it, or the companion would not have opened it.
     PAGE_NOT_HTML = ("companion.page_skipped", None, {"reason": "not_html"})
+    #: Links that the companion did not open (``url_policy.link_refusal``): one
+    #: that no scan follows, such as "Sign out", and one to a document.
+    PAGE_BLOCKED = ("companion.page_skipped", None, {"reason": "blocklist"})
+    DOCUMENT_NOT_OPENED = ("companion.document_skipped", None)
     ALFA_UNAVAILABLE = ("companion.alfa_unavailable", None, {"page": "omitted"})
     AI_NOT_ON_THIS_COMPUTER = ("companion.local_ai_disabled", None, {"reason": "loopback_required"})
     AI_SOCKET_MISSING = ("companion.local_ai_disabled", None, {"reason": "socket_unavailable"})
@@ -559,6 +564,8 @@ class ProtectedLeftOut(BaseModel):
 
     #: Pages that could not be checked, for each reason that an event can give.
     pages: dict[str, int]
+    #: Documents that the pages link to. A hosted scan does not check them.
+    documents: int
     #: Pages that were checked, but not by Alfa.
     pages_without_alfa: int
     #: Pages whose images were checked without AI help, and why.
@@ -582,6 +589,7 @@ class ProtectedLeftOut(BaseModel):
                 for event in CompanionEvent
                 if event.event_type == "companion.page_skipped"
             },
+            documents=sent[CompanionEvent.DOCUMENT_NOT_OPENED],
             pages_without_alfa=sent[CompanionEvent.ALFA_UNAVAILABLE],
             pages_without_ai=sent[CompanionEvent.PAGE_INDEXED] if ai_off else 0,
             ai_off_reason=ai_off.reason if ai_off else None,

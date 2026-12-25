@@ -774,7 +774,8 @@ export type ProtectedPageLeftOutReason =
   | "rendered_content_too_large"
   | "page_stopped_answering"
   | "error_status"
-  | "not_html";
+  | "not_html"
+  | "blocklist";
 
 /** Why its image text check had no AI help. */
 export type ProtectedAiOffReason = "socket_unavailable" | "loopback_required";
@@ -782,6 +783,8 @@ export type ProtectedAiOffReason = "socket_unavailable" | "loopback_required";
 /** What a hosted sign-in scan could not check (`ProtectedLeftOut` in the same file): counts and fixed reasons only. */
 export interface ProtectedLeftOut {
   pages: Record<ProtectedPageLeftOutReason, number>;
+  /** Documents that the pages link to. A hosted scan does not check them. */
+  documents: number;
   /** Pages that were checked, but not by Alfa. */
   pages_without_alfa: number;
   /** Pages whose images were checked without AI help, and why. */

@@ -17,7 +17,7 @@ import pytest
 
 from audit.crawler import scan_browser
 from audit.crawler.fetcher import FetchError
-from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.js_fetcher import DownloadStartedError, JsFetcher
 from audit.protected.egress import ScanAddressRule
 
 _AUTH = "Basic " + base64.b64encode(b"user:pass").decode()
@@ -31,6 +31,8 @@ class _Site:
         self.redirects: dict[str, str] = {}
         #: Paths answered with this status and no content.
         self.empty: dict[str, int] = {}
+        #: Paths answered with this status and a file, which a browser downloads.
+        self.files: dict[str, int] = {}
         self.needs_password = False
         self.hits: list[str] = []
         site = self
@@ -48,6 +50,13 @@ class _Site:
                     self.send_response(site.empty[self.path])
                     self.send_header("Content-Length", "0")
                     self.end_headers()
+                    return
+                if self.path in site.files:
+                    self.send_response(site.files[self.path])
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", "4")
+                    self.end_headers()
+                    self.wfile.write(b"file")
                     return
                 if self.path in site.redirects:
                     self.send_response(302)
@@ -178,14 +187,16 @@ async def test_a_start_address_password_still_signs_in(
 
 
 @pytest.mark.parametrize("status", [404, 500])
-async def test_an_error_answer_with_no_content_keeps_its_status(
-    sites: tuple[_Site, _Site], status: int
+@pytest.mark.parametrize("sent", ["empty", "files"])
+async def test_an_error_answer_with_no_page_keeps_its_status(
+    sites: tuple[_Site, _Site], status: int, sent: str
 ) -> None:
-    """The full Chromium shows its own error page then, and Playwright says
-    the load failed (found 2026-12-16). The browser's page is not the site's."""
+    """For one with no content the full Chromium shows its own error page, and
+    Playwright says the load failed (found 2026-12-16). The browser's page is not
+    the site's. For one with a file, Playwright says that a download starts."""
     _, private = sites
     private.redirects["/old"] = "/gone"
-    private.empty["/gone"] = status
+    getattr(private, sent)["/gone"] = status
     async with JsFetcher(
         user_agent="test", address_rule=ScanAddressRule(private.url), idle_timeout_ms=1000
     ) as fetcher:
@@ -196,6 +207,21 @@ async def test_an_error_answer_with_no_content_keeps_its_status(
     assert (redirected.status_code, redirected.url) == (status, f"{private.url}/gone")
 
 
+@pytest.mark.parametrize("address", ["/file", "/moved", "/starts-one"])
+async def test_an_address_that_starts_a_download_has_an_error_of_its_own(
+    sites: tuple[_Site, _Site], address: str
+) -> None:
+    """A hosted sign-in scan takes every other failed load for an ended sign-in."""
+    _, private = sites
+    private.files["/file"] = 200
+    private.redirects["/moved"] = "/file"
+    private.pages["/starts-one"] = "<h1>Your file</h1><script>location = '/file'</script>"
+    async with JsFetcher(user_agent="test", nav_timeout_ms=3000) as fetcher:
+        with pytest.raises(DownloadStartedError) as started:
+            await fetcher.fetch(private.url + address)
+    assert started.value.file_url == f"{private.url}/file"
+
+
 async def test_a_site_that_does_not_answer_is_still_a_failed_load(
     sites: tuple[_Site, _Site],
 ) -> None:
@@ -204,5 +230,6 @@ async def test_a_site_that_does_not_answer_is_still_a_failed_load(
     async with JsFetcher(
         user_agent="test", address_rule=ScanAddressRule(private.url), idle_timeout_ms=1000
     ) as fetcher:
-        with pytest.raises(FetchError):
+        with pytest.raises(FetchError) as failed:
             await fetcher.fetch(f"{private.url}/")
+    assert not isinstance(failed.value, DownloadStartedError)

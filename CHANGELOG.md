@@ -939,6 +939,10 @@ merge.
   give the number of pages for each reason, such as a page that is too large,
   Alfa that could not run, or no AI help. Before, nothing said that a page was
   missing.
+- Hosted Axcess behind a sign-in proxy: a link that starts a download no longer
+  ends the whole scan. The report counts it as a page that opened a file. The
+  report also says how many pages are behind links that a scan never follows, such
+  as Sign out, and how many documents were not checked.
 - Hosted Axcess behind a sign-in proxy: a problem with WCAG 1.4.10, 1.4.12 or
   2.4.11 no longer ends the whole scan as failed. For this, update the helper app
   too. The redacted summary now names 1.4.10 to 1.4.13 and 2.4.11 in its list of

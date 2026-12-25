@@ -106,6 +106,15 @@ export function unvisitedPagesText(counts: UnvisitedCounts | null): string | nul
  * its own.
  * Never "skipped", which sounds like a choice (docs/plain-language.md).
  *
+ * Links that the scan leaves out on purpose are here too: they are gaps like
+ * the others, and a report that says nothing about its PDFs reads as if they
+ * were checked (AGENTS.md, Interface language rule 4). "A link that a scan
+ * never follows, such as Sign out" is what a public report says too
+ * (`unvisitedPagesText`). Documents have a sentence of their own, because a
+ * document is not a page: a public report lists them on its Documents tab.
+ * Rejected: a fixed sentence without a count, which would say the same for a
+ * site with no documents and for one with hundreds.
+ *
  * Mirrored by `left_out_lines` in src/audit/labels.py, for the download and
  * for the helper app's last message.
  */
@@ -121,6 +130,12 @@ export function leftOutLines(leftOut: ProtectedLeftOut): string[] {
       named.length === 1 ? words : `${count.toLocaleString()} ${words}`,
     );
     lines.push(`${pages(total)} could not be checked: ${reasons.join(", ")}.`);
+  }
+  if (leftOut.documents > 0) {
+    const documents = leftOut.documents === 1 ? "document" : "documents";
+    lines.push(
+      `${leftOut.documents.toLocaleString()} ${documents} could not be checked: this scan checks web pages, not files such as PDF or Word.`,
+    );
   }
   if (leftOut.pages_without_alfa > 0) {
     lines.push(`${CHECK_LABEL.alfa} could not run on ${pages(leftOut.pages_without_alfa)}.`);

@@ -274,8 +274,8 @@ async def test_a_tab_that_never_closes_does_not_hold_the_scan(
 
 
 async def test_the_companion_goes_on_after_a_page_given_up() -> None:
-    """It asks for a new sign-in after every other page that does not load. After
-    this one that would not help: the next scan comes to the same page."""
+    """It asks for a new sign-in after other pages that do not load. After this
+    one that would not help: the next scan comes to the same page."""
     site = "https://app.test/"
     told: list[CompanionEvent] = []
 

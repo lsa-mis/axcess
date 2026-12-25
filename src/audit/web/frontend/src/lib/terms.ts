@@ -463,6 +463,7 @@ export const PAGE_LEFT_OUT_REASON: Record<ProtectedPageLeftOutReason, string> = 
   page_stopped_answering: "crashed or stopped answering",
   error_status: "answered with an error",
   not_html: "opened a file instead of a web page",
+  blocklist: "behind a link that a scan never follows, such as Sign out",
 };
 
 /** Why the image text check of a hosted sign-in scan had no AI help. */

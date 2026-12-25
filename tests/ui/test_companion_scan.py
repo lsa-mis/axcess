@@ -29,7 +29,7 @@ from audit import cli, labels
 from audit.analyzer.responsive.base import RULE_REFLOW, ResponsiveFinding
 from audit.config import Settings
 from audit.crawler.fetcher import FetchResult
-from audit.crawler.js_fetcher import RenderedPageTooLargeError
+from audit.crawler.js_fetcher import DownloadStartedError, RenderedPageTooLargeError
 from audit.crawler.stuck_page import PageGivenUpError
 from audit.protected import companion
 from audit.protected.local_ai import ProtectedImageAssessment
@@ -105,24 +105,32 @@ async def _scan(
     page_loader: Callable[[str], Awaitable[FetchResult]] | None = None,
     **draft: object,
 ) -> tuple[companion.CompanionCrawlStats, int]:
-    """A whole scan of six pages. Only the first and the last can be checked.
+    """A whole scan of seven pages. Only the first and the last can be checked.
 
-    "last-2" is a second address of "last", and so on. ``found`` is what the zoom
-    and layout check finds on each of the two pages that can be checked.
+    "last-2" is a second address of "last", and so on. Every page also links to
+    three pages and a document that no scan opens, and the last one to a document
+    of its own. ``found`` is what the zoom and layout check finds on each of the
+    two pages that can be checked.
     """
-    pages = b"too-large stuck missing missing-2 file file-2 last-2 last".split()
-    links = b"".join(b'<a href="%b">Go</a>' % page for page in pages)
+    pages = b"too-large stuck missing missing-2 file file-2 download download-2 last-2 last".split()
+    never_opened = b"logout delete remove handbook.docx handbook.docx#page=2".split()
+    links = b"".join(b'<a href="%b">Go</a>' % link for link in [*never_opened, *pages])
 
     async def fetch(url: str) -> FetchResult:
         url = url.removesuffix("-2")
         page = url.rpartition("/")[2]
+        if page and page.encode() not in pages:
+            pytest.fail(f"The scan opened {url}")
         if page == "too-large":
             raise RenderedPageTooLargeError
         if page == "stuck":
             raise PageGivenUpError
+        if page == "download":
+            raise DownloadStartedError("", file_url=url)
         status = 404 if page == "missing" else 200
         kind = "application/pdf" if page == "file" else "text/html"
-        return FetchResult(url, status, kind, links, None, responsive_findings=found)
+        body = links + b'<a href="form.pdf">Go</a>' if page == "last" else links
+        return FetchResult(url, status, kind, body, None, responsive_findings=found)
 
     signed_in = MagicMock(spec=companion.ManualAuthenticationSession)
     signed_in.enter_scan_mode.return_value = "https://app.example.test/secure/"
@@ -237,18 +245,29 @@ async def test_a_scan_goes_on_past_pages_that_it_cannot_keep(
     protected_client: Hosted,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stats, scan_id = await _scan(protected_client, monkeypatch)
+    """Nor does it stop at what it does not open, or at a download. Until
+    2026-12-24 a download counted as a sign-in that had ended."""
+    # One click deep: what the last page links to still counts.
+    stats, scan_id = await _scan(protected_client, monkeypatch, max_depth=1)
 
-    assert (stats.pages_indexed, sum(stats.left_out.pages.values())) == (2, 4)
+    left_out = stats.left_out
+    assert (stats.pages_indexed, sum(left_out.pages.values()), left_out.documents) == (2, 8, 2)
     assert _noted(protected_client, scan_id) == [
         ("companion.manual_authentication_started", None),
         ("companion.authenticated_crawl_started", None),
         ("companion.page_indexed", None),
+        # Each once, though every page links to them.
+        ("companion.page_skipped", "blocklist"),
+        ("companion.page_skipped", "blocklist"),
+        ("companion.page_skipped", "blocklist"),
+        ("companion.document_skipped", None),
         ("companion.page_skipped", "rendered_content_too_large"),
         ("companion.page_skipped", "page_stopped_answering"),
         ("companion.page_skipped", "error_status"),
         ("companion.page_skipped", "not_html"),
+        ("companion.page_skipped", "not_html"),
         ("companion.page_indexed", None),
+        ("companion.document_skipped", None),
         ("companion.completed", None),
     ]
 
@@ -328,6 +347,22 @@ async def test_a_scan_goes_on_when_a_page_changes_its_own_address(
     assert _noted(protected_client, scan_id)[-1] == ("companion.completed", None)
 
 
+async def test_the_page_that_the_auditor_chose_does_not_count_as_left_out(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan opens the address that they typed, also one that it would leave out
+    as a link. "Back to top" on that page is such a link, to the page itself."""
+
+    async def load(url: str) -> FetchResult:
+        return FetchResult(url, 200, "text/html", b'<a href="#top">Back to top</a>', None)
+
+    seed = "https://app.example.test/secure/items/7/remove"
+    stats, _ = await _scan(protected_client, monkeypatch, page_loader=load, seed_url=seed)
+
+    assert (stats.pages_indexed, stats.left_out.pages["blocklist"]) == (1, 0)
+
+
 async def test_a_scan_goes_on_without_its_ai_service(
     protected_client: Hosted,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -382,8 +417,11 @@ async def test_the_report_its_download_and_the_last_message_say_what_was_left_ou
     monkeypatch.setattr(companion._ProtectedBrowserCrawler, "_build_alfa", AsyncMock())
     stats, scan_id = await _scan(protected_client, monkeypatch, scan_engine="both", **no_ai_service)
     left_out = [
-        "4 pages could not be checked: 1 too large, 1 crashed or stopped answering, "
-        "1 answered with an error, 1 opened a file instead of a web page.",
+        "8 pages could not be checked: 1 too large, 1 crashed or stopped answering, "
+        "1 answered with an error, 2 opened a file instead of a web page, "
+        "3 behind a link that a scan never follows, such as Sign out.",
+        "2 documents could not be checked: "
+        "this scan checks web pages, not files such as PDF or Word.",
         "Rule check (Alfa) could not run on 2 pages.",
         "Image text check had no AI help on 2 pages: "
         "the helper app found no private AI service on its computer.",

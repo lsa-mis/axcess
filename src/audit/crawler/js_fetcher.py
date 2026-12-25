@@ -70,6 +70,7 @@ if TYPE_CHECKING:
     from playwright.async_api import (
         Browser,
         BrowserContext,
+        Download,
         FloatRect,
         HttpCredentials,
         Page,
@@ -422,6 +423,11 @@ def _draw_issue_outline(
     return output.getvalue()
 
 
+#: How Playwright says that a load became a download. It says so only here, in
+#: the error's text: its ``download`` event comes after the load has failed.
+_DOWNLOAD = "Download is starting"
+
+
 def _empty_error_answer(
     exc: Exception, answers: Sequence[Response], url: str
 ) -> FetchResult | None:
@@ -433,10 +439,17 @@ def _empty_error_answer(
     with none, and a public scan asked for it a second time. The stripped-down
     browser used before 2026-12-14 showed an empty page. Nothing is read from
     the tab, which holds the browser's words, not the site's.
+
+    An error that is sent as a file, by a broken download link, is reported as a
+    download. It is an answer too, and no file came (``DownloadStartedError``).
     """
-    if not answers or "ERR_HTTP_RESPONSE_CODE_FAILURE" not in str(exc):
+    if not answers:
         return None
     answer = answers[-1]
+    if "ERR_HTTP_RESPONSE_CODE_FAILURE" not in str(exc) and not (
+        _DOWNLOAD in str(exc) and answer.status >= 400
+    ):
+        return None
     # As for every other page: an address that keeps its "#/route".
     fragment = urlsplit(url).fragment
     return FetchResult(
@@ -446,6 +459,23 @@ def _empty_error_answer(
         body=b"",
         retry_after=None,
     )
+
+
+class DownloadStartedError(FetchError):
+    """The address led to a file that the browser downloads, not to a page.
+
+    Its own class, so that the hosted sign-in scan can tell it from a sign-in
+    that has ended. Until 2026-12-24 one such link stopped that scan, which then
+    asked the auditor to sign in again. Every other caller goes on as after any
+    failed load; the public scan then fetches the file over HTTP.
+
+    ``file_url`` is where the address led. The message does not say it: that of a
+    sign-in scan must not hold an address.
+    """
+
+    def __init__(self, message: str, *, file_url: str) -> None:
+        super().__init__(message)
+        self.file_url = file_url
 
 
 class RenderedPageTooLargeError(FetchError):
@@ -788,7 +818,15 @@ class JsFetcher:
                 if request.is_navigation_request() and request.frame == main_frame:
                     answers.append(response)
 
+            # A page can also start a download from its own code while it loads.
+            # It then never finishes loading, and there is an event but no text.
+            downloads: list[Download] = []
+
+            def note_download(download: Download) -> None:
+                downloads.append(download)
+
             page.on("response", note_answer)
+            page.on("download", note_download)
             try:
                 resp = await open_page(page, url, timeout_ms=self._nav_timeout_ms)
                 if resp is None:  # Never invent a 200.
@@ -802,13 +840,19 @@ class JsFetcher:
                     raise _AskAnotherTabError from exc
                 if empty is not None:
                     return empty
+                message = f"{url}: {exc}"
                 if self._private_context:
-                    raise FetchError("Protected browser navigation failed.") from exc
-                if guard is not None and guard.refused:
+                    message = "Protected browser navigation failed."
+                elif guard is not None and guard.refused:
                     raise FetchError(f"{url}: {guard.refused}") from exc
-                raise FetchError(f"{url}: {exc}") from exc
+                if _DOWNLOAD in str(exc) or downloads:
+                    # The last answer was the file's, also after a redirect.
+                    file_url = answers[-1].url if answers else url
+                    raise DownloadStartedError(message, file_url=file_url) from exc
+                raise FetchError(message) from exc
             finally:
                 page.remove_listener("response", note_answer)
+                page.remove_listener("download", note_download)
             # networkidle can reasonably time out on pages with live connections;
             # we still want the rendered HTML in that case.
             with contextlib.suppress(Exception):

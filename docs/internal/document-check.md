@@ -49,7 +49,7 @@ many at a time as the scan has workers (since 2026-11-30; it was
 
 **A document link is never a page.** The crawl does not queue a link whose
 address names a document (`.pdf`, `.docx`, a Google file;
-`formats.classify_url`, checked in `_enqueue_children`). So documents take
+`formats.classify_url`, asked by `url_policy.link_refusal`). So documents take
 no slot of the page cap and no line in Pages visited (a 50-page cap means
 50 web pages; the developer's decision, 2026-11-14), the site is asked for
 each PDF once, by the document check, and with the document check off they
