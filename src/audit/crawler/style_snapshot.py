@@ -63,7 +63,7 @@ from audit.logging import get_logger
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext, APIResponse, Page
 
-    from audit.protected.egress import ScanAddressRule
+    from audit.protected.egress import AddressRule
 
 log = get_logger(__name__)
 
@@ -454,7 +454,7 @@ class SheetCache:
         self,
         *,
         max_bytes: int = _MAX_CACHE_BYTES,
-        address_rule: ScanAddressRule | None = None,
+        address_rule: AddressRule | None = None,
     ) -> None:
         self._address_rule = address_rule
         self._done: dict[str, _Sheet | None] = {}

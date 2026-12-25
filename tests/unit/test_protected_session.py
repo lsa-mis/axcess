@@ -176,6 +176,9 @@ class _FakeRequest:
     resource_type: str = "document"
     frame: object = None
 
+    def is_navigation_request(self) -> bool:
+        return self.resource_type == "document"
+
 
 @dataclass
 class _FakeRoute:
@@ -578,8 +581,11 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_axcess_may_not() 
     mark_operated(used)  # type: ignore[arg-type]
     window = _FakePopup(opener_page=used)
 
-    async def answer(address: str, kind: str = "document", tab: _FakePage | None = None) -> str:
-        request = _FakeRequest("GET", address, kind, SimpleNamespace(page=tab or _FakePage()))
+    async def answer(
+        address: str, kind: str = "document", tab: _FakePage | None = None, framed: bool = False
+    ) -> str:
+        frame = SimpleNamespace(page=tab or _FakePage(), parent_frame=object() if framed else None)
+        request = _FakeRequest("GET", address, kind, frame)
         route = _FakeRoute(request)
         await session._route_guard.handle_route(route)  # type: ignore[arg-type]
         return route.actions[0][0]
@@ -604,6 +610,14 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_axcess_may_not() 
         for tab in (used, window):
             assert await answer(f"{site}/confirm?token=1", "fetch", tab) == "abort"
             assert await answer(f"{site}/menu?page=1", "fetch", tab) == "continue"
+            # The site can go on to an address inside this one. But an image service and a
+            # document viewer in a frame get the address of a file that way.
+            for inside in ("go?next=/confirm?token=1", "go?view=all%3Bticket%3D1"):
+                assert await answer(f"{site}/{inside}", "fetch", tab) == "abort"
+                assert await answer(f"{site}/{inside}", "document", tab) == "abort"
+                assert await answer(f"{site}/{inside}", "image", tab) == "continue"
+                assert await answer(f"{site}/{inside}", tab=tab, framed=True) == "continue"
+        assert await answer(f"{site}/go?next=/confirm?token=1", "fetch") == "continue"
 
         # A link: the browser is not asked at all.
         fetcher = session.create_shared_js_fetcher(may_check=lambda address: address == site)
@@ -755,6 +769,32 @@ async def test_discarding_sign_in_closes_every_tab_it_used() -> None:
 
     assert page.closed, "the original sign-in tab was left open"
     assert popup.closed, "the tab SSO opened was left open after sign-in"
+
+
+@pytest.mark.asyncio
+async def test_axcess_fetches_a_stylesheet_only_from_where_a_page_may_load_one() -> None:
+    """For the saved copy, and past the check of what the browser asks for."""
+    session, _, _, _, page = _session_with_fake_browser()
+    asked: list[str] = []
+
+    async def get(address: str, **_: object) -> object:
+        asked.append(address)
+        raise OSError("No website here.")
+
+    try:
+        await session.start()
+        page.url = "https://app.example.edu/home"
+        session.enter_scan_mode()
+        fetcher = session.create_shared_js_fetcher()
+        for address in (
+            "http://cdn.example.edu/site.css",
+            "https://10.0.0.1/site.css",
+            "https://cdn.example.edu/site.css?token=1",
+        ):
+            await fetcher._sheet_cache.get(SimpleNamespace(get=get), address)  # type: ignore[arg-type]
+        assert asked == ["https://cdn.example.edu/site.css?token=1"]
+    finally:
+        await session.close()
 
 
 # ------------------------------------------- interaction on the login path

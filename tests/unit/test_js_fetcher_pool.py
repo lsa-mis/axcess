@@ -16,11 +16,12 @@ from audit.analyzer.focus import FocusResult
 from audit.analyzer.interaction import InteractionResult
 from audit.analyzer.interaction.safety import asks_by_itself
 from audit.analyzer.visual import VisualResult
-from audit.crawler import stuck_page
+from audit.crawler import js_fetcher, stuck_page
 from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.stuck_page import PageGivenUpError
 from audit.crawler.tab_pool import NoTabLeftError, TabPool
+from audit.protected.egress import ScanAddressRule
 
 APP = "https://app.example.test"
 #: A real page with a password field of its own.
@@ -116,6 +117,25 @@ async def test_shared_page_pool_reuses_prepared_tabs_without_opening_new_windows
     assert not any(page.listeners for page in pages)
     assert all(not page.closed for page in pages)
     assert not any(result.interaction_evaluated for result in (first, second, third))
+
+
+@pytest.mark.asyncio
+async def test_a_page_of_a_shared_browser_gets_no_second_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sign-in scan's browser has one for all its pages. The rule is for the stylesheets."""
+    second_guard = AsyncMock(return_value=None)
+    monkeypatch.setattr(js_fetcher, "guard_page", second_guard)
+    rule = ScanAddressRule(APP, resolver=lambda _host: ("8.8.8.8",))
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        private_context=True,
+        address_rule=rule,
+    )
+
+    assert (await fetcher.fetch(f"{APP}/one")).status_code == 200
+    second_guard.assert_not_called()
 
 
 @pytest.mark.asyncio

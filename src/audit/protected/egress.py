@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from itertools import takewhile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import httpx
@@ -161,6 +161,13 @@ class _ParsedUrl:
         return urlunsplit(("https", netloc, self.path, self.query, ""))
 
 
+class AddressRule(Protocol):
+    """Says which addresses a scan may load."""
+
+    async def refusal(self, url: str) -> str | None:
+        """Why ``url`` may not be loaded, or None if it may."""
+
+
 class ProtectedEgressPolicy:
     """Validate network requests for one authorized protected scan.
 
@@ -209,7 +216,8 @@ class ProtectedEgressPolicy:
         OAuth/SAML redirects commonly carry short-lived ``code`` or ``state``
         parameters, and an application checks its session with the like. Only
         for what the browser asks for by itself: while a person signs in, and
-        when a page of the scan loads something or moves on. An address that
+        when a page of the scan loads something or moves on. Also for a page's
+        stylesheet that Axcess fetches again (:meth:`refusal`). An address that
         the scan opens has to pass :meth:`validate_url`. Userinfo, URL
         fragments, unapproved origins, and non-public DNS answers remain
         prohibited.
@@ -222,6 +230,21 @@ class ProtectedEgressPolicy:
             url=parsed.canonical_url,
             origin=parsed.origin,
         )
+
+    async def refusal(self, url: str) -> str | None:
+        """Why a page may not load ``url`` by itself, or None if it may.
+
+        A lookup that fails is no answer. It is raised, so that nobody keeps it: the
+        next page can ask again.
+        """
+        try:
+            # A request has no "#". Off the event loop: the lookup blocks.
+            await asyncio.to_thread(self.validate_transient_auth_url, url.partition("#")[0])
+        except EgressViolation as why:
+            if why.code == "dns_resolution_failed":
+                raise
+            return why.code
+        return None
 
     def validate_page_url(self, url: str) -> ValidatedUrl:
         """Validate a browser route without admitting OAuth fragment payloads.

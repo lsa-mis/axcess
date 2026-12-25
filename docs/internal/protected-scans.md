@@ -458,8 +458,9 @@ follows no link to such an address, because a token in a link can change somethi
 It also looks inside another address, as in `/go?next=/confirm?token=1`. The report
 does not say so. A page may load such an address, or move to one, by itself, as in
 any browser: applications check their session that way. That ends when Axcess first
-uses the page: presses a key, moves the focus, scrolls or clicks. If the sign-in
-ended on such an address, the crawl starts there without the parameter.
+uses the page: presses a key, moves the focus, scrolls or clicks. After that, only what
+the page shows, such as a picture or a frame, may still have one inside another address.
+If the sign-in ended on such an address, the crawl starts there without the parameter.
 
 The companion tells pages apart by their whole address, so `?state=MI` and
 `?state=OH` are two pages. That address stays in its memory. Axcess gets only a
