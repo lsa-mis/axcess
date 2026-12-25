@@ -77,8 +77,12 @@ async def test_new_scan_without_a_tab_returns_to_the_waiting_sign_in(
     # Replaced, not pushed: one entry for New scan, as for any visit.
     assert await page.evaluate("history.length") == entries_before + 1
     await expect(page.get_by_role("heading", name=OPEN_TITLE)).to_be_visible()
-    await expect(page.get_by_text("Sign-in", exact=True)).to_be_visible()
-    await expect(page.get_by_text(f"You have a sign-in in progress for {SITE}.")).to_be_visible()
+    # Only what to do next: no label over the heading, no line naming the
+    # site, no "What happens when you start" box (2026-12-25).
+    await expect(page.get_by_role("heading", name="Finished signing in?")).to_be_visible()
+    await expect(page.get_by_text("Sign-in", exact=True)).to_have_count(0)
+    await expect(page.get_by_text("You have a sign-in in progress for")).to_have_count(0)
+    await expect(page.get_by_role("heading", name="What happens when you start")).to_have_count(0)
     await expect(page.get_by_text(re.compile(r"^Sign-in scan #"))).to_have_count(0)
 
     violations = await _run_axe(page)
@@ -185,16 +189,12 @@ async def test_the_card_while_the_window_is_open_then_closed_then_reopened(
     # Window open.
     await expect(page.get_by_role("heading", name=OPEN_TITLE)).to_be_visible()
     assert await _heading_has_focus(page, OPEN_TITLE)
-    await expect(page.get_by_text("Sign-in", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Sign-in", exact=True)).to_have_count(0)
     await expect(page.get_by_role("button", name=START)).to_be_visible()
     await expect(page.get_by_role("button", name="Cancel sign-in")).to_be_visible()
     await expect(page.get_by_role("button", name="Reopen sign-in window")).to_have_count(0)
-    await expect(
-        page.get_by_text(
-            "If you close the sign-in window before you start, Axcess keeps your sign-in "
-            "for 30 minutes, in memory only."
-        )
-    ).to_be_visible()
+    # How long a sign-in is kept is said once the window is closed (below).
+    await expect(page.get_by_text("30 minutes")).to_have_count(0)
 
     # The person closes the sign-in window.
     fake_sign_in.instances[0].close_window()

@@ -58,9 +58,7 @@ import { useScanQueue } from "../hooks/useScanQueue";
  * So "Done" means the page's documents are found and each of its PDFs is
  * checked. A PDF is never a row of its own: the scan does not open a
  * document link as a page. The page does not wait for its PDFs: its row
- * can read "Checked" while this column still reads "Checking", and the
- * line over the table says so, so the two are not read as a
- * contradiction. It was "Document links" while PDFs on other sites were
+ * can read "Checked" while this column still reads "Checking". It was "Document links" while PDFs on other sites were
  * checked only after the last page (until 2026-11-14), when "Done" under a
  * check's name would have claimed more than was done.
  */
@@ -125,7 +123,6 @@ export default function ScanProgressView({
   // The pages table's columns: those checks, in the report's order.
   const rows = pageRows(progress);
   const columns = checks.map((method) => method.key);
-  const documents = columns.includes("documents");
   const site = siteLabel(scan.address);
   // The scans waiting to start when this one ends (audit/web/scan_queue.py).
   const queue = useScanQueue();
@@ -207,7 +204,6 @@ export default function ScanProgressView({
       <PagesTable
         rows={rows}
         columns={columns}
-        documents={documents}
         preparing={preparing}
         seedUrl={scan.seed_url}
       />
@@ -731,15 +727,12 @@ function pageRows(progress: ScanProgress | null): ScanPageChecks[] {
 function PagesTable({
   rows,
   columns: chosen,
-  documents,
   preparing,
   seedUrl,
 }: {
   rows: ScanPageChecks[];
   /** Each check's key, one column each, in order (CHECK_NAME names them). */
   columns: string[];
-  /** Whether the scan looks for documents, which the line over the table explains. */
-  documents: boolean;
   preparing: boolean;
   seedUrl: string;
 }) {
@@ -756,18 +749,20 @@ function PagesTable({
         <h2 id="progress-pages-title" className="section-title">
           {tracked ? "Pages and checks" : "Pages"}
         </h2>
-        <p className="mt-1 text-sm text-fg-muted">
-          The pages being checked now, the latest finished, and the next few waiting.
-          {/* What the Document check column does on a page, and why a page
-              that links only to PDFs checked before is quick (see
-              DOCUMENT_CHECK_COLUMN). */}
-          {tracked && documents && (
-            <> {DOCUMENT_CHECK_COLUMN} finds the documents each page links to and checks its PDFs, each PDF once. The next page starts while a page&rsquo;s PDFs download, so a page marked Checked can still show Checking under {DOCUMENT_CHECK_COLUMN}.</>
-          )}
-          {!tracked && rows.length > 0 && (
-            <> Each check&rsquo;s progress on a page is not available for this scan, so each page shows its status only.</>
-          )}
-        </p>
+        {/* No introduction: the table's own headings and each row's status
+            say what it holds. A paragraph here explained which pages are
+            listed and how the document check runs beside them; the developer
+            removed it (2026-12-25; W3C COGA, "Making Content Usable",
+            https://www.w3.org/TR/coga-usable/, paraphrased: short text, only
+            what is needed). The cost: nothing here says why a page marked
+            Checked can still show Checking under Document check. The line
+            below stays, because without it missing columns look like a
+            fault. */}
+        {!tracked && rows.length > 0 && (
+          <p className="mt-1 text-sm text-fg-muted">
+            Each check&rsquo;s progress on a page is not available for this scan, so each page shows its status only.
+          </p>
+        )}
       </div>
       {rows.length === 0 ? (
         <p className="border-t border-border px-5 py-6 text-sm text-fg-muted">

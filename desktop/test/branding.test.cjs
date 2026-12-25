@@ -109,6 +109,28 @@ test("the loading screen inlines the mark and fetches nothing", () => {
   assert.match(html, /prefers-reduced-motion/);
 });
 
+// The screen cannot load styles.css, so it holds copies of the dark theme's
+// colours. A copy that falls behind would show one dark, then another.
+test("the loading screen is dark in dark mode, in the app's own colours", () => {
+  const html = startupScreen("loading");
+  const styles = fs.readFileSync(
+    path.join(root, "..", "src", "audit", "web", "frontend", "src", "styles.css"),
+    "utf8",
+  );
+  const theme = styles.match(/:root\[data-theme="dark"\] \{([\s\S]*?)\n\}/);
+  assert.ok(theme, "expected the dark theme in styles.css");
+  const token = (name) => {
+    const value = theme[1].match(new RegExp(`--c-${name}: (\\d+) (\\d+) (\\d+);`));
+    assert.ok(value, `expected --c-${name} in the dark theme`);
+    return "#" + value.slice(1).map((part) => Number(part).toString(16).padStart(2, "0")).join("");
+  };
+  const dark = html.match(/@media \(prefers-color-scheme: dark\) \{([\s\S]*?)\n      \}/);
+  assert.ok(dark, "expected dark colours");
+  const rules = dark[1].toLowerCase();
+  assert.ok(rules.includes(`body { background: ${token("page")}; color: ${token("fg-muted")}; }`));
+  assert.ok(rules.includes(`.mark { color: ${token("umich-blue")}; }`));
+});
+
 test("the loading screen tells a first launch that it can take longer", () => {
   const html = startupScreen("loading");
   // Inside the status region, so it is read with "Loading".
