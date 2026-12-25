@@ -137,34 +137,63 @@ button, both in a real browser, so it is measured on its own too.
 **Its metric is the labelled real-page set** (`tests/real_pages/motion_pages.py`,
 run on request with `make real-pages`; AGENTS.md, "real pages first"). A scan
 opens each page with the checks that run before the motion check, and a
-screenshot of each video was looked at. On 2026-12-24, 14 scored videos on 13
+screenshot of each page was looked at. On 2026-12-24, 33 scored videos on 32
 sites:
 
-| Videos | Reported as a failure | Not reported |
-| --- | --- | --- |
-| 9 with no way to pause them | 7 | 2: a script starts them, and the check looks only at a video with `autoplay` |
-| 5 with a working pause button | 0 | 5: the check found the button of 3. A script starts the other 2, so it did not look at them |
+| Videos | Reported as a failure | Not sure | Not reported |
+| --- | --- | --- | --- |
+| 14 with no way to pause them | 14 | 0 | 0 |
+| 6 more with no way to pause them, where the check does not look: 5 in a YouTube or Vimeo frame, 1 further down its page | 0 | 0 | 6 |
+| 10 with a working pause button | 0 | 1 | 9: the check found the button |
+| 3 more with a working pause button, in a YouTube or Vimeo frame | 0 | 0 | 3: the check did not look |
 
-So precision is 100% (7 of 7) and recall 78% (7 of 9). An outside source says
-so too for 6 of the 9 failures, in most cases the site's own accessibility
-statement; the check reports 5 of those 6. The other 3 were only seen in the
-browser. Two more pages are listed, not scored. On umdearborn.edu only the
-mouse reaches the pause button, and the check says Not sure, as it should. On
-kite-surfers.de the site's statement says that the video cannot be paused, but
-it now has a button that works.
+So precision is 100% (14 of 14). **Recall is 70% (14 of 20) over all the videos
+that fail**, and 100% (14 of 14) over the ones that the check looks at. Video in
+a YouTube or Vimeo frame is its largest gap.
+
+An outside source says so too for 17 of the 20 failures: the site's own
+accessibility statement, an audit, a government register or an expert's article.
+The other 3 were only seen in the browser. One firm audited 4 of the 5 in a
+frame, so those are not four separate opinions.
+
+**On pages that were new to it, the check did worse. That is its only independent
+measure.** 22 of the 38 videos in the set were chosen after the check was built,
+by what outside sources say about their pages. Its first answer on each was kept
+before anything was changed because of these pages:
+
+- Of the 5 videos with no way to pause them that it looks at, it reported 4. It
+  missed the one on ecista.com, which lasts 5.0 seconds and repeats.
+- Of all 11 that fail, with those in a frame and further down, it reported 4
+  (36%).
+- It found 4 of 5 working pause buttons, and said Not sure for the fifth.
+- It reported 3 videos on asalaser.com that nobody can see, in the hidden slides
+  of a slideshow. So 4 of its 7 reports were right (57%).
+
+The check was then changed for these mistakes, so the table above is no longer
+independent of these pages. Only pages that it has not seen yet can show whether
+the changes help elsewhere.
+
+Five more videos are listed, not scored. On umdearborn.edu only the mouse reaches
+the pause button, and the check says Not sure, as it should. On four other pages
+a source says that the video cannot be paused, or not easily, but the page has a
+button that works by keyboard: kite-surfers.de, drfz.de, asalaser.com and
+agglo-fecampcauxlittoral.fr.
+
+The check was changed a little after these visits, and the pages were not visited
+again. On saved copies of the same pages, opened offline, the changed check gives the
+same answers, but for gobelins.fr: its video does not play in the copy.
 
 Before that day the check reported every video it looked at as a failure, the 3
-with a working button too. It also lost a video at the top of a long page,
-because the keyboard check, which runs first, leaves the page scrolled down.
+with a working button too, and it did not look at a video that a script starts.
+It also lost a video at the top of a long page, because the keyboard check, which
+runs first, leaves the page scrolled down.
 
-Small and not independent. The rules for what counts as a pause button were
-made from these same pages, by the developer's agent, not by experts. The 3
-buttons it found are on 2 sites. With 7 reports, the false-discovery rate could
-still be as high as 35% (95% upper bound). The set has no video with sound and
-none further down a page, where the check does not see it.
+This is a small set. With 14 reports, the false-discovery rate could still be as
+high as 19% (95% upper bound). The developer's agent chose and labelled the
+pages, not experts. No video in the set has sound.
 
 Second, as regression tests only: `tests/integration/test_pause_control.py` runs
-the button finder on 15 cut-down copies of real pages and on 238 pages we wrote.
+the button finder on 16 cut-down copies of real pages and on 253 pages we wrote.
 
 The efficiency and scale gates exercise the durable local evidence path:
 SQLite writes followed by the same unified issue projection used by the report

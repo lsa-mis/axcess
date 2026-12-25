@@ -27,13 +27,17 @@ from audit.analyzer.visual.base import (
     RULE_MOTION_UNCLEAR,
     VisualFinding,
 )
-from audit.analyzer.visual.pause_control import PAUSE_CONTROL_JS, what_was_found
+from audit.analyzer.visual.pause_control import PAUSE_CONTROL_JS, thing_of, what_was_found
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import Page
+    from playwright.async_api import JSHandle, Page
 
     from audit.analyzer.vlm.vision import OllamaVisionProvider
+
+    # What ``VisualProbe.what_plays`` noted. None: no check came before this one,
+    # so whatever plays has started by itself.
+    Playing = JSHandle | list[Any] | None
 
 log = get_logger(__name__)
 
@@ -54,6 +58,10 @@ _DOM_ORDER_JS = """
 }
 """
 
+# What plays now. ``paused`` turns false as soon as the browser accepts a script's
+# play(), and stays true when it refuses, as it does for a sound nobody asked for.
+_PLAYING_JS = "() => [...document.querySelectorAll('video, audio')].filter((m) => !m.paused)"
+
 # Runtime media check. Markup alone is not evidence that media played: a
 # missing/blocked resource, browser autoplay policy, or a zero-length asset can
 # all leave an ``autoplay`` element inert. Measure ``currentTime`` instead and
@@ -72,16 +80,23 @@ const look = async (everyMedia, byItself) => {
       : first ? `${tag}.${CSS.escape(first)}` : tag;
     return document.querySelectorAll(short).length === 1 ? short : elementPath(el, true);
   };
-  const stopped = (media) => {
+  const inView = (media) => {
     const rect = media.getBoundingClientRect();
-    return media.paused && !media.ended && media.readyState >= 2 && rect.width > 2 &&
-      rect.bottom > 0 && rect.top < innerHeight;
+    return rect.width > 2 && rect.bottom > 0 && rect.top < innerHeight;
   };
+  const stopped = (media) => media.paused && !media.ended && media.readyState >= 2 &&
+    inView(media);
   for (let i = 0; i < 20 && byItself.some(stopped); i++) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   const start = new Map(everyMedia.map((media) => [media, Number(media.currentTime || 0)]));
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  // Once more while a slideshow goes from one slide to the next: parts of both show, and
+  // its button is beside one of them only.
+  const places = () => everyMedia.map((media) => media.getBoundingClientRect().left).join();
+  for (let i = 0, last; i < 5 && last !== places(); i++) {
+    last = places();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
   // A clip that repeats may have gone back to its start in between.
   const advanced = (media) => {
     const by = Number(media.currentTime || 0) - start.get(media);
@@ -89,18 +104,21 @@ const look = async (everyMedia, byItself) => {
   };
   const active = (media) => !media.paused && !media.ended && media.readyState >= 2 &&
     advanced(media) > 0.05;
-  const visible = (media) => {
-    const rect = media.getBoundingClientRect();
-    const style = getComputedStyle(media);
-    return rect.width > 2 && rect.height > 2 && style.display !== 'none' &&
-      style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
-  };
+  // A slideshow can play the videos of all its slides, and only one of them shows
+  // (asalaser.com). One that fades hides a slide with the opacity of a box around it.
+  const visible = (media) => shownPart(media, true).every(([from, to]) => to - from > 2) &&
+    media.checkVisibility({opacityProperty: true, visibilityProperty: true});
   const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
   const candidates = everyMedia.filter((media) => {
-    if (!media.hasAttribute('autoplay') || media.controls || !active(media)) return false;
+    if (media.controls || !active(media)) return false;
     const isAudio = media.tagName === 'AUDIO';
-    const duration = Number(media.duration);
-    if (Number.isFinite(duration) && duration <= (isAudio ? 3 : 5)) return false;
+    // One that a check may have started is still a person's to look at, when the page
+    // shows it as it opens: it may only be late. Further down, coming into view is
+    // what started it, and it plays on out of view because a script started it.
+    if (!byItself.includes(media) && !isAudio && !inView(media)) return false;
+    // WCAG allows 3 seconds of sound and 5 of movement. A video that repeats moves for
+    // longer, however short it is: the one behind ecista.com lasts 5.0 seconds.
+    if (isAudio ? media.duration <= 3 : media.duration <= 5 && !media.loop) return false;
     return isAudio ? !media.muted && media.volume > 0 : visible(media);
   });
   const controls = candidates.length ? pressable() : [];
@@ -113,7 +131,9 @@ const look = async (everyMedia, byItself) => {
       html: (media.outerHTML || '').slice(0, 240),
       detail: `Runtime playback measurement: ${tag} currentTime advanced ` +
         `${advanced(media).toFixed(2)} seconds; duration is ` +
-        `${Number.isFinite(duration) ? duration.toFixed(2) + ' seconds' : 'continuous'}`,
+        (Number.isFinite(duration)
+          ? `${duration.toFixed(2)} seconds${media.loop ? ', and it repeats' : ''}` : 'continuous'),
+      by_itself: byItself.includes(media),
       control: pauseControl(media, moving.filter((m) => m !== media), everyMedia, controls),
     };
   });
@@ -135,16 +155,25 @@ const look = async (everyMedia, byItself) => {
 # the page at its last Tab stop, and a browser stops a silent video that is out of view: on
 # oldvic.ac.uk nothing moved any more. scroll(), because old libraries put their own scrollTo()
 # on every element.
+#
+# ``before`` is what ``what_plays`` noted, or null when no check came first.
 _MOTION_JS = (
-    "async () => {"
+    "async (before) => {"
     + ELEMENT_PATH_JS
     + PAUSE_CONTROL_JS
     + _LOOK_JS
     + r"""
   const everyMedia = [...document.querySelectorAll('video, audio')];
-  const byItself = everyMedia.filter((media) => media.hasAttribute('autoplay'));
-  const scrolled = [...new Set(byItself.flatMap(above))].filter((box) => box.scrollTop > 0)
-    .map((box) => [box, box.scrollTop]);
+  // What started by itself: its code says autoplay, or it played before any check
+  // had touched the page. Many sites start a video with a script instead (nasa.gov,
+  // maversystem.com), and nothing in the page's code shows that. A script can also
+  // start one because of a check: on github.com the second video starts when the
+  // keyboard check scrolls down to it.
+  const plays = everyMedia.filter((media) => !media.paused);
+  const byItself = everyMedia.filter((media) =>
+    media.hasAttribute('autoplay') || (before || plays).includes(media));
+  const scrolled = [...new Set([...byItself, ...plays].flatMap(above))]
+    .filter((box) => box.scrollTop > 0).map((box) => [box, box.scrollTop]);
   try {
     for (const [box] of scrolled) box.scroll({top: 0, behavior: 'instant'});
     return await look(everyMedia, byItself);
@@ -179,6 +208,12 @@ Return ONLY this JSON (no prose):
 
 _MAX_BLOCKS = 60
 
+_MAY_START = (
+    "The {thing} was first found playing after Axcess had moved through the page for its other "
+    "checks. That may have started it. Open the page and see whether the {thing} starts when "
+    "nobody asks for it. If it does, it needs a way to stop it."
+)
+
 
 @dataclass(frozen=True)
 class VisualResult:
@@ -194,13 +229,20 @@ class VisualResult:
     reading_order_checked: bool
 
 
-async def moving_content(page: Page) -> list[dict[str, Any]]:
+async def moving_content(page: Page, playing: Playing = None) -> list[dict[str, Any]]:
     """What plays or moves by itself on the page now, each with its way to stop.
 
     Media with a clear way to stop it are in the list too, so that the labelled
     set of real pages (``tests/real_pages``) can see what was judged and why.
+    ``by_itself`` is False for one that a check may have started.
     """
-    raw: Any = await page.evaluate(_MOTION_JS)
+    try:
+        raw: Any = await page.evaluate(_MOTION_JS, playing)
+    except Exception:
+        if playing is None:
+            raise
+        # The page has gone to another document since, and the note went with it.
+        raw = await page.evaluate(_MOTION_JS, [])
     return [item for item in raw or [] if isinstance(item, dict)]
 
 
@@ -217,13 +259,28 @@ class VisualProbe:
     provider: OllamaVisionProvider | None = None
     max_blocks: int = _MAX_BLOCKS
 
-    async def run(self, page: Page) -> VisualResult:
+    async def what_plays(self, page: Page) -> Playing:
+        """The videos and sounds that play now, for ``run`` later. Never raises.
+
+        Ask right before the first check that acts on the page. The keyboard check
+        presses Tab and scrolls, and the focus check scrolls, and either can start
+        a video that nobody would have seen start by itself. ``run`` comes after
+        both, too late to tell. Why the motion check does not simply come first: a
+        video that is late, or that a page stops after five seconds as it should,
+        would be judged too early.
+        """
+        try:
+            return await page.evaluate_handle(_PLAYING_JS)
+        except Exception:
+            return []  # Nothing is known, so nothing is said to start by itself.
+
+    async def run(self, page: Page, playing: Playing = None) -> VisualResult:
         """Run both checks. Never raises, each is isolated."""
         # None: that part gave no answer.
         motion: list[VisualFinding] | None = None
         reading_order: list[VisualFinding] | None = None
         try:
-            motion = await self._check_motion(page)
+            motion = await self._check_motion(page, playing)
         except Exception as exc:
             check_log.not_run(
                 "visual",
@@ -248,11 +305,11 @@ class VisualProbe:
             reading_order_checked=reading_order is not None,
         )
 
-    async def _check_motion(self, page: Page) -> list[VisualFinding]:
-        """SC 1.4.2 / 2.2.2, measured autoplay media and marquee leads."""
+    async def _check_motion(self, page: Page, playing: Playing = None) -> list[VisualFinding]:
+        """SC 1.4.2 / 2.2.2, measured media that started by itself and marquee leads."""
         findings: list[VisualFinding] = []
         seen: set[str] = set()
-        for item in await moving_content(page):
+        for item in await moving_content(page, playing):
             selector = str(item.get("selector") or "").strip()
             if not selector or selector in seen:
                 continue
@@ -262,7 +319,11 @@ class VisualProbe:
             control = item.get("control") or {}
             if control.get("answer") == "clear":
                 continue
-            unclear = control.get("answer") == "unclear"
+            # Two things only a person can tell: whether a control it has works, and
+            # whether it starts when no check has touched the page.
+            may_stop = control.get("answer") == "unclear"
+            may_start = item.get("by_itself") is False
+            unclear = may_stop or may_start
             if kind == "audio":
                 rule_id = RULE_AUTOPLAY_AUDIO_UNCLEAR if unclear else RULE_AUTOPLAY_AUDIO_NO_CONTROL
                 criterion_sc = "1.4.2"
@@ -286,7 +347,9 @@ class VisualProbe:
                     "other content needs a way to pause, stop, or hide it."
                 )
             if unclear:
-                criterion_note = what_was_found(kind, control)
+                criterion_note = what_was_found(kind, control) if may_stop else "Axcess found none."
+            if may_start:
+                criterion_note = f"{_MAY_START.format(thing=thing_of(kind))} {criterion_note}"
             findings.append(
                 VisualFinding(
                     rule_id=rule_id,

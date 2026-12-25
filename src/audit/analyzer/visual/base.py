@@ -14,8 +14,9 @@ from audit.analyzer.browser_check_finding import UNDERSTANDING_INDEX, BrowserChe
 RULE_MEANINGFUL_SEQUENCE = "visual-meaningful-sequence"  # SC 1.3.2
 RULE_MOTION_NO_PAUSE = "visual-motion-no-pause"  # SC 2.2.2
 RULE_AUTOPLAY_AUDIO_NO_CONTROL = "visual-autoplay-audio-no-control"  # SC 1.4.2
-# The same two, where something on the page may be the control and only pressing
-# it would tell (``pause_control``): Not sure, not Measured.
+# The same two, where only a person can tell: something on the page may be the
+# control (``pause_control``), or a check may have started the media (``probe``).
+# Not sure, not Measured.
 RULE_MOTION_UNCLEAR = "visual-motion-no-pause-unclear"
 RULE_AUTOPLAY_AUDIO_UNCLEAR = "visual-autoplay-audio-no-control-unclear"
 # Beside the titles their guidance cards give the rules above, "Moving content may

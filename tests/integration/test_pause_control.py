@@ -152,7 +152,7 @@ LEHIGH = f"""
 NASA = f"""
 <figure class="hds-media-inner hds-media-ratio-cover hds-background-video is-playing"
   style="position:relative;width:608px;height:342px;margin:80px auto">
-  <video class="hds-video-background" autoplay loop muted playsinline preload="metadata"
+  <video class="hds-video-background" alt loop muted playsinline preload="metadata"
     style="{FILL}"></video>
   <button type="button" class="hds-background-video__toggle" aria-pressed="true"
     aria-label="Pause background video"
@@ -161,6 +161,18 @@ NASA = f"""
     <svg class="hds-background-video__icon--pause" aria-hidden="true"><path d="m2 1v22h7z"/></svg>
   </button>
 </figure>
+"""
+
+# "pausen" is the verb for "pause" in German, next to "pausieren" and "anhalten".
+DRFZ = f"""
+<section class="hero-slider" style="position:relative;height:662px">
+  <div class="hero-slider__heading" aria-hidden="true"><div class="hero-slider__slide">
+    Rheuma erforschen. Gesundheit gestalten.</div></div>
+  <video class="hero-slider__image" muted loop preload="none" playsinline style="{FILL}"></video>
+  <button class="pause f_label" aria-label="Video pausen / abspielen"
+    style="position:absolute;right:20px;bottom:68px;width:32px;height:32px">
+    <i class="icon icon--play-pause"></i></button>
+</section>
 """
 
 # ---------------------------------------------------------- real pages, a control to press first
@@ -180,10 +192,12 @@ DEARBORN = f"""
 """
 
 # Two videos of one page. The first has a row of controls 37 pixels under it, and
-# a button that does not say "video". The second shows its button under the mouse.
+# a button that says the video's own name, which only screen readers get. The second
+# shows its button under the mouse.
 GITHUB = f"""
+<h2 id="_R_95_" class="visually-hidden" style="{HIDDEN_TEXT}">Product walkthrough</h2>
 <div class="Product__media" style="position:relative;width:1138px;margin:0 auto;height:880px">
-  <video class="HeroSequence__video" autoplay muted playsinline
+  <video class="HeroSequence__video" aria-labelledby="_R_95_" muted playsinline
     style="position:absolute;top:0;width:1138px;height:767px"></video>
   <div class="HeroPagination" style="position:absolute;top:804px;left:130px">
     <button type="button" class="HeroPagination__chapters_button">Review changes</button>
@@ -196,7 +210,8 @@ GITHUB = f"""
 </div>
 <div class="Showcase__videoContainer" style="position:relative;width:1054px;height:500px;
   margin:700px auto 0">
-  <video class="Showcase__video" autoplay loop muted playsinline style="{FILL}"></video>
+  <video class="Showcase__video" aria-label="GitHub Copilot desktop interface" muted playsinline
+    style="{FILL}"></video>
   <div class="Showcase__playback" style="position:absolute;right:16px;bottom:16px;opacity:0">
     <button type="button" class="PlayButton" aria-label="Pause video">
       <svg aria-hidden="true" width="16" height="16"><path d="M5 2H6z"/></svg></button>
@@ -321,7 +336,8 @@ MAVERSYSTEM = f"""
   <a href="#elige" data-dot style="display:block;width:6px;height:6px"></a></nav>
 <main id="main" tabindex="-1"><section class="hero" id="hero"
   style="position:relative;height:836px">
-  <video class="hero-video" id="heroVideo" autoplay muted loop playsinline style="{FILL}"></video>
+  <video class="hero-video" id="heroVideo" muted loop playsinline preload="none"
+    aria-hidden="true" style="{FILL}"></video>
   <a href="maversystem-sistemas-videovigilancia.html" style="position:absolute;left:772px;
     top:37px">Sistemas de videovigilancia</a>
   <a class="btn-primary btn-uc" href="#formulario" style="position:absolute;left:141px;top:632px">
@@ -342,13 +358,14 @@ REAL_PAGES = [
     ),
     pytest.param(LEHIGH, ["clear"], id="lehigh.edu"),
     pytest.param(NASA, ["clear"], id="nasa.gov"),
+    pytest.param(DRFZ, ["clear"], id="drfz.de"),
     pytest.param(DEARBORN, ["keyboard"], id="umdearborn.edu"),
     pytest.param(
         _hero(OLYMPIC_FOODS_SLIDES, height=914),
         ["subject"],
         id="olympicfoods.co.uk without its own button",
     ),
-    pytest.param(GITHUB, ["subject", "hidden"], id="github.com"),
+    pytest.param(GITHUB, ["clear", "hidden"], id="github.com"),
     pytest.param(PINECAST, ["elsewhere"], id="pinecast.com"),
     pytest.param(SILMAASEMA, ["none"], id="silmaasema.fi"),
     pytest.param(GOBELINS, ["none"], id="gobelins.fr"),
@@ -910,6 +927,106 @@ WRITTEN = [
     ),
     # --- it stops something else
     pytest.param(_hero(_button("Pause announcements")), ["subject"], id="Pause announcements"),
+    pytest.param(
+        _hero(_button("Pause the product walkthrough")), ["subject"], id="a name nobody explains"
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause the product walkthrough"),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["clear"],
+        id="the name of the video",
+    ),
+    # Its only word for stopping is part of the video's name.
+    pytest.param(
+        _hero(
+            _button("Play How we stop climate change"),
+            video='autoplay muted title="How we stop climate change"',
+        ),
+        ["name"],
+        id="play, on a video whose name says stop",
+    ),
+    pytest.param(
+        _hero(_button("Non-stop Berlin"), video='autoplay muted title="Non-stop Berlin"'),
+        ["name"],
+        id="only the name of a video whose name says stop",
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause How we stop climate change"),
+            video='autoplay muted title="How we stop climate change"',
+        ),
+        ["clear"],
+        id="pause, on a video whose name says stop",
+    ),
+    pytest.param(
+        _hero("", video='autoplay muted title="Campus tour"')
+        + _button("Stop campus tour", style="margin:70px"),
+        ["elsewhere"],
+        id="the name of the video, from far away",
+    ),
+    pytest.param(
+        _hero("", video='autoplay muted title="Art"')
+        + _button("Stop the party", style="margin:70px"),
+        ["none"],
+        id="only letters of the video's name",
+    ),
+    pytest.param(
+        _hero(
+            _button("How to pause the product walkthrough"),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["shows"],
+        id="help that says the name of the video",
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause the product walkthrough captions"),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["subject"],
+        id="something else of the video with that name",
+    ),
+    pytest.param(
+        _hero(
+            _button("Play", 'title="Pause the product walkthrough"'),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["name"],
+        id="only the title says the name of the video",
+    ),
+    pytest.param(
+        _hero(_button("Pause How we work"), video='autoplay muted title="How we work"'),
+        ["clear"],
+        id="a video whose name sounds like help",
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause How we work", 'title="Pause How we work"'),
+            video='autoplay muted title="How we work"',
+        ),
+        ["clear"],
+        id="the same, with the name in the title too",
+    ),
+    pytest.param(
+        _hero(_button("Pause Why work here?"), video='autoplay muted title="Why work here?"'),
+        ["clear"],
+        id="a video whose name is a question",
+    ),
+    pytest.param(
+        _hero(
+            _button("Comment arrêter la vidéo Product walkthrough ?"),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["shows"],
+        id="a question that holds the video's name",
+    ),
+    pytest.param(
+        _hero(_button("Pause video of our campus"), video='autoplay muted title="Video"'),
+        ["clear"],
+        id="a video that is called Video",
+    ),
     pytest.param(
         _hero(_button("How to pause the video")), ["shows"], id="a button that opens help text"
     ),

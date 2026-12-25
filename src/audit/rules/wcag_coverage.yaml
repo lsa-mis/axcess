@@ -347,9 +347,9 @@ criteria:
     confidence: medium
     automated_check: >-
       The visual probe measures actual playback advancement for visible video
-      longer than five seconds, and looks for a pause button on it, beside it
-      or linked to it. It names a control that may be one, for a person to
-      press. It also records <marquee> as an expert-review lead.
+      that plays longer than five seconds, and looks for a pause button on it,
+      beside it or linked to it. It names a control that may be one, for a
+      person to press. It also records <marquee> as an expert-review lead.
     manual_check: >-
       CSS animations, auto-advancing carousels, and auto-updating regions
       aren't auto-detected, confirm any content that moves >5s can be paused,
