@@ -99,9 +99,11 @@ from audit.crawler.load_problems import (
 from audit.crawler.orchestrator import (
     WORK_WAITING_SQL,
     CrawlConfig,
+    queue_half_checked_pages,
     queue_missed_pages,
     retry_failed_pages,
 )
+from audit.crawler.page_progress import half_checked_pages
 from audit.crawler.render_detect import BotCheckService
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
 from audit.db import crawl_coverage, queue, scan_runs, sitemap_places
@@ -426,6 +428,9 @@ class ContinueOptions(BaseModel):
     #: saved as not loaded where trying again may help (no answer, a "not
     #: now" answer, a bot check).
     pages_failed: int
+    #: In the report, and the scan stopped before their last check. The run does only
+    #: the checks that are left (``audit.crawler.page_progress``).
+    pages_half_checked: int = 0
     #: Every page saved but not scanned, by reason, most first; tried again
     #: or not.
     pages_not_scanned: list[NotScannedCount] = Field(default_factory=list)
@@ -461,6 +466,7 @@ class ContinueOptions(BaseModel):
         return (
             self.pages_waiting
             + self.pages_failed
+            + self.pages_half_checked
             + self.sitemaps_not_read
             + sum(count.pages for count in self.pages_beyond_depth)
             + documents.limit
@@ -561,19 +567,19 @@ def _not_scanned(conn: sqlite3.Connection, scan_id: int) -> list[NotScannedCount
     return sorted(counts.values(), key=lambda count: (-count.pages, count.reason))
 
 
-def _pages_tried_again(conn: sqlite3.Connection, scan_id: int) -> int:
+def _pages_tried_again(conn: sqlite3.Connection, scan_id: int) -> set[str]:
     """Pages Continue scan tries again: failed checks and saved pages
     (``orchestrator.retry_failed_pages``), each address once."""
-    row = conn.execute(
-        "SELECT COUNT(*) FROM ("  # noqa: S608 - a fixed SQL fragment, no input
-        "SELECT json_extract(payload_json, '$.url') AS url FROM jobs WHERE state = 'failed' "
+    rows = conn.execute(
+        "SELECT json_extract(payload_json, '$.url') AS url "  # noqa: S608 - no input in it
+        "FROM jobs "
+        "WHERE state = 'failed' "
         "AND json_extract(payload_json, '$.scan_id') = ? "
         "UNION SELECT p.url_normalized FROM pages p WHERE p.scan_id = ? AND "
-        + CONTINUE_TRIES_AGAIN_SQL
-        + ")",
+        + CONTINUE_TRIES_AGAIN_SQL,
         (scan_id, scan_id),
-    ).fetchone()
-    return int(row[0])
+    ).fetchall()
+    return {str(row["url"]) for row in rows}
 
 
 def _browser_window(show_browser: bool, minimize_browser: bool) -> BrowserWindow:
@@ -594,11 +600,14 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         scan_id=scan_id, seed_url=str(scan["seed_url"]), config_json=config_json
     ).settings
     waiting, beyond = _missed_pages(conn, scan_id, settings.max_depth)
-    failed = _pages_tried_again(conn, scan_id)
+    tried_again = _pages_tried_again(conn, scan_id)
+    failed = len(tried_again)
+    half_checked = len(set(half_checked_pages(conn, scan_id)) - tried_again)
     return ContinueOptions(
         site_sign_in=made_with_site_sign_in(config_json),
         pages_waiting=waiting,
         pages_failed=failed,
+        pages_half_checked=half_checked,
         pages_not_scanned=_not_scanned(conn, scan_id),
         browser_window=_browser_window(settings.show_browser, settings.minimize_browser),
         sitemaps_not_read=sitemap_places.count_not_read(conn, scan_id),
@@ -607,7 +616,7 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         documents_checked=not settings.skip_documents,
         google_sign_in_used=settings.google_sign_in,
         max_pages=starting_page_limit(
-            None if settings.all_pages else settings.max_pages, waiting + failed
+            None if settings.all_pages else settings.max_pages, waiting + failed + half_checked
         ),
         max_depth=settings.max_depth,
         max_documents=None if settings.all_documents else settings.max_documents,
@@ -728,6 +737,8 @@ class RunPrepared(BaseModel):
     pages_released: int
     pages_queued: int
     failed_pages_retried: int
+    #: Pages the scan stopped in the middle of.
+    half_checked_pages: int
     documents_reopened: int
 
 
@@ -762,9 +773,10 @@ def prepare_run(
     # report has ended, so no worker holds these pages any more, and a page
     # left leased cannot be queued again (its dedupe key is taken).
     released = queue.release_scan(conn, scan_id)
-    pages = failed = documents = 0
+    pages = failed = half_checked = documents = 0
     if config.visit_pages:
         failed = retry_failed_pages(conn, scan_id)
+        half_checked = queue_half_checked_pages(conn, scan_id)
         pages = queue_missed_pages(conn, scan_id, max_depth=config.max_depth)
     if request is None or request.check_documents:
         documents = reopen_for_continuing(conn, scan_id, google_sign_in=config.google_sign_in)
@@ -779,5 +791,6 @@ def prepare_run(
         pages_released=released,
         pages_queued=pages,
         failed_pages_retried=failed,
+        half_checked_pages=half_checked,
         documents_reopened=documents,
     )

@@ -59,6 +59,7 @@ from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFe
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.links import discover_links
 from audit.crawler.load_problems import TryPageAgain
+from audit.crawler.page_progress import PageProgress, half_checked_pages
 from audit.crawler.rate_limit import HostLimiter
 from audit.crawler.render_detect import (
     BotCheckService,
@@ -66,7 +67,7 @@ from audit.crawler.render_detect import (
     is_js_only,
 )
 from audit.crawler.robots import RobotsChecker
-from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
+from audit.crawler.search import SearchConfig, SearchExplorer, SearchResult, search_url_allowed
 from audit.crawler.sitemap import (
     FolderQueue,
     SitemapHints,
@@ -819,6 +820,7 @@ async def run_crawl(
         ),
         connection=connection,
         bot_check_pause=bot_check_pause,
+        check_settings=_check_settings(config),
     )
     _log_check_plan(
         config,
@@ -1297,6 +1299,39 @@ def config_json_for_scan(config: CrawlConfig) -> str:
 # Backwards-compatible private alias (existing call sites/tests).
 _config_json = config_json_for_scan
 
+#: What a continued scan can change that no check looks at: how much the scan visits,
+#: and how fast.
+_NO_CHECKS_SETTINGS = frozenset(
+    {
+        "alfa_concurrency",
+        "alfa_timeout_s",
+        "browser_headless",
+        "browser_minimized",
+        "concurrency_per_host",
+        "excluded_scopes",
+        "google_sign_in",
+        "ignore_robots",
+        "linked_files_enabled",
+        "max_depth",
+        "max_documents",
+        "max_pages",
+        "read_sitemaps",
+        "rps",
+        "start_address_sign_in",
+        "start_url",
+        "workers",
+    }
+)
+
+
+def _check_settings(config: CrawlConfig) -> str:
+    """The settings that decide what a page's checks find."""
+    stored = json.loads(config_json_for_scan(config))
+    return json.dumps(
+        {key: value for key, value in stored.items() if key not in _NO_CHECKS_SETTINGS},
+        sort_keys=True,
+    )
+
 
 def _linked_files_on(config: CrawlConfig) -> bool:
     """Linked files are recorded unless turned off.
@@ -1380,6 +1415,29 @@ def retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
         ],
     )
     return retried
+
+
+def queue_half_checked_pages(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Queue the pages a scan stopped in the middle of, for Continue scan.
+
+    They are in the report, so they are not among the pages it missed, and Stop took
+    them out of the queue. What was done on them is not done again
+    (``audit.crawler.page_progress``). Returns how many were queued.
+    """
+    queued = 0
+    for url in half_checked_pages(conn, scan_id):
+        known = crawl_coverage.get_known(conn, scan_id=scan_id, url=url)
+        key = _dedupe_key(scan_id, url)
+        job = queue.enqueue(
+            conn,
+            JOB_KIND,
+            {"url": url, "depth": known.min_depth if known else 0, "scan_id": scan_id},
+            dedupe_key=key,
+        )
+        queued += 1 if job is not None else queue.retry_completed(conn, [key])
+    if queued:
+        log.info("crawl.half_checked_pages_queued", scan_id=scan_id, count=queued)
+    return queued
 
 
 def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
@@ -1846,6 +1904,9 @@ class _WorkerContext:
     # Holds the workers while a person passes a bot check; None in a scan
     # with no window (``audit.crawler.bot_check_pause``).
     bot_check_pause: BotCheckPause | None = None
+    # The settings the page checks run with (``_check_settings``): what is done on a
+    # page counts only for the same ones (``PageProgress.same_page``).
+    check_settings: str = ""
 
 
 async def _build_vlm(
@@ -2027,10 +2088,20 @@ async def _worker(ctx: _WorkerContext) -> None:
             continue
         ctx.in_flight += 1
         ctx.unfetched.add(job.id)
+        progress = PageProgress(
+            ctx.conn,
+            scan_id=ctx.scan_id,
+            url=str(job.payload["url"]),
+            settings=ctx.check_settings,
+            private=ctx.config.browser_only,
+        )
         try:
             with live_progress.page(ctx.scan_id, str(job.payload["url"]), _tracked_checks(ctx)):
-                await _process_job(ctx, job)
-            queue.complete(ctx.conn, job.id)
+                finished = await _process_job(ctx, job, progress)
+            with write_batch(ctx.conn, immediate=True):
+                queue.complete(ctx.conn, job.id)
+                if finished:
+                    progress.finish()
         except TryPageAgain as again:
             # The page did not load and has tries left (load_problems). It
             # goes back in the queue to wait, the try counted, and this
@@ -2082,6 +2153,7 @@ async def _worker(ctx: _WorkerContext) -> None:
                         depth=int(job.payload.get("depth") or 0),
                     )
         finally:
+            progress.close()
             ctx.in_flight -= 1
             ctx.unfetched.discard(job.id)
 
@@ -2349,7 +2421,13 @@ def _page_limit_reached(ctx: _WorkerContext, *, taken: int = 0) -> bool:
     return limit is not None and ctx.summary.pages_fetched + taken >= limit
 
 
-async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
+async def _process_job(ctx: _WorkerContext, job: queue.Job, progress: PageProgress) -> bool:
+    """Visit one page, run its checks and save them. ``progress`` holds what an earlier
+    visit got done, which is not done again.
+
+    True when nothing is left to do on the page. False for one that was not checked: it
+    was left out, or it did not load, and what is known of it is kept.
+    """
     url: str = job.payload["url"]
     depth: int = int(job.payload["depth"])
 
@@ -2359,7 +2437,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if not url_policy.is_in_scope(url, ctx.scope, allow_subdomains=ctx.config.allow_subdomains):
         ctx.summary.pages_skipped_scope += 1
         log.info("crawl.skipped", url=url, reason="out_of_scope")
-        return
+        return False
 
     # Re-checked here as well as at enqueue, for the same reason scope is:
     # a job may have been queued before the operator added a pattern, and a
@@ -2372,7 +2450,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         crawl_coverage.set_outcome(
             ctx.conn, scan_id=ctx.scan_id, url=url, outcome="blocked", depth=depth
         )
-        return
+        return False
 
     if not ctx.config.ignore_robots and not await ctx.robots.allowed(url):
         ctx.summary.pages_skipped_robots += 1
@@ -2380,12 +2458,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         crawl_coverage.set_outcome(
             ctx.conn, scan_id=ctx.scan_id, url=url, outcome="blocked", depth=depth
         )
-        return
+        return False
 
     duplicate_of = _known_duplicate(ctx, url)
     if duplicate_of is not None:
         _skip_duplicate(ctx, url, duplicate_of, depth=depth, fetched=False)
-        return
+        return True
 
     # Logged before the fetch, not after, so the order pages are *visited* is
     # recoverable even when a later one fails or the process dies.
@@ -2404,14 +2482,14 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # politeness and cost about a second per page on a local target,
         # which is a separate decision from fetching each page once.
         try:
-            result = await (await ctx.js.get()).fetch(url)
+            result = await (await ctx.js.get()).fetch(url, progress=progress)
             render_mode = "js"
         except FetchError as exc:
             # A closed browser fails every page: stop the crawl (_worker)
             # rather than save this one without its browser checks.
             if ctx.js.browser_closed:
                 raise
-            _try_in_another_tab(job, exc)
+            _try_in_another_tab(job, exc, progress)
             # Nor fall back when the site cannot be reached at all: the
             # page waits for the connection instead (_worker).
             await ctx.connection.check_after_failure()
@@ -2426,8 +2504,16 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 except FetchError as static_exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
-                    _no_answer(ctx, job, url, static_exc, render_mode="static", depth=depth)
-                    return
+                    _no_answer(
+                        ctx,
+                        job,
+                        url,
+                        static_exc,
+                        render_mode="static",
+                        depth=depth,
+                        progress=progress,
+                    )
+                    return False
             render_mode = "static"
     else:
         async with ctx.limiter.throttle(url):
@@ -2437,14 +2523,16 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         "Browser-only crawling requires an injected browser fetcher."
                     )
                 try:
-                    result = await (await ctx.js.get()).fetch(url, pace=ctx.limiter.pace)
+                    result = await (await ctx.js.get()).fetch(
+                        url, pace=ctx.limiter.pace, progress=progress
+                    )
                     render_mode = "js"
                 except FetchError as exc:
                     # A closed browser is not this page failing (_worker),
                     # and neither is a site that cannot be reached at all.
                     if ctx.js.browser_closed:
                         raise
-                    _try_in_another_tab(job, exc)
+                    _try_in_another_tab(job, exc, progress)
                     await ctx.connection.check_after_failure()
                     # The class only, never the message or the URL. A protected
                     # target's address and a failure string can both carry session
@@ -2459,16 +2547,18 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         protected_context=True,
                         error_type=type(exc).__name__,
                     )
-                    _no_answer(ctx, job, url, exc, render_mode="js", depth=depth)
-                    return
+                    _no_answer(ctx, job, url, exc, render_mode="js", depth=depth, progress=progress)
+                    return False
             else:
                 try:
                     result = await ctx.static.fetch(url)
                 except FetchError as exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
-                    _no_answer(ctx, job, url, exc, render_mode="static", depth=depth)
-                    return
+                    _no_answer(
+                        ctx, job, url, exc, render_mode="static", depth=depth, progress=progress
+                    )
+                    return False
                 render_mode = "static"
 
     # The server's copy of a page goes into UTF-8 before anything reads it. A
@@ -2482,7 +2572,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if render_mode != "js" and ctx.js is not None and _should_escalate_to_js(ctx, result):
         try:
             js_fetcher = await ctx.js.get()
-            result = await js_fetcher.fetch(url, pace=ctx.limiter.pace)
+            result = await js_fetcher.fetch(url, pace=ctx.limiter.pace, progress=progress)
             render_mode = "js"
         except FetchError as exc:
             # A closed browser is not this page failing (_worker). Nor is a
@@ -2490,7 +2580,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # is checked again, with its browser checks, once it answers.
             if ctx.js.browser_closed:
                 raise
-            _try_in_another_tab(job, exc)
+            _try_in_another_tab(job, exc, progress)
             await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
@@ -2510,18 +2600,26 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     duplicate_of = _fetched_duplicate(ctx, url, result)
     if duplicate_of is not None:
         _skip_duplicate(ctx, url, duplicate_of, depth=depth, fetched=True)
-        return
+        return True
 
-    page_id = _record_page(
-        ctx,
-        url,
-        status_code=result.status_code,
-        result=result,
-        render_mode=render_mode,
-        problem=problem,
-        bot_check=bot_check,
-        depth=depth,
-    )
+    with write_batch(ctx.conn, immediate=True):
+        page_id = _record_page(
+            ctx,
+            url,
+            status_code=result.status_code,
+            result=result,
+            render_mode=render_mode,
+            problem=problem,
+            bot_check=bot_check,
+            depth=depth,
+            progress=progress,
+        )
+    if progress.saved("browser") and result.is_ok:
+        # What is left reads the page's copy in the report, which the rest is about.
+        # The page may have changed since.
+        copy = repo.page_copy(ctx.conn, page_id) if page_id is not None else None
+        if copy is not None:
+            result = replace(result, body=gzip.decompress(copy), sent=None)
     ctx.summary.pages_fetched += 1
     # The site answered, so a later failure may mean the connection is lost.
     await ctx.connection.page_loaded()
@@ -2530,16 +2628,9 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         ctx, url, result, render_mode=render_mode, browser_failure=browser_failure
     )
     if result.search_result is not None and page_id is not None:
-        repo.record_search_run(
-            ctx.conn, scan_id=ctx.scan_id, page_id=page_id, outcome=result.search_result.outcome
-        )
-        _persist_interaction(
-            ctx,
-            page_id=page_id,
-            findings=result.search_result.findings,
-            states=0,
-            screenshots={},
-            count_page=False,
+        progress.save_once(
+            "search",
+            functools.partial(_persist_search, ctx, page_id=page_id, search=result.search_result),
         )
     # A linked file the crawler fetched itself: an in-scope PDF or Office
     # file, or an address with no extension that answered with a file's
@@ -2584,6 +2675,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         and result.is_html
         and result.is_ok
         and page_id is not None
+        and not progress.saved("image")
     ):
         try:
             # Inside the ``try``: an error must leave this block, or the
@@ -2599,6 +2691,8 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     ocr=ctx.ocr,
                     vlm=ctx.vlm,
                 )
+            # Each picture is saved as it is read, and once however often it is read.
+            progress.mark_saved("image")
         except Exception as exc:
             # Costs the page its images and nothing else, like any other
             # check that fails on a page. Until 2026-12-24 the error went on
@@ -2627,113 +2721,22 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     # default, but axe, keyboard, responsive, focus, Alfa, and semantic work
     # must still be retained for every successfully rendered HTML page.
     if result.is_html and result.is_ok and page_id is not None:
-        # Persist axe-core violations attached by JsFetcher. Static fetches
-        # never carry violations (axe needs a browser); we count an axe-page
-        # only when violations is a real attached tuple, even an empty one
-        # , that distinguishes "we scanned and found nothing" from "we
-        # never scanned this page." JsFetcher always returns a tuple after
-        # a successful axe run, so the proxy here is `render_mode == "js"`
-        # AND axe was on.
-        # A page axe failed on (result.axe_checked is False) is not counted
-        # as checked: an empty result there is not "nothing found". The
-        # fetcher logged the reason.
-        if render_mode == "js" and ctx.config.axe_enabled and result.axe_checked is not False:
-            _persist_axe(
-                ctx,
-                page_id=page_id,
-                violations=result.axe_violations,
-                screenshots=result.screenshots,
-            )
-
-        # Alfa is a distinct ACT-rule engine, not an axe wrapper. A page
-        # opened in the crawler's browser was snapshotted in that tab, at
-        # load and in each state Click-Through opened, like axe
-        # (``result.alfa_checks``); those checks finish here. A page read
-        # without a browser gets no Alfa check, as it gets no axe check
-        # (``_log_page_checks_not_run`` names both). Until 2026-12-07 Alfa
-        # opened its own browser for such a page: a second copy of the page,
-        # checked by one rule tool and not the other (the developer's
-        # choice: Alfa uses the scan browser, like everything else).
-        # States Alfa first saw an occurrence in: their tentative captures
-        # are kept with the page's states below, so the inspector can show
-        # an occurrence only Alfa found in the state it exists in.
-        alfa_state_keys: set[str] = set()
+        # Alfa's checks of the page finish here; the rest was over with the visit.
+        alfa_outcome: AlfaPageOutcome | None = None
         if result.alfa_checks is not None:
             with live_progress.check("alfa"):
                 alfa_outcome = await settle_alfa(result.alfa_checks)
-            alfa_state_keys = {item.state_key for item in alfa_outcome.revealed if item.state_key}
-            _persist_alfa_outcome(
+        progress.save_once(
+            "browser",
+            functools.partial(
+                _persist_browser_checks,
                 ctx,
                 page_id=page_id,
-                url=result.url,
-                outcome=alfa_outcome,
-                screenshots=result.screenshots,
-            )
-
-        # The browser checks (``analyzer.page_checks``), each under its own
-        # ``pipeline``. None on a page read without the browser.
-        for key, check_result in result.checks.items():
-            _persist_check(
-                ctx,
-                page_id=page_id,
-                key=key,
-                result=check_result,
-                screenshots=result.screenshots,
-            )
-
-        # Interaction probe. Unlike the checks above these are NOT tagged
-        # with their own pipeline: what the probe found is an axe
-        # violation, so it goes down the ordinary axe path and inherits
-        # its (page_id, rule_id, target_hash) dedupe. All that is added is
-        # ``revealed_by``.
-        if (
-            render_mode == "js"
-            and ctx.config.interaction_checks_enabled
-            and result.interaction_evaluated
-        ):
-            _persist_interaction(
-                ctx,
-                page_id=page_id,
-                findings=result.interaction_findings,
-                states=result.interaction_states,
-                screenshots=result.screenshots,
-                # A tuple, never None: this pass owns the page's states, and an
-                # empty one legitimately means it captured none this time.
-                captures=_states_to_keep(
-                    result.interaction_captures,
-                    result.interaction_tentative_captures,
-                    alfa_state_keys | {item.state_key for item in result.state_findings},
-                ),
-            )
-            _persist_state_findings(
-                ctx, page_id=page_id, url=result.url, findings=result.state_findings
-            )
-            # The per-page ledger is written even when the sweep produced no
-            # findings: "37 of 52 controls operated, stopped by the click
-            # budget" is the part of an exploratory pass a reader has to be
-            # able to check, and a clean page would otherwise record nothing.
-            try:
-                repo.record_interaction_run(
-                    ctx.conn,
-                    scan_id=ctx.scan_id,
-                    page_id=page_id,
-                    controls_found=result.interaction_controls,
-                    clicks_attempted=result.interaction_clicks_attempted,
-                    clicks_succeeded=result.interaction_clicks_succeeded,
-                    controls_operated=result.interaction_controls_operated,
-                    states=result.interaction_states,
-                    blocked_controls=result.interaction_blocked_controls,
-                    limits=result.interaction_limits,
-                    dialogs_opened=result.interaction_dialogs_opened,
-                    dialogs_stuck=result.interaction_dialogs_stuck,
-                    detail=result.interaction_detail,
-                )
-            except (sqlite3.Error, ValueError) as exc:
-                log.warning(
-                    "interaction.coverage_persist_failed",
-                    page_id=page_id,
-                    error=str(exc),
-                )
+                result=result,
+                render_mode=render_mode,
+                alfa_outcome=alfa_outcome,
+            ),
+        )
 
         # Phase 9+: per-criterion semantic analyzers. Works on both
         # static and JS-rendered fetches because the first wave is
@@ -2742,10 +2745,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # ``render_mode == 'js'`` themselves before running.
         if ctx.semantic_analyzers:
             with live_progress.check("semantic"):
-                await _run_semantic(ctx, page_id=page_id, result=result)
+                await _run_semantic(ctx, page_id=page_id, result=result, progress=progress)
 
     if not result.is_html or not result.is_ok:
-        return
+        return False
     # Before the depth and page limits: a page at the last depth still links
     # to files, and its files are checked even though its pages are not.
     if ctx.linked_files is not None and page_id is not None:
@@ -2784,6 +2787,127 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         taken = ctx.sitemap_folders.add_hints(sitemap_hints(result.url, result.body))
         # Kept, so a continued run reads what this one does not get to.
         sitemap_places.record(ctx.conn, ctx.scan_id, taken)
+    return True
+
+
+def _persist_browser_checks(
+    ctx: _WorkerContext,
+    *,
+    page_id: int,
+    result: FetchResult,
+    render_mode: str,
+    alfa_outcome: AlfaPageOutcome | None,
+) -> None:
+    """Put in the report all that the browser's checks found on one page.
+
+    All of it in one transaction (``PageProgress.save_once``), so a scan that stops
+    here has none of the page or the whole of it, and counts it once.
+    """
+    # Persist axe-core violations attached by JsFetcher. Static fetches
+    # never carry violations (axe needs a browser); we count an axe-page
+    # only when violations is a real attached tuple, even an empty one
+    # , that distinguishes "we scanned and found nothing" from "we
+    # never scanned this page." JsFetcher always returns a tuple after
+    # a successful axe run, so the proxy here is `render_mode == "js"`
+    # AND axe was on.
+    # A page axe failed on (result.axe_checked is False) is not counted
+    # as checked: an empty result there is not "nothing found". The
+    # fetcher logged the reason.
+    if render_mode == "js" and ctx.config.axe_enabled and result.axe_checked is not False:
+        _persist_axe(
+            ctx,
+            page_id=page_id,
+            violations=result.axe_violations,
+            screenshots=result.screenshots,
+        )
+
+    # Alfa is a distinct ACT-rule engine, not an axe wrapper. A page
+    # opened in the crawler's browser was snapshotted in that tab, at
+    # load and in each state Click-Through opened, like axe
+    # (``result.alfa_checks``); ``alfa_outcome`` is what they found. A page read
+    # without a browser gets no Alfa check, as it gets no axe check
+    # (``_log_page_checks_not_run`` names both). Until 2026-12-07 Alfa
+    # opened its own browser for such a page: a second copy of the page,
+    # checked by one rule tool and not the other (the developer's
+    # choice: Alfa uses the scan browser, like everything else).
+    # States Alfa first saw an occurrence in: their tentative captures
+    # are kept with the page's states below, so the inspector can show
+    # an occurrence only Alfa found in the state it exists in.
+    alfa_state_keys: set[str] = set()
+    if alfa_outcome is not None:
+        alfa_state_keys = {item.state_key for item in alfa_outcome.revealed if item.state_key}
+        _persist_alfa_outcome(
+            ctx,
+            page_id=page_id,
+            url=result.url,
+            outcome=alfa_outcome,
+            screenshots=result.screenshots,
+        )
+
+    # The browser checks (``analyzer.page_checks``), each under its own
+    # ``pipeline``. None on a page read without the browser.
+    for key, check_result in result.checks.items():
+        _persist_check(
+            ctx,
+            page_id=page_id,
+            key=key,
+            result=check_result,
+            screenshots=result.screenshots,
+        )
+
+    # Interaction probe. Unlike the checks above these are NOT tagged
+    # with their own pipeline: what the probe found is an axe
+    # violation, so it goes down the ordinary axe path and inherits
+    # its (page_id, rule_id, target_hash) dedupe. All that is added is
+    # ``revealed_by``.
+    if (
+        render_mode == "js"
+        and ctx.config.interaction_checks_enabled
+        and result.interaction_evaluated
+    ):
+        _persist_interaction(
+            ctx,
+            page_id=page_id,
+            findings=result.interaction_findings,
+            states=result.interaction_states,
+            screenshots=result.screenshots,
+            # A tuple, never None: this pass owns the page's states, and an
+            # empty one legitimately means it captured none this time.
+            captures=_states_to_keep(
+                result.interaction_captures,
+                result.interaction_tentative_captures,
+                alfa_state_keys | {item.state_key for item in result.state_findings},
+            ),
+        )
+        _persist_state_findings(
+            ctx, page_id=page_id, url=result.url, findings=result.state_findings
+        )
+        # The per-page ledger is written even when the sweep produced no
+        # findings: "37 of 52 controls operated, stopped by the click
+        # budget" is the part of an exploratory pass a reader has to be
+        # able to check, and a clean page would otherwise record nothing.
+        try:
+            repo.record_interaction_run(
+                ctx.conn,
+                scan_id=ctx.scan_id,
+                page_id=page_id,
+                controls_found=result.interaction_controls,
+                clicks_attempted=result.interaction_clicks_attempted,
+                clicks_succeeded=result.interaction_clicks_succeeded,
+                controls_operated=result.interaction_controls_operated,
+                states=result.interaction_states,
+                blocked_controls=result.interaction_blocked_controls,
+                limits=result.interaction_limits,
+                dialogs_opened=result.interaction_dialogs_opened,
+                dialogs_stuck=result.interaction_dialogs_stuck,
+                detail=result.interaction_detail,
+            )
+        except (sqlite3.Error, ValueError) as exc:
+            log.warning(
+                "interaction.coverage_persist_failed",
+                page_id=page_id,
+                error=str(exc),
+            )
 
 
 def _shortest_depth(ctx: _WorkerContext, page: _PageLinks) -> int:
@@ -2832,9 +2956,15 @@ def _record_page(
     result: FetchResult | None,
     render_mode: str,
     depth: int,
+    progress: PageProgress,
     problem: str | None = None,
     bot_check: str | None = None,
 ) -> int | None:
+    if progress.saved("browser"):
+        # The page is in the report with what the browser found on it, in a visit that
+        # stopped after that. Whatever the page is now, or if it does not load at all,
+        # its copy stays the one that those results are about.
+        return repo.page_id_of(ctx.conn, scan_id=ctx.scan_id, url=url)
     title = _extract_title(result.body) if result and result.is_html else None
     html_hash = result.html_hash if result and result.body else None
     # Persist the rendered document so the inspector can open instantly instead
@@ -2891,19 +3021,26 @@ def _record_page(
         except (sqlite3.Error, ValueError) as exc:
             # The inspector shows a note in place of each frame without them.
             log.warning("frames.persist_failed", page_id=page_id, error_type=type(exc).__name__)
+    if result is not None and result.is_html and result.is_ok:
+        # In the report, and not finished: Continue scan goes back to it.
+        progress.same_page(result.body)
+        progress.mark_saved("page")
     return page_id
 
 
-def _try_in_another_tab(job: queue.Job, exc: FetchError) -> None:
+def _try_in_another_tab(job: queue.Job, exc: FetchError, progress: PageProgress) -> None:
     """Put a page back in the queue when it lost its tab part way.
 
     Without this it was read again without a browser, so it got no browser
     checks, and at a bot check that plain answer was the check's own page: a
     person who closed one tab had its page saved as blocked, though they
     passed the check a moment later (2026-12-24). At once, not after a wait:
-    nothing is wrong with the site.
+    nothing is wrong with the site. The checks it had done are not run again
+    (``progress``), and one that lost the tab too often is left out.
     """
     lost = isinstance(exc, TabClosedError) or (isinstance(exc, PageGivenUpError) and exc.try_again)
+    if lost:
+        progress.tab_lost()
     if lost and load_problems.has_tries_left(job.attempts):
         raise TryPageAgain(0, "tab_lost")
 
@@ -2916,6 +3053,7 @@ def _no_answer(
     *,
     render_mode: str,
     depth: int,
+    progress: PageProgress,
 ) -> None:
     """A page that got no answer while its site could still be reached.
 
@@ -2936,6 +3074,7 @@ def _no_answer(
         render_mode=render_mode,
         problem=load_problems.problem_of_error(exc),
         depth=depth,
+        progress=progress,
     )
 
 
@@ -4047,6 +4186,19 @@ def _persist_interaction(
     )
 
 
+def _persist_search(ctx: _WorkerContext, *, page_id: int, search: SearchResult) -> None:
+    """Save the scan's one search, and what it found."""
+    repo.record_search_run(ctx.conn, scan_id=ctx.scan_id, page_id=page_id, outcome=search.outcome)
+    _persist_interaction(
+        ctx,
+        page_id=page_id,
+        findings=search.findings,
+        states=0,
+        screenshots={},
+        count_page=False,
+    )
+
+
 @_batched_writes
 def _persist_check(
     ctx: _WorkerContext,
@@ -4334,6 +4486,7 @@ async def _run_semantic(
     *,
     page_id: int,
     result: FetchResult,
+    progress: PageProgress,
 ) -> None:
     """Run the registered semantic analyzers against this page + persist.
 
@@ -4345,6 +4498,8 @@ async def _run_semantic(
     from audit.analyzer.semantic.base import AnalysisContext
     from audit.analyzer.semantic.runner import analyze_page
 
+    if progress.saved("semantic"):
+        return
     semantic_ctx = AnalysisContext(
         body=result.body,
         page=None,  # The Playwright Page isn't currently surfaced
@@ -4353,8 +4508,11 @@ async def _run_semantic(
         # already attaches axe_violations.
         page_url=result.url,
     )
-    findings = await analyze_page(semantic_ctx, ctx.semantic_analyzers)
-    _persist_semantic(ctx, page_id=page_id, findings=findings)
+    findings = await analyze_page(semantic_ctx, ctx.semantic_analyzers, progress)
+    progress.save_once(
+        "semantic",
+        functools.partial(_persist_semantic, ctx, page_id=page_id, findings=findings),
+    )
 
 
 @_batched_writes

@@ -55,6 +55,7 @@ from audit.analyzer.revealed import (
     still_open,
 )
 from audit.crawler import live_progress
+from audit.crawler.page_progress import PageProgress, Part
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -85,13 +86,22 @@ def _key(finding: Occurrence) -> tuple[str, str, str]:
 
 
 @dataclass(frozen=True)
-class _Waiting:
+class WaitingState:
     """A state to open again."""
 
     state_key: str
     label: str
     path: tuple[dict[str, Any], ...]
     needs: Needs
+
+
+@dataclass(frozen=True)
+class StatesDone:
+    """What the first round found, to write down with Click-Through's own results."""
+
+    found: tuple[Found, ...] = ()
+    counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    waiting: tuple[WaitingState, ...] = ()
 
 
 @dataclass
@@ -103,12 +113,14 @@ class StateChecks:
     #: A sign-in scan, whose log lines say nothing the page wrote.
     private: bool = False
     clean: CleanStates = field(default_factory=set)
+    #: What an earlier visit to the page got done.
+    progress: PageProgress = field(default_factory=PageProgress)
     found: list[Found] = field(default_factory=list)
     #: What each check counted in the states (``CheckResult.counts``), by its key.
     counts: dict[str, Counter[str]] = field(default_factory=dict)
     #: What is in the report for this page already (``_key``).
     _reported: set[tuple[str, str, str]] = field(default_factory=set)
-    _waiting: list[_Waiting] = field(default_factory=list)
+    _waiting: list[WaitingState] = field(default_factory=list)
 
     @property
     def wants_revisits(self) -> bool:
@@ -118,6 +130,18 @@ class StateChecks:
     def already_reported(self, found: Iterable[Found]) -> None:
         """Leave these out: the same checks found them on the page as it loaded."""
         self._reported.update(_key(item.occurrence) for item in found)
+
+    def first_round(self) -> StatesDone:
+        """What to write down. Call before ``revisit``, whose checks are kept one by one."""
+        counts = {key: dict(counted) for key, counted in self.counts.items()}
+        return StatesDone(tuple(self.found), counts, tuple(self._waiting))
+
+    def take_back(self, done: StatesDone) -> None:
+        """Go on from the first round of an earlier visit to the page."""
+        for key, counted in done.counts.items():
+            self._add(key, CheckResult(counts=counted))
+        self._add_found(done.found)
+        self._waiting.extend(done.waiting)
 
     async def before_click(self, page: Page) -> None:
         """Call right before each click."""
@@ -149,7 +173,7 @@ class StateChecks:
         except Exception as exc:
             self._not_run(name, "The checks of an opened page state", exc)
         if self._checks_for(needs) and needs.fingerprint not in self.clean:
-            self._waiting.append(_Waiting(state_key, label, tuple(path), needs))
+            self._waiting.append(WaitingState(state_key, label, tuple(path), needs))
         if len(self.found) > before:
             return "found"
         return "later" if self._waiting and self._waiting[-1].state_key == state_key else None
@@ -199,7 +223,7 @@ class StateChecks:
         page: Page,
         probe: InteractionProbe,
         load_again: Callable[[], Awaitable[bool]],
-        state: _Waiting,
+        state: WaitingState,
     ) -> None:
         before = len(self.found)
         complete = True
@@ -214,6 +238,14 @@ class StateChecks:
             return there and await look_at_revealed(page) is not None
 
         for check in self._checks_for(state.needs):
+            part: Part[CheckResult] = Part(f"{check.key}@{state.needs.fingerprint}", CheckResult)
+            done = self.progress.get(part)
+            if done is not None:
+                self._add(check.key, done)
+                continue
+            if self.progress.left_out(part.name):
+                complete = False
+                continue
             try:
                 if not (is_open and await still_open(page)):
                     is_open = await load_again() and await click_open()
@@ -226,8 +258,13 @@ class StateChecks:
                         reason="The page state did not open again after the page was loaded.",
                     )
                     return
+                self.progress.starting(part.name)
                 with live_progress.check(check.key):
-                    complete &= await self._run(check, page, probe, click_open, state)
+                    result = await self._run(check, page, probe, click_open, state)
+                if result.answered:
+                    self.progress.keep(part, result)
+                else:
+                    complete = False
             except Exception as exc:
                 complete = is_open = False
                 self._not_run(check.key, "A check of an opened page state", exc)
@@ -240,24 +277,24 @@ class StateChecks:
         page: Page,
         probe: InteractionProbe,
         click_open: Callable[[], Awaitable[bool]],
-        state: _Waiting,
-    ) -> bool:
-        """Run one check in the open state. False when it did not get to its end."""
+        state: WaitingState,
+    ) -> CheckResult:
+        """Run one check in the open state, and give what it added to the report."""
         visit = Visit(photograph=self.photograph, opened_by=state.label, open_again=click_open)
         if check.guards_itself:
             result = await check.run(page, visit)
-            await self._keep(page, check, result, state.label, state.state_key)
+            found = await self._keep(page, check, result, state.label, state.state_key)
         else:
             async with exploration_guard(page, set(), probe.blocked_labels), only_revealed(page):
                 result = await check.run(page, visit)
-                await self._keep(page, check, result, state.label, state.state_key)
-        return bool(result.answered)
+                found = await self._keep(page, check, result, state.label, state.state_key)
+        return replace(result, found=found)
 
     async def _keep(
         self, page: Page, check: BrowserCheck, result: CheckResult, label: str, state_key: str
-    ) -> None:
+    ) -> tuple[Found, ...]:
         """Keep what is new on this page, each with a picture taken while the state is open."""
-        self.counts.setdefault(check.key, Counter()).update(result.counts)
+        new: list[Found] = []
         for item in result.found:
             if _key(item.occurrence) in self._reported:
                 continue
@@ -270,10 +307,25 @@ class StateChecks:
                 and await page.locator(item.occurrence.target_selector).count() == 1
             ):
                 picture = await self.photograph(page, item.occurrence.target_selector)
-            self._reported.add(_key(item.occurrence))
-            self.found.append(
-                replace(item, picture=picture, revealed_by=label, state_key=state_key)
-            )
+            item = replace(item, picture=picture, revealed_by=label, state_key=state_key)
+            new.extend(self._add_found([item]))
+        self._add(check.key, replace(result, found=()))
+        return tuple(new)
+
+    def _add(self, key: str, result: CheckResult) -> None:
+        """Count what a check did in a state, and add what it found."""
+        self.counts.setdefault(key, Counter()).update(result.counts)
+        self._add_found(result.found)
+
+    def _add_found(self, found: Iterable[Found]) -> list[Found]:
+        """Add those that are not in the report for this page already, and give them."""
+        new = []
+        for item in found:
+            if _key(item.occurrence) not in self._reported:
+                self._reported.add(_key(item.occurrence))
+                new.append(item)
+        self.found.extend(new)
+        return new
 
     def _not_run(self, check: str, what: str, exc: Exception) -> None:
         check_log.not_run(

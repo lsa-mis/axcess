@@ -42,6 +42,7 @@ from audit.analyzer.responsive.check import ResponsiveCheck
 from audit.analyzer.revealed import Needs, page_has_focusable
 from audit.analyzer.visual.check import VisualCheck
 from audit.crawler import live_progress
+from audit.crawler.page_progress import PageProgress, Part
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -86,6 +87,11 @@ def in_order(checks: Checks, order: Order) -> list[BrowserCheck]:
     return [checks[check.key] for check in order if check.key in checks]
 
 
+def _on_page(key: str) -> Part[CheckResult]:
+    """What a check found on the page as it loaded, as it is written down."""
+    return Part(key, CheckResult)
+
+
 @dataclass
 class ChecksOnPage:
     """The scan's checks on one page as it loaded. Built per page: it holds what they found."""
@@ -94,6 +100,8 @@ class ChecksOnPage:
     photograph: Photograph | None = None
     #: A sign-in scan, whose log lines say nothing the page wrote.
     private: bool = False
+    #: What an earlier visit to the page got done.
+    progress: PageProgress = field(default_factory=PageProgress)
     #: What each check did. One that could not run here is not in it.
     results: dict[str, CheckResult] = field(default_factory=dict)
     _holds: Needs = _ANYTHING
@@ -109,15 +117,27 @@ class ChecksOnPage:
             self._holds = replace(_ANYTHING, focusable=await page_has_focusable(page))
 
     async def run(self, page: Page, check: BrowserCheck) -> None:
-        """Run one check. Never raises: a check that fails costs the page that check."""
+        """Run one check, unless an earlier visit to the page did. Never raises: a check
+        that fails costs the page that check."""
+        done = self.progress.get(_on_page(check.key))
+        if done is not None:
+            with live_progress.check(check.key):
+                self.results[check.key] = done
+            return
+        if self.progress.left_out(check.key):
+            return
         if not check.needed(self._holds):
             # Nothing to check is an answer too.
             self.results[check.key] = CheckResult(answered=(PAGES,))
             return
         visit = Visit(photograph=self.photograph, noted=self._noted.get(check.key))
         try:
+            self.progress.starting(check.key)
             with live_progress.check(check.key):
-                self.results[check.key] = await check.run(page, visit)
+                result = await check.run(page, visit)
+            self.results[check.key] = result
+            if result.answered:
+                self.progress.keep(_on_page(check.key), result)
         except Exception as exc:
             check_log.not_run(
                 check.key,

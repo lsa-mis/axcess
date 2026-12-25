@@ -18,13 +18,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import gzip
 import io
 import math
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from urllib.parse import urlsplit
 from weakref import WeakSet
 
@@ -33,8 +34,15 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as BrowserTimeout
 
 from audit import check_log
-from audit.analyzer.alfa import AlfaError
-from audit.analyzer.alfa_states import FOCUS_SCREENSHOT_RULES, AlfaPageChecks, alfa_xpath
+from audit.analyzer.alfa import AlfaError, AlfaResult
+from audit.analyzer.alfa_states import (
+    FOCUS_SCREENSHOT_RULES,
+    AlfaPageChecks,
+    AlfaStatesDone,
+    alfa_xpath,
+    finished,
+    states_done,
+)
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
 from audit.analyzer.browser_check_finding import PICTURE_OPTIONS
@@ -55,7 +63,7 @@ from audit.analyzer.page_checks import (
     in_order,
 )
 from audit.analyzer.state_checks import LIMIT as STATE_CHECKS_LIMIT
-from audit.analyzer.state_checks import CleanStates, StateChecks
+from audit.analyzer.state_checks import CleanStates, StateChecks, StatesDone
 from audit.crawler import live_progress
 from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
@@ -67,6 +75,7 @@ from audit.crawler.minimized_browser import (
     prepare_scan_tab,
     refuse_print_dialogs,
 )
+from audit.crawler.page_progress import PageProgress, Part
 from audit.crawler.render_detect import (
     bot_check_from_headers,
     bot_check_service,
@@ -74,7 +83,7 @@ from audit.crawler.render_detect import (
     looks_like_authentication_page,
 )
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
-from audit.crawler.search import SearchExplorer
+from audit.crawler.search import SearchExplorer, SearchResult
 from audit.crawler.stuck_page import (
     CLOSE_LIMIT_S,
     PageGivenUpError,
@@ -104,8 +113,36 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
+_T = TypeVar("_T")
+
 #: Waits for the crawl's request limit (``HostLimiter.pace``).
 Pace = Callable[[str], Awaitable[None]]
+
+
+@dataclasses.dataclass(frozen=True)
+class _ClicksDone:
+    """Click-Through on one page, to write down: all that it alone can know, since the
+    states it opened are gone after it."""
+
+    interaction: InteractionResult
+    checks: StatesDone
+    alfa: AlfaStatesDone
+
+
+@dataclasses.dataclass(frozen=True)
+class _SearchDone:
+    """The scan's one search, to write down."""
+
+    result: SearchResult
+    alfa: AlfaStatesDone
+
+
+#: What is written down of a page as its checks end (``page_progress``). The browser
+#: checks' own are in ``page_checks`` and ``state_checks``.
+_AXE: Part[tuple[AxeViolation, ...]] = Part("axe", tuple[AxeViolation, ...])
+_ALFA: Part[AlfaResult] = Part("alfa", AlfaResult)
+_CLICKS: Part[_ClicksDone] = Part("interaction", _ClicksDone)
+_SEARCH: Part[_SearchDone] = Part("search", _SearchDone)
 
 
 class _AskAnotherTabError(Exception):
@@ -950,7 +987,9 @@ class JsFetcher:
             if minimizer is not None:
                 await minimizer.hide_again()
 
-    async def fetch(self, url: str, *, pace: Pace | None = None) -> FetchResult:
+    async def fetch(
+        self, url: str, *, pace: Pace | None = None, progress: PageProgress | None = None
+    ) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
         Raises :class:`FetchError` on navigation failure or timeout, when the
@@ -963,15 +1002,21 @@ class JsFetcher:
         back to that tab alone (``audit.crawler.tab_pool``). ``pace`` is
         awaited before each of these extra loads, because the caller's turn
         of the request limit covers one load.
+
+        ``progress`` holds the checks that an earlier visit to the page got done.
+        They are not run again, and each one that ends now is written down there.
         """
+        progress = progress or PageProgress()
         if not self._may_open(url):
             raise FetchError("the scan may not open this address")
         asked: dict[Page, bool] = {}  # What each tab showed (``TabPool.settles``).
         while True:
             with contextlib.suppress(_AskAnotherTabError):
-                return await self._fetch(url, asked, pace)
+                return await self._fetch(url, asked, pace, progress)
 
-    async def _fetch(self, url: str, asked: dict[Page, bool], pace: Pace | None) -> FetchResult:
+    async def _fetch(
+        self, url: str, asked: dict[Page, bool], pace: Pace | None, progress: PageProgress
+    ) -> FetchResult:
         if self._browser is None and self._shared_context is None:
             raise RuntimeError("JsFetcher used outside its async context")
         ctx: BrowserContext | None = None
@@ -1013,7 +1058,7 @@ class JsFetcher:
                         page, self._address_rule, credentials=self._http_credentials
                     )
             # Watched from here: the waits above are not the page's doing.
-            visit = self._visit(page, guard, url, asked, pace)
+            visit = self._visit(page, guard, url, asked, pace, progress)
             pause = self._bot_check_pause
             try:
                 fetched, in_doubt = await visit_while_it_answers(
@@ -1047,9 +1092,10 @@ class JsFetcher:
         guard: PageGuard | None,
         url: str,
         asked: dict[Page, bool],
-        pace: Pace | None = None,
+        pace: Pace | None,
+        progress: PageProgress,
     ) -> FetchResult:
-        """Load ``url`` in ``page`` and run every check on it.
+        """Load ``url`` in ``page`` and run every check on it that is not done yet.
 
         Most of this waits for the page without a limit of its own, so it is
         run only under ``visit_while_it_answers``.
@@ -1171,6 +1217,8 @@ class JsFetcher:
                     body=b"",
                     retry_after=None,
                 )
+            if to_check:
+                progress.same_page(html.encode("utf-8", errors="replace"))
             # Run axe against the fully-rendered DOM. We do this *before*
             # closing the context so the page is still live; the analyzer
             # injects axe.min.js and calls `axe.run` over the document.
@@ -1182,18 +1230,26 @@ class JsFetcher:
             # checked and nothing compares page states with an empty result.
             axe_checked: bool | None = None
             if self._axe_analyzer is not None and to_check:
+                axe_done = progress.get(_AXE)
                 with live_progress.check("axe"):
                     # "Needs review" results too (axe's incomplete), stored
                     # as cant_tell and shown as Not sure: dropping them hid
                     # every element axe could not decide on.
                     try:
-                        axe_violations = await self._axe_analyzer.run(
-                            page,
-                            level=self._axe_level,
-                            version=self._wcag_version,
-                            include_incomplete=True,
-                        )
-                        axe_checked = True
+                        if axe_done is not None:
+                            axe_checked, axe_violations = True, list(axe_done)
+                        elif progress.left_out("axe"):
+                            axe_checked = False
+                        else:
+                            progress.starting("axe")
+                            axe_violations = await self._axe_analyzer.run(
+                                page,
+                                level=self._axe_level,
+                                version=self._wcag_version,
+                                include_incomplete=True,
+                            )
+                            axe_checked = True
+                            progress.keep(_AXE, tuple(axe_violations))
                     except AxeError as exc:
                         axe_checked = False
                         check_log.not_run(
@@ -1208,11 +1264,20 @@ class JsFetcher:
             # snapshot holds the tab; the rules run in the background.
             if alfa_checks is not None and self._alfa_worker is not None:
                 if to_check:
+                    alfa_done = progress.get(_ALFA)
                     try:
                         with live_progress.check("alfa"):
-                            alfa_checks.load = await self._alfa_worker.submit(
-                                page, level=self._axe_level, version=self._wcag_version
-                            )
+                            if alfa_done is not None:
+                                alfa_checks.load = finished(alfa_done)
+                            elif progress.left_out("alfa"):
+                                raise AlfaError("The page's tab was lost during Alfa's check.")
+                            else:
+                                progress.starting("alfa")
+                                load = await self._alfa_worker.submit(
+                                    page, level=self._axe_level, version=self._wcag_version
+                                )
+                                alfa_checks.load = load
+                                progress.keep_when_done(_ALFA, (load,), load.result)
                     except AlfaError as exc:
                         alfa_checks.load_error = str(exc)
                 else:
@@ -1224,6 +1289,7 @@ class JsFetcher:
                 self._checks,
                 photograph=self._capture_element if self._capture_screenshots else None,
                 private=self._private_context,
+                progress=progress,
             )
             if to_check:
                 for check in in_order(self._checks, AS_LOADED):
@@ -1258,10 +1324,26 @@ class JsFetcher:
                 photograph=self._capture_element if self._capture_screenshots else None,
                 private=self._private_context,
                 clean=self._clean_states,
+                progress=progress,
             )
             state_checks.already_reported(on_page.found())
             search_result = None
-            if self._interaction_probe is not None and to_check:
+            # Whether this visit clicked, and may have left something open.
+            clicked = False
+            clicks_done = progress.get(_CLICKS) if to_check else None
+            if self._interaction_probe is not None and clicks_done is not None:
+                with live_progress.check("interaction"):
+                    interaction = clicks_done.interaction
+                    interaction_evaluated = True
+                    state_checks.take_back(clicks_done.checks)
+                    if alfa_checks is not None:
+                        alfa_checks.take_back(clicks_done.alfa)
+            elif (
+                self._interaction_probe is not None
+                and to_check
+                and not progress.left_out("interaction")
+            ):
+                progress.starting("interaction")
                 with live_progress.check("interaction"):
                     interaction = await self._interaction_probe.run(
                         page,
@@ -1280,6 +1362,18 @@ class JsFetcher:
                         state_checks=state_checks,
                     )
                 interaction_evaluated = interaction.evaluated
+                clicked = interaction.states > 0
+                progress.starting(None)
+                # One that an error ended early runs again.
+                if interaction.evaluated and not interaction.stopped_by:
+                    first_round = state_checks.first_round()
+                    self._keep_with_alfa(
+                        progress,
+                        _CLICKS,
+                        alfa_checks,
+                        (0, 0),
+                        functools.partial(_ClicksDone, interaction, first_round),
+                    )
 
             async def load_again(check: str = "interaction") -> bool:
                 return await self._load_for_checks(page, url, final_url, pace, check)
@@ -1288,7 +1382,7 @@ class JsFetcher:
                 for check in in_order(self._checks, AFTER_CLICKS):
                     # Click-Through leaves menus and panels open, and these judge the
                     # page as it opens.
-                    if not interaction.states or await load_again(check.key):
+                    if not clicked or await load_again(check.key):
                         await on_page.run(page, check)
 
             # Per-finding element screenshots, captured LAST, after every
@@ -1304,7 +1398,13 @@ class JsFetcher:
             for item in on_page.found():
                 if item.picture:
                     screenshots[item.occurrence.target_hash] = item.picture
-            if self._capture_screenshots:
+            # Not for a page whose occurrences are in the report already, with theirs.
+            if (
+                self._capture_screenshots
+                and not progress.saved("browser")
+                and not progress.left_out("screenshots")
+            ):
+                progress.starting("screenshots")
                 try:
                     all_findings: list[Any] = [
                         *axe_violations,
@@ -1385,12 +1485,31 @@ class JsFetcher:
                 and self._search_explorer.entry_url in {normalize(url), normalize(final_url)}
                 and 200 <= status < 300
             ):
-                search_result = await self._search_explorer.run(
-                    page,
-                    baseline=(*axe_violations, *(item.violation for item in interaction.findings)),
-                    alfa_checks=alfa_checks,
-                    use_axe=axe_checked is not False,
-                )
+                search_done = progress.get(_SEARCH)
+                if search_done is not None:
+                    search_result = search_done.result
+                    if alfa_checks is not None:
+                        alfa_checks.take_back(search_done.alfa)
+                elif not progress.left_out("search"):
+                    progress.starting("search")
+                    before_search = alfa_checks.mark() if alfa_checks is not None else (0, 0)
+                    search_result = await self._search_explorer.run(
+                        page,
+                        baseline=(
+                            *axe_violations,
+                            *(item.violation for item in interaction.findings),
+                        ),
+                        alfa_checks=alfa_checks,
+                        use_axe=axe_checked is not False,
+                    )
+                    if search_result.outcome.status != "failed":
+                        self._keep_with_alfa(
+                            progress,
+                            _SEARCH,
+                            alfa_checks,
+                            before_search,
+                            functools.partial(_SearchDone, search_result),
+                        )
 
             # The form error check, after which nothing may read the page. It
             # runs in a sign-in scan too since 2026-11-16, when the scan asked
@@ -1399,6 +1518,7 @@ class JsFetcher:
             # signed-in browser, because a press there acts as the person
             # signed in; the form now says so beside the choice, and it is
             # off by default in a sign-in scan.
+            progress.starting(None)
             if to_check:
                 for check in in_order(self._checks, LAST):
                     if self._may_open_again(page):
@@ -1412,6 +1532,7 @@ class JsFetcher:
                         interaction,
                         limits=tuple(sorted({*interaction.limits, STATE_CHECKS_LIMIT})),
                     )
+            progress.starting(None)
             on_page.add_counts(state_checks.counts)
 
             fetched = FetchResult(
@@ -1458,6 +1579,25 @@ class JsFetcher:
             # running for a page that will not be saved.
             if alfa_checks is not None and not alfa_handed_over:
                 alfa_checks.cancel()
+
+    @staticmethod
+    def _keep_with_alfa(
+        progress: PageProgress,
+        part: Part[_T],
+        checks: AlfaPageChecks | None,
+        mark: tuple[int, int],
+        done: Callable[[AlfaStatesDone], _T],
+    ) -> None:
+        """Write a part down once Alfa has checked the states it opened, all since ``mark``.
+
+        Without those it is only half of what the part found, and nothing but doing it
+        again would give the rest.
+        """
+        states = checks.since(mark) if checks is not None else ()
+        errors = checks.errors_since(mark) if checks is not None else ()
+        progress.keep_when_done(
+            part, [state.task for state in states], lambda: done(states_done(states, errors))
+        )
 
     async def _capture_alfa(
         self,

@@ -31,6 +31,7 @@ from audit.crawler import fetcher, orchestrator, url_policy
 from audit.crawler import sitemap as sitemap_module
 from audit.crawler.fetcher import FetchError, FetchResult, StaticFetcher
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
+from audit.crawler.page_progress import PageProgress
 from audit.crawler.sitemap import SitemapReader
 from audit.db import crawl_coverage, queue, sitemap_places
 from audit.html_tree import as_utf_8
@@ -145,7 +146,7 @@ async def _learn(ctx: _WorkerContext, page: str, *, via: crawl_coverage.Via) -> 
 async def _visit_next(ctx: _WorkerContext) -> None:
     job = queue.lease(ctx.conn, orchestrator.JOB_KIND, 60, scan_id=ctx.scan_id)
     assert job is not None
-    await orchestrator._process_job(ctx, job)
+    await orchestrator._process_job(ctx, job, PageProgress())
 
 
 async def _sitemap_is_read(ctx: _WorkerContext, *pages: str) -> None:
@@ -702,7 +703,13 @@ def test_a_long_page_in_another_encoding_keeps_its_copy(tmp_db: sqlite3.Connecti
     page = sent.in_utf_8()
     assert page.body == "\u20ac".encode() * 1_000_000
     page_id = orchestrator._record_page(
-        ctx, page.url, status_code=200, result=page, render_mode="static", depth=0
+        ctx,
+        page.url,
+        status_code=200,
+        result=page,
+        render_mode="static",
+        depth=0,
+        progress=PageProgress(),
     )
     row = tmp_db.execute("SELECT rendered_html FROM pages WHERE id = ?", (page_id,)).fetchone()
     assert gzip.decompress(row["rendered_html"]) == page.body

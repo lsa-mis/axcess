@@ -431,7 +431,7 @@ def test_browser_only_crawl_never_uses_anonymous_http(tmp_db: sqlite3.Connection
         def __init__(self) -> None:
             self.calls: list[str] = []
 
-        async def fetch(self, url: str, *, pace: Any) -> FetchResult:
+        async def fetch(self, url: str, **_options: Any) -> FetchResult:
             self.calls.append(url)
             return FetchResult(
                 url=url,

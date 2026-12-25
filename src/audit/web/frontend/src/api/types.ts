@@ -196,6 +196,9 @@ export interface ContinueOptions {
    *  saved as not loaded where trying again may help (no answer, a "not
    *  now" answer, a bot check). */
   pages_failed: number;
+  /** In the report, and the scan stopped before their last check: only the
+   *  checks that are left are done. Absent from servers before 2026-12-25. */
+  pages_half_checked?: number;
   /** Every page saved but not scanned, by reason, most first. Absent from
    *  servers before 2026-12-19. */
   pages_not_scanned?: NotScannedCount[];

@@ -341,6 +341,20 @@ def record_interaction_run(
         )
 
 
+def page_id_of(conn: sqlite3.Connection, *, scan_id: int, url: str) -> int | None:
+    """The page a scan saved under this address."""
+    row = conn.execute(
+        "SELECT id FROM pages WHERE scan_id = ? AND url_normalized = ?", (scan_id, url)
+    ).fetchone()
+    return int(row["id"]) if row is not None else None
+
+
+def page_copy(conn: sqlite3.Connection, page_id: int) -> bytes | None:
+    """The page's code as it was saved (gzip), or None when it was not."""
+    row = conn.execute("SELECT rendered_html FROM pages WHERE id = ?", (page_id,)).fetchone()
+    return row["rendered_html"] if row is not None else None
+
+
 def upsert_page(
     conn: sqlite3.Connection,
     *,

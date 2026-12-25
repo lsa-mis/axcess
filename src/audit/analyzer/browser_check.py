@@ -16,7 +16,9 @@ from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Protocol, Self
+
+from pydantic import PlainSerializer, PlainValidator
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -45,6 +47,32 @@ class Occurrence(Protocol):
     def to_repo_kwargs(self) -> dict[str, Any]: ...
 
 
+@dataclass(frozen=True)
+class SavedOccurrence:
+    """An occurrence from an earlier visit to the page (``audit.crawler.page_progress``).
+
+    The row that its check made of it, in place of the check's own class: from here on
+    only the row is asked for.
+    """
+
+    row: Mapping[str, Any]
+
+    @property
+    def rule_id(self) -> str:
+        return str(self.row["rule_id"])
+
+    @property
+    def target_selector(self) -> str:
+        return str(self.row["target_selector"])
+
+    @property
+    def target_hash(self) -> str:
+        return str(self.row["target_hash"])
+
+    def to_repo_kwargs(self) -> dict[str, Any]:
+        return dict(self.row)
+
+
 class Photograph(Protocol):
     """Takes a picture of the element at a CSS selector; None when it cannot.
 
@@ -60,7 +88,11 @@ class Photograph(Protocol):
 class Found:
     """One occurrence, with its pictures and, in a page state, the click that opened it."""
 
-    occurrence: Occurrence
+    occurrence: Annotated[
+        Occurrence,
+        PlainSerializer(lambda occurrence: occurrence.to_repo_kwargs()),
+        PlainValidator(SavedOccurrence),
+    ]
     picture: bytes | None = field(default=None, repr=False)
     #: From before the check acted: the form error check's, before its press.
     before_picture: bytes | None = field(default=None, repr=False)

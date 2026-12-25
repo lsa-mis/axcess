@@ -28,6 +28,7 @@ from audit.analyzer.semantic.base import (
     SemanticAnalyzer,
     SemanticFinding,
 )
+from audit.crawler.page_progress import PageProgress, Part
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -36,6 +37,7 @@ log = get_logger(__name__)
 async def analyze_page(
     ctx: AnalysisContext,
     analyzers: list[SemanticAnalyzer],
+    progress: PageProgress | None = None,
 ) -> list[SemanticFinding]:
     """Run every analyzer against ``page``; return the flat list of findings.
 
@@ -51,10 +53,25 @@ async def analyze_page(
     ``gather`` here doesn't multiply load on the daemon, it just gives
     each analyzer a chance to make progress while others wait for the
     semaphore.
+
+    The model can take minutes for a page, so each criterion's answer is written
+    down as it comes (``progress``), and one written down is not asked for again.
     """
     if not analyzers:
         return []
-    tasks = [analyzer.analyze(ctx) for analyzer in analyzers]
+    done = progress or PageProgress()
+
+    async def answer(analyzer: SemanticAnalyzer) -> list[SemanticFinding]:
+        part: Part[list[SemanticFinding]] = Part(
+            f"semantic:{analyzer.criterion_sc}", list[SemanticFinding]
+        )
+        kept = done.get(part)
+        if kept is None:
+            kept = list(await analyzer.analyze(ctx))
+            done.keep(part, kept)
+        return kept
+
+    tasks = [answer(analyzer) for analyzer in analyzers]
     raw_results = await asyncio.gather(*tasks, return_exceptions=True)
     findings: list[SemanticFinding] = []
     for analyzer, result in zip(analyzers, raw_results, strict=True):
