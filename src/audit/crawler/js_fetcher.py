@@ -1562,6 +1562,8 @@ class JsFetcher:
                         interaction,
                         limits=tuple(sorted({*interaction.limits, STATE_CHECKS_LIMIT})),
                     )
+                for outcome, count in state_checks.form_outcomes.items():
+                    form_outcomes[outcome] = form_outcomes.get(outcome, 0) + count
 
             fetched = FetchResult(
                 url=final_url,

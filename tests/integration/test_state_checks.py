@@ -184,6 +184,20 @@ async def test_an_editor_that_escape_frees_is_no_trap(browser: Any) -> None:
         assert _rows(await site.scan()) == []
 
 
+async def test_an_editor_that_fades_out_for_escape_is_no_trap(browser: Any) -> None:
+    """Focus leaves a closed dialog late, so the check has to give it a moment."""
+    fades = """<script>box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') setTimeout(() => { box.hidden = true; }, 400); });</script>"""
+    editor = f"<label>Note <textarea id=note></textarea></label>{_KEEPS_TAB}{fades}"
+    async with _Site(browser, {"/": _dialog(editor, escape=False)}) as site:
+        assert _rows(await site.scan()) == []
+
+
+async def test_the_report_counts_a_form_pressed_in_a_dialog(browser: Any) -> None:
+    async with _Site(browser, {"/": _dialog(_RED_FORM)}) as site:
+        assert (await site.scan()).form_outcomes == {"fail": 1}
+
+
 async def test_a_form_in_a_dialog_is_never_sent(browser: Any) -> None:
     """Also when the scan may send empty forms: that is for the page's own."""
     form = "<form action=/sent method=post><label>Name <input name=n></label><button>Add</button>"

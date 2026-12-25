@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -125,6 +126,14 @@ _FOCUS_IS_PRESSABLE_JS = (
     'input[type=reset], input[type=image], [role=button], [role=link], [role=menuitem]');
 }"""
 )
+# Whether the element that has focus still shows. The browser takes focus off a
+# hidden element only at its next paint, late in a tab behind another one: a
+# dialog Escape had closed counted as a trap.
+_FOCUS_SHOWS_JS = (
+    "() => {" + _FOCUSED_JS + " return !!el && el.checkVisibility({visibilityProperty: true}); }"
+)
+# How long Escape, and then Tab, get to free the focus: a dialog can fade out.
+_LET_GO_S = 1.0
 
 
 @dataclass
@@ -291,9 +300,16 @@ class KeyboardProbe:
             return True
         for key in ("Escape", "Tab"):
             await press_key(page, key)
-            sig = await self._active_element_signature(page)
-            if sig is None or int(sig["el_id"]) != candidate_id:
-                return True
+            until = time.monotonic() + _LET_GO_S
+            while True:
+                sig = await self._active_element_signature(page)
+                if sig is None or int(sig["el_id"]) != candidate_id:
+                    return True
+                if not await page.evaluate(_FOCUS_SHOWS_JS):
+                    return True
+                if time.monotonic() > until:
+                    break
+                await page.wait_for_timeout(100)
         return False
 
     async def _confirm_reverse_exit_blocked(self, page: Page, candidate_id: int) -> bool:

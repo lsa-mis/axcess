@@ -139,6 +139,8 @@ class StateChecks:
     private: bool = False
     clean: CleanStates = field(default_factory=set)
     findings: list[StateFinding] = field(default_factory=list)
+    #: What became of the forms in the states, for the report's count of them.
+    form_outcomes: Counter[str] = field(default_factory=Counter)
     #: What is in the report for this page already (``_key``).
     _reported: set[tuple[str, str, str]] = field(default_factory=set)
     _waiting: list[_Waiting] = field(default_factory=list)
@@ -287,6 +289,7 @@ class StateChecks:
             if self.forms is None:
                 return True
             for result in await self.forms.run(page, capture=self.photograph, opened=click_open):
+                self.form_outcomes[result.outcome] += 1
                 if result.outcome == "fail":
                     result.reason = (
                         f'after Axcess opened this form with "{state.label[:80]}" and pressed '
