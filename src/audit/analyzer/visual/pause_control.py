@@ -27,7 +27,10 @@ that did it right was reported as a failure.
   ``subject``    its name, its place or what it points to says that it stops
                  something else, or does not say what (olympicfoods.co.uk has
                  "Pause slideshow" on the same background video), or it turns
-                 something off ("Turn off animations")
+                 something off ("Turn off animations"). A name that
+                 holds the video's own does say it, if the rest of it raises no
+                 doubt: "Pause the product walkthrough" is for the video that
+                 github.com names "Product walkthrough" for screen readers.
   ``other``      another moving video is nearer to it
   ``name``       it is on or beside the video, or linked to it in the page code,
                  and has no name, or a name such as "Play" or "Unmute" that does
@@ -159,7 +162,7 @@ PAUSE_CONTROL_JS = r"""
   const shownWords = once(el => wordsOf(el));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
-  const STOPS = letters('(?<!un[- ])pauses?|stops?|pausa|paus|pauze|pauza|stopp|pausieren|' +
+  const STOPS = letters('(?<!un[- ])pauses?|stops?|pausa|paus|pauze|pauza|stopp|pausen|pausieren|' +
     'anhalten|stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|' +
     'stoppa|pys[äa]yt[äa]|keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
   // About a sound. Only some of these say that it can be stopped or turned down:
@@ -201,6 +204,18 @@ PAUSE_CONTROL_JS = r"""
     MAY_TALK.test(text.split(PAUSE)[0]);
   // A slideshow, as pages call one in a name, a class, an id or a label.
   const SLIDES = /carousel|slider|slides|slide[ -]show|swiper|slick|splide|marquee|(?<!s)ticker/i;
+  // How to find the name a page gives the media itself. Not its text, which is for browsers
+  // that cannot play it. The name can hold any word, and be a question ("Why work here?").
+  const ownName = once(media => {
+    const name = labelledBy(media) || squash(media.getAttribute('aria-label')) ||
+      squash(media.getAttribute('title'));
+    const words = name.split(/[^\p{L}\p{N}?]+/u).filter(Boolean)
+      .map(word => word.replaceAll('?', '\\?')).join('[^\\p{L}\\p{N}?]+');
+    return words && new RegExp('(?<![\\p{L}\\p{N}])' + words + '(?![\\p{L}\\p{N}])', 'giu');
+  });
+  // What a text says besides that: "Pause the" of "Pause the product walkthrough".
+  const besides = (text, media) => ownName(media) ? text.replace(ownName(media), ' ') : text;
+  const saysItsName = (text, media) => besides(text, media) !== text;
   // A button that starts and stops can keep one name, whatever the video does.
   // "Toggle navigation" is a menu.
   const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume|un[- ]?pause)([^a-z]|$)|' +
@@ -279,16 +294,18 @@ PAUSE_CONTROL_JS = r"""
     return out;
   };
   // What is left of one side of an element, [from, to], in a box that cuts it off. What is
-  // outside a box that scrolls can be scrolled into it.
-  const cut = (side, from, to, overflow) => overflow === 'visible' ? side
-    : /auto|scroll/.test(overflow) && (side[1] <= from || side[0] >= to) ? [from, to]
+  // outside a box that scrolls can be scrolled into it, but it does not show "now".
+  const cut = (side, from, to, overflow, now) => overflow === 'visible' ? side
+    : !now && /auto|scroll/.test(overflow) && (side[1] <= from || side[0] >= to) ? [from, to]
     : [Math.max(side[0], from), Math.min(side[1], to)];
   // The part of an element that the boxes around it leave to be seen: across, and down.
-  const shownPart = el => {
+  // "now" leaves out what is beside the window or a box that scrolls: the motion check asks
+  // which slide of a slideshow shows. A page is read downwards, so that way all counts.
+  const shownPart = (el, now) => {
     const r = el.getBoundingClientRect();
     let across = [r.left, r.right], down = [r.top, r.bottom], placed = el;
     const crop = (left, right, top, bottom, style) => {
-      across = cut(across, left, right, style?.overflowX);
+      across = cut(across, left, right, style?.overflowX, now);
       down = cut(down, top, bottom, style?.overflowY);
     };
     for (const box of above(el)) {
@@ -310,7 +327,7 @@ PAUSE_CONTROL_JS = r"""
     // People can scroll to the right and down, but nothing that is fixed to the window.
     if (getComputedStyle(placed).position === 'fixed' && !placed.offsetParent) {
       crop(0, innerWidth, 0, innerHeight);
-    } else crop(-scrollX, Infinity, -scrollY, Infinity);
+    } else crop(now ? 0 : -scrollX, now ? innerWidth : Infinity, -scrollY, Infinity);
     return [across, down];
   };
   const seen = once(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
@@ -399,26 +416,31 @@ PAUSE_CONTROL_JS = r"""
     // not for that.
     const slider = el.matches(SLIDER);
     if (slider && !(isAudio && (wordless || SOUND.test(says)))) return undefined;
-    const stops = STOPS.test(main) || (isAudio && quiets(main, slider));
-    const hints = STOPS.test(signs) || (isAudio
+    // Not a word of the video's own name: "Play How we stop climate change" stops nothing.
+    const stops = STOPS.test(besides(main, media)) || (isAudio && quiets(main, slider));
+    const hints = STOPS.test(besides(signs, media)) || (isAudio
       ? SOUND.test(signs) || (!name && SOUND.test(codeOf(el))) : turnsOff(signs));
+    const names = text => VIDEO.test(text) || saysItsName(text, media);
     const face = faces(el).find(seen);
     // Wherever it is and whatever it points to, it may be for help text or a slideshow.
+    const rest = texts.map(text => besides(text, media));
     // The "slider" of a sound's volume is no slideshow.
-    const topic = isAudio && VOLUME.test(says) ? says.replace(/slider/gi, '') : says;
-    const other = showsMore(el) || texts.some(talks) ? 'shows'
+    const topic = isAudio && VOLUME.test(says)
+      ? rest.join(' ').replace(/slider/gi, '') : rest.join(' ');
+    const other = showsMore(el) || rest.some(talks) ? 'shows'
       : SLIDES.test(topic) ? 'subject' : null;
     // The name of a control that points to the media can be about what the media shows ("Pause
     // the product walkthrough"), and its other texts can use the same words. "Stop sound" is
     // not about a video.
     const direct = targets.includes(media), named = direct ? wordsIn(main) : [];
     const own = {test: word => named.includes(word) && !SOUND.test(word)};
-    const agrees = text => aboutVideo(text, own) || (isAudio && SOUND.test(text));
+    const agrees = text => aboutVideo(text, own) || aboutVideo(besides(text, media), own) ||
+      (isAudio && SOUND.test(text));
     // People may read "Pause announcements" on a button with the name "Pause", or hear it.
     // Whatever describes "Pause" alone says what it is for, unless the control points to the
     // media: then only a text that says that something stops can speak against it.
     const against = () => other || ([main, direct ? stopping(title) : title, stopping(read),
-      direct || VIDEO.test(main) ? stopping(told) : told].every(agrees) ? null : 'subject');
+      direct || names(main) ? stopping(told) : told].every(agrees) ? null : 'subject');
     if (direct && stops) return !face ? 'hidden' : !reachable(el) ? 'keyboard' : against();
     // A sound has no place on the page, so nothing can be beside it.
     if (isAudio && linked) return !face ? 'hidden' : stops ? 'elsewhere' : 'name';
@@ -437,7 +459,7 @@ PAUSE_CONTROL_JS = r"""
       if (why) return why;
       // "Pause" alone, on a slideshow that lies over the video, or pointing to one
       // that holds it, is the slideshow's.
-      if (!VIDEO.test(main) && [...above(el), ...targets].some(isShow)) return 'subject';
+      if (!names(main) && [...above(el), ...targets].some(isShow)) return 'subject';
       const here = steps(el, media), room = gap(media, face);
       return others.some(m => {
         const there = steps(el, m);
@@ -449,7 +471,7 @@ PAUSE_CONTROL_JS = r"""
     // Far from this video, a name must say what it stops, and no other video may
     // be beside it.
     const fits = hints &&
-      (isAudio || (VIDEO.test(signs) && !others.some(m => beside(m, el, everyMedia))));
+      (isAudio || (names(signs) && !others.some(m => beside(m, el, everyMedia))));
     return !fits ? undefined : face ? 'elsewhere' : 'closed';
   };
   const pauseControl = (media, others, everyMedia, controls) => {
@@ -487,9 +509,14 @@ _WHY = {
 }
 
 
+def thing_of(kind: str) -> str:
+    """What to call it in a sentence: "video" or "sound"."""
+    return "sound" if kind == "audio" else kind
+
+
 def what_was_found(kind: str, control: dict[str, Any]) -> str:
     """What may stop this video or sound, and what a person does to find out."""
-    thing = "sound" if kind == "audio" else kind
+    thing = thing_of(kind)
     name = str(control.get("name") or "").strip()
     it = f"A control named \u201c{name}\u201d" if name else "A control with no name"
     # One that is linked to a video can be far from it, and a sound has no place at all.

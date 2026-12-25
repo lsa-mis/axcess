@@ -1553,9 +1553,9 @@ def _axe_issue_rows(
             elif raw_rule_id in visual_base.UNCLEAR_TITLES:
                 own_title = visual_base.UNCLEAR_TITLES[raw_rule_id]
                 evidence_summary = (
-                    "It was measured playing on its own. Axcess found a control that may stop "
-                    "it, but could not tell without pressing it. A person presses it to find "
-                    "out."
+                    "It was measured playing. Axcess could not tell whether a control on the "
+                    "page stops it, or whether it starts when nobody asks for it. Each "
+                    "occurrence says which, and what a person does to find out."
                 )
             elif raw_rule_id == visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL:
                 default_title = "Automatically playing audio may lack a usable control"

@@ -47,13 +47,13 @@ _OUT = Path(os.environ.get("AXCESS_REAL_PAGES_OUT", "build/real_pages"))
 
 # The labelled video, and which of the reported ones it is (-1: none of them).
 _WHICH = """([wanted, reported]) => {
-  const video = document.querySelector(wanted);
-  if (!video) return null;
+  const labelled = [...document.querySelectorAll(wanted)];
+  if (!labelled.length) return null;
+  const judged = reported.map((selector) => document.querySelector(selector));
+  const item = judged.findIndex((video) => labelled.includes(video));
+  const video = judged[item] || labelled[0];
   video.scrollIntoView({block: 'center', behavior: 'instant'});
-  return {
-    autoplay: video.hasAttribute('autoplay'),
-    item: reported.findIndex((selector) => document.querySelector(selector) === video),
-  };
+  return {autoplay: video.hasAttribute('autoplay'), item};
 }"""
 
 _SAYS = {"none": "fail", "unclear": "unclear", "clear": "not fail"}
@@ -115,25 +115,28 @@ def score(rows: list[dict[str, Any]]) -> dict[str, Any]:
 async def _scan(conn: sqlite3.Connection, video: RealVideo) -> dict[str, Any]:
     """Scan one page; what the motion check said about its labelled video."""
     row = {"id": video.id, "url": video.url, "expected": video.expected, "basis": video.basis}
-    row |= {"predicted": "not found", "why": "", "control": ""}
+    row |= {"limit": video.limit, "predicted": "not found", "why": "", "control": ""}
     original = probe.moving_content
 
-    async def moving_content(page: Any) -> list[dict[str, Any]]:
-        items = await original(page)
+    async def moving_content(page: Any, playing: Any = None) -> list[dict[str, Any]]:
+        items = await original(page, playing)
         found = await page.evaluate(_WHICH, [video.selector, [i["selector"] for i in items]])
         if found is None:
             return items
         await page.screenshot(path=_OUT / f"motion-{video.id}.png")
+        row["starts"] = "autoplay" if found["autoplay"] else "script"
         if found["item"] < 0:
-            script = "a script starts it, so the check does not look at it"
-            row.update(predicted="nothing", why="it did not move" if found["autoplay"] else script)
+            row.update(predicted="nothing", why=video.limit or "it did not move for long enough")
             return items
-        control = items[found["item"]].get("control") or {}
+        item = items[found["item"]]
+        control = item["control"]
         row.update(
             predicted=_SAYS[control["answer"]],
             why=control.get("why", ""),
             control=control.get("name", ""),
         )
+        if row["predicted"] == "fail" and not item["by_itself"]:
+            row.update(predicted="unclear", why="a check may have started it")
         return items
 
     probe.moving_content = moving_content
@@ -147,7 +150,8 @@ async def _scan(conn: sqlite3.Connection, video: RealVideo) -> dict[str, Any]:
 
 
 def _report(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    report = score(rows)
+    """Two scores: for the videos the check looks at, and for all of them. People meet both."""
+    report = {"looked at": score([r for r in rows if not r["limit"]]), "all": score(rows)}
     print(json.dumps(report, indent=2))
     (_OUT / "motion_real_pages.json").write_text(json.dumps({**report, "rows": rows}, indent=2))
     return report
@@ -159,5 +163,5 @@ def test_real_pages(tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: Any
     args = (*scan_browser.SCAN_BROWSER_ARGS, "--mute-audio")
     monkeypatch.setattr(scan_browser, "SCAN_BROWSER_ARGS", args)
     _OUT.mkdir(parents=True, exist_ok=True)
-    report = _report([asyncio.run(_scan(tmp_db, video)) for video in PAGES])
-    assert not report["not_found"], f"relabel these, the live page changed: {report['not_found']}"
+    gone = _report([asyncio.run(_scan(tmp_db, video)) for video in PAGES])["all"]["not_found"]
+    assert not gone, f"relabel these, the live page changed: {gone}"
