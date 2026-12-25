@@ -190,8 +190,12 @@ _STRAY_ESCAPE = re.compile(rb"\x1b(?!\([BIJ]|\$[@B])|[\x0e\x0f]")
 # Japanese in ISO-2022-JP: what stands between the escape it starts with and the next.
 _JAPANESE = re.compile(rb"\x1b(?:\([IJ]|\$[@B])([\x21-\x7e]++)(?=\x1b)")
 
-# One parameter of a server's ``Content-Type``. A value in quotes can hold a ``;``.
-_PARAMETER = re.compile(r""";\s*([^\s;=]*)=\s*("(?:\\.|[^"\\])*"?|[^;]*)""")
+# A server's ``Content-Type``: the type, then the rest. If the server sends two, they
+# arrive as one, with a ``,`` between them. And one parameter in the rest. A value in
+# quotes can hold a ``,`` or a ``;``.
+_IN_QUOTES = r'"(?:\\.|[^"\\])*"?'
+_HEADER = re.compile(rf'(?:^|,)\s*+([^\s;,"/]*+/[^\s;,"]*+)((?:{_IN_QUOTES}|[^",])*+)')
+_PARAMETER = re.compile(rf";\s*+([^;=]*+)=\s*({_IN_QUOTES}|[^;]*)")
 
 # A ``<meta>`` tag wherever it stands, as in a comment or a script.
 _ANY_TAG = re.compile(rb"<meta\s[^<>]*>", re.IGNORECASE)
@@ -235,7 +239,7 @@ def as_utf_8(page: bytes, content_type: str = "") -> bytes:
         _codec_at_start(page)
         or _codec_in_header(content_type)
         or _codec_in_page(page, xhtml="application/xhtml+xml" in content_type.lower())
-        or _guess(page)
+        or _guess(page, content_type)
     )
     return _read(page, codec).encode("utf-8", "replace")
 
@@ -329,11 +333,17 @@ def _codec_at_start(page: bytes) -> str | None:
 
 
 def _codec_in_header(content_type: str) -> str | None:
-    """The encoding a server names: the first ``charset``, as in a browser."""
-    for name, value in _PARAMETER.findall(content_type):
-        if name.lower() == "charset" and value:
-            return _CODECS.get(value.strip('" \t').lower())
-    return None
+    """The encoding a server names, as a browser reads it: the first ``charset``.
+
+    Of two headers the last one counts. If it names no encoding, the one before it
+    does, if both are of one type. No browser reads ``charset = x``: see :func:`_guess`.
+    """
+    last = named = ""
+    for kind, rest in _HEADER.findall(content_type.lower()):
+        said = [value for name, value in _PARAMETER.findall(rest) if name == "charset"]
+        named = next(filter(None, said), named if kind == last else "")
+        last = kind
+    return _CODECS.get(named.strip('" \t' if named.startswith('"') else " \t"))
 
 
 def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
@@ -366,7 +376,7 @@ def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
     return None
 
 
-def _guess(page: bytes) -> str:
+def _guess(page: bytes, content_type: str) -> str:
     """The encoding of a page that names none where browsers look.
 
     UTF-8, if most letters can be read in it: a page can hold a stray byte, or
@@ -377,8 +387,12 @@ def _guess(page: bytes) -> str:
     with "caf\xe9" is not Russian.
 
     Then Russian, if most letters stand together in its words: browsers guess that
-    too, and so did the engine before this one. If not, windows-1252, which browsers
-    fall back to: the letters of Western Europe, which stand alone between plain ones.
+    too, and so did the engine before this one.
+
+    Then what the server names in a way that no browser reads, as in "charset = x". It
+    can be wrong and nobody notices, so all the others come before it. If not,
+    windows-1252, which browsers fall back to: the letters of Western Europe, which
+    stand alone between plain ones.
     """
     text = page.decode("utf-8", "replace")
     # A page can also hold that sign itself: "\N{REPLACEMENT CHARACTER}".
@@ -387,10 +401,8 @@ def _guess(page: bytes) -> str:
     if 2 * lost <= letters:
         return "utf-8"
     hidden = _codec_in_page(b"".join(_ANY_TAG.findall(page)))
-    if hidden and hidden != "utf-8":
-        text = _read(page, hidden)
-        if 2 * len(_MIXED.findall(text)) <= len(text) - len(text.encode("ascii", "ignore")):
-            return hidden
+    if hidden and _fits(page, hidden):
+        return hidden
     for codec, pattern in _RUSSIAN_WORDS.items():
         words = pattern.findall(page)
         # The letters of cp866 are signs in a Western page, and "\xa0" a fixed space.
@@ -399,4 +411,15 @@ def _guess(page: bytes) -> str:
             continue
         if 2 * sum(map(len, words)) > lost:
             return codec
-    return "cp1252"
+    # The first name only: a server can send thousands, and each try reads the whole page.
+    names = map(_CODECS.get, re.findall(r"[\w.-]+", content_type.lower()))
+    named = next(filter(None, names), None)
+    return named if named and _fits(page, named) else "cp1252"
+
+
+def _fits(page: bytes, codec: str) -> bool:
+    """Whether most letters of a page that is not in UTF-8 can be in this encoding."""
+    if codec.startswith("utf"):
+        return False
+    text = _read(page, codec)
+    return 2 * len(_MIXED.findall(text)) <= len(text) - len(text.encode("ascii", "ignore"))

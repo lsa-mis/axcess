@@ -122,6 +122,13 @@ _XML = '<?xml version="1.0" encoding="windows-1251"?>'
         ('text/html; note="a;charset=windows-1251"; charset=utf-8', "", "utf-8"),
         ("text/html; charset=utf-8; charset=windows-1251", "", "utf-8"),
         ("text/html; charset; charset=utf-8", '<meta charset="koi8-r">', "utf-8"),
+        # With a space before the "=" it is another parameter. Its value is skipped whole.
+        ("text/html; charset = windows-1251", '<meta charset="koi8-r">', "koi8_r"),
+        ('text/html; charset ="a;charset=windows-1251"; charset=utf-8', "", "utf-8"),
+        # Of two headers the last one counts, or the one before it, if that has its type.
+        ("text/html; charset=koi8-r, text/html; charset=windows-1251", "", "cp1251"),
+        ("text/html; charset=windows-1251, text/html", '<meta charset="koi8-r">', "cp1251"),
+        ("text/plain; charset=windows-1251, text/html", '<meta charset="koi8-r">', "koi8_r"),
         # The tag counts before the XML declaration, but not in XHTML.
         ("text/html", f'{_XML}<meta charset="koi8-r">', "koi8_r"),
         ("application/xhtml+xml", f'{_XML}<meta charset="koi8-r">', "cp1251"),
@@ -232,6 +239,27 @@ def test_a_tag_that_browsers_skip_helps_only_with_the_guess(
     assert as_utf_8(page.encode(codec), "text/html").decode() == page
 
 
+@pytest.mark.parametrize(
+    ("header", "codec", "text"),
+    [
+        ("charset = windows-1250", "cp1250", "\u0141\u00f3d\u017a"),
+        ("charset\t=\t'windows-1250'", "cp1250", "\u0141\u00f3d\u017a"),
+        ("charset: euc-kr", "cp949", "Web\uc18c\uc2dd"),
+        # It can be wrong and nobody notices, so all that the letters show comes first.
+        ("charset = iso-8859-1", "utf-8", "caf\u00e9"),
+        ("charset = iso-8859-1", "cp1251", "\u0420\u0430\u0437\u0434\u0435\u043b"),
+        ("charset = windows-1251", "cp1252", "caf\u00e9"),
+        ("charset = utf-16", "cp1252", "caf\u00e9"),
+    ],
+)
+def test_a_header_that_browsers_do_not_read_helps_only_with_the_guess(
+    header: str, codec: str, text: str
+) -> None:
+    """PR #167 review: without it, Polish was read as a Western language."""
+    page = f'<a href="/{text}">{text}</a>'
+    assert as_utf_8(page.encode(codec), f"text/html; {header}").decode() == page
+
+
 @pytest.mark.parametrize("codec", ["utf-8", "cp1255"])
 def test_in_xhtml_every_tag_helps_only_with_the_guess(codec: str) -> None:
     """Browsers go by the server and the XML declaration there, or read UTF-8."""
@@ -272,6 +300,9 @@ def test_a_long_run_of_one_character_does_not_hold_up_a_scan() -> None:
         assert as_utf_8(page.encode("cp1252")).decode() == page
     for run in (spaces, ";" * 1_000_000, ';a="' * 300_000, 'a="' + "\\" * 1_000_000):
         assert as_utf_8(b"caf\xe9", f"text/html;{run}").decode() == "caf\u00e9"
+    # Nor one that reads the whole page again for each name in a header.
+    page = "caf\u00e9 " * 200_000
+    assert as_utf_8(page.encode("cp1252"), "text/html;" + "koi8-r " * 100_000).decode() == page
 
 
 def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:
