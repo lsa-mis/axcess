@@ -34,6 +34,11 @@ from audit.analyzer.alfa_evidence import normalize_finding
 # None ranks last.
 _IMPACT_RANK = {"critical": 0, "serious": 1, "moderate": 2, "minor": 3, None: 4}
 
+#: The suffix on an axe issue key whose occurrences axe could not decide
+#: ("needs review", axe's ``incomplete``): ``axe:color-contrast:cant_tell``.
+#: An axe failure keeps the bare ``axe:<rule>`` key it always had.
+AXE_CANT_TELL_SUFFIX = ":cant_tell"
+
 
 def outcome_group(pipeline: str, engine_outcome: str) -> str | None:
     """Which of its rule's groups an occurrence is in: most rules have one.
@@ -47,6 +52,20 @@ def outcome_group(pipeline: str, engine_outcome: str) -> str | None:
     if pipeline == "alfa":
         return engine_outcome
     return "cant_tell" if engine_outcome == "cant_tell" else None
+
+
+def issue_key(pipeline: str, rule_id: str, outcome: str | None) -> str:
+    """The Issues key of a result's issue type.
+
+    ``outcome`` is the engine's, or that of its group (:func:`outcome_group`).
+    """
+    if pipeline == "semantic":
+        return f"semantic:{rule_id.removeprefix('semantic:')}"
+    if pipeline == "alfa":
+        return f"alfa:{rule_id}:{outcome or 'failed'}"
+    if pipeline == "axe" and outcome == "cant_tell":
+        return f"axe:{rule_id}{AXE_CANT_TELL_SUFFIX}"
+    return f"{pipeline}:{rule_id}"
 
 
 def coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:

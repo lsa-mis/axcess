@@ -256,10 +256,10 @@ def board_groups() -> str:
     review = column(
         "Not sure", "search", MAIZE, NAVY, "A possible problem a person must confirm.",
         ["Text cut off when zoomed or spaced out, and focus hidden behind a bar",
-         "Form errors that are unclear",
+         "Form errors and pause buttons that are unclear",
          "Text in images whose alt text is missing or does not match",
          "Text that looks like a heading",
-         "AI checks: reading order, link purpose, headings, labels, transcripts",
+         "AI checks: reading order, links, headings, labels, transcripts",
          "axe-core and Siteimprove Alfa “cannot tell” results"],
         "Test on the page and record a decision.",
     )

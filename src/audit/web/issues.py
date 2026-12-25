@@ -47,11 +47,13 @@ import yaml
 from audit.analyzer.alfa_evidence import humanize_target
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
+from audit.analyzer.visual import base as visual_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
 from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
+from audit.web.a11y_queries import AXE_CANT_TELL_SUFFIX
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 
 log = get_logger(__name__)
@@ -106,8 +108,9 @@ _MEASURED_RULES: frozenset[tuple[str, str]] = frozenset(
         ("keyboard", "keyboard-trap-stuck"),
         ("responsive", "responsive-reflow-overflow"),
         ("focus", "focus-order-positive-tabindex"),
-        ("visual", "visual-motion-no-pause"),
-        ("visual", "visual-autoplay-audio-no-control"),
+        # Not their "unclear" twins: there, a person must press a button first.
+        ("visual", visual_base.RULE_MOTION_NO_PAUSE),
+        ("visual", visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL),
     }
 )
 
@@ -182,10 +185,6 @@ class IssuePage:
     # (``audit.occurrence_reviews``). Counted over the same
     # occurrences as ``occurrence_count``, so "3 of 19 checked" adds up.
     checked_count: int = 0
-    # Of those, how many a person confirmed. The inspector offers "Mark … as
-    # repeats" only once an issue has one: a repeat is a repeat of one
-    # already confirmed.
-    reported_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -501,11 +500,6 @@ def filter_and_sort(
 
     return _sort_rows(rows, sort)
 
-
-#: The suffix on an axe issue key whose occurrences axe could not decide
-#: ("needs review", axe's ``incomplete``): ``axe:color-contrast:cant_tell``.
-#: An axe failure keeps the bare ``axe:<rule>`` key it always had.
-AXE_CANT_TELL_SUFFIX = ":cant_tell"
 
 #: The words a "could not decide" title ends with, the same as an Alfa
 #: cantTell issue's, so one idea has one phrase in the report.
@@ -906,18 +900,14 @@ def _pages_for_issue(
                 screenshot_hashes=shots,
                 before_screenshot_hashes=befores,
                 screenshots_focused=focused and bool(shots),
-                checked_count=checked.get(int(r["page_id"]), (0, 0))[0],
-                reported_count=checked.get(int(r["page_id"]), (0, 0))[1],
+                checked_count=checked.get(int(r["page_id"]), 0),
             )
         )
     return out
 
 
-def _checked_counts(
-    conn: sqlite3.Connection, scan_id: int, row: IssueRow
-) -> dict[int, tuple[int, int]]:
-    """Per page, how many of this issue's occurrences a person has checked,
-    and how many of those they reported: ``page_id -> (checked, reported)``.
+def _checked_counts(conn: sqlite3.Connection, scan_id: int, row: IssueRow) -> dict[int, int]:
+    """Per page, how many of this issue's occurrences a person has checked.
 
     The occurrences are the ones ``_pages_for_issue`` counts: the row's
     finding ids for a DOM pipeline, and each placement of the row's images
@@ -930,7 +920,7 @@ def _checked_counts(
     ids = json.dumps(list(row.finding_ids))
     if row.pipeline == "image":
         sql = """
-            SELECT pi.page_id, COUNT(*), SUM(r.decision = 'report')
+            SELECT pi.page_id, COUNT(*)
               FROM occurrence_reviews r
               JOIN page_images pi ON pi.id = r.page_image_id
               JOIN findings f ON f.image_id = pi.image_id AND f.scan_id = r.scan_id
@@ -940,7 +930,7 @@ def _checked_counts(
         """
     else:
         sql = """
-            SELECT a.page_id, COUNT(*), SUM(r.decision = 'report')
+            SELECT a.page_id, COUNT(*)
               FROM occurrence_reviews r
               JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
              WHERE r.scan_id = ? AND r.decision IS NOT NULL
@@ -948,10 +938,7 @@ def _checked_counts(
              GROUP BY a.page_id
         """
     try:
-        return {
-            int(page_id): (int(checked), int(reported or 0))
-            for page_id, checked, reported in conn.execute(sql, (scan_id, ids))
-        }
+        return {int(page_id): int(n) for page_id, n in conn.execute(sql, (scan_id, ids))}
     except sqlite3.OperationalError as exc:
         log.warning("issues.checked_counts_unreadable", error=str(exc))
         return {}
@@ -1115,7 +1102,12 @@ def _count_issues(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, .
         summaries.add(row["failure_summary"])
     return (
         *(
-            IssueCount(group[0], _issue_key(*group), _review_lane(*group, summaries), len(elements))
+            IssueCount(
+                group[0],
+                a11y_queries.issue_key(*group),
+                _review_lane(*group, summaries),
+                len(elements),
+            )
             for group, (elements, summaries) in groups.items()
         ),
         # Images are few. The rules, left out here, give a row its texts, not its count.
@@ -1163,7 +1155,8 @@ def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) 
     ``to_report`` is what the Export panel's files list, so the panel can say
     how many there are before anyone downloads one. ``to_report`` and
     ``repeats`` count every review, those of an element's later pages
-    included (``repeat_finding_ids``), as the files do. ``not_checked``
+    included (``repeat_finding_ids``), as the files do. Two of the same element
+    on one page count once (``ScanReviews.doubles``). ``not_checked``
     counts an element once (:func:`elements_not_checked`), and an image at
     each place it is in. Those marked "not a problem" are checked, and have
     no count of their own: the files do not mention them, so neither does
@@ -1171,7 +1164,9 @@ def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) 
     """
     reviews = reviews_for_scan(conn, scan_id)
     decisions = [
-        review.decision for review in (*reviews.findings.values(), *reviews.images.values())
+        review.decision
+        for review in (*reviews.findings.values(), *reviews.images.values())
+        if review.id not in reviews.doubles
     ]
     elements = sum(
         elements_not_checked(conn, row, reviews.findings) for row in rows if row.pipeline != "image"
@@ -1355,7 +1350,7 @@ def _axe_issue_rows(
             status = str(finding["status"])
             reported_statuses[status] = reported_statuses.get(status, 0) + 1
         outcome_group = g.get("outcome_group")
-        issue_key = _issue_key(pipeline, raw_rule_id, outcome_group)
+        issue_key = a11y_queries.issue_key(pipeline, raw_rule_id, outcome_group)
         review_lane = _review_lane(
             pipeline, raw_rule_id, outcome_group, (f.get("failure_summary") for f in finding_rows)
         )
@@ -1555,13 +1550,20 @@ def _axe_issue_rows(
                     "Check by hand that the media starts on its own and keeps playing.",
                     "Scan again with Check motion and animation turned on to measure playback.",
                 )
-            elif raw_rule_id == "visual-autoplay-audio-no-control":
+            elif raw_rule_id in visual_base.UNCLEAR_TITLES:
+                own_title = visual_base.UNCLEAR_TITLES[raw_rule_id]
+                evidence_summary = (
+                    "It was measured playing on its own. Axcess found a control that may stop "
+                    "it, but could not tell without pressing it. A person presses it to find "
+                    "out."
+                )
+            elif raw_rule_id == visual_base.RULE_AUTOPLAY_AUDIO_NO_CONTROL:
                 default_title = "Automatically playing audio may lack a usable control"
                 evidence_summary = (
                     "Sound played on its own, and Axcess found no control to pause or stop it. "
                     "Check by hand for a control Axcess could not see."
                 )
-            elif raw_rule_id == "visual-motion-no-pause":
+            elif raw_rule_id == visual_base.RULE_MOTION_NO_PAUSE:
                 default_title = "Moving content may lack pause, stop, or hide controls"
                 evidence_summary = (
                     "Content was measured moving on its own. A person must check how long it "
@@ -1742,17 +1744,6 @@ def _axe_issue_rows(
     return out
 
 
-def _issue_key(pipeline: str, rule_id: str, outcome_group: str | None) -> str:
-    """The Issues key of one of a rule's groups (``a11y_queries.outcome_group``)."""
-    if pipeline == "semantic":
-        return f"semantic:{rule_id.removeprefix('semantic:')}"
-    if pipeline == "alfa":
-        return f"alfa:{rule_id}:{outcome_group or 'failed'}"
-    if pipeline == "axe" and outcome_group == "cant_tell":
-        return f"axe:{rule_id}{AXE_CANT_TELL_SUFFIX}"
-    return f"{pipeline}:{rule_id}"
-
-
 def _review_lane(
     pipeline: str, rule_id: str, outcome_group: str | None, summaries: Iterable[str | None]
 ) -> ReviewLane:
@@ -1780,7 +1771,7 @@ def _review_lane(
         return "informational"
     if (
         pipeline == "visual"
-        and rule_id == "visual-motion-no-pause"
+        and rule_id == visual_base.RULE_MOTION_NO_PAUSE
         and not wrote("Runtime playback measurement:")
     ):
         return "informational"

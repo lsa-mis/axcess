@@ -155,7 +155,7 @@ test-unit: ## Run unit tests only
 test-integration: ## Run integration tests only
 	$(PY) pytest tests/integration -m integration
 
-real-pages: ## Score the form error and document checks on their labelled real pages and files (visits outside sites)
+real-pages: ## Score the form error, motion and document checks on their labelled real pages and files (visits outside sites)
 	AXCESS_REAL_PAGES=1 $(PY) pytest tests/real_pages -s -p no:randomly
 
 skills-check: frontend-build ## Lint and test the agent skills in skills/ (not part of lint, test or CI: run it before you change a skill or move its pinned version)

@@ -6,16 +6,20 @@ list's order: from the last element of one page state, Next opens the next
 page state on its first element, and Previous comes back to the last one.
 The count, the box on the copy and the Page state list agree, focus stays
 on the button, and the list's box names only the last click. An answer in
-Manual review goes on the same way (2026-12-23).
+Manual review goes on the same way (2026-12-23), also when the other page states
+are still being read, and so do the problems that a repeat can be of. What a
+"yes" includes is in the page state on screen.
 """
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import re
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -23,6 +27,20 @@ from audit.db.schema import connect
 
 from ._inspector_case import open_manual_review
 from .test_accessibility_axe import _render_violations, _run_axe
+from .test_inspector_review import (
+    NO,
+    YES,
+    _answer,
+    _counts,
+    _mark_as_repeat,
+    _notes,
+    _panel,
+    _place,
+    _press,
+    _question,
+    _repeat,
+    _said,
+)
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -32,13 +50,21 @@ ISSUE_KEY = "axe:aria-input-field-name"
 CHAT, FULL = "https://x.test/|#chat|Open Maizey Chat", "https://x.test/|#full|Expand to full screen"
 
 
-def _copy(*ids: str) -> bytes:
-    fields = "".join(f'<div style="height:900px"><input id="{n}" aria-label=""></div>' for n in ids)
-    return f"<!doctype html><html><body><h1>Help</h1>{fields}</body></html>".encode()
+def _seed(db_path: Path, scan_id: int, *, alike: bool = False) -> int:
+    """Two occurrences at page load, one after a click, one after two.
 
+    No two are of one kind (each has a class of its own), unless ``alike``.
+    """
 
-def _seed(db_path: Path, scan_id: int) -> int:
-    """Two occurrences at page load, one after a click, one after two."""
+    def field(name: str) -> str:
+        return f'<input id="{name}" class="{"field" if alike else name}" aria-label="">'
+
+    def copy(*names: str) -> bytes:
+        fields = "".join(f'<div style="height:900px">{field(name)}</div>' for name in names)
+        return gzip.compress(
+            f"<!doctype html><html><body><h1>Help</h1>{fields}</body></html>".encode()
+        )
+
     conn = connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
@@ -49,7 +75,7 @@ def _seed(db_path: Path, scan_id: int) -> int:
         )
         conn.execute(
             "UPDATE pages SET rendered_html = ? WHERE id = ?",
-            (gzip.compress(_copy("load-1", "load-2")), page),
+            (copy("load-1", "load-2"), page),
         )
         for key, path, ids in (
             (CHAT, '["Open Maizey Chat"]', ("chat-1",)),
@@ -58,7 +84,7 @@ def _seed(db_path: Path, scan_id: int) -> int:
             conn.execute(
                 "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, "
                 "path_labels, encoding, dom) VALUES (?, ?, ?, ?, ?, 'gzip', ?)",
-                (page, scan_id, key, key.rsplit("|", 1)[1], path, gzip.compress(_copy(*ids))),
+                (page, scan_id, key, key.rsplit("|", 1)[1], path, copy(*ids)),
             )
         for target, key in (
             ("load-1", None),
@@ -76,7 +102,7 @@ def _seed(db_path: Path, scan_id: int) -> int:
                     page,
                     scan_id,
                     f"#{target}",
-                    f'<input id="{target}" aria-label="">',
+                    field(target),
                     f"across-{target}",
                     key.rsplit("|", 1)[1] if key else None,
                     key,
@@ -277,10 +303,8 @@ async def test_an_answer_goes_on_into_the_next_page_state(
 
     try:
         await open_manual_review(page)
-        panel = page.get_by_role("group", name="The flagged element you are on")
-        confirm = panel.get_by_role("button", name="Yes, confirm it", exact=True)
+        panel, said, confirm = _panel(page), _said(page), _answer(page, YES)
         notes = panel.get_by_role("textbox", name="Issue notes for the report")
-        said = panel.get_by_role("status").first
         place = page.get_by_role("group", name="Flagged elements", exact=True).get_by_role("status")
         picker = page.get_by_role("combobox", name="Page state")
         click = re.compile("To see it, click “Open Maizey Chat”")
@@ -292,14 +316,14 @@ async def test_an_answer_goes_on_into_the_next_page_state(
         assert box
         await confirm.click()
         await expect(place).to_contain_text("Flagged element 2 of 4")
-        await expect(panel).to_contain_text("move to the next element")
+        await expect(panel).to_contain_text("move to the next element to check")
         await page.wait_for_timeout(300)
 
         # From the last element at page load into the page state after a click.
         await page.keyboard.press("Enter")
         await expect(picker).to_have_attribute("data-value", CHAT, timeout=10000)
         await expect(place).to_contain_text("Flagged element 3 of 4")
-        await expect(said).to_have_text("Saved element 2 as confirmed. 2 checked, 2 to check.")
+        await expect(said).to_have_text("Saved element 2 as “Text field”. 2 checked, 2 to check.")
         await expect(notes).to_have_value(click)
         await expect(confirm).to_be_focused()
         await expect(confirm).not_to_have_attribute("aria-current", "true")
@@ -308,17 +332,185 @@ async def test_an_answer_goes_on_into_the_next_page_state(
         assert answered() == 2
 
         # The undo comes back to where the answer was given.
-        await page.wait_for_timeout(300)
-        await panel.get_by_role("button", name="Undo answer", exact=True).click()
+        await _press(page, panel.get_by_role("button", name="Undo answer", exact=True))
         await expect(picker).to_have_attribute("data-value", "", timeout=10000)
         await expect(place).to_contain_text("Flagged element 2 of 4")
         await expect(said).to_have_text("Answer undone. 1 checked, 3 to check.")
         await expect(confirm).to_be_focused()
         assert answered() == 1
+    finally:
+        await page.context.close()
 
-        # "Mark the rest" is about the page state on screen, and says so.
-        await page.get_by_role("button", name="Previous element").click()
-        rest = "Mark the last one left in this page state as a repeat"
-        await expect(panel.get_by_role("button", name=rest, exact=True)).to_be_visible()
+
+async def _while_the_others_are_read(
+    new_page: Any, base: str, scan_id: int, page_id: int, *, fail: bool = False
+) -> tuple[Any, asyncio.Event]:
+    """Answer the two elements at page load before the copies of the other page
+    states are here. They come, or ``fail``, once the event is set."""
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    come = asyncio.Event()
+
+    async def hold(route: Any) -> None:
+        await come.wait()
+        await (route.abort() if fail else route.continue_())
+
+    await page.route("**/inspect?state=*", hold)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue={ISSUE_KEY}")
+    await open_manual_review(page)
+    expect = playwright_async.expect
+    for place in ("1 of 2", "2 of 2"):
+        await expect(_place(page)).to_contain_text(f"Flagged element {place}")
+        await _press(page, _answer(page, YES))
+    await expect(_question(page)).to_have_accessible_description(
+        "Looking for the next element to check…"
+    )
+    # A screen reader hears that too (SC 4.1.3 Status Messages, Level AA).
+    await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(
+        "Looking for the next element to check…"
+    )
+    # It is not known to be all of them.
+    await expect(_counts(page)).to_have_text("2 checked")
+    return page, come
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["read", "not-read"])
+async def test_an_answer_waits_for_page_states_that_are_still_being_read(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+    fail: bool,
+) -> None:
+    """The last element known so far was taken for the last one of all. The rest
+    came a moment later, and the reader was left behind (2026-12-23)."""
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id)
+    page, come = await _while_the_others_are_read(new_page, base, scan_id, page_id, fail=fail)
+    expect = playwright_async.expect
+    try:
+        yes, no = _answer(page, YES), _answer(page, NO)
+        await expect(yes).to_have_attribute("aria-current", "true")
+        await expect(no).to_have_attribute("aria-disabled", "true")
+        come.set()
+        await expect(no).not_to_have_attribute("aria-disabled", "true")
+        await expect(yes).to_be_focused()
+        if fail:
+            # Nobody has seen what they hold, so it does not say "All" (2026-12-24).
+            await expect(_counts(page)).to_have_text("2 checked")
+            await expect(_question(page)).to_have_accessible_description(
+                "Choose an answer to save it. The elements in 2 page states are not counted."
+            )
+            await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
+            await expect(yes).to_have_attribute("aria-current", "true")
+            return
+        await expect(_place(page)).to_contain_text("Flagged element 3 of 4", timeout=10000)
+        await expect(_said(page)).to_have_text(
+            "Saved element 2 as “Text field”. 2 checked, 2 to check."
+        )
+        await expect(yes).not_to_have_attribute("aria-current", "true")
+    finally:
+        await page.context.close()
+
+
+async def test_page_load_without_a_copy_is_not_counted(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """Only the live site can show it then, so the page is loaded only when a reader
+    asks for it. "All 2 checked" was said without a word of it (2026-12-24)."""
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id)
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE pages SET rendered_html = NULL WHERE id = ?", (page_id,))
+    conn.commit()
+    conn.close()
+    page = await _open(new_page, base, scan_id, page_id, f"&state={quote(CHAT, safe='')}")
+    expect = playwright_async.expect
+    try:
+        await open_manual_review(page)
+        for place in ("1 of 2", "2 of 2"):
+            await expect(_place(page)).to_contain_text(f"Flagged element {place}", timeout=10000)
+            await _press(page, _answer(page, YES))
+        await expect(_counts(page)).to_have_text("2 checked")
+        await expect(_question(page)).to_have_accessible_description(
+            "Choose an answer to save it. The elements in 1 page state are not counted."
+        )
+    finally:
+        await page.context.close()
+
+
+async def test_what_a_reader_does_meanwhile_ends_the_wait(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """They stay with the answer that they take back, or the notes that they write."""
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id)
+    page, come = await _while_the_others_are_read(new_page, base, scan_id, page_id)
+    expect = playwright_async.expect
+    try:
+        said, how = _said(page), _question(page)
+        await _panel(page).get_by_role("button", name="Undo answer", exact=True).click()
+        await expect(said).to_have_text("Answer undone. 1 checked, 1 to check.")
+        await expect(how).to_have_accessible_description(re.compile("^Choose an answer"))
+        await _press(page, _answer(page, YES))
+        await expect(how).to_have_accessible_description(re.compile("^Looking for"))
+        await _notes(page).fill("Look at the label again.")
+        await expect(how).to_have_accessible_description(re.compile("^Choose an answer"))
+        come.set()
+        await expect(_counts(page)).to_have_text("2 checked, 2 to check", timeout=10000)
+        # It would have moved on by now.
+        await page.wait_for_timeout(1000)
+        await expect(_place(page)).to_contain_text("Flagged element 2 of 4")
+        await expect(_notes(page)).to_have_value("Look at the label again.")
+    finally:
+        come.set()
+        await page.context.close()
+
+
+async def test_a_yes_includes_this_page_state_and_a_repeat_can_be_of_any(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """A person sees what a "yes" includes, so it stays in the page state on
+    screen, and says so. What they confirmed there is a problem in the others."""
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id, alike=True)
+    page = await _open(new_page, base, scan_id, page_id)
+    expect = playwright_async.expect
+    try:
+        await open_manual_review(page)
+        panel, said = _panel(page), _said(page)
+        include = panel.get_by_role("checkbox")
+        place = page.get_by_role("group", name="Flagged elements", exact=True).get_by_role("status")
+        picker = page.get_by_role("combobox", name="Page state")
+
+        # Three others are like it, and one of them is in this page state.
+        await expect(include).to_have_accessible_name(
+            "If yes, include 1 more like this one in this page state"
+        )
+        await _press(page, _answer(page, YES))
+        await expect(picker).to_have_attribute("data-value", CHAT, timeout=10000)
+        await expect(place).to_contain_text("Flagged element 3 of 4")
+        await expect(said).to_have_text("Saved 2 elements as “Text field”. 2 checked, 2 to check.")
+        await expect(include).to_have_count(0)
+
+        await _mark_as_repeat(page, "“Text field”")
+        await expect(place).to_contain_text("Flagged element 4 of 4", timeout=10000)
+        await expect(said).to_have_text(
+            "Saved element 3 as a repeat of “Text field”. 3 checked, 1 to check."
+        )
+        # The undo of each comes back to its page state.
+        await _press(page, panel.get_by_role("button", name="Undo answer", exact=True))
+        await expect(picker).to_have_attribute("data-value", CHAT, timeout=10000)
+        await expect(place).to_contain_text("Flagged element 3 of 4")
+        await expect(said).to_have_text("Answer undone. 2 checked, 2 to check.")
+        await expect(_repeat(page)).not_to_have_attribute("aria-current", "true")
     finally:
         await page.context.close()

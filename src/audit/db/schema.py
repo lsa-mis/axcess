@@ -47,15 +47,17 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-#: The most occurrences, or images, that one change of status can name.
+#: The most occurrences, or images, that one change of status can name, and the
+#: most answers that one save in the page inspector can change, or its undo put back.
 #:
 #: The change is all or nothing, so every other writer waits until it is done,
 #: and a scan that is saving a page waits 5 seconds (``busy_timeout``, above)
 #: before it fails. 100,000 with the longest reason held it up for 2.4 seconds,
 #: 250,000 for 8.4 (measured 2026-12-24, Apple M4 Pro). "Not a problem" also
-#: answers for each place an image is in: 500,000 places took 2.7 seconds. No one
-#: should meet this limit: the largest rule in 62 real reports had 50,005
-#: occurrences, and the most image places in one report were 34,723.
+#: answers for each place an image is in: 500,000 places took 2.7 seconds. An undo
+#: of 100,000 answers took 2.3. No one should meet this limit: the largest rule in
+#: 62 real reports had 50,005 occurrences, and the most image places in one report
+#: were 34,723.
 MAX_STATUS_CHANGES = 100_000
 
 

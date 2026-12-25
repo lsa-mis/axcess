@@ -17,13 +17,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.visual.base import (
     RULE_AUTOPLAY_AUDIO_NO_CONTROL,
+    RULE_AUTOPLAY_AUDIO_UNCLEAR,
     RULE_MEANINGFUL_SEQUENCE,
     RULE_MOTION_NO_PAUSE,
+    RULE_MOTION_UNCLEAR,
     VisualFinding,
 )
+from audit.analyzer.visual.pause_control import PAUSE_CONTROL_JS, what_was_found
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -54,65 +58,65 @@ _DOM_ORDER_JS = """
 # missing/blocked resource, browser autoplay policy, or a zero-length asset can
 # all leave an ``autoplay`` element inert. Measure ``currentTime`` instead and
 # apply the correct criterion: visible video motion is SC 2.2.2; audible audio
-# is SC 1.4.2. Marquee remains a manual-review lead because its duration and
-# any custom control still require page-context review.
-_MOTION_JS = """
-async () => {
+# is SC 1.4.2. Whether the page has a way to stop it is ``pause_control``'s to
+# say. Marquee remains a manual-review lead because its duration and any custom
+# control still require page-context review.
+_LOOK_JS = r"""
+const look = async (everyMedia, byItself) => {
+  // The short form reports have always had, when it names this element alone. Of
+  // two videos on a page one can have a button, so "video" would point at the wrong one.
   const cssPath = (el) => {
-    if (el.id) return el.tagName.toLowerCase() + '#' + el.id;
-    let p = el.tagName.toLowerCase();
-    if (el.className && typeof el.className === 'string') {
-      const c = el.className.trim().split(/\\s+/)[0];
-      if (c) p += '.' + c;
-    }
-    return p;
+    const tag = el.tagName.toLowerCase();
+    const first = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+    const short = el.id ? `${tag}#${CSS.escape(el.id)}`
+      : first ? `${tag}.${CSS.escape(first)}` : tag;
+    return document.querySelectorAll(short).length === 1 ? short : elementPath(el, true);
   };
-  const hasCustomControl = (media) => {
-    if (media.controls || media.hasAttribute('controls')) return true;
-    if (!media.id) return false;
-    const escaped = (window.CSS && CSS.escape) ? CSS.escape(media.id) : media.id;
-    const controls = document.querySelectorAll(`[aria-controls~="${escaped}"]`);
-    return Array.from(controls).some((control) => {
-      const label = [control.getAttribute('aria-label'), control.getAttribute('title'),
-        control.textContent].filter(Boolean).join(' ').toLowerCase();
-      return /\b(pause|stop|mute|audio|video|playback)\b/.test(label);
-    });
+  const stopped = (media) => {
+    const rect = media.getBoundingClientRect();
+    return media.paused && !media.ended && media.readyState >= 2 && rect.width > 2 &&
+      rect.bottom > 0 && rect.top < innerHeight;
   };
-  const candidates = Array.from(
-    document.querySelectorAll('video[autoplay], audio[autoplay]')
-  ).filter((media) => !hasCustomControl(media)).map((media) => ({
-    media,
-    start: Number(media.currentTime || 0),
-  }));
+  for (let i = 0; i < 20 && byItself.some(stopped); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const start = new Map(everyMedia.map((media) => [media, Number(media.currentTime || 0)]));
   await new Promise((resolve) => setTimeout(resolve, 350));
-  const out = [];
-  for (const {media, start} of candidates) {
-    const end = Number(media.currentTime || 0);
-    const advanced = end - start;
+  // A clip that repeats may have gone back to its start in between.
+  const advanced = (media) => {
+    const by = Number(media.currentTime || 0) - start.get(media);
+    return by < 0 && media.loop && Number.isFinite(media.duration) ? by + media.duration : by;
+  };
+  const active = (media) => !media.paused && !media.ended && media.readyState >= 2 &&
+    advanced(media) > 0.05;
+  const visible = (media) => {
+    const rect = media.getBoundingClientRect();
+    const style = getComputedStyle(media);
+    return rect.width > 2 && rect.height > 2 && style.display !== 'none' &&
+      style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+  };
+  const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
+  const candidates = everyMedia.filter((media) => {
+    if (!media.hasAttribute('autoplay') || media.controls || !active(media)) return false;
+    const isAudio = media.tagName === 'AUDIO';
     const duration = Number(media.duration);
-    const active = !media.paused && !media.ended && media.readyState >= 2 && advanced > 0.05;
-    if (!active) continue;
+    if (Number.isFinite(duration) && duration <= (isAudio ? 3 : 5)) return false;
+    return isAudio ? !media.muted && media.volume > 0 : visible(media);
+  });
+  const controls = candidates.length ? pressable() : [];
+  const out = candidates.map((media) => {
     const tag = media.tagName.toLowerCase();
-    const longEnough = !Number.isFinite(duration) || duration > (tag === 'audio' ? 3 : 5);
-    if (!longEnough) continue;
-    if (tag === 'video') {
-      const rect = media.getBoundingClientRect();
-      const style = getComputedStyle(media);
-      const visible = rect.width > 2 && rect.height > 2 && style.display !== 'none' &&
-        style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
-      if (!visible) continue;
-    } else if (media.muted || media.volume <= 0) {
-      continue;
-    }
-    out.push({
-      kind: tag === 'audio' ? 'audio' : 'video',
+    const duration = Number(media.duration);
+    return {
+      kind: tag,
       selector: cssPath(media),
       html: (media.outerHTML || '').slice(0, 240),
       detail: `Runtime playback measurement: ${tag} currentTime advanced ` +
-        `${advanced.toFixed(2)} seconds; duration is ` +
+        `${advanced(media).toFixed(2)} seconds; duration is ` +
         `${Number.isFinite(duration) ? duration.toFixed(2) + ' seconds' : 'continuous'}`,
-    });
-  }
+      control: pauseControl(media, moving.filter((m) => m !== media), everyMedia, controls),
+    };
+  });
   for (const m of document.querySelectorAll('marquee')) {
     out.push({
       kind: 'motion_review',
@@ -123,8 +127,33 @@ async () => {
     });
   }
   return out;
+};
+"""
+
+# Looks at the page from its top, as it opens, and puts it back afterwards, also when the
+# look fails: other checks come next. A scan gets here after the keyboard check, which leaves
+# the page at its last Tab stop, and a browser stops a silent video that is out of view: on
+# oldvic.ac.uk nothing moved any more. scroll(), because old libraries put their own scrollTo()
+# on every element.
+_MOTION_JS = (
+    "async () => {"
+    + ELEMENT_PATH_JS
+    + PAUSE_CONTROL_JS
+    + _LOOK_JS
+    + r"""
+  const everyMedia = [...document.querySelectorAll('video, audio')];
+  const byItself = everyMedia.filter((media) => media.hasAttribute('autoplay'));
+  const scrolled = [...new Set(byItself.flatMap(above))].filter((box) => box.scrollTop > 0)
+    .map((box) => [box, box.scrollTop]);
+  try {
+    for (const [box] of scrolled) box.scroll({top: 0, behavior: 'instant'});
+    return await look(everyMedia, byItself);
+  } finally {
+    for (const [box, top] of scrolled) box.scroll({top, behavior: 'instant'});
+  }
 }
 """
+)
 
 _PROMPT = """You are a WCAG 2.2 specialist evaluating SC 1.3.2 Meaningful Sequence (Level A).
 
@@ -163,6 +192,16 @@ class VisualResult:
     findings: list[VisualFinding]
     motion_checked: bool
     reading_order_checked: bool
+
+
+async def moving_content(page: Page) -> list[dict[str, Any]]:
+    """What plays or moves by itself on the page now, each with its way to stop.
+
+    Media with a clear way to stop it are in the list too, so that the labelled
+    set of real pages (``tests/real_pages``) can see what was judged and why.
+    """
+    raw: Any = await page.evaluate(_MOTION_JS)
+    return [item for item in raw or [] if isinstance(item, dict)]
 
 
 @dataclass
@@ -211,20 +250,21 @@ class VisualProbe:
 
     async def _check_motion(self, page: Page) -> list[VisualFinding]:
         """SC 1.4.2 / 2.2.2, measured autoplay media and marquee leads."""
-        raw: Any = await page.evaluate(_MOTION_JS)
         findings: list[VisualFinding] = []
         seen: set[str] = set()
-        for item in raw or []:
-            if not isinstance(item, dict):
-                continue
+        for item in await moving_content(page):
             selector = str(item.get("selector") or "").strip()
             if not selector or selector in seen:
                 continue
             seen.add(selector)
             detail = str(item.get("detail") or "auto-moving content with no pause control")
             kind = str(item.get("kind") or "motion_review")
+            control = item.get("control") or {}
+            if control.get("answer") == "clear":
+                continue
+            unclear = control.get("answer") == "unclear"
             if kind == "audio":
-                rule_id = RULE_AUTOPLAY_AUDIO_NO_CONTROL
+                rule_id = RULE_AUTOPLAY_AUDIO_UNCLEAR if unclear else RULE_AUTOPLAY_AUDIO_NO_CONTROL
                 criterion_sc = "1.4.2"
                 help_text = (
                     "Do not start audible audio automatically, or provide a visible way to "
@@ -235,7 +275,7 @@ class VisualProbe:
                     "independent pause, stop, or volume control."
                 )
             else:
-                rule_id = RULE_MOTION_NO_PAUSE
+                rule_id = RULE_MOTION_UNCLEAR if unclear else RULE_MOTION_NO_PAUSE
                 criterion_sc = "2.2.2"
                 help_text = (
                     "Add a visible pause, stop, or hide control, or avoid automatic motion. "
@@ -245,6 +285,8 @@ class VisualProbe:
                     "Moving content that lasts more than 5 seconds and appears alongside "
                     "other content needs a way to pause, stop, or hide it."
                 )
+            if unclear:
+                criterion_note = what_was_found(kind, control)
             findings.append(
                 VisualFinding(
                     rule_id=rule_id,

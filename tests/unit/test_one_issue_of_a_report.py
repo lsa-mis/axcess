@@ -22,6 +22,7 @@ _OTHER_KINDS = (
     ("axe", "color-contrast", "cant_tell", "axe could not decide."),
     ("keyboard", "keyboard-trap-iframe", "failed", "Recorded by an older check."),
     ("visual", "visual-motion-no-pause", "failed", "Recorded by an older check."),
+    ("visual", "visual-motion-no-pause-unclear", "failed", "A button only a mouse can press."),
     ("visual", "visual-autoplay-audio-no-control", "failed", "Sound played."),
     ("responsive", "responsive-reflow-overflow", "failed", "Too wide."),
     ("focus", "focus-not-obscured", "failed", "Covered."),

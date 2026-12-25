@@ -506,6 +506,11 @@ export const REVIEW_ANSWER_LABEL: Record<ReviewDecision, string> = {
   not_a_problem: "No, not a problem",
 };
 
+/** The "repeat" answer with the confirmed problem it is the same as: "Yes, but
+ *  a repeat of “Partners”" (ProblemMenu). Until 2026-12-23 a repeat did not
+ *  say of what, and such an old one still reads as the label above. */
+export const REVIEW_REPEAT_OF = `${REVIEW_ANSWER_LABEL.repeat} of`;
+
 /** What an element was answered as, in "Saved element 3 as confirmed." The
  *  `axcess` command says it with the same words (REVIEW_DECISION_LABEL in
  *  src/audit/labels.py). */
@@ -519,7 +524,7 @@ export const REVIEW_SAVED_AS: Record<ReviewDecision, string> = {
 export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
   report: "You looked at it, and it is a real problem. The Excel files list only these, with their issue notes.",
   repeat:
-    "A real problem, but the same as one you already confirmed, such as the same menu on another page. The Excel files leave it out.",
+    "A real problem, but the same as one already confirmed, such as the same menu on another page. The Excel files do not list it. The LSA audit report counts it with the problem that it repeats.",
   not_a_problem: "You looked at it, and it is fine. The Excel files leave it out.",
 };
 
@@ -529,11 +534,12 @@ export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
  * "Manual review" drawer, and ends the message after a save. "Checked" is the
  * word an issue's pages table uses for the same count ("Checked by a person").
  * A count of nothing is left out, so it never says "0 to check": "All 19
- * checked" says the same and that the page is done.
+ * checked" says the same and that the page is done. Not with ``more``: page
+ * states that are still being read, or that are not counted.
  */
-export function reviewCountText(checked: number, total: number): string {
+export function reviewCountText(checked: number, total: number, more = false): string {
   const left = total - checked;
-  const all = left === 0 && total > 1 ? "All " : "";
+  const all = left === 0 && total > 1 && !more ? "All " : "";
   return [
     checked > 0 && `${all}${checked.toLocaleString()} checked`,
     left > 0 && `${left.toLocaleString()} to check`,

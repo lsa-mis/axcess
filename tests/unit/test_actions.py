@@ -151,15 +151,21 @@ def test_a_request_carries_the_key_the_mark_and_the_servers_own_names() -> None:
 
 
 def test_an_issue_key_stays_one_part_of_the_address() -> None:
-    seen: list[httpx.Request] = []
+    """In the list that is read first too, whose address has it in the query."""
+    seen: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(404, json={"detail": "x"})
+        seen.append(request.url.raw_path)
+        if "/issues/" in request.url.path:
+            return httpx.Response(404, json={"detail": "x"})
+        return httpx.Response(200, json={"confirmed": [], "total_confirmed": 0})
 
     with pytest.raises(ActionError, match="no issue type"):
         _run("issue show", handler, report=3, issue="axe:a/../b?c")
-    assert seen[0].url.raw_path == b"/api/scans/3/issues/axe%3Aa%2F..%2Fb%3Fc"
+    assert seen == [
+        b"/api/scans/3/confirmed-problems?issue_key=axe%3Aa%2F..%2Fb%3Fc&limit=50&offset=0",
+        b"/api/scans/3/issues/axe%3Aa%2F..%2Fb%3Fc",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -663,6 +669,162 @@ def test_a_review_takes_a_decision_back_by_sending_none() -> None:
     assert sent == {"scan_id": 2, "page_id": 5, "decision": None, "a11y_finding_ids": [7]}
     with pytest.raises(ValidationError, match="at least one"):
         review(report=2, page=5, decision="problem")
+
+
+def test_only_a_repeat_names_a_problem_and_only_a_problem_has_a_title() -> None:
+    review = _action("page review").input
+    sent = review(report=2, page=5, decision="repeat", occurrence=[7], repeat_of=31).wire()
+    assert sent == {
+        "scan_id": 2,
+        "page_id": 5,
+        "decision": "repeat",
+        "a11y_finding_ids": [7],
+        "repeat_of": 31,
+    }
+    # An empty title is sent: it takes the title away.
+    sent = review(report=2, page=5, decision="problem", occurrence=[7], title="").wire()
+    assert (sent["decision"], sent["title"]) == ("report", "")
+    with pytest.raises(ValidationError, match="repeat-of only with the decision repeat"):
+        review(report=2, page=5, decision="problem", occurrence=[7], repeat_of=31)
+    with pytest.raises(ValidationError, match="title only with the decision problem"):
+        review(report=2, page=5, decision="repeat", occurrence=[7], title="Menu links")
+
+
+def _reviewed(*named: dict[str, Any], moved: Any = ()) -> Handler:
+    """The server's answer to a review: each occurrence named, and where repeats went."""
+    reviews = [
+        {
+            "id": 31,
+            "a11y_finding_id": 7,
+            "page_image_id": None,
+            "notes": "",
+            "title": "",
+            "repeat_of": None,
+            "updated_at": "",
+            **review,
+        }
+        for review in named
+    ]
+    went = [
+        {"decision": decision, "repeat_of": problem, "elements": elements}
+        for decision, problem, elements in moved
+    ]
+    return _answer(200, {**reviews[0], "named": reviews, "kept": [], "changed": [], "moved": went})
+
+
+@pytest.mark.parametrize(
+    ("decision", "saved", "said"),
+    [
+        ("problem", {"decision": "report"}, "confirmed, problem #31"),
+        # The number is the one to give for --repeat-of.
+        ("repeat", {"id": 40, "decision": "repeat", "repeat_of": 31}, "a repeat of problem #31"),
+        ("repeat", {"id": 40, "decision": "repeat"}, "a repeat"),
+    ],
+)
+def test_a_review_says_which_problem(decision: str, saved: dict[str, Any], said: str) -> None:
+    given = {"report": 2, "page": 5, "decision": decision, "occurrence": [7]}
+    if saved.get("repeat_of"):
+        given["repeat_of"] = saved["repeat_of"]
+    lines, _ = _review_lines(_reviewed(saved), **given)
+    assert lines[0] == f"Occurrence #7: Checked: {said}"
+    assert lines[1].startswith("In the app: ")
+    assert len(lines) == 2
+
+
+def _review_lines(handler: Handler, **given: Any) -> tuple[list[str], Any]:
+    action = _action("page review")
+    result = _run("page review", handler, **given)
+    return list(action.lines(action.input(**given), result)), result
+
+
+@pytest.mark.parametrize(
+    ("decision", "saved", "moved", "said"),
+    [
+        (
+            "not-a-problem",
+            "not_a_problem",
+            [("repeat", 29, 2), ("repeat", 30, 3), (None, None, 1)],
+            ["Moved to another problem: 5 repeats", "To check again: 1 repeat"],
+        ),
+        # Without --repeat-of it names no problem, so they name none either.
+        (
+            "repeat",
+            "repeat",
+            [("repeat", None, 2)],
+            ["With no problem number now: 2 repeats"],
+        ),
+    ],
+)
+def test_a_review_says_what_became_of_its_repeats(
+    decision: str, saved: str, moved: list[tuple[str | None, int | None, int]], said: list[str]
+) -> None:
+    """They followed it. The numbers are the server's, of elements: this counted an
+    element with two results twice, and the page inspector once (2026-12-24)."""
+    lines, result = _review_lines(
+        _reviewed({"decision": saved}, moved=moved),
+        report=2,
+        page=5,
+        decision=decision,
+        occurrence=[7],
+    )
+    assert lines[1:-1] == said
+    assert sum(elements for _, _, elements in moved) == (
+        result["repeats_moved"]
+        + result["repeats_without_problem"]
+        + result["repeats_to_check_again"]
+    )
+
+
+def test_a_review_of_several_gives_each_one_its_own_number_and_notes() -> None:
+    """A repeat that names the number of another one would be counted at the wrong problem."""
+    lines, result = _review_lines(
+        _reviewed(
+            {"decision": "report", "title": "Menu links", "notes": "Too pale.\nSee it."},
+            {"id": 32, "a11y_finding_id": 8, "decision": "report", "notes": "Too pale.\nSee it."},
+            {"id": 35, "a11y_finding_id": None, "page_image_id": 7, "decision": "report"},
+        ),
+        report=2,
+        page=5,
+        decision="problem",
+        occurrence=[7, 8],
+        image_on_page=[7],
+    )
+    assert lines[:4] == [
+        "Occurrence #7: Checked: confirmed, problem #31, “Menu links”",
+        "Occurrence #8: Checked: confirmed, problem #32",
+        "Notes: Too pale. See it.",
+        "Image on page #7: Checked: confirmed, problem #35",
+    ]
+    assert [
+        (one["occurrence"], one["image_on_page"], one["problem"]) for one in result["answers"]
+    ] == [
+        (7, None, 31),
+        (8, None, 32),
+        (None, 7, 35),
+    ]
+    # A title and suggested notes start with the element's own words.
+    assert lines[-1] == plain.PAGE_TEXT_NOTICE
+    data = _action("page review").as_data(result)
+    assert {"answers[].title", "answers[].notes"} <= set(data["untrusted"]["fields"])
+
+
+@pytest.mark.parametrize(
+    ("action", "fields"),
+    [
+        ("issue show", {"confirmed[].title"}),
+        (
+            "page show",
+            {
+                "occurrences[].review.title",
+                "occurrences[].review.notes",
+                "images[].review.title",
+                "images[].review.notes",
+            },
+        ),
+    ],
+)
+def test_what_a_person_saved_is_named_as_page_text_too(action: str, fields: set[str]) -> None:
+    assert fields <= set(_action(action).page_text)
 
 
 def test_documents_that_were_not_looked_for_are_not_called_none() -> None:
