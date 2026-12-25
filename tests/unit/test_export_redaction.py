@@ -722,6 +722,7 @@ def test_workbook_keeps_a_recorded_locator_in_a_cell_of_several() -> None:
         'a[href="https://example.com/reset?token=abc123"]',
         'input[value="private note"]',
         "//input[@value='private note']",
+        "a:has-text('/people/jane%40example.com')",
     ],
 )
 def test_a_locator_quoting_any_kind_of_private_value_is_kept(locator: str) -> None:

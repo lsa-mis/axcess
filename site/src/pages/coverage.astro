@@ -168,8 +168,8 @@ const CHECK_CARDS: [string, string, string, string][] = [
   [
     "visual",
     "Motion and reading-order check",
-    "Finds video that plays by itself without controls that Axcess can recognize, and scrolling text (marquee). With the vision model on, it also compares the reading order on screen with the page code. It runs only when you turn it on.",
-    "It does not look for flashing, which can cause seizures. It misses other movement, such as a carousel, and most sound that plays by itself. A person confirms each result.",
+    "Finds video that plays by itself with no pause button that the keyboard can reach, and scrolling text (marquee). With the vision model on, it also compares the reading order on screen with the page code. It runs only when you turn it on.",
+    "It does not press a pause button, so it cannot tell a broken one. It does not look for flashing, which can cause seizures. It misses other movement, such as a carousel, video further down a page, and most sound that plays by itself. A person confirms each result.",
   ],
   [
     "interaction",
@@ -392,10 +392,11 @@ const headings = [
     <Card heading="Not sure: a person decides" level={3}>
       <p>
         Comes from the Zoom and layout check when text is cut off, from the Focus check when a bar hides the focused
-        control, from the reading-order check, from the Form error check when its result is unclear, from the Image text
-        check when alt text is missing or does not match, from the AI review, from Rule check (axe) and Rule check
-        (Alfa) "cannot tell" results, and from the Page code check's guess about text that looks like a heading. Test
-        it on the page and record your decision.
+        control, from the reading-order check, from the Form error check when its result is unclear, from the Motion and
+        reading-order check when it cannot tell whether a button pauses the video, from the Image text check when alt
+        text is missing or does not match, from the AI review, from Rule check (axe) and Rule check (Alfa) "cannot
+        tell" results, and from the Page code check's guess about text that looks like a heading. Test it on the page
+        and record your decision.
       </p>
     </Card>
     <Card heading="For information: nothing to fix" level={3}>

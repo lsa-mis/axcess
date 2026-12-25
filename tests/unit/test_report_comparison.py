@@ -10,7 +10,13 @@ import pytest
 
 from audit.analyzer.focus.base import RULE_FOCUS_OBSCURED
 from audit.analyzer.forms.base import RULE_CLEAR
-from audit.analyzer.visual.base import RULE_MEANINGFUL_SEQUENCE, RULE_MOTION_NO_PAUSE
+from audit.analyzer.visual.base import (
+    RULE_AUTOPLAY_AUDIO_NO_CONTROL,
+    RULE_AUTOPLAY_AUDIO_UNCLEAR,
+    RULE_MEANINGFUL_SEQUENCE,
+    RULE_MOTION_NO_PAUSE,
+    RULE_MOTION_UNCLEAR,
+)
 from audit.web import issues
 from audit.web.comparison import (
     HISTORY_LIMIT,
@@ -495,6 +501,25 @@ def test_a_counted_check_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connecti
     coverage = {entry.pipeline: entry.after for entry in result.coverage}
     for pipeline in ("focus", "visual"):
         assert (coverage[pipeline].state, coverage[pipeline].checked) == ("complete", 1)
+
+
+@pytest.mark.parametrize(
+    ("no_button", "unclear_button"),
+    [
+        (RULE_MOTION_NO_PAUSE, RULE_MOTION_UNCLEAR),
+        (RULE_AUTOPLAY_AUDIO_NO_CONTROL, RULE_AUTOPLAY_AUDIO_UNCLEAR),
+    ],
+)
+def test_a_button_nobody_has_pressed_yet_does_not_make_the_problem_gone(
+    tmp_db: sqlite3.Connection, no_button: str, unclear_button: str
+) -> None:
+    """The same video in both reports. By rule alone, one problem would be gone and
+    another new."""
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2)
+    finding(tmp_db, old, no_button, pipeline="visual")
+    finding(tmp_db, new, unclear_button, pipeline="visual")
+    rows = [(row.key, row.category) for row in compare_reports(tmp_db, new).rows]
+    assert rows == [(f"visual:{no_button}", "still_detected")]
 
 
 def test_the_form_check_cannot_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:

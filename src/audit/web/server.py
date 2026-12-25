@@ -18,8 +18,8 @@ import re
 import shutil
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -82,6 +82,7 @@ from audit.crawler.user_agent import chosen_user_agent
 from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import end_scan, scan_coverage
 from audit.db.schema import MAX_STATUS_CHANGES, connect
+from audit.element_words import MAX_TITLE_LENGTH
 from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan, collect_scan
 from audit.exports.csv_export import render_csv
@@ -114,6 +115,13 @@ from audit.protected.repository import (
 )
 from audit.protected.session import ManualAuthenticationSession
 from audit.protected.vaults import resolve_configured_protected_vault
+from audit.repeat_groups import (
+    MAX_CONFIRMED_PROBLEMS,
+    ConfirmedProblem,
+    confirmed_problems,
+    likeliest_first,
+    with_words,
+)
 from audit.scan_defaults import SIGN_IN_DEFAULTS
 from audit.suggest import repo as suggestion_repo
 from audit.suggest import service as suggest_service
@@ -250,6 +258,19 @@ _PAGE_SIZE = 50
 _CONTENT_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+class ElementToInclude(BaseModel):
+    """The occurrences on one more element of the page, which a "yes" includes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    a11y_finding_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
+    page_image_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
+
+
 class OccurrenceReviewRequest(BaseModel):
     """A person's review of the occurrences on one circled element."""
 
@@ -266,17 +287,76 @@ class OccurrenceReviewRequest(BaseModel):
     #: "Not a problem". Leave it out to save the notes only and keep each
     #: occurrence's answer, as the inspector does while a person types.
     decision: occurrence_reviews.Decision | None = None
-    #: Leave out (or null) to set the decision only and keep each
-    #: occurrence's notes, as "Mark … as repeats" does.
+    #: Leave out (or null) to keep each occurrence's notes, as putting an
+    #: answer back does.
     notes: str | None = Field(default=None, max_length=occurrence_reviews.MAX_NOTES_LENGTH)
+    #: What to call a confirmed problem. "" goes back to the element's own words.
+    title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
+    #: For "repeat": which confirmed problem it is the same as (its ``id``). Several
+    #: for an image with several files, which has a problem for each.
+    repeat_of: (
+        int | Annotated[list[int], Field(max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE)] | None
+    ) = None
+    #: Others on this page that a "yes" includes, as repeats of the problem.
+    repeat_elements: list[ElementToInclude] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
 
 
 class OccurrenceReviewResponse(BaseModel):
-    """The review as stored: notes are trimmed and redacted."""
+    """The review as stored: notes and title are trimmed and redacted.
 
+    That of the first occurrence the save named. ``named`` has each one's.
+    """
+
+    id: int
     decision: occurrence_reviews.Decision | None
     notes: str
+    title: str
+    repeat_of: int | None
     updated_at: str
+    #: Each occurrence that the save named, as it is stored now, changed or not.
+    named: list[occurrence_reviews.ReviewedOccurrence]
+    #: Those it was asked to include and left alone: their element had an answer by then.
+    kept: list[occurrence_reviews.ReviewedOccurrence]
+    #: Every review in the report that this save changed, the ones it named
+    #: included.
+    changed: list[occurrence_reviews.ReviewChange]
+    #: Where the repeats of a problem that it took back went, and how many.
+    moved: list[occurrence_reviews.MovedRepeats]
+
+
+class PageReviewsResponse(BaseModel):
+    """The reviews on one page, as they are stored now."""
+
+    reviews: list[occurrence_reviews.ReviewedOccurrence]
+
+
+class ConfirmedProblemsResponse(BaseModel):
+    """What the occurrences of one issue type can be repeats of, on every page."""
+
+    #: The part that was asked for. The total counts them all.
+    confirmed: list[ConfirmedProblem]
+    total_confirmed: int
+
+
+class UndoReviewRequest(BaseModel):
+    """What to put back: each review that a save changed, and what it said before."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: At most ``MAX_STATUS_CHANGES``. ``undo_save`` counts them, so that a
+    #: person who has more reads why.
+    changed: list[occurrence_reviews.ToPutBack]
+
+
+class UndoReviewResponse(BaseModel):
+    """What the undo did."""
+
+    #: Every review in the report that it changed.
+    changed: list[occurrence_reviews.ReviewChange]
+    #: Those that got another answer, or another status, since. They keep it.
+    kept: list[occurrence_reviews.ReviewedOccurrence]
 
 
 #: As the form says it, for a program that sends another address.
@@ -3540,6 +3620,70 @@ def create_app(
             raise HTTPException(status_code=404, detail="Page is not part of this report")
         return JSONResponse(jsonable_encoder(payload))
 
+    @contextlib.contextmanager
+    def _saving_reviews(conn: sqlite3.Connection, scan_id: int) -> Iterator[None]:
+        """Only for a report that keeps reviews, and with the reason when one is refused."""
+        _load_scan_or_404(conn, scan_id)
+        if _get_protected_scan_compat(conn, scan_id=scan_id) is not None:
+            raise HTTPException(
+                status_code=403, detail="Reviews are not kept for protected reports."
+            )
+        try:
+            yield
+        except occurrence_reviews.ReviewScopeError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except occurrence_reviews.ReviewError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
+            # An older table lacks a column, or refuses "not a problem".
+            names = ("occurrence_reviews", "decision", "title", "repeat_of", "answer")
+            if not any(name in str(exc) for name in names):
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail="Database migrations are incomplete. Restart Axcess, or run "
+                "`make migrate`, and try again.",
+            ) from exc
+
+    @app.get(
+        "/api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        response_model=PageReviewsResponse,
+    )
+    def api_page_reviews(scan_id: int, page_id: int) -> PageReviewsResponse:
+        """This page's reviews alone, which the page inspector asks for again while it is open."""
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
+            reviews = occurrence_reviews.page_reviews(conn, scan_id=scan_id, page_id=page_id)
+        return PageReviewsResponse(reviews=list(reviews))
+
+    @app.get(
+        "/api/scans/{scan_id:int}/confirmed-problems", response_model=ConfirmedProblemsResponse
+    )
+    def api_confirmed_problems(
+        scan_id: int,
+        issue_key: str,
+        page_id: int | None = None,
+        limit: int = Query(default=MAX_CONFIRMED_PROBLEMS, ge=1, le=MAX_CONFIRMED_PROBLEMS),
+        offset: int = Query(default=0, ge=0),
+    ) -> ConfirmedProblemsResponse:
+        """One issue type's confirmed problems, for the page inspector each time it lists them.
+
+        Oldest first. For ``page_id``, the likeliest to be repeated there come first
+        (``likeliest_first``), because the inspector asks for one part of the list only.
+
+        They are not in the issue type's details. Those take up to 3 seconds on a
+        large report, and the screens that show them have no use for this list.
+
+        A protected report keeps no reviews, so it has none. It is not refused:
+        `axcess issue show` reads this first, and shows the details for its owner.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            confirmed = confirmed_problems(conn, scan_id, issue_key)
+            if page_id is not None:
+                confirmed = likeliest_first(confirmed, page_id)
+            listed = with_words(conn, scan_id, confirmed[offset : offset + limit])
+        return ConfirmedProblemsResponse(confirmed=listed, total_confirmed=len(confirmed))
+
     @app.put(
         "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
         response_model=OccurrenceReviewResponse,
@@ -3553,47 +3697,49 @@ def create_app(
         refused: its ordinary tables keep only opaque aliases, and notes
         about its pages would be the plaintext evidence they keep out.
         """
-        with get_conn() as conn:
-            _load_scan_or_404(conn, scan_id)
-            if _get_protected_scan_compat(conn, scan_id=scan_id) is not None:
-                raise HTTPException(
-                    status_code=403, detail="Reviews are not kept for protected reports."
-                )
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
             decision: occurrence_reviews.Decision | occurrence_reviews.Keep | None = (
                 body.decision if "decision" in body.model_fields_set else occurrence_reviews.KEEP
             )
+            others = [(one.a11y_finding_ids, one.page_image_ids) for one in body.repeat_elements]
+            repeats = [number for findings, _ in others for number in findings]
+            repeat_images = [number for _, images in others for number in images]
             # An answer can change a status too, so what was answered is recorded.
             security_log.note(
                 decision=decision,
                 occurrences=body.a11y_finding_ids,
                 images_on_page=body.page_image_ids,
+                repeat_of=body.repeat_of,
+                repeats=repeats,
+                repeat_images_on_page=repeat_images,
+                # The record keeps only the first 50 numbers of a list.
+                repeat_count=len(repeats) + len(repeat_images),
             )
-            try:
-                saved = occurrence_reviews.save_review(
-                    conn,
-                    scan_id=scan_id,
-                    page_id=page_id,
-                    a11y_finding_ids=body.a11y_finding_ids,
-                    page_image_ids=body.page_image_ids,
-                    decision=decision,
-                    notes=body.notes,
-                )
-            except occurrence_reviews.ReviewScopeError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except occurrence_reviews.ReviewError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
-                # An older table has another column, or refuses "not a problem".
-                if "occurrence_reviews" not in str(exc) and "decision" not in str(exc):
-                    raise
-                raise HTTPException(
-                    status_code=503,
-                    detail="Database migrations are incomplete. Restart Axcess, or run "
-                    "`make migrate`, and try again.",
-                ) from exc
-        return OccurrenceReviewResponse(
-            decision=saved.decision, notes=saved.notes, updated_at=saved.updated_at
-        )
+            saved = occurrence_reviews.save_review(
+                conn,
+                scan_id=scan_id,
+                page_id=page_id,
+                a11y_finding_ids=body.a11y_finding_ids,
+                page_image_ids=body.page_image_ids,
+                decision=decision,
+                notes=body.notes,
+                title=body.title,
+                repeat_of=body.repeat_of,
+                repeat_elements=others,
+            )
+        return OccurrenceReviewResponse(**asdict(saved))
+
+    @app.post("/api/scans/{scan_id:int}/reviews/undo", response_model=UndoReviewResponse)
+    def api_undo_occurrence_review(scan_id: int, body: UndoReviewRequest) -> UndoReviewResponse:
+        """Put back all that one saved review changed, but for what is newer."""
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
+            security_log.note(review_count=len(body.changed))
+            undone = occurrence_reviews.undo_save(conn, scan_id=scan_id, changed=body.changed)
+            security_log.note(
+                occurrences=[one.a11y_finding_id for one in undone.changed if one.a11y_finding_id],
+                images_on_page=[one.page_image_id for one in undone.changed if one.page_image_id],
+            )
+        return UndoReviewResponse(**asdict(undone))
 
     def _suggestion_call(fn: Callable[[], SuggestionRecord]) -> SuggestionRecord:
         try:
@@ -3817,8 +3963,6 @@ def create_app(
         sort: str = Query(default="occurrences_desc"),
     ) -> JSONResponse:
         """JSON form of the per-issue detail, used by the SPA."""
-        from dataclasses import asdict
-
         from audit.web import issues as issues_mod
 
         with get_conn() as conn:
@@ -3845,8 +3989,6 @@ def create_app(
         sort: str = Query(default="priority_desc"),
     ) -> JSONResponse:
         """JSON form of the unified Issues list, used by the SPA."""
-        from dataclasses import asdict
-
         from audit.labels import FINDING_TYPES, REVIEW_LANES
         from audit.web import issues as issues_mod
 

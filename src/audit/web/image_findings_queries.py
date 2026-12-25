@@ -55,6 +55,7 @@ class of problem at the top, the most-repeated next.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -250,15 +251,14 @@ def _load_findings_by_image(
         extra_clause = " AND f.status = ?"
         params.append(status)
     if image_ids is not None:
-        # One page's images: rank only their analyses too, not every image
-        # the scan analyzed, since the page evidence asks once per page.
-        # Bound one by one (twice); a page holds far fewer images than
-        # SQLite's parameter cap.
-        marks = ",".join("?" * len(image_ids))
-        cte_clause = f" AND a.image_id IN ({marks})"
-        cte_params.extend(image_ids)
-        extra_clause += f" AND f.image_id IN ({marks})"
-        params.extend(image_ids)
+        # Rank only their analyses too, not every image the scan analyzed, since
+        # the page evidence asks once per page. Bound as one value: the confirmed
+        # problems of a report can be on more images than SQLite binds one by one.
+        these = json.dumps(image_ids)
+        cte_clause = " AND a.image_id IN (SELECT value FROM json_each(?))"
+        cte_params.append(these)
+        extra_clause += " AND f.image_id IN (SELECT value FROM json_each(?))"
+        params.append(these)
 
     rows = conn.execute(
         f"""

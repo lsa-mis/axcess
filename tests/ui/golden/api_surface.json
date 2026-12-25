@@ -662,11 +662,41 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        "methods": ["GET"],
+        "name": "api_page_reviews",
+        "async": false,
+        "params": {"path": ["scan_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/confirmed-problems",
+        "methods": ["GET"],
+        "name": "api_confirmed_problems",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
         "methods": ["PUT"],
         "name": "api_save_occurrence_review",
         "async": false,
         "params": {"path": ["scan_id", "page_id"], "body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/reviews/undo",
+        "methods": ["POST"],
+        "name": "api_undo_occurrence_review",
+        "async": false,
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -1830,11 +1860,41 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        "methods": ["GET"],
+        "name": "api_page_reviews",
+        "async": false,
+        "params": {"path": ["scan_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/confirmed-problems",
+        "methods": ["GET"],
+        "name": "api_confirmed_problems",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
         "methods": ["PUT"],
         "name": "api_save_occurrence_review",
         "async": false,
         "params": {"path": ["scan_id", "page_id"], "body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/reviews/undo",
+        "methods": ["POST"],
+        "name": "api_undo_occurrence_review",
+        "async": false,
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -2984,11 +3044,41 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        "methods": ["GET"],
+        "name": "api_page_reviews",
+        "async": false,
+        "params": {"path": ["scan_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/confirmed-problems",
+        "methods": ["GET"],
+        "name": "api_confirmed_problems",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
         "methods": ["PUT"],
         "name": "api_save_occurrence_review",
         "async": false,
         "params": {"path": ["scan_id", "page_id"], "body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/reviews/undo",
+        "methods": ["POST"],
+        "name": "api_undo_occurrence_review",
+        "async": false,
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4152,11 +4242,41 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        "methods": ["GET"],
+        "name": "api_page_reviews",
+        "async": false,
+        "params": {"path": ["scan_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/confirmed-problems",
+        "methods": ["GET"],
+        "name": "api_confirmed_problems",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["issue_key", "page_id", "limit", "offset"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
         "methods": ["PUT"],
         "name": "api_save_occurrence_review",
         "async": false,
         "params": {"path": ["scan_id", "page_id"], "body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/reviews/undo",
+        "methods": ["POST"],
+        "name": "api_undo_occurrence_review",
+        "async": false,
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },

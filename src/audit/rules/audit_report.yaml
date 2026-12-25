@@ -8648,11 +8648,13 @@ semantic_criteria:
       The motion and reading-order check looks at audio set to start by itself
       (<code>&lt;audio autoplay&gt;</code>). It reports the audio when it is
       really playing, is not muted, and lasts more than 3 seconds or has no
-      set end. Axcess also found no control: no <code>controls</code>
-      attribute, and no element linked with <code>aria-controls</code> whose
-      name includes pause, stop, mute, audio, video or playback. A person must
-      check, because Axcess does not count a custom control that is not linked
-      this way.
+      set end. The audio has no <code>controls</code> attribute, and Axcess
+      found no control for it. That is a button or a volume slider that people
+      can see and reach with the Tab key, linked to the audio with
+      <code>aria-controls</code>. Its name must say that it stops the sound or
+      turns it down, with a word such as pause, mute or volume. If something
+      else on the page may stop the audio, the occurrence names it. Axcess
+      does not press it, so a person must.
     why_matters: >-
       Sound that starts by itself can drown out a screen reader's speech, so
       screen reader users may not hear the page. This is worse for people who
@@ -8689,13 +8691,17 @@ semantic_criteria:
         watch_out: >-
           While the sound plays over a screen reader, a control at the bottom
           of the page is hard to reach. So is one that works only with a
-          mouse.
+          mouse. Link the button to the sound with aria-controls. If you do
+          not, Axcess cannot tell what it stops, and reports the sound again
+          as Not sure.
       - label: "Add a separate volume control"
         approach: "Give the page its own volume control for the sound."
         watch_out: >-
           It must be separate from the computer's volume, because screen
           reader speech uses the computer's volume too. Turning the whole
-          computer down silences the screen reader as well.
+          computer down silences the screen reader as well. Link the control
+          to the sound with aria-controls. If you do not, Axcess reports the
+          sound again as Not sure.
     verify_manual: >-
       Reload the live page with a screen reader on. If sound starts by itself
       and lasts more than 3 seconds, find its control with the keyboard. Check
@@ -8721,11 +8727,14 @@ semantic_criteria:
       The motion and reading-order check reports two kinds of moving content.
       The first is a visible video set to start by itself (<code>&lt;video
       autoplay&gt;</code>) that Axcess measured playing. It lasts more than 5
-      seconds or has no set end. It also has no <code>controls</code>
-      attribute, and no element linked with <code>aria-controls</code> whose
-      name includes pause, stop, mute, audio, video or playback. The second is
-      any <code>&lt;marquee&gt;</code> (scrolling text). A person must check
-      how long it moves and whether it has a control.
+      seconds or has no set end. It has no <code>controls</code> attribute,
+      and Axcess found no pause button for it. That is a button named pause
+      or stop that people can see and reach with the Tab key. It must be on
+      or beside the video, or linked to it with <code>aria-controls</code>.
+      If something else on the page may pause the video, the occurrence names
+      it. Axcess does not press it, so a person must. The second is any
+      <code>&lt;marquee&gt;</code> (scrolling text). A person must check how
+      long it moves and whether it has a control.
     why_matters: >-
       Content that moves for more than 5 seconds pulls attention from the rest
       of the page. People with attention or reading difficulties may not be
@@ -8740,10 +8749,9 @@ semantic_criteria:
         occurrence says how long the video is, for example "duration is 162.37
         seconds".
       - >-
-        Add a visible pause button near the video that people can reach with
-        the Tab key. Link it to the video with <code>aria-controls</code>, for
-        example <code>&lt;button type="button"
-        aria-controls="hero-video"&gt;Pause background
+        Add a visible pause button on or beside the video that people can
+        reach with the Tab key. Say in its name what it does, for example
+        <code>&lt;button type="button"&gt;Pause background
         video&lt;/button&gt;</code>. The button should stop the video until
         the person starts it again.
       - >-
@@ -8762,8 +8770,9 @@ semantic_criteria:
         watch_out: >-
           Pausing only while the mouse is over the video, or only while it has
           keyboard focus, is not enough. The pause must not tie up the mouse
-          or the keyboard. Without aria-controls, Axcess cannot link the
-          button to the video and reports it again.
+          or the keyboard. If the button is not on or beside the video, link
+          it to the video with aria-controls. If you do not, Axcess cannot
+          tell what it pauses, and reports the video again.
       - label: "Show the browser's video controls"
         approach: >-
           Add the controls attribute to the video element. Axcess does not
@@ -8781,12 +8790,14 @@ semantic_criteria:
           pause control. Axcess reads only the clip's length, so it does not
           report a short clip that loops.
     verify_manual: >-
-      Open the page and find the moving content. Using only the keyboard, Tab
-      to its pause control and press Enter or Space. The motion should stop
-      and stay stopped until you start it again. It is not a problem if
-      nothing else is shown with the motion, or if the motion is essential to
-      the activity. Axcess does not check animations made with CSS, carousels,
-      animated GIFs, or videos started by a script, so look for those too.
+      Open the page and find the moving content. If the occurrence names a
+      control, try that one. Using only the keyboard, Tab to the pause control
+      and press Enter or Space. The motion should stop and stay stopped until
+      you start it again. It is not a problem if nothing else is shown with
+      the motion, or if the motion is essential to the activity. Look for other
+      motion too. Axcess does not check animations made with CSS, carousels,
+      animated GIFs, videos started by a script, or a silent video further down
+      the page.
     verify_automated: >-
       Scan again with Check motion and animation turned on, and see if the
       video or marquee is still found.

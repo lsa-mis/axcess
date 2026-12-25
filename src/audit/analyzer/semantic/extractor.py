@@ -549,7 +549,7 @@ def extract_media(body: bytes) -> list[MediaRecord]:
             MediaRecord(
                 selector=_stable_selector_for(node, kind, idx),
                 kind=kind,
-                src=_collapse(src)[:200],
+                src=_collapse(src),
                 track_kinds=track_kinds,
                 nearby_links=nearby_links,
                 nearby_text=nearby_text,

@@ -62,7 +62,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import math
 import os
 import re
 import time
@@ -80,6 +79,7 @@ from audit.linked_files.google import export_address
 from audit.linked_files.office_check import check_office, sniff
 
 from .office_files import CRITERIA, load
+from .scoring import upper_95
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("AXCESS_REAL_PAGES") != "1",
@@ -172,20 +172,6 @@ def unchanged(entry: dict[str, Any], data: bytes) -> bool:
     return hashlib.sha256(data).hexdigest() == entry["sha256"]
 
 
-def _upper_95(errors: int, n: int) -> float | None:
-    """One-sided 95% upper bound on a rate seen ``errors`` times in ``n``
-    (Clopper-Pearson for zero; Wilson otherwise)."""
-    if n == 0:
-        return None
-    if errors == 0:
-        return 1 - 0.05 ** (1 / n)
-    z = 1.645
-    p = errors / n
-    centre = p + z * z / (2 * n)
-    spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return min(1.0, (centre + spread) / (1 + z * z / n))
-
-
 def score(pairs: list[tuple[bool, bool, str]]) -> dict[str, Any]:
     """(expected positive, predicted positive, id) pairs: counts and rates."""
     tp = sum(e and p for e, p, _ in pairs)
@@ -198,9 +184,9 @@ def score(pairs: list[tuple[bool, bool, str]]) -> dict[str, Any]:
         "fp": fp,
         "fn": fn,
         "precision": tp / (tp + fp) if tp + fp else None,
-        "false_discovery_upper_95": _upper_95(fp, tp + fp),
+        "false_discovery_upper_95": upper_95(fp, tp + fp),
         "recall": tp / (tp + fn) if tp + fn else None,
-        "miss_rate_upper_95": _upper_95(fn, tp + fn),
+        "miss_rate_upper_95": upper_95(fn, tp + fn),
         "false_positives": [i for e, p, i in pairs if not e and p],
         "false_negatives": [i for e, p, i in pairs if e and not p],
     }

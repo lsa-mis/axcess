@@ -32,6 +32,7 @@ from audit.analyzer.semantic.base import (
 from audit.analyzer.semantic.budget import plan_batches, violations_schema
 from audit.analyzer.semantic.extractor import LinkRecord, extract_links
 from audit.logging import get_logger
+from audit.protected.redaction import redact_page_link
 
 log = get_logger(__name__)
 
@@ -241,7 +242,7 @@ def _format_links(links: list[LinkRecord]) -> str:
         lines.append(f"---- LINK {i} ----")
         lines.append(f"  accessible_name: {link.accessible_name!r}")
         lines.append(f"  accessible_name_source: {link.accessible_name_source}")
-        lines.append(f"  href: {link.href!r}")
+        lines.append(f"  href: {redact_page_link(link.href)!r}")
         if link.aria_label and link.aria_label != link.accessible_name:
             lines.append(f"  aria_label: {link.aria_label!r}")
         if link.title and link.title != link.accessible_name:

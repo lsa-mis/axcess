@@ -129,6 +129,43 @@ password forms) or because nothing could be pressed. Seven failures are
 still too few to measure recall on real forms.
 The detection-evals workflow runs it in its own job, with a browser.
 
+### Motion check (WCAG 2.2.2)
+
+The motion check measures whether a video plays by itself and looks for a pause
+button, both in a real browser, so it is measured on its own too.
+
+**Its metric is the labelled real-page set** (`tests/real_pages/motion_pages.py`,
+run on request with `make real-pages`; AGENTS.md, "real pages first"). A scan
+opens each page with the checks that run before the motion check, and a
+screenshot of each video was looked at. On 2026-12-24, 14 scored videos on 13
+sites:
+
+| Videos | Reported as a failure | Not reported |
+| --- | --- | --- |
+| 9 with no way to pause them | 7 | 2: a script starts them, and the check looks only at a video with `autoplay` |
+| 5 with a working pause button | 0 | 5: the check found the button of 3. A script starts the other 2, so it did not look at them |
+
+So precision is 100% (7 of 7) and recall 78% (7 of 9). An outside source says
+so too for 6 of the 9 failures, in most cases the site's own accessibility
+statement; the check reports 5 of those 6. The other 3 were only seen in the
+browser. Two more pages are listed, not scored. On umdearborn.edu only the
+mouse reaches the pause button, and the check says Not sure, as it should. On
+kite-surfers.de the site's statement says that the video cannot be paused, but
+it now has a button that works.
+
+Before that day the check reported every video it looked at as a failure, the 3
+with a working button too. It also lost a video at the top of a long page,
+because the keyboard check, which runs first, leaves the page scrolled down.
+
+Small and not independent. The rules for what counts as a pause button were
+made from these same pages, by the developer's agent, not by experts. The 3
+buttons it found are on 2 sites. With 7 reports, the false-discovery rate could
+still be as high as 35% (95% upper bound). The set has no video with sound and
+none further down a page, where the check does not see it.
+
+Second, as regression tests only: `tests/integration/test_pause_control.py` runs
+the button finder on 15 cut-down copies of real pages and on 224 pages we wrote.
+
 The efficiency and scale gates exercise the durable local evidence path:
 SQLite writes followed by the same unified issue projection used by the report
 UI. They do not yet measure network crawling, browser rendering, OCR latency, or

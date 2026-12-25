@@ -103,6 +103,7 @@ def _seed(db_path: Path, scan_id: int) -> int:
                 role=None,
                 context_snippet=None,
                 position=ref.position,
+                src_url=ref.url,  # as a scan saves it
             )
         sale = next(i for url, i in image_ids.items() if url.endswith("/sale.png"))
         repo.upsert_analysis(
