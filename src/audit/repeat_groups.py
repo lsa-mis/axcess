@@ -50,7 +50,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from audit.analyzer.forms.base import RULE_LEGACY, RULE_UNCLEAR
 from audit.db.schema import has_column
@@ -59,6 +59,9 @@ from audit.synthesizer.alt_compare import text_shown
 from audit.typed_text import typed_findings, typed_images
 from audit.web import a11y_queries
 from audit.web.image_findings_queries import issue_keys_for_images
+
+if TYPE_CHECKING:
+    from audit.evaluation import SavedPage
 
 #: The most confirmed problems that one answer of the server lists.
 MAX_CONFIRMED_PROBLEMS = 500
@@ -124,12 +127,13 @@ def load_facts(
     finding_ids: Collection[int] = (),
     page_image_ids: Collection[int] = (),
     words: bool = True,
+    page: SavedPage | None = None,
 ) -> tuple[dict[int, Facts], dict[int, Facts]]:
     """The facts of these occurrences of one report, by id: rule checks, then images.
 
     ``words=False`` leaves their words out. Those take the saved copy of each page
     (:mod:`audit.typed_text`), and a save, which a running scan waits for, needs
-    only the rest.
+    only the rest. ``page``: the page they are on, for a caller that reads its copy too.
     """
     checked = conn.execute(
         """
@@ -140,7 +144,7 @@ def load_facts(
         """,
         (scan_id, json.dumps(list(finding_ids))),
     ).fetchall()
-    typed = typed_findings(conn, [int(row["id"]) for row in checked]) if words else set()
+    typed = typed_findings(conn, [int(row["id"]) for row in checked], page) if words else set()
     findings = {
         int(row["id"]): _finding_facts(row, words=words, typed=row["id"] in typed)
         for row in checked
@@ -158,7 +162,7 @@ def load_facts(
         """,  # noqa: S608, a fixed column
         (scan_id, json.dumps(list(page_image_ids))),
     ).fetchall()
-    typed = typed_images(conn, [int(row["id"]) for row in placed]) if words else set()
+    typed = typed_images(conn, [int(row["id"]) for row in placed], page) if words else set()
     keys = issue_keys_for_images(conn, scan_id, sorted({int(row["image_id"]) for row in placed}))
     images = {}
     for row in placed:
