@@ -224,8 +224,20 @@ The notes come from the message of the commit the workflow built:
   signed preview that needs right-click and Open on first launch.
 
 For a pull request merge commit, the subject is GitHub's "Merge pull request"
-line, so the body you write when merging is what readers see. There is no
-other changelog.
+line, so the body you write when merging is what readers see. If you only press
+the merge button, the body is the pull request's title and nothing else. The
+first notes for 0.2.15 were lost that way.
+
+So write the notes in a file, such as
+[release-notes/0.2.15.md](release-notes/0.2.15.md). It holds only what readers
+see, so it has no title of its own. Merge the pull request that has the notes
+last, right before the release, and give the merge that file:
+
+```bash
+gh pr merge <number> --merge --body-file docs/internal/release-notes/0.2.15.md
+```
+
+[CHANGELOG.md](../../CHANGELOG.md) lists every change in more detail.
 
 ## What does not gate a release
 
@@ -399,7 +411,8 @@ has to make because the workflow does not.
    `run-browser-tests` label, which runs the "Integration suites" job.
 4. If "Detection evaluations" ran on the pull request, confirm it passed.
 5. Write the merge commit message as release notes. Its body becomes the
-   "What changed" section.
+   "What changed" section. [Release notes](#release-notes) says how to keep
+   them from getting lost.
 
 ### Merge, then run the release
 
