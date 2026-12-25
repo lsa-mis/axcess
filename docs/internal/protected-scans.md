@@ -405,9 +405,10 @@ Protected image analysis is deliberately narrow: any raster-image processing
 is bounded and in memory only, is not persisted as a blob or screenshot, and
 returns only an aggregate image-of-text lead. It is not a general image
 downloader or evidence-attachment path. Inline SVG text may also produce an
-aggregate lead. Do not treat an absent protected-image lead as proof that all
-protected images were evaluated; the report's enabled/skipped-method context
-and manual review remain authoritative.
+aggregate lead. The companion reads the images from an empty page of the same
+website, so it does not open their page again. Do not treat an absent
+protected-image lead as proof that all protected images were evaluated; the
+report's enabled/skipped-method context and manual review remain authoritative.
 
 The companion's browser policy has two phases. During the brief human sign-in
 phase, every seed, navigation, redirect, popup, worker, request, and resource
@@ -422,11 +423,14 @@ Once the auditor confirms sign-in, the browser switches to a public-HTTPS scan
 policy with no origin allowlist and no `GET`/`HEAD`-only rule, because a real
 application loads its data and assets from other hosts. Any method may then
 reach any public HTTPS origin, but the policy still rejects plain HTTP, URL
-userinfo, sensitive query parameters, and any host that is or resolves to a
-loopback, private, or other non-public address. The pages the crawl visits
-are limited separately: the companion follows only links that are on an
-approved target origin and inside the seed's crawl scope, and it checks each
-page's requested and final URL against the approved target origins.
+userinfo, and any host that is or resolves to a loopback, private, or other
+non-public address. The pages the crawl visits are limited separately: the
+companion follows only links that are on an approved target origin, inside the
+seed's crawl scope and without sensitive query parameters, and it checks each
+page's requested and final URL against the approved target origins. It does so
+before the page's checks start, so they press no key on another website that a
+redirect led to. A page that moves to another website later, during its checks, is
+not noticed.
 
 These checks run on each request before the browser sends it. The browser
 then connects on its own, with its own DNS lookup, so a DNS answer that
@@ -447,6 +451,19 @@ word, such as `?action=delete`, is still opened.
 The companion takes an anchor such as `#contact` off every page address before it
 checks it, and never keeps it, because a sign-in can leave a token there. A route
 such as `#/projects` stays: it is a page of its own.
+
+A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a secret
+too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. So it
+follows no link to such an address, because a token in a link can change something.
+It also looks inside another address, as in `/go?next=/confirm?token=1`. The report
+does not say so. A page may load such an address, or move to one, by itself, as in
+any browser: applications check their session that way. That ends when Axcess first
+uses the page: presses a key, moves the focus, scrolls or clicks. If the sign-in
+ended on such an address, the crawl starts there without the parameter.
+
+The companion tells pages apart by their whole address, so `?state=MI` and
+`?state=OH` are two pages. That address stays in its memory. Axcess gets only a
+keyed hash of it.
 
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed

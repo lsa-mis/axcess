@@ -93,8 +93,13 @@ from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
 from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
-from audit.logging import get_logger
-from audit.protected.egress import ScanAddressRule
+from audit.logging import get_logger, shown_line
+from audit.protected.egress import (
+    ScanAddressRule,
+    hide_secrets,
+    may_hold_secret,
+    without_secrets,
+)
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -583,6 +588,10 @@ async def run_crawl(
     that is not a Google file still downloads through the site's sign-in,
     never anonymously.
     """
+    if signed_in_fetcher is not None:
+        # The report keeps the whole address of a page, on this computer only. The log is
+        # also what a person sends to someone else to look for a fault.
+        shown_line.set(hide_secrets)
     if google_files is not None and config.documents_signed_in and file_fetcher is None:
         with contextlib.suppress(Exception):
             await google_files.close()
@@ -641,6 +650,8 @@ async def run_crawl(
             entry_url = candidate
             log.info("crawl.start_url_adopted", start=candidate)
         else:
+            # As where the sign-in landed: the scan may not open what can be a secret.
+            entry_url = without_secrets(normalized_seed)
             log.warning(
                 "crawl.start_url_out_of_scope",
                 hint=(
@@ -762,6 +773,7 @@ async def run_crawl(
         vlm=vlm_config,
         in_flight=0,
         summary=summary,
+        signed_in=signed_in_fetcher is not None,
         semantic_analyzers=semantic_analyzers,
         linked_files=(
             LinkedFileTracker(
@@ -1532,7 +1544,7 @@ async def build_page_checks(
         form_error_probe=form_error_probe,
         visual_probe=visual_probe,
         interaction_probe=interaction_probe,
-        search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker),
+        search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker, signed_in=private),
         alfa_worker=alfa_worker,
         capture_screenshots=config.capture_screenshots,
         idle_timeout_ms=config.js_idle_timeout_ms,
@@ -1614,7 +1626,11 @@ class _LazyJs:
 
 
 def build_search_explorer(
-    config: CrawlConfig, axe: AxeAnalyzer | None, alfa: AlfaWorker | None = None
+    config: CrawlConfig,
+    axe: AxeAnalyzer | None,
+    alfa: AlfaWorker | None = None,
+    *,
+    signed_in: bool = False,
 ) -> SearchExplorer | None:
     if config.search is None:
         return None
@@ -1646,7 +1662,7 @@ def build_search_explorer(
         except ValueError:
             return False
 
-    return SearchExplorer(
+    explorer = SearchExplorer(
         config.search,
         entry_url=config.start_url or url_policy.normalize_seed_url(config.seed_url),
         can_visit=can_visit,
@@ -1655,6 +1671,10 @@ def build_search_explorer(
         version=config.wcag_version,
         alfa=alfa,
     )
+    # The form says so before the sign-in starts (``server._search_setup_refusal``).
+    if signed_in and may_hold_secret(explorer.entry_url):
+        raise ValueError("The address of the search page can hold a secret.")
+    return explorer
 
 
 @dataclass(slots=True)
@@ -1689,6 +1709,8 @@ class _WorkerContext:
     vlm: VlmConfig | None
     in_flight: int
     summary: CrawlSummary
+    # Whether the pages are behind a sign-in (_consider_url).
+    signed_in: bool = False
     # Jobs a worker has taken whose page is not counted yet: the page limit
     # counts them as taken, so workers never start more pages than it
     # allows (see _worker).
@@ -2925,13 +2947,15 @@ async def _consider_url(
     # a11y-crawler filters at link discovery and again at enqueue; those
     # are one step here, so the check sits at the single point where a
     # discovered link becomes a queued job.
-    refused = url_policy.link_refusal(
+    refused: str | None = url_policy.link_refusal(
         normalized,
         ctx.scope,
         allow_subdomains=ctx.config.allow_subdomains,
         blocked_patterns=ctx.config.blocked_url_patterns,
         excluded_scopes=ctx.config.excluded_scopes,
     )
+    if refused is None and ctx.signed_in and may_hold_secret(normalized):
+        refused = "may_hold_secret"
     # A link whose address names a document (a .pdf, .docx, a Google
     # file) is not a page: the crawl does not fetch it. The document
     # check (when on) downloads and checks it in the background, and it

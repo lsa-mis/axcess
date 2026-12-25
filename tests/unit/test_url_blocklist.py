@@ -123,10 +123,12 @@ def test_why_a_scan_does_not_open_a_link(link: str, why: str | None) -> None:
     assert link_refusal(urljoin(COURSE, link), build_scope(COURSE)) == why
 
 
-def _hosted_scan(landed_on: str | None = None, **config: list[str]) -> _ProtectedBrowserCrawler:
+def _hosted_scan(
+    landed_on: str | None = None, seed: str = COURSE, **config: list[str]
+) -> _ProtectedBrowserCrawler:
     """The scan that a companion makes, without its browser and its service."""
     work = SimpleNamespace(
-        seed_url=COURSE, approved_target_origins=(SITE,), config=config, index_hmac_key="0" * 64
+        seed_url=seed, approved_target_origins=(SITE,), config=config, index_hmac_key="0" * 64
     )
     nothing = cast(Any, None)
     scan = _ProtectedBrowserCrawler(
@@ -144,6 +146,28 @@ def test_a_hosted_sign_in_scan_opens_only_what_that_rule_lets_through() -> None:
     """Until 2026-12-24 its companion looked at the area of the site only. So it
     signed itself out, and opened delete links as the person who had signed in."""
     assert _hosted_scan()._child_urls(_links(*LINKS), COURSE) == (f"{COURSE}reports",)
+
+
+def test_a_hosted_sign_in_scan_starts_without_the_secret_of_the_address_that_was_typed() -> None:
+    """No scan opens an address with one. The sign-in window has opened it as it is."""
+    assert _hosted_scan(seed=f"{COURSE}?next=/go?token=1&page=2")._entry_url == f"{COURSE}?page=2"
+
+
+@pytest.mark.parametrize(
+    ("landed_on", "is_checked"),
+    [
+        ("reports#latest", True),
+        ("reports?state=MI", True),
+        ("https://elsewhere.example.edu/course/", False),
+        ("https://elsewhere.example.edu/course/?state=MI", False),
+    ],
+)
+def test_a_hosted_sign_in_scan_checks_pages_of_the_approved_site_only(
+    landed_on: str, is_checked: bool
+) -> None:
+    """A redirect can lead to another one. The checks pressed keys there, and only then
+    the scan ended."""
+    assert _hosted_scan()._is_in_scan(urljoin(COURSE, landed_on)) is is_checked
 
 
 @pytest.mark.parametrize(("link", "why"), LINKS.items())

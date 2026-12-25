@@ -13,7 +13,8 @@ A report counts four reasons, and only these:
 * ``depth_limit``: known, never visited, and found only more steps from the
   start than the depth limit allows.
 * ``blocked``: refused by robots.txt, the blocked-address patterns (a sign-out
-  link) or the operator's excluded addresses.
+  link) or the operator's excluded addresses, or, behind a sign-in, because of a
+  parameter that can hold a secret (``?token=``).
 * ``stopped``: known, within the depth limit, never visited, and the scan
   ended before it reached its page limit: someone pressed Stop, Axcess
   closed, or the scan failed.

@@ -77,6 +77,19 @@ def test_search_accepts_hash_route_and_obeys_frontier_filters() -> None:
     assert not explorer.can_visit("https://user:secret@example.test/docs/")
 
 
+@pytest.mark.parametrize(
+    "entry", ["search?state=MI", "#/search?token=1", "search?view=all;ticket=1"]
+)
+def test_a_sign_in_scan_opens_no_search_page_that_can_hold_a_secret(entry: str) -> None:
+    """Every search starts there again, so a token in it would be used each time."""
+    seed = "https://example.test/"
+    crawl = CrawlConfig(seed_url=seed, search=config(page_url=seed + entry))
+    axe = AxeAnalyzer.from_bundled()
+    assert build_search_explorer(crawl, axe) is not None
+    with pytest.raises(ValueError, match="can hold a secret"):
+        build_search_explorer(crawl, axe, signed_in=True)
+
+
 def test_search_evidence_belongs_to_one_report_and_rolls_back(tmp_db: sqlite3.Connection) -> None:
     scans = [
         int(
