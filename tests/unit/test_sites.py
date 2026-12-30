@@ -143,15 +143,17 @@ def test_a_malformed_seed_is_a_site_of_its_own(tmp_db: sqlite3.Connection) -> No
 
 @pytest.fixture
 def counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """The reports counted from their evidence, in order, with no count kept yet."""
+    """The reports whose images were counted, in order, with no count kept yet."""
     calls: list[int] = []
-    real = issues._count_issues
+    real = issues._image_issue_rows
 
-    def counting(conn: sqlite3.Connection, scan_id: int) -> tuple[issues.IssueCount, ...]:
+    def counting(
+        conn: sqlite3.Connection, scan_id: int, rules: dict[str, Any], **options: bool
+    ) -> list[issues.IssueRow]:
         calls.append(scan_id)
-        return real(conn, scan_id)
+        return real(conn, scan_id, rules, **options)
 
-    monkeypatch.setattr(issues, "_count_issues", counting)
+    monkeypatch.setattr(issues, "_image_issue_rows", counting)
     monkeypatch.setattr(issues, "_counted_reports", {})
     return calls
 

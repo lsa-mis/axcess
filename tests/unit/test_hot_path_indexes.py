@@ -13,10 +13,12 @@ or to update migration 0029 to match the new one.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
 from collections.abc import Callable
 
 import pytest
+from support.rich_scan import seed_rich_scan
 
 from audit.db import queue
 from audit.web import issues
@@ -116,10 +118,16 @@ def test_pages_for_one_rule_is_covered(tmp_db: sqlite3.Connection) -> None:
     assert "temp b-tree" not in plan
 
 
-def test_counting_a_report_reads_no_occurrence_from_the_table(tmp_db: sqlite3.Connection) -> None:
-    """Reports counts every occurrence: from the table, a large report took 28 s."""
-    plan = _plan_of(tmp_db, lambda: issues._count_issues(tmp_db, 1))
-    assert "using covering index idx_a11y_issue_list (scan_id=?)" in plan
+def test_the_screens_read_elements_and_not_occurrences(tmp_db: sqlite3.Connection) -> None:
+    """Reports and Issues read every occurrence once: a large report took 28 s."""
+    seed_rich_scan(tmp_db)
+    for ask in (issues._count_page_checks, issues._counted_groups):
+        plan = _plan_of(tmp_db, functools.partial(ask, tmp_db, 1))
+        assert "using covering index idx_report_elements_list (issue_id=?)" in plan
+        # Those of the two checks whose words say how sure Axcess is are few.
+        assert "page_a11y_findings using index" not in plan.replace(
+            "page_a11y_findings using index idx_a11y_issue_list (scan_id=? and pipeline=?)", ""
+        )
 
 
 def test_the_issues_list_reads_no_page_from_the_table(tmp_db: sqlite3.Connection) -> None:

@@ -4545,7 +4545,7 @@ def create_app(
             # whole scan, so this endpoint needs both the filtered and the
             # unfiltered list; building each with its own `list_issues` ran
             # the scan-wide grouping queries twice for one response.
-            unfiltered = issues_mod.list_issues(conn, scan_id)
+            unfiltered = issues_mod.list_issues(conn, scan_id, numbers=numbers)
             filtered = issues_mod.filter_and_sort(
                 unfiltered,
                 conformance=_split_csv(conformance),
