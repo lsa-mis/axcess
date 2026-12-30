@@ -843,7 +843,7 @@ export const api = {
    * row, which the screens filter and sort (routes/Issues.tsx). The route's
    * own filters are for the `axcess` command and AI agents.
    */
-  listIssues: (scanId: number) => request<IssuesResponse>(`/api/scans/${scanId}/issues`),
+  listIssues: (scanId: number) => request<IssuesResponse>(`/api/scans/${scanId}/issues?numbers=false`),
   /**
    * Coverage & feature tracker data, what's shipped vs. planned across
    * every detection pipeline. Served from the same source of truth as

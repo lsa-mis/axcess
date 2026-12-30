@@ -37,7 +37,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from importlib import resources
 from itertools import groupby
@@ -441,6 +441,14 @@ def list_issues(
         finding_type=finding_type,
         sort=sort,
     )
+
+
+def without_numbers(row: IssueRow) -> dict[str, Any]:
+    """The row as JSON has it, without the number of each occurrence."""
+    # Taken out first: ``asdict`` copies them one by one.
+    said = asdict(replace(row, finding_ids=(), repeat_finding_ids=()))
+    del said["finding_ids"], said["repeat_finding_ids"]
+    return said
 
 
 def _matches_search(row: IssueRow, needle: str) -> bool:

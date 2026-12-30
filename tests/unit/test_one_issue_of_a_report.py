@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+from dataclasses import asdict
 
 import pytest
 from support.rich_scan import dom_finding, seed_rich_scan
@@ -125,3 +126,14 @@ def test_each_element_read_once_gives_the_same_list(
     )
     assert issues.list_issues(tmp_db, report, open_locations_first=open_first) == once
     assert any(row.pipeline in issues._BY_ELEMENT for row in once)
+
+
+def test_the_screens_row_is_the_whole_row_without_its_numbers(
+    tmp_db: sqlite3.Connection, report: int
+) -> None:
+    """``/issues?numbers=false`` leaves out two fields, and changes no other."""
+    for row in issues.list_issues(tmp_db, report):
+        whole = asdict(row)
+        assert whole.pop("finding_ids") == row.finding_ids
+        assert whole.pop("repeat_finding_ids") == row.repeat_finding_ids
+        assert issues.without_numbers(row) == whole

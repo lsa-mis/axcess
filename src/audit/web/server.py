@@ -4528,8 +4528,14 @@ def create_app(
         finding_type: str = Query(default=""),
         q: str = Query(default=""),
         sort: str = Query(default="priority_desc"),
+        numbers: bool = Query(default=True),
     ) -> JSONResponse:
-        """JSON form of the unified Issues list, used by the SPA."""
+        """JSON form of the unified Issues list, used by the SPA.
+
+        ``numbers=false`` leaves out ``finding_ids`` and ``repeat_finding_ids``,
+        which the Issues screen does not use: with 869,672 occurrences they were
+        7 MB of 7.2.
+        """
         from audit.labels import FINDING_TYPES, REVIEW_LANES
         from audit.web import issues as issues_mod
 
@@ -4557,7 +4563,11 @@ def create_app(
             review_counts = issues_mod.review_counts(conn, scan_id, unfiltered)
         return JSONResponse(
             {
-                "rows": [asdict(r) for r in filtered],
+                "rows": (
+                    [asdict(r) for r in filtered]
+                    if numbers
+                    else [issues_mod.without_numbers(r) for r in filtered]
+                ),
                 "conformance_counts": issues_mod.conformance_breakdown(unfiltered),
                 "responsibility_counts": issues_mod.responsibility_breakdown(unfiltered),
                 "abilities_counts": issues_mod.abilities_breakdown(unfiltered),
