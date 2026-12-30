@@ -120,3 +120,10 @@ def test_counting_a_report_reads_no_occurrence_from_the_table(tmp_db: sqlite3.Co
     """Reports counts every occurrence: from the table, a large report took 28 s."""
     plan = _plan_of(tmp_db, lambda: issues._count_issues(tmp_db, 1))
     assert "using covering index idx_a11y_issue_list (scan_id=?)" in plan
+
+
+def test_the_issues_list_reads_no_page_from_the_table(tmp_db: sqlite3.Connection) -> None:
+    """A page's row holds its saved code: 30,447 addresses took 5 s from there."""
+    plan = _plan_of(tmp_db, lambda: issues._groups_by_element(tmp_db, 1, None))
+    assert "using covering index idx_pages_names (scan_id=?)" in plan
+    assert "using covering index idx_a11y_issue_list (scan_id=? and pipeline=?)" in plan

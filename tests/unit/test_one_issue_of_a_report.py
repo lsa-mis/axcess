@@ -15,7 +15,7 @@ from support.rich_scan import dom_finding, seed_rich_scan
 
 from audit.labels import CHECK_TYPES
 from audit.suggest import context
-from audit.web import issues
+from audit.web import a11y_queries, issues
 
 #: What the rich scan has none of, so that every kind of issue is here.
 _OTHER_KINDS = (
@@ -110,3 +110,18 @@ def test_a_fix_is_offered_where_one_can_be_asked_for(
             context.locate(
                 tmp_db, scan_id=report, occurrence_kind="a11y", occurrence_id=row.finding_ids[0]
             )
+
+
+@pytest.mark.parametrize("open_first", [False, True])
+def test_each_element_read_once_gives_the_same_list(
+    tmp_db: sqlite3.Connection, report: int, monkeypatch: pytest.MonkeyPatch, open_first: bool
+) -> None:
+    """The list reads repeats as numbers only (migration 0059), and must say the same."""
+    once = issues.list_issues(tmp_db, report, open_locations_first=open_first)
+    monkeypatch.setattr(
+        issues,
+        "_issue_groups",
+        lambda conn, scan_id, rule: a11y_queries.grouped_by_rule(conn, scan_id, rule=rule),
+    )
+    assert issues.list_issues(tmp_db, report, open_locations_first=open_first) == once
+    assert any(row.pipeline in issues._BY_ELEMENT for row in once)
