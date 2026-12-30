@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Collection
 from functools import lru_cache
 from operator import itemgetter
 from typing import Any
@@ -261,7 +262,7 @@ def _sc_sort_key(sc: str | None) -> tuple[int, int, int, int]:
         return (99, 99, 99, 0)
 
 
-_STATUSES: frozenset[str] = frozenset(
+STATUSES: frozenset[str] = frozenset(
     {
         "new",
         "reviewing",
@@ -333,7 +334,7 @@ def findings_for_sc(
     # qualify the alias so the SQL doesn't go ambiguous after the JOIN.
     clauses: list[str] = ["a.scan_id = ?", _sc_clause(wcag_sc)]
     params: list[Any] = [scan_id, *([] if wcag_sc is None else [wcag_sc])]
-    if status is not None and status in _STATUSES:
+    if status is not None and status in STATUSES:
         clauses.append("a.status = ?")
         params.append(status)
     where = " AND ".join(clauses)
@@ -409,6 +410,7 @@ def grouped_by_rule(
     ids_only: bool = False,
     status: str | None = None,
     rule: tuple[str, str] | None = None,
+    pipelines: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """Per-rule rollup, the actionable WCAG cut.
 
@@ -441,16 +443,20 @@ def grouped_by_rule(
     Ordered worst-impact-first, then largest page_count (most spread →
     biggest payoff for the fix).
 
-    ``rule``, a pipeline and its rule id, reads that rule's rows only.
+    ``rule``, a pipeline and its rule id, reads that rule's rows only, and
+    ``pipelines`` the rows of those checks only.
     """
     extra_clause = ""
     params: list[Any] = [scan_id]
-    if status and status in _STATUSES:
+    if status and status in STATUSES:
         extra_clause = " AND a.status = ?"
         params.append(status)
     if rule is not None:
         extra_clause += " AND a.pipeline = ? AND a.rule_id = ?"
         params.extend(rule)
+    if pipelines:
+        extra_clause += " AND a.pipeline IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(sorted(pipelines)))
 
     # What only a row needs, which is nearly all there is to read. A fixed string too.
     row_columns = (
@@ -494,7 +500,7 @@ def grouped_by_rule(
                 "wcag_level": r["wcag_level"],
                 "violation_count": 0,
                 "page_count_set": set(),
-                "status_breakdown": dict.fromkeys(_STATUSES, 0),
+                "status_breakdown": dict.fromkeys(STATUSES, 0),
                 "engine_outcomes": {"failed": 0, "cant_tell": 0},
                 "finding_ids" if ids_only else "findings": [],
             },
@@ -546,8 +552,13 @@ def grouped_by_rule(
         entry["page_count"] = len(entry.pop("page_count_set"))
         out.append(entry)
 
+    return worst_first(out)
+
+
+def worst_first(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Worst impact first, then the most pages."""
     return sorted(
-        out,
+        groups,
         key=lambda g: (
             _IMPACT_RANK.get(g["impact"], 4),
             -g["page_count"],
@@ -580,7 +591,7 @@ def by_status(
     status filter on one criterion showed the whole report's counts until
     2026-12-09: "Reviewing 30" led to 8 occurrences.
     """
-    out: dict[str, int] = dict.fromkeys(_STATUSES, 0)
+    out: dict[str, int] = dict.fromkeys(STATUSES, 0)
     where = "a.scan_id = ?"
     params: list[Any] = [scan_id]
     if one_sc:

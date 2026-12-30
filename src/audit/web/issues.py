@@ -40,6 +40,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
+from itertools import groupby
+from operator import itemgetter
 from threading import Lock
 from typing import Any, Literal, NamedTuple
 
@@ -822,27 +824,17 @@ def _pages_for_issue(
         # row's counts, and its screenshots describing the same records.
         if not row.finding_ids:
             return []
+        # The rule is named, and the "+" keeps SQLite from looking up each id, so
+        # that all comes from idx_a11y_issue_list and not from the table.
         rows = conn.execute(
             """
-            SELECT p.id AS page_id,
-                   p.url_normalized AS page_url,
-                   p.title AS page_title,
-                   COUNT(*) AS occurrence_count,
-                   GROUP_CONCAT(a.status) AS statuses,
-                   -- "after:before" per finding with a screenshot, so the two
-                   -- lists stay paired; GROUP_CONCAT skips the NULLs.
-                   GROUP_CONCAT(
-                       CASE WHEN a.screenshot_hash IS NOT NULL
-                            THEN a.screenshot_hash || ':' || COALESCE(a.before_screenshot_hash, '')
-                       END
-                   ) AS screenshot_pairs
-              FROM page_a11y_findings a
-              JOIN pages p ON p.id = a.page_id
-             WHERE a.scan_id = ?
-               AND a.id IN (SELECT value FROM json_each(?))
-             GROUP BY p.id, p.url_normalized, p.title
+            SELECT page_id, status, screenshot_hash, before_screenshot_hash
+              FROM page_a11y_findings
+             WHERE scan_id = ? AND pipeline = ? AND rule_id = ?
+               AND +id IN (SELECT value FROM json_each(?))
+             ORDER BY page_id, +id
             """,
-            (scan_id, json.dumps(list(row.finding_ids))),
+            (scan_id, *_rule_of_key(row.issue_key), json.dumps(list(row.finding_ids))),
         ).fetchall()
     else:
         # image pipeline: list every page that has at least one
@@ -855,53 +847,37 @@ def _pages_for_issue(
         placeholders = ",".join("?" for _ in row.finding_ids)
         rows = conn.execute(
             f"""
-            SELECT p.id AS page_id,
-                   p.url_normalized AS page_url,
-                   p.title AS page_title,
-                   COUNT(*) AS occurrence_count,
-                   GROUP_CONCAT(f.status) AS statuses
+            SELECT p.id AS page_id, f.status, NULL AS screenshot_hash,
+                   NULL AS before_screenshot_hash
               FROM findings f
               JOIN images i ON i.id = f.image_id
               JOIN page_images pi ON pi.image_id = i.id
               JOIN pages p ON p.id = pi.page_id
              WHERE f.id IN ({placeholders})
                AND p.scan_id = ?
-             GROUP BY p.id, p.url_normalized, p.title
+             ORDER BY p.id
             """,  # noqa: S608, placeholders are int-only
             (*row.finding_ids, scan_id),
         ).fetchall()
 
+    names = _page_names(conn, scan_id)
     checked = _checked_counts(conn, scan_id, row)
     focused = _screenshots_focused(conn, scan_id, row)
     out: list[IssuePage] = []
-    for r in rows:
-        statuses = (r["statuses"] or "").split(",")
-        counts: dict[str, int] = {}
-        for s in statuses:
-            s = s.strip()
-            if s:
-                counts[s] = counts.get(s, 0) + 1
-        # Screenshot hashes only come back on the a11y query (the image
-        # query has no such column). GROUP_CONCAT renders NULLs as the
-        # literal "None"/empty, so filter those out.
-        # sqlite3.Row's `in` iterates values, not keys, so we must check
-        # `.keys()` explicitly (the image query lacks this column).
-        row_keys = r.keys()
-        raw_shots = r["screenshot_pairs"] if "screenshot_pairs" in row_keys else None
-        pairs = [pair.partition(":") for pair in (raw_shots or "").split(",") if pair]
-        shots = tuple(after for after, _, _before in pairs if after and after != "None")
-        befores = tuple((before or None) for after, _, before in pairs if after and after != "None")
+    for page_id, on_page in groupby(rows, key=itemgetter("page_id")):
+        found = list(on_page)
+        shots = [f for f in found if f["screenshot_hash"]]
         out.append(
             IssuePage(
-                page_id=int(r["page_id"]),
-                page_url=str(r["page_url"]),
-                page_title=r["page_title"],
-                occurrence_count=int(r["occurrence_count"]),
-                status_summary=counts,
-                screenshot_hashes=shots,
-                before_screenshot_hashes=befores,
+                page_id=int(page_id),
+                page_url=names[page_id][0],
+                page_title=names[page_id][1],
+                occurrence_count=len(found),
+                status_summary=dict(Counter(f["status"] for f in found)),
+                screenshot_hashes=tuple(f["screenshot_hash"] for f in shots),
+                before_screenshot_hashes=tuple(f["before_screenshot_hash"] or None for f in shots),
                 screenshots_focused=focused and bool(shots),
-                checked_count=checked.get(int(r["page_id"]), 0),
+                checked_count=checked.get(int(page_id), 0),
             )
         )
     return out
@@ -1330,6 +1306,129 @@ def nothing_to_fix(conn: sqlite3.Connection, scan_id: int, pipeline: str, rule_i
     )
 
 
+#: The checks whose groups :func:`_groups_by_element` makes: a row of theirs
+#: needs no words of each occurrence. They find nearly all there is to find.
+#: shortcut: Alfa's rows are made from every occurrence's evidence, so a report
+#: with very many Alfa occurrences is still slow; store its diagnostics then.
+_BY_ELEMENT = ("axe", "markup")
+
+
+def _page_names(conn: sqlite3.Connection, scan_id: int) -> dict[int, tuple[str, str | None]]:
+    """Each page's address and title, by page id, in the order of the addresses.
+
+    From idx_pages_names (migration 0059). A join by page id reads the table,
+    where each page lies with its saved code.
+    """
+    return {
+        int(row["id"]): (str(row["url_normalized"]), row["title"])
+        for row in conn.execute(
+            "SELECT id, url_normalized, title FROM pages WHERE scan_id = ? ORDER BY url_normalized",
+            (scan_id,),
+        )
+    }
+
+
+def _groups_by_element(
+    conn: sqlite3.Connection, scan_id: int, rule: tuple[str, str] | None
+) -> list[dict[str, Any]]:
+    """The groups of ``a11y_queries.grouped_by_rule`` for ``_BY_ELEMENT``, each element once.
+
+    A site's header fails on every page: in one report, 869,672 occurrences
+    were 56,825 elements, and all of them did not fit in memory. So a group has
+    ``reported``, the first occurrence of each element (see
+    :func:`_first_instances`), and of its repeats only ``repeat_ids`` and
+    ``repeat_pages``. An occurrence has what idx_a11y_issue_list (migration
+    0059) holds, and its page's address. Reading one more column would read
+    every row of the table.
+    """
+    # In the order of grouped_by_rule: by address.
+    names = _page_names(conn, scan_id)
+    pages = list(names)
+    place = {page_id: number for number, page_id in enumerate(pages)}
+    found = conn.cursor()
+    found.row_factory = None
+    # In page order, so the first one met of an element is the first page's. One
+    # page has a rule and a target only once (the table's UNIQUE).
+    found.execute(
+        "SELECT pipeline, rule_id, engine_outcome, target_hash, target_selector, "
+        "COALESCE(html_snippet, ''), id, page_id, status, revealed_by "
+        "FROM page_a11y_findings WHERE scan_id = ? AND "
+        + ("pipeline IN (?, ?)" if rule is None else "pipeline = ? AND rule_id = ?")
+        + " ORDER BY pipeline, rule_id, page_id",
+        (scan_id, *(rule or _BY_ELEMENT)),
+    )
+    groups: dict[tuple[str, str, str | None], dict[str, Any]] = {}
+    seen: dict[tuple[str, ...], bool] = {}
+    for pipeline, rule_id, outcome, target_hash, selector, snippet, *rest in found:
+        finding_id, page_id, status, revealed_by = rest
+        key = (pipeline, rule_id, a11y_queries.outcome_group(pipeline, outcome))
+        group = groups.get(key)
+        if group is None:
+            group = groups[key] = {"reported": [], "repeats": []}
+        element = (pipeline, rule_id, outcome, target_hash, selector, snippet)
+        if seen.get(element):
+            group["repeats"].append((place[page_id], finding_id))
+            continue
+        finding = {
+            "id": finding_id,
+            "page_id": page_id,
+            "page_url": names[page_id][0],
+            "page_title": names[page_id][1],
+            "engine_outcome": outcome,
+            "status": status,
+            "target_hash": target_hash,
+            "target_selector": selector,
+            "html_snippet": snippet,
+            "revealed_by": revealed_by,
+        }
+        if element not in seen:
+            seen[element] = _element_identity(finding) is not None
+        group["reported"].append((place[page_id], finding_id, finding))
+
+    out: list[tuple[tuple[str, str, int, int], dict[str, Any]]] = []
+    for (pipeline, rule_id, outcome_group), group in groups.items():
+        reported, repeats = sorted(group["reported"], key=itemgetter(0, 1)), group["repeats"]
+        repeats.sort()
+        repeat_pages = {pages[number] for number, _ in repeats}
+        # What a group says of its rule is what its first occurrence says.
+        first = min([reported[0][:2], *repeats[:1]])
+        said = conn.execute(
+            "SELECT impact, help, help_url, wcag_sc, wcag_scs, wcag_level "
+            "FROM page_a11y_findings WHERE id = ?",
+            (first[1],),
+        ).fetchone()
+        out.append(
+            (
+                (pipeline, rule_id, *first),
+                {
+                    **dict(said),
+                    "pipeline": pipeline,
+                    "rule_id": rule_id,
+                    "outcome_group": outcome_group,
+                    "status_breakdown": dict.fromkeys(a11y_queries.STATUSES, 0),
+                    "page_count": len(repeat_pages | {f["page_id"] for *_, f in reported}),
+                    "reported": [finding for *_, finding in reported],
+                    "repeat_ids": tuple(finding_id for _, finding_id in repeats),
+                    "repeat_pages": repeat_pages,
+                },
+            )
+        )
+    return [group for _, group in sorted(out, key=itemgetter(0))]
+
+
+def _issue_groups(
+    conn: sqlite3.Connection, scan_id: int, rule: tuple[str, str] | None
+) -> list[dict[str, Any]]:
+    """Every group of the report, or those of one rule, worst first."""
+    groups: list[dict[str, Any]] = []
+    if rule is None or rule[0] in _BY_ELEMENT:
+        groups += _groups_by_element(conn, scan_id, rule)
+    if rule is None or rule[0] not in _BY_ELEMENT:
+        others = [check for check in PAGE_CHECK_TYPES if check not in _BY_ELEMENT]
+        groups += a11y_queries.grouped_by_rule(conn, scan_id, rule=rule, pipelines=others)
+    return a11y_queries.worst_first(groups)
+
+
 def _axe_issue_rows(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -1351,17 +1450,23 @@ def _axe_issue_rows(
     :func:`page_check_types` names those checks.
     """
     if groups is None:
-        groups = a11y_queries.grouped_by_rule(conn, scan_id, rule=rule)
+        groups = _issue_groups(conn, scan_id, rule)
     out: list[IssueRow] = []
     axe_rules_meta = rules.get("axe_rules", {})
     semantic_meta = rules.get("semantic_criteria", {})
     for g in groups:
         raw_rule_id = str(g["rule_id"])
         pipeline = str(g.get("pipeline") or "axe")
+        # Of a group from _groups_by_element there are none: its rows need no words.
         finding_rows = list(g.get("findings", []))
-        reported, repeats = _first_instances(finding_rows)
+        if "reported" in g:
+            reported, repeat_ids, repeat_pages = g["reported"], g["repeat_ids"], g["repeat_pages"]
+        else:
+            reported, repeats = _first_instances(finding_rows)
+            repeat_ids = tuple(int(f["id"]) for f in repeats)
+            repeat_pages = {int(f["page_id"]) for f in repeats}
         reported_pages = {int(f["page_id"]) for f in reported}
-        repeat_pages = {int(f["page_id"]) for f in repeats} - reported_pages
+        repeat_pages = repeat_pages - reported_pages
         reported_statuses = dict.fromkeys(g.get("status_breakdown") or {}, 0)
         for finding in reported:
             status = str(finding["status"])
@@ -1749,10 +1854,11 @@ def _axe_issue_rows(
                 acceptance=meta.get("acceptance"),
                 help_url=meta.get("help_url") or g.get("help_url") or None,
                 locations=_a11y_location_samples(
+                    conn,
                     _open_first(reported) if open_locations_first else reported,
                     scan_id=scan_id,
                 ),
-                repeat_finding_ids=tuple(int(f["id"]) for f in repeats),
+                repeat_finding_ids=repeat_ids,
                 repeat_page_count=len(repeat_pages),
                 finding_types=_dom_finding_types(pipeline, len(reported), click_through),
                 click_through_occurrence_count=click_through,
@@ -1987,9 +2093,9 @@ def _open_first(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _a11y_location_samples(
-    findings: list[dict[str, Any]], *, scan_id: int, limit: int = 3
+    conn: sqlite3.Connection, findings: list[dict[str, Any]], *, scan_id: int, limit: int = 3
 ) -> tuple[IssueLocation, ...]:
-    """Return unique page/selector samples without loading another query."""
+    """Return unique page/selector samples, reading what a finding does not have yet."""
 
     samples: list[IssueLocation] = []
     seen: set[tuple[int, str]] = set()
@@ -2000,6 +2106,12 @@ def _a11y_location_samples(
         if identity in seen:
             continue
         seen.add(identity)
+        if "failure_summary" not in finding:  # From _groups_by_element.
+            more = conn.execute(
+                "SELECT failure_summary, screenshot_hash FROM page_a11y_findings WHERE id = ?",
+                (finding["id"],),
+            ).fetchone()
+            finding = finding | dict(more)
         context = " ".join(str(finding.get("failure_summary") or "").split())[:300]
         samples.append(
             IssueLocation(
