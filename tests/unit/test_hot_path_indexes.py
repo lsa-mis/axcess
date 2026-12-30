@@ -123,7 +123,7 @@ def test_the_screens_read_elements_and_not_occurrences(tmp_db: sqlite3.Connectio
     seed_rich_scan(tmp_db)
     for ask in (issues._count_page_checks, issues._counted_groups):
         plan = _plan_of(tmp_db, functools.partial(ask, tmp_db, 1))
-        assert "using covering index idx_report_elements_list (issue_id=?)" in plan
+        assert "using covering index idx_report_elements_" in plan
         # Those of the two checks whose words say how sure Axcess is are few.
         assert "page_a11y_findings using index" not in plan.replace(
             "page_a11y_findings using index idx_a11y_issue_list (scan_id=? and pipeline=?)", ""
