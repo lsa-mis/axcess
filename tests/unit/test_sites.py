@@ -391,3 +391,15 @@ def test_a_scan_without_the_counters_does_not_claim_no_rule_check_ran() -> None:
 
     row = {"id": 1, "seed_url": "https://a.example/", "status": "completed"}
     assert _scan_row_to_summary(row)["rule_checks"] is None
+
+
+def test_the_list_comes_without_waiting_for_its_counts(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Reports list shows its rows first: a large report takes seconds to count."""
+    scan_id = seed_rich_scan(tmp_db)
+    monkeypatch.setattr(sites, "report_counts", lambda *_: pytest.fail("counted"))
+    summaries = [_summary(scan_id, "https://a.example/", "completed")]
+    [group] = group_scans(tmp_db, summaries, counts=False)
+    assert group.most_recent_report is not None
+    assert group.most_recent_report_occurrence_count is None

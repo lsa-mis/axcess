@@ -2150,8 +2150,11 @@ def create_app(
         )
 
     @app.get("/api/sites")
-    def api_list_sites() -> JSONResponse:
-        """Public reports grouped by site, for the Reports list."""
+    def api_list_sites(counts: bool = Query(default=True)) -> JSONResponse:
+        """Public reports grouped by site, for the Reports list.
+
+        ``counts=false`` leaves the issue counts null and answers at once.
+        """
         from audit.web import sites
         from audit.web.continuing import continuable_ids
 
@@ -2163,6 +2166,7 @@ def create_app(
                     _scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished)
                     for r in _public_scan_rows(conn)
                 ),
+                counts=counts,
             )
             headers = _hidden_reports_headers(conn)
         return JSONResponse([group.model_dump(mode="json") for group in groups], headers=headers)
