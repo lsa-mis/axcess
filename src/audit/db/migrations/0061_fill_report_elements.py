@@ -10,6 +10,7 @@ what is about the whole page is the same words as in 0062.
 """
 
 import hashlib
+from typing import Any
 
 from yoyo import step
 
@@ -27,26 +28,27 @@ _ALONE = """
 """
 
 
-def apply_step(conn):  # type: ignore[no-untyped-def]
+def apply_step(conn: Any) -> None:
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM scans")
     for (scan_id,) in cursor.fetchall():
         _fill(conn, scan_id)
 
 
-def _fill(conn, scan_id):  # type: ignore[no-untyped-def]
+def _fill(conn: Any, scan_id: int) -> None:
     read, write = conn.cursor(), conn.cursor()
     read.execute("SELECT id, url_normalized FROM pages WHERE scan_id = ?", (scan_id,))
     urls = dict(read.fetchall())
-    issues = {}  # (check, rule, outcome) -> [id, first address, first occurrence]
-    seen = set()
-    on_page = {}  # issue -> [elements, repeats], of one page of one rule
-    place = None
+    # (check, rule, outcome) -> [id, first address, first occurrence]
+    issues: dict[tuple[str, str, str], list[Any]] = {}
+    seen: set[bytes] = set()
+    on_page: dict[int, list[int]] = {}  # issue -> [elements, repeats], of one page of one rule
+    place: tuple[str, str, int] | None = None
 
-    def page_done():  # type: ignore[no-untyped-def]
+    def page_done() -> None:
         write.executemany(
             "INSERT INTO report_issue_pages VALUES (?, ?, ?, ?)",
-            [(issue, place[2], *counts) for issue, counts in on_page.items()],
+            [(issue, place and place[2], *counts) for issue, counts in on_page.items()],
         )
         on_page.clear()
 
@@ -94,7 +96,7 @@ def _fill(conn, scan_id):  # type: ignore[no-untyped-def]
     )
 
 
-def rollback_step(conn):  # type: ignore[no-untyped-def]
+def rollback_step(conn: Any) -> None:
     conn.cursor().execute("DELETE FROM report_issues")
 
 
