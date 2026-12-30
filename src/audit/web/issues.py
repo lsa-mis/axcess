@@ -1050,7 +1050,7 @@ def issue_counts(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, ..
     """The report's issue types and their occurrences.
 
     Those of its images are kept until what they are made from changes; the
-    others come from the tables of migration 0060.
+    others come from the counters of migration 0063.
 
     For the numbers beside a report: the Reports list and a site's history ask
     for many reports at once, and the whole issue list of a large one takes
@@ -1085,9 +1085,7 @@ def _count_page_checks(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCou
     elements: dict[tuple[str, str, str | None], int] = {}
     recount: set[tuple[str, str]] = set()
     for pipeline, rule_id, outcome, again, found in conn.execute(
-        "SELECT i.pipeline, i.rule_id, i.outcome, i.recount, COUNT(e.id) "
-        "FROM report_issues i LEFT JOIN report_elements e ON e.issue_id = i.id "
-        "WHERE i.scan_id = ? GROUP BY i.id",
+        "SELECT pipeline, rule_id, outcome, recount, elements FROM report_issues WHERE scan_id = ?",
         (scan_id,),
     ):
         if again:
@@ -1368,29 +1366,13 @@ class _Counted(NamedTuple):
     statuses: dict[str, int]
 
 
-_COUNT_STATUSES = ", ".join(f"SUM(e.status = '{s}') AS {s}" for s in a11y_queries.STATUSES)
-_COUNT_ELEMENTS = f"""
-    SELECT i.id, i.pipeline, i.rule_id, i.outcome, i.first_url, i.first_finding_id, i.recount,
-           COUNT(*) AS occurrences, SUM(e.revealed) AS click_through,
-           {_COUNT_STATUSES}
-      FROM report_issues i JOIN report_elements e ON e.issue_id = i.id
-     WHERE i.scan_id = ? GROUP BY i.id
-"""  # noqa: S608, fixed statuses
-
-
 def _counted_groups(conn: sqlite3.Connection, scan_id: int) -> list[dict[str, Any]]:
-    """The groups of :func:`_groups_by_element` as numbers, from migration 0060's tables."""
+    """The groups of :func:`_groups_by_element` as numbers, from the counters of migration 0063."""
     groups: list[tuple[tuple[str, str, str, int], dict[str, Any]]] = []
     recount: set[tuple[str, str]] = set()
-    pages = {
-        row[0]: (row[1], row[2])
-        for row in conn.execute(
-            "SELECT p.issue_id, SUM(p.elements > 0), SUM(p.elements = 0) FROM report_issue_pages p "
-            "JOIN report_issues i ON i.id = p.issue_id WHERE i.scan_id = ? GROUP BY p.issue_id",
-            (scan_id,),
-        )
-    }
-    for issue in conn.execute(_COUNT_ELEMENTS, (scan_id,)).fetchall():
+    for issue in conn.execute(
+        "SELECT * FROM report_issues WHERE scan_id = ?", (scan_id,)
+    ).fetchall():
         rule = (issue["pipeline"], issue["rule_id"])
         if rule[0] not in _BY_ELEMENT:
             continue
@@ -1407,12 +1389,13 @@ def _counted_groups(conn: sqlite3.Connection, scan_id: int) -> list[dict[str, An
             "pipeline": rule[0],
             "rule_id": rule[1],
             "outcome_group": issue["outcome"] or None,
-            "page_count": sum(pages[issue["id"]]),
+            "page_count": issue["pages"] + issue["repeat_pages"],
             "counted": _Counted(
-                issue["occurrences"],
-                *pages[issue["id"]],
-                issue["click_through"],
-                {status: issue[status] for status in a11y_queries.STATUSES},
+                issue["elements"],
+                issue["pages"],
+                issue["repeat_pages"],
+                issue["revealed"],
+                {status: issue[f"status_{status}"] for status in a11y_queries.STATUSES},
             ),
             "samples": _first_elements(conn, scan_id, issue["id"]),
         }

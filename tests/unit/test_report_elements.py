@@ -1,4 +1,4 @@
-"""The tables of migration 0060 say what reading every occurrence says.
+"""The tables of migrations 0060 and 0063 say what reading every occurrence says.
 
 SQLite's triggers keep them, so whatever writes an occurrence must leave the
 same rows as ``numbers=True``, which reads the occurrences themselves.
@@ -86,7 +86,10 @@ def test_the_tables_agree_whatever_is_written(tmp_db: sqlite3.Connection, seed: 
     kept = [_rows(tmp_db, table) for table in _TABLES]
     for table in _TABLES:
         tmp_db.execute(f"DELETE FROM {table}")  # noqa: S608, fixed tables
-    for trigger in ("report_elements_added", "report_elements_moved"):
+    # When 0061 runs there are no triggers yet, nor 0063's columns.
+    for (trigger,) in tmp_db.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'report_*'"
+    ).fetchall():
         tmp_db.execute(f"DROP TRIGGER {trigger}")
     spec = importlib.util.spec_from_file_location(
         "fill", _MIGRATIONS / "0061_fill_report_elements.py"
@@ -96,6 +99,8 @@ def test_the_tables_agree_whatever_is_written(tmp_db: sqlite3.Connection, seed: 
     with mock.patch("yoyo.step", lambda *args, **kwargs: None):
         spec.loader.exec_module(fill)
     fill.apply_step(tmp_db)
+    counting = (_MIGRATIONS / "0063_count_report_issues.sql").read_text()
+    tmp_db.executescript(counting[counting.index("UPDATE") : counting.index("CREATE TRIGGER")])
     assert [_rows(tmp_db, table) for table in _TABLES] == kept
 
 
