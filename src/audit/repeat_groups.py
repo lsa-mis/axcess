@@ -140,7 +140,8 @@ def load_facts(
         SELECT id, pipeline, rule_id, engine_outcome, failure_summary,
                target_selector, html_snippet
           FROM page_a11y_findings
-         WHERE scan_id = ? AND id IN (SELECT value FROM json_each(?))
+         -- "+": by id, never the whole report (as in pages_queries._page_rows).
+         WHERE +scan_id = ? AND id IN (SELECT value FROM json_each(?))
         """,
         (scan_id, json.dumps(list(finding_ids))),
     ).fetchall()
@@ -158,7 +159,7 @@ def load_facts(
           FROM page_images pi
           JOIN pages p ON p.id = pi.page_id
           JOIN images i ON i.id = pi.image_id
-         WHERE p.scan_id = ? AND pi.id IN (SELECT value FROM json_each(?))
+         WHERE +p.scan_id = ? AND pi.id IN (SELECT value FROM json_each(?))
         """,  # noqa: S608, a fixed column
         (scan_id, json.dumps(list(page_image_ids))),
     ).fetchall()

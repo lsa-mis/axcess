@@ -4087,11 +4087,12 @@ def create_app(
         states. Drawn offline from the saved copies; see
         :mod:`audit.linked_files.hidden_links`.
         """
-        with get_conn() as conn:
+
+        def gather(conn: sqlite3.Connection) -> hidden_links_module.GatheredStates | None:
             _load_scan_or_404(conn, scan_id)
-            gathered = hidden_links_module.gather_states(
-                conn, blob_store, scan_id, file_id, page_id
-            )
+            return hidden_links_module.gather_states(conn, blob_store, scan_id, file_id, page_id)
+
+        gathered = await alt_check_all.in_thread(get_conn, gather)
         if gathered is None:
             raise HTTPException(
                 status_code=404, detail="This page of the report does not link to that file"
@@ -4130,9 +4131,12 @@ def create_app(
         in a local browser with no network, from the saved copy and its
         saved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.
         """
-        with get_conn() as conn:
+
+        def gather(conn: sqlite3.Connection) -> hidden_links_module.Gathered | None:
             _load_scan_or_404(conn, scan_id)
-            gathered = hidden_links_module.gather(conn, blob_store, scan_id, file_id, page)
+            return hidden_links_module.gather(conn, blob_store, scan_id, file_id, page)
+
+        gathered = await alt_check_all.in_thread(get_conn, gather)
         if gathered is None:
             raise HTTPException(status_code=404, detail="This report has no such document")
         answers = await hidden_links_module.finish(gathered)
@@ -4601,9 +4605,7 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             coverage = a11y_queries.coverage(conn, scan_id)
-            groups = a11y_queries.grouped_by_rule(
-                conn, scan_id, ids_only=True, status=status if status else None
-            )
+            groups = a11y_queries.ids_by_rule(conn, scan_id, status=status if status else None)
         return JSONResponse({"coverage": coverage, "groups": groups})
 
     @app.get("/api/scans/{scan_id:int}/a11y/by-rule/findings")

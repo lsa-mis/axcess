@@ -486,7 +486,8 @@ def get_page_evidence(
                    -- a page can answer to the same name.
                    revealed_state_key
               FROM page_a11y_findings a
-             WHERE page_id = ? AND scan_id = ?
+             -- "+": by page, never the whole report (as in pages_queries._page_rows).
+             WHERE page_id = ? AND +scan_id = ?
              ORDER BY CASE impact WHEN 'critical' THEN 0 WHEN 'serious' THEN 1
                                   WHEN 'moderate' THEN 2 WHEN 'minor' THEN 3 ELSE 4 END,
                       id

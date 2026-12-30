@@ -279,8 +279,9 @@ def findings_by_id(
 ) -> list[dict[str, Any]]:
     """The occurrences of this report that ``ids`` names, in that order.
 
-    One page of a rule's table: :func:`grouped_by_rule` gave the ids. An id
-    that is not of this report is passed over.
+    One page of a rule's table: :func:`ids_by_rule` gave the ids. An id
+    that is not of this report is passed over. "+": by id, never the whole
+    report (as in pages_queries._page_rows), which took 20 s for 50 rows.
     """
     rows = conn.execute(
         """
@@ -288,7 +289,7 @@ def findings_by_id(
                a.html_snippet, a.engine_evidence_json, a.status,
                p.id AS page_id, p.url_normalized AS page_url, p.title AS page_title
           FROM json_each(?) asked
-          JOIN page_a11y_findings a ON a.id = asked.value AND a.scan_id = ?
+          JOIN page_a11y_findings a ON a.id = asked.value AND +a.scan_id = ?
           JOIN pages p ON p.id = a.page_id
          ORDER BY asked.key
         """,
@@ -407,7 +408,6 @@ def grouped_by_rule(
     conn: sqlite3.Connection,
     scan_id: int,
     *,
-    ids_only: bool = False,
     status: str | None = None,
     rule: tuple[str, str] | None = None,
     pipelines: Collection[str] = (),
@@ -433,12 +433,7 @@ def grouped_by_rule(
     * ``violation_count``, ``page_count``
     * ``status_breakdown`` (one bucket per triage status)
     * ``findings``, every individual violation row, page-joined,
-      ready for bulk-status; or, with ``ids_only``, ``finding_ids``, the
-      ids alone in the same order
-
-    The rules view asks for ``ids_only`` and reads the rows it shows with
-    :func:`findings_by_id`. With every row, a report of 145,258 occurrences
-    was 193 MB and took the server 2.7 seconds (measured 2026-12-24).
+      ready for bulk-status (:func:`ids_by_rule` has their ids alone)
 
     Ordered worst-impact-first, then largest page_count (most spread →
     biggest payoff for the fix).
@@ -458,17 +453,12 @@ def grouped_by_rule(
         extra_clause += " AND a.pipeline IN (SELECT value FROM json_each(?))"
         params.append(json.dumps(sorted(pipelines)))
 
-    # What only a row needs, which is nearly all there is to read. A fixed string too.
-    row_columns = (
-        ""
-        if ids_only
-        else "a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json, "
-        "a.revealed_by, a.screenshot_hash, a.target_hash, p.title AS page_title,"
-    )
     rows = conn.execute(
         f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.wcag_sc, a.wcag_scs, a.wcag_level,
-               a.impact, a.help, a.help_url, a.status, {row_columns}
+               a.impact, a.help, a.help_url, a.status, a.target_selector,
+               a.failure_summary, a.html_snippet, a.engine_evidence_json, a.revealed_by,
+               a.screenshot_hash, a.target_hash, p.title AS page_title,
                p.id AS page_id, p.url_normalized AS page_url
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
@@ -502,7 +492,7 @@ def grouped_by_rule(
                 "page_count_set": set(),
                 "status_breakdown": dict.fromkeys(STATUSES, 0),
                 "engine_outcomes": {"failed": 0, "cant_tell": 0},
-                "finding_ids" if ids_only else "findings": [],
+                "findings": [],
             },
         )
         entry["violation_count"] += 1
@@ -513,9 +503,6 @@ def grouped_by_rule(
         outcome = raw_outcome
         if outcome in entry["engine_outcomes"]:
             entry["engine_outcomes"][outcome] += 1
-        if ids_only:
-            entry["finding_ids"].append(int(r["id"]))
-            continue
         entry["findings"].append(
             _normalized(
                 {
@@ -553,6 +540,76 @@ def grouped_by_rule(
         out.append(entry)
 
     return worst_first(out)
+
+
+def ids_by_rule(
+    conn: sqlite3.Connection, scan_id: int, *, status: str | None = None
+) -> list[dict[str, Any]]:
+    """The groups of :func:`grouped_by_rule` with ``finding_ids``, not ``findings``.
+
+    For the rules view, which reads the rows it shows with :func:`findings_by_id`.
+    With every row, a report of 145,258 occurrences was 193 MB (2026-12-24). With
+    every rule's text beside each id, one of 555,671 took over 1 GB of memory
+    (2026-12-30), so a group's text is read once, from its first occurrence.
+    """
+    place = {
+        int(page_id): number
+        for number, (page_id,) in enumerate(
+            conn.execute(
+                "SELECT id FROM pages WHERE scan_id = ? ORDER BY url_normalized", (scan_id,)
+            )
+        )
+    }
+    only = " AND status = ?" if status in STATUSES else ""
+    found: dict[tuple[str, str, str | None], dict[str, Any]] = {}
+    for finding_id, page_id, pipeline, rule_id, outcome, state in conn.execute(
+        "SELECT id, page_id, pipeline, rule_id, COALESCE(engine_outcome, 'failed'), status "  # noqa: S608, a fixed string
+        f"FROM page_a11y_findings WHERE scan_id = ?{only}",
+        (scan_id, status) if only else (scan_id,),
+    ):
+        entry = found.setdefault(
+            (pipeline, rule_id, outcome_group(pipeline, outcome)),
+            {
+                "rows": [],
+                "status": dict.fromkeys(STATUSES, 0),
+                "outcomes": {"failed": 0, "cant_tell": 0},
+            },
+        )
+        entry["rows"].append((place[page_id], finding_id))
+        entry["status"][state] = entry["status"].get(state, 0) + 1
+        if outcome in entry["outcomes"]:
+            entry["outcomes"][outcome] += 1
+    for entry in found.values():
+        entry["rows"].sort()
+    groups = []
+    for (pipeline, rule_id, group), entry in sorted(
+        found.items(), key=lambda item: (item[0][0], item[0][1], item[1]["rows"][0])
+    ):
+        rows = entry["rows"]
+        text = conn.execute(
+            "SELECT impact, help, help_url, wcag_sc, wcag_scs, wcag_level "
+            "FROM page_a11y_findings WHERE id = ?",
+            (rows[0][1],),
+        ).fetchone()
+        groups.append(
+            {
+                "rule_id": rule_id,
+                "pipeline": pipeline,
+                "outcome_group": group,
+                "impact": text["impact"],
+                "help": str(text["help"] or ""),
+                "help_url": str(text["help_url"] or ""),
+                "wcag_sc": text["wcag_sc"],
+                "wcag_scs": text["wcag_scs"],
+                "wcag_level": text["wcag_level"],
+                "violation_count": len(rows),
+                "status_breakdown": entry["status"],
+                "engine_outcomes": entry["outcomes"],
+                "finding_ids": [finding_id for _, finding_id in rows],
+                "page_count": len({page for page, _ in rows}),
+            }
+        )
+    return worst_first(groups)
 
 
 def worst_first(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:

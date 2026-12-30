@@ -1419,7 +1419,8 @@ def _first_elements(
         "SELECT f.id, f.page_id, f.target_selector, f.html_snippet, f.revealed_by, "
         "f.failure_summary, f.screenshot_hash, e.page_url, "
         # From idx_pages_names, not from the table, which has the page's saved code.
-        "(SELECT title FROM pages WHERE scan_id = ? AND url_normalized = e.page_url) AS page_title "
+        "(SELECT title FROM pages INDEXED BY idx_pages_names "
+        "WHERE scan_id = ? AND url_normalized = e.page_url) AS page_title "
         "FROM report_elements e CROSS JOIN page_a11y_findings f ON f.id = e.finding_id "
         "WHERE e.issue_id = ? ORDER BY e.page_url, e.finding_id",
         (scan_id, issue_id),
