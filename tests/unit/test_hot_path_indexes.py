@@ -19,6 +19,7 @@ from collections.abc import Callable
 import pytest
 
 from audit.db import queue
+from audit.web import issues
 from audit.web.pages_queries import list_scan_pages
 from audit.web.program_access import picture_is_shown
 from audit.web.server import _public_report_has_screenshot
@@ -113,3 +114,9 @@ def test_pages_for_one_rule_is_covered(tmp_db: sqlite3.Connection) -> None:
     assert "idx_a11y_rule_lookup" in plan
     # The index carries page_id, so the grouping needs no temporary B-tree.
     assert "temp b-tree" not in plan
+
+
+def test_counting_a_report_reads_no_occurrence_from_the_table(tmp_db: sqlite3.Connection) -> None:
+    """Reports counts every occurrence: from the table, a large report took 28 s."""
+    plan = _plan_of(tmp_db, lambda: issues._count_issues(tmp_db, 1))
+    assert "using covering index idx_a11y_issue_list (scan_id=?)" in plan

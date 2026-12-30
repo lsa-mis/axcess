@@ -232,7 +232,7 @@ the running window forward instead of starting.
 ### "Axcess could not start"
 
 The window shows this page when the local service exits, cannot be spawned,
-or never answers `/health` within 60 seconds. The page prints the launcher's
+or does not answer `/health` within 10 minutes (an update of a large database takes minutes). The page prints the launcher's
 reason and the service's last lines of output. The full record is in the
 launcher log, next to the service's own log:
 

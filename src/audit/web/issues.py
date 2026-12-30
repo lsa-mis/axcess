@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -1087,28 +1088,44 @@ def _count_issues(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, .
     group an occurrence is in, the group's key and level, and which
     occurrences are one element.
     """
-    groups: dict[tuple[str, str, str | None], tuple[set[object], set[str | None]]] = {}
+    # Only columns of idx_a11y_issue_list (migration 0059): one more, and
+    # SQLite reads every row of the table.
+    found = conn.cursor()
+    found.row_factory = None
+    found.execute(
+        "SELECT pipeline, rule_id, engine_outcome, target_hash, target_selector, "
+        "COALESCE(html_snippet, '') FROM page_a11y_findings WHERE scan_id = ?",
+        (scan_id,),
+    )
+    groups: dict[tuple[str, str, str | None], int] = {}
+    # Alike occurrences together first: a large report has 15 of each element.
+    for (pipeline, rule_id, engine_outcome, *element), alike in Counter(found).items():
+        identity = _element_identity(
+            dict(zip(("target_hash", "target_selector", "html_snippet"), element, strict=True))
+        )
+        group = (pipeline, rule_id, a11y_queries.outcome_group(pipeline, engine_outcome))
+        # Occurrences that must not merge count one by one.
+        groups[group] = groups.get(group, 0) + (alike if identity is None else 1)
+    # The two checks whose words say how sure Axcess is (_review_lane).
+    summaries: dict[tuple[str, str, str | None], set[str | None]] = {}
     for row in conn.execute(
-        "SELECT id, pipeline, rule_id, engine_outcome, failure_summary, target_hash, "
-        "target_selector, html_snippet FROM page_a11y_findings WHERE scan_id = ?",
+        "SELECT pipeline, rule_id, engine_outcome, failure_summary FROM page_a11y_findings "
+        "WHERE scan_id = ? AND pipeline IN ('keyboard', 'visual')",
         (scan_id,),
     ):
         outcome = a11y_queries.outcome_group(row["pipeline"], row["engine_outcome"])
-        elements, summaries = groups.setdefault(
-            (row["pipeline"], row["rule_id"], outcome), (set(), set())
+        summaries.setdefault((row["pipeline"], row["rule_id"], outcome), set()).add(
+            row["failure_summary"]
         )
-        # An occurrence that must not merge counts by itself.
-        elements.add(_element_identity(dict(row)) or row["id"])
-        summaries.add(row["failure_summary"])
     return (
         *(
             IssueCount(
                 group[0],
                 a11y_queries.issue_key(*group),
-                _review_lane(*group, summaries),
-                len(elements),
+                _review_lane(*group, summaries.get(group, ())),
+                elements,
             )
-            for group, (elements, summaries) in groups.items()
+            for group, elements in groups.items()
         ),
         # Images are few. The rules, left out here, give a row its texts, not its count.
         *(
