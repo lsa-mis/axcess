@@ -39,14 +39,15 @@ import contextlib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+from weakref import WeakKeyDictionary
 
 from audit.crawler.start_sign_in import origin_of
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, Page, Playwright
+    from playwright.async_api import Browser, CDPSession, Frame, Page, Playwright
 
-    from audit.protected.egress import ScanAddressRule
+    from audit.protected.egress import AddressRule
 
 log = get_logger(__name__)
 
@@ -94,9 +95,10 @@ class PageGuard:
 
 
 async def guard_page(
-    page: Page, rule: ScanAddressRule, *, credentials: Mapping[str, Any] | None = None
+    page: Page, rule: AddressRule, *, credentials: Mapping[str, Any] | None = None
 ) -> PageGuard:
-    """Apply ``rule`` to every document ``page`` requests. Call before ``goto``.
+    """Apply ``rule`` to every request of ``page`` that it holds (``rule.held``),
+    and each redirect. Call before ``goto``.
 
     A refused request is answered with an empty 204, which makes a browser
     stay where it is. So a page that tries to move itself to a private address
@@ -115,11 +117,11 @@ async def guard_page(
     tree = await cdp.send("Page.getFrameTree")
     main_frame = tree["frameTree"]["frame"]["id"]
 
-    async def decide(event: dict[str, Any]) -> None:
+    async def decide(cdp: CDPSession, event: dict[str, Any]) -> None:
         url = event["request"]["url"]
         reason = await rule.refusal(url)
         if reason is not None:
-            if event.get("frameId") == main_frame:
+            if event.get("frameId") == main_frame and event.get("resourceType") == "Document":
                 guard.refused = reason
             log.info("scan_browser.address_refused", host=urlsplit(url).hostname, reason=reason)
         # The page may have closed while its address was looked up.
@@ -134,7 +136,7 @@ async def guard_page(
 
     answered: set[str] = set()
 
-    async def sign_in(event: dict[str, Any]) -> None:
+    async def sign_in(cdp: CDPSession, event: dict[str, Any]) -> None:
         request_id = event["requestId"]
         answer: dict[str, Any] = {"response": "Default"}
         if (
@@ -157,13 +159,37 @@ async def guard_page(
                 {"requestId": request_id, "authChallengeResponse": answer},
             )
 
-    cdp.on("Fetch.requestPaused", decide)
-    cdp.on("Fetch.authRequired", sign_in)
-    await cdp.send(
-        "Fetch.enable",
-        {
-            "patterns": [{"urlPattern": "*", "resourceType": "Document"}],
-            "handleAuthRequests": credentials is not None,
-        },
-    )
+    async def hold(cdp: CDPSession) -> None:
+        cdp.on("Fetch.requestPaused", lambda event: decide(cdp, event))
+        cdp.on("Fetch.authRequired", lambda event: sign_in(cdp, event))
+        await cdp.send(
+            "Fetch.enable",
+            {
+                "patterns": [{"urlPattern": "*", **rule.held}],
+                "handleAuthRequests": credentials is not None,
+            },
+        )
+
+    frames_held: WeakKeyDictionary[Frame, CDPSession] = WeakKeyDictionary()
+
+    async def hold_frame(frame: Frame) -> None:
+        if frame == page.main_frame:
+            return
+        # Another company's page in a frame has a process of its own, and what
+        # it asks for shows only there. For any other frame this raises: the
+        # page's own session shows it. So it does for a frame that is gone.
+        # shortcut: what such a page asks for in its first moment is not held;
+        # hold it once Playwright can stop a new process before its page runs.
+        with contextlib.suppress(Exception):
+            session = await page.context.new_cdp_session(frame)
+            await hold(session)
+            # Its next page can have a new process, or not: one guard is enough.
+            before = frames_held.pop(frame, None)
+            frames_held[frame] = session
+            if before is not None:
+                await before.detach()
+
+    await hold(cdp)
+    if rule.holds_frames_apart:
+        page.on("framenavigated", hold_frame)
     return guard

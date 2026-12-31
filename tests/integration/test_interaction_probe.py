@@ -799,6 +799,68 @@ async def test_a_name_a_person_sees_or_hears_keeps_a_button_from_being_pressed(b
     assert sent == [] and result.blocked_controls == len(names)
 
 
+def _form(action: str, method: str = "post") -> str:
+    return (
+        f"const f = document.createElement('form'); f.method = '{method}'; f.action = '{action}';"
+        " document.body.append(f); f.submit()"
+    )
+
+
+@pytest.mark.parametrize("may_send", [lambda url: "fixture.test" in url, None])
+async def test_no_press_signs_the_person_out(browser, may_send) -> None:  # type: ignore[no-untyped-def]
+    """Whatever the button is called, and however it sends it: also with
+    presses that may send anything (the developer's decision, 2026-12-31)."""
+    asked: list[str] = []
+    presses = (
+        "fetch('/logout', {method: 'POST'})",
+        "fetch('/Account/LogOff')",
+        "fetch('/api/session', {method: 'DELETE'})",
+        "fetch('/ajax', {method: 'POST', body: new URLSearchParams({action: 'logout'})})",
+        "navigator.sendBeacon('/users/sign_out')",
+        "location = '/wp-login.php?action=logout'",
+        "new Image().src = '/signoff'",
+        "const i = document.createElement('iframe'); i.src = '/logout'; document.body.append(i)",
+        _form("/logout"),
+        _form("/connect/endsession", "get"),
+        "window.open('/logout')",
+    )
+    buttons = "".join(
+        f'<button onclick="{do}; this.after({n})">Tool {n}</button>' for n, do in enumerate(presses)
+    )
+    html = f"""<title>Class</title>{buttons}
+      <button onclick="fetch('/answer', {{method: 'PUT'}}); this.after('Reached')">Last</button>"""
+    context = await browser.new_context(service_workers="block")
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        asked.append(f"{route.request.method} {route.request.url.split('test', 1)[1]}")
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto("https://class.fixture.test/")
+        probe = InteractionProbe(axe=_NoopAxe(), settle_ms=50, may_send=may_send)  # type: ignore[arg-type]
+        result = await probe.run(page)
+        assert "Reached" in await page.inner_text("body")
+    finally:
+        await context.close()
+    assert result.controls_operated == len(presses) + 1
+    assert [one for one in asked if one != "GET /"] == (["PUT /answer"] if may_send else [])
+
+
+async def test_a_button_named_for_signing_out_is_not_pressed(browser) -> None:  # type: ignore[no-untyped-def]
+    names = ("Log off", "Sign me out", "SIGN-OFF", "End session", "Exit", "Switch account")
+    names += ("Cerrar sesi&oacute;n", "Se d&eacute;connecter", "Abmelden")
+    opens = "".join(
+        f"<button onclick=\"this.after('x')\">{name}</button>"
+        for name in ("Exit ticket", "Catalog offers", "Exit full screen", "Signing ceremony")
+    )
+    buttons = "".join(f"<button onclick=\"fetch('/act')\">{name}</button>" for name in names)
+    buttons += '<input type="button" id="x" value="Exit"><button title="Log off">x</button>'
+    _, result, _, _ = await _sending_page(browser, f"<title>Class</title>{buttons}{opens}")
+    assert result.blocked_controls == len(names) + 2 and result.controls_operated == 4
+
+
 async def test_a_page_that_keeps_asking_its_server_does_not_use_up_the_time(browser) -> None:  # type: ignore[no-untyped-def]
     buttons = "".join(f"<button onclick=\"this.after('x')\">Tool {n}</button>" for n in range(6))
     _, result, _, text = await _sending_page(

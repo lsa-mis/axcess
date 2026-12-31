@@ -35,12 +35,13 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from itertools import takewhile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import httpx
 
 from audit.crawler.fetcher import AddressRefusedError
+from audit.crawler.url_policy import signs_out
 from audit.protected.models import normalize_exact_https_origin
 from audit.protected.redaction import is_sensitive_key
 from audit.secrets_in_links import SecretsInLinks
@@ -312,6 +313,33 @@ class PublicHttpsManualAuthPolicy(ProtectedEgressPolicy):
         )
 
 
+class SignedInScanPolicy(PublicHttpsManualAuthPolicy):
+    """What a sign-in scan may ask for, once the person has signed in.
+
+    Any public HTTPS address but one that signs them out: every page after
+    that would be the sign-in page. It holds whichever page, button or answer
+    asks, also with "Let the buttons it presses send anything" on (the
+    developer's decision, 2026-12-31).
+    """
+
+    #: What ``scan_browser.guard_page`` holds: every request, because a redirect
+    #: can sign the person out whatever asked, and Playwright shows no route for
+    #: one. It took 25 ms more on a page with 300 images (2026-12-31).
+    held: ClassVar[dict[str, str]] = {}
+    #: Also in a frame of another company, which can send the browser on too.
+    holds_frames_apart = True
+
+    def _validate_public(self, url: str, *, allow_sensitive_query: bool) -> ValidatedUrl:
+        if signs_out(url):
+            raise EgressViolation("signs_out")
+        return super()._validate_public(url, allow_sensitive_query=allow_sensitive_query)
+
+    async def refusal(self, url: str) -> str | None:
+        """As :meth:`ScanAddressRule.refusal`, for signing out only: the rest is
+        decided for each request by the session's own route."""
+        return REFUSED_SIGN_OUT if signs_out(url) else None
+
+
 _IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 #: How long a host's addresses are remembered. Long enough that one page's
@@ -327,6 +355,7 @@ REFUSED_LINK_LOCAL = (
     "Axcess did not load this address: it is in the range that cloud servers use "
     "for their own settings and passwords (link-local)."
 )
+REFUSED_SIGN_OUT = "Axcess did not load this address: it would sign you out."
 
 
 class ScanAddressRule:
@@ -359,6 +388,10 @@ class ScanAddressRule:
     own block on what a page loads does not have this gap
     (``crawler.scan_browser``).
     """
+
+    #: What ``scan_browser.guard_page`` holds: pages, also in frames.
+    held: ClassVar[dict[str, str]] = {"resourceType": "Document"}
+    holds_frames_apart = False
 
     def __init__(self, start_url: str, *, resolver: HostResolver | None = None) -> None:
         self._start_host = _host_of(start_url)
@@ -426,6 +459,10 @@ class ScanAddressRule:
             self._kept.clear()
         self._kept[host] = (now, addresses)
         return addresses
+
+
+#: What decides which addresses a scan's own tabs may load.
+AddressRule = ScanAddressRule | SignedInScanPolicy
 
 
 def _host_of(url: str) -> str | None:

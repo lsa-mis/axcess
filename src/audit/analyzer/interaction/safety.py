@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 from weakref import WeakSet
 
-from audit.crawler.url_policy import DEFAULT_BLOCKED_URL_PATTERNS, is_blocked
+from audit.crawler.url_policy import DEFAULT_BLOCKED_URL_PATTERNS, is_blocked, signs_out
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -79,8 +79,9 @@ class RefusedRequest:
 
     #: ``new_tab``, ``page_load``, ``send`` (a request that is not a read),
     #: ``blocked_word`` (an address with a blocked word), ``other_site`` (a
-    #: read from another address), ``read`` (any read, ``strict`` only) or
-    #: ``browser_dialog`` (an alert, confirm or prompt box, dismissed).
+    #: read from another address), ``read`` (any read, ``strict`` only),
+    #: ``sign_out`` (it would sign the person out) or ``browser_dialog`` (an
+    #: alert, confirm or prompt box, dismissed).
     kind: str
     #: The request's method, or the browser dialog's type ("confirm").
     method: str
@@ -114,8 +115,10 @@ class Sends:
 
     No request of the page itself is blocked, whatever its method (PUT and
     DELETE too) or site: the same homework asks for its question with a PUT
-    (the developer's decision, 2026-12-23). What still does not load here is a
-    page the crawl opens itself: a link's page, a new tab, another site's page.
+    (the developer's decision, 2026-12-23). The one exception is signing the
+    person out (``request_signs_out``; decided 2026-12-31). What still does not
+    load here is a page the crawl opens itself: a link's page, a new tab,
+    another site's page.
     A new tab opened by sending a form has no address the crawl could open, so
     what it sent is kept (``new_tabs``) and Click-Through finds the address out.
     """
@@ -158,6 +161,7 @@ class Sends:
             or not request.is_navigation_request()
             or not kind.startswith("application/x-www-form-urlencoded")
             or not self.to(request.url)
+            or request_signs_out(request)
         ):
             return False
         if self._tabs_kept < _MAX_NEW_TABS:
@@ -277,7 +281,8 @@ async def address_of_new_tab(
                 held["postData"] = base64.b64encode(sent).decode()
             steps_taken.append(event["requestId"])
             with suppress(Exception):
-                if event["frameId"] != top or allowed(event["request"]["url"]):
+                address = event["request"]["url"]
+                if allowed(address) or (event["frameId"] != top and not signs_out(address)):
                     await chromium.send("Fetch.continueRequest", held)
                     return
                 left.set()
@@ -402,6 +407,17 @@ async def asks_by_itself(request: Request) -> bool:
     return False
 
 
+# A request that signs out is short. Longer ones are uploads and saved work.
+_MAX_SIGN_OUT_BODY = 20_000
+
+
+def request_signs_out(request: Request) -> bool:
+    """Whether this request would sign the person out (``url_policy.signs_out``)."""
+    sent = b"" if request.method in _READ_METHODS else request.post_data_buffer or b""
+    body = sent.decode("utf-8", "replace") if len(sent) <= _MAX_SIGN_OUT_BODY else ""
+    return signs_out(request.url, request.method, body)
+
+
 def safe_url(url: str, blocked_labels: Sequence[str]) -> bool:
     """Only queue ordinary web links without credentials or action words."""
     try:
@@ -446,7 +462,7 @@ async def exploration_guard(
     through, then the reads of the page the site sends back. ``refused``,
     when given, receives what was stopped, in order (:class:`RefusedRequest`).
     ``sends``, when given, blocks none of the page's own requests
-    (:class:`Sends`).
+    (:class:`Sends`). One that signs the person out is always blocked.
     """
     blocked = 0
     popups: set[Page] = sends.tabs if sends is not None else set()
@@ -467,6 +483,18 @@ async def exploration_guard(
         with suppress(Exception):
             if request.is_navigation_request() and request.method == "GET":
                 remember_url(request.url)
+
+    async def refuse(route: Route, kind: str) -> None:
+        nonlocal blocked
+        note(kind, route.request.method, route.request.url)
+        blocked += 1
+        if route.request.is_navigation_request():
+            # Aborting top-level navigation can replace the current DOM
+            # with Chromium's error page. A 204 keeps it available for
+            # the remaining sibling controls without contacting the site.
+            await route.fulfill(status=204, body="")
+        else:
+            await route.abort("blockedbyclient")
 
     def remember_url(url: str) -> None:
         if len(urls) < 1000 and safe_url(url, blocked_labels):
@@ -500,6 +528,9 @@ async def exploration_guard(
             popups.add(owner)
         if owner != page and not popup:
             await route.fallback()
+            return
+        if request_signs_out(request):
+            await refuse(route, "sign_out")
             return
         is_navigation = request.is_navigation_request()
         permitted = safe_url(request.url, blocked_labels)
@@ -555,7 +586,8 @@ async def exploration_guard(
                 and not (popup and sends.keep_new_tab(request))
             ):
                 sends.refused_write = True
-            note(
+            await refuse(
+                route,
                 _refusal_kind(
                     request,
                     popup=popup,
@@ -563,17 +595,7 @@ async def exploration_guard(
                     permitted=permitted,
                     same_origin=same_origin,
                 ),
-                request.method,
-                request.url,
             )
-            blocked += 1
-            if is_navigation:
-                # Aborting top-level navigation can replace the current DOM
-                # with Chromium's error page. A 204 keeps it available for
-                # the remaining sibling controls without contacting the site.
-                await route.fulfill(status=204, body="")
-            else:
-                await route.abort("blockedbyclient")
             return
         await route.fallback()
 

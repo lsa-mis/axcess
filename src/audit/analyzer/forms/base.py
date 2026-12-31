@@ -66,6 +66,8 @@ SENSITIVE_WORDS = (
     "sign out",
     "log out",
     "logout",
+    "log off",
+    "sign off",
     "sign in",
     "log in",
     "login",

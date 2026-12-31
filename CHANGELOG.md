@@ -71,8 +71,8 @@ merge.
   menus, tabs, and pop-up windows (Click-Through)**, reaches what opens only
   after a button sends something, such as an online homework after "Launch"
   and "Continue", and the question behind its next "Continue". Off by default:
-  Axcess then blocks nothing a button sends, so a press can start, change, or
-  delete things. It goes through what opened in the same tab, embedded parts
+  Axcess then blocks nothing a button sends, except signing out, so a press can
+  start, change, or delete things. It goes through what opened in the same tab, embedded parts
   such as a graph tool included, if the scan covers its site. A page that opens in a new tab by a sent form,
   such as a course's eBook, is added to the scan if the scan covers its site,
   and is not opened otherwise. Buttons named Submit, Save, Delete, or Pay are
@@ -81,6 +81,12 @@ merge.
   "Delete" and "Pay" in Spanish, French, and German. A name counts whether it
   is shown, read out, or part of a picture. In the sign-in form too, and in `axcess scan start` as
   `--let-buttons-send`.
+- A scan never signs you out, whichever page, link or button asks for it. It
+  blocks more sign-out addresses than before, such as `/users/sign_out`,
+  `/Account/LogOff` and `?action=logout`, also when a link or an answer sends the
+  browser on to one. It does not press "Log off", "Sign me out", "End session",
+  "Switch account" or "Exit" either. A site that signs you out without saying so
+  in the button or the request can still do it.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
