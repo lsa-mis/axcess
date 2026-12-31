@@ -1045,7 +1045,7 @@ def _upsert_protected_index_finding(
             engine_evidence_json='{"protected_evidence":"not_retained"}',
         )
         return
-    scan_repo.upsert_keyboard_finding(
+    scan_repo.upsert_check_finding(
         conn,
         page_id=page_id,
         scan_id=scan_id,

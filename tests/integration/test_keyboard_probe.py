@@ -66,7 +66,7 @@ async def test_clean_page_has_no_findings(page) -> None:  # type: ignore[no-unty
     """A normal page with several focusable elements: zero findings."""
     await page.goto(_file_url("clean.html"))
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == [], (
         f"Expected zero findings on the clean fixture, got {len(findings)}: "
         + ", ".join(f.rule_id for f in findings)
@@ -77,7 +77,7 @@ async def test_modal_with_proper_escape_handler_clean(page) -> None:  # type: ig
     """A modal that releases focus on Escape isn't flagged as no-escape."""
     await page.goto(_file_url("modal_clean.html"))
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == []
 
 
@@ -106,7 +106,7 @@ async def test_shadow_dom_component_is_not_a_stuck_trap(page) -> None:  # type: 
         "</body></html>"
     )
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     stuck = [f for f in findings if f.rule_id == RULE_STUCK]
     assert stuck == [], (
         "A shadow-DOM component with internal controls must not be flagged as "
@@ -132,7 +132,7 @@ async def test_hidden_iframes_are_not_flagged(page) -> None:  # type: ignore[no-
         "<a href='/n'>Next</a></body></html>"
     )
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == []
 
 
@@ -144,7 +144,7 @@ async def test_visible_untitled_iframe_is_not_called_a_keyboard_trap(page) -> No
         "</body></html>"
     )
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == []
 
 
@@ -155,7 +155,7 @@ async def test_two_control_page_wrap_is_not_a_trap(page) -> None:  # type: ignor
         "<a href='#a'>First</a><button type=button>Second</button>"
         "</body></html>"
     )
-    findings = await KeyboardProbe(max_focusable=20, stuck_threshold=3).run(page)
+    findings = (await KeyboardProbe(max_focusable=20, stuck_threshold=3).run(page)).findings
     assert findings == []
 
 
@@ -167,7 +167,7 @@ async def test_opaque_iframe_focus_is_not_misread_as_stuck(page) -> None:  # typ
         '<button>Three</button><button>Four</button><button>Five</button>"></iframe>'
         "<a href='#after'>After</a></body></html>"
     )
-    findings = await KeyboardProbe(max_focusable=20, stuck_threshold=3).run(page)
+    findings = (await KeyboardProbe(max_focusable=20, stuck_threshold=3).run(page)).findings
     assert findings == []
 
 
@@ -184,7 +184,7 @@ async def test_detects_stuck_focus_from_swallowed_tab(page) -> None:  # type: ig
     # somewhere else" non-determinism.
     await page.evaluate("document.getElementById('trap').focus()")
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=3)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     stuck = [f for f in findings if f.rule_id == RULE_STUCK]
     assert stuck, "Expected at least one keyboard-trap-stuck finding; got rules: " + ", ".join(
         f.rule_id for f in findings
@@ -210,7 +210,7 @@ async def test_forward_only_block_is_suppressed_when_reverse_exits(page) -> None
         "});</script></body></html>"
     )
     await page.evaluate("document.getElementById('widget').focus()")
-    findings = await KeyboardProbe(max_focusable=20, stuck_threshold=3).run(page)
+    findings = (await KeyboardProbe(max_focusable=20, stuck_threshold=3).run(page)).findings
     assert findings == []
 
 
@@ -218,7 +218,7 @@ async def test_modal_without_escape_is_not_automatically_a_trap(page) -> None:  
     """Escape is not the only conforming keyboard method for leaving a component."""
     await page.goto(_file_url("modal_no_escape.html"))
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == []
 
 
@@ -226,7 +226,7 @@ async def test_untitled_iframe_fixture_is_not_a_keyboard_trap(page) -> None:  # 
     """Frame naming is left to the DOM engines and not mapped to SC 2.1.2."""
     await page.goto(_file_url("iframe_no_exit.html"))
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == []
 
 
@@ -240,5 +240,5 @@ async def test_probe_never_raises_on_quirky_page(page) -> None:  # type: ignore[
     await page.set_content("<!doctype html><html><body><p>Just some text.</p></body></html>")
     probe = KeyboardProbe(max_focusable=20, stuck_threshold=4)
     # Must return an empty list, not raise.
-    findings = await probe.run(page)
+    findings = (await probe.run(page)).findings
     assert findings == []

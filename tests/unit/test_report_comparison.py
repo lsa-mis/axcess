@@ -17,6 +17,7 @@ from audit.analyzer.visual.base import (
     RULE_MOTION_NO_PAUSE,
     RULE_MOTION_UNCLEAR,
 )
+from audit.db import repo
 from audit.web import issues
 from audit.web.comparison import (
     HISTORY_LIMIT,
@@ -39,8 +40,8 @@ def scan(
     # A running scan's stored page_count stays 0 until it ends.
     row = conn.execute(
         "INSERT INTO scans(seed_url,status,config_json,started_at,page_count,"
-        "axe_pages_scanned,alfa_pages_scanned,keyboard_pages_probed,"
-        "responsive_pages_probed,semantic_pages_analyzed) VALUES(?,?,?,?,?,1,1,1,1,1)",
+        "axe_pages_scanned,alfa_pages_scanned,semantic_pages_analyzed) "
+        "VALUES(?,?,?,?,?,1,1,1)",
         (
             seed,
             status,
@@ -54,6 +55,8 @@ def scan(
         "INSERT INTO pages(scan_id,url_normalized,status_code,render_mode) VALUES(?,?,200,'js')",
         (scan_id, "https://example.com/"),
     )
+    for check in ("keyboard", "responsive"):
+        repo.add_check_counts(conn, scan_id=scan_id, check=check, counts={"pages": 1})
     return scan_id
 
 
@@ -376,8 +379,6 @@ def test_filters_pagination_and_empty_page_metadata(tmp_db: sqlite3.Connection) 
 
 
 def test_image_occurrences_and_status_changes(tmp_db: sqlite3.Connection) -> None:
-    from audit.db import repo
-
     old, new = scan(tmp_db), scan(tmp_db, date="2026-09-02 12:00:00")
     image_id = repo.upsert_image(
         tmp_db,
@@ -485,9 +486,12 @@ def test_complete_and_unknown_method_coverage_are_explicit(tmp_db: sqlite3.Conne
     assert result.rows == []
 
 
-def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
+def _counted_scan(
+    conn: sqlite3.Connection, day: int, *, answers: bool = False, **counts: int
+) -> int:
     """A one-page report that kept the counts of these checks, each of them 1
-    page unless ``counts`` says otherwise."""
+    page unless ``counts`` says otherwise. ``answers``: made since a page where
+    a check failed is left out of its count."""
     scan_id = scan(
         conn,
         date=f"2026-09-{day:02} 12:00:00",
@@ -498,14 +502,17 @@ def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
             "form_error_checks_enabled": True,
             "focus_visual_coverage_version": 1,
             "form_check_coverage_version": 1,
+            **({"counts_answers_version": 1} if answers else {}),
         },
     )
     given = {"focus": 1, "motion": 1, "reading_order": 1, **counts}
-    conn.execute(
-        "UPDATE scans SET focus_pages_checked=:focus, motion_pages_checked=:motion,"
-        "reading_order_pages_checked=:reading_order, forms_pages_checked=1 WHERE id=:id",
-        {**given, "id": scan_id},
-    )
+    motion = {"pages": given["motion"], "reading_order_pages": given["reading_order"]}
+    for check, counted in {
+        "focus": {"pages": given["focus"]},
+        "visual": motion,
+        "forms": {"pages": 1},
+    }.items():
+        repo.add_check_counts(conn, scan_id=scan_id, check=check, counts=counted)
     return scan_id
 
 
@@ -548,14 +555,29 @@ def test_a_button_nobody_has_pressed_yet_does_not_make_the_problem_gone(
 
 
 def test_the_form_check_cannot_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
-    """Its page count includes a page where a form could not be pressed, or where
-    its time ran out before the form that had the problem."""
+    """In a report from before 2026-12-25, whose page count includes a page where its
+    time ran out before the form that had the problem."""
     old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2)
     finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
     result = compare_reports(tmp_db, new)
     assert [row.category for row in result.rows] == ["cannot_compare"]
     [forms] = [entry.after for entry in result.coverage if entry.pipeline == "forms"]
     assert (forms.state, forms.checked) == ("unknown", 1)
+
+
+def test_a_count_of_answers_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
+    old, new = _counted_scan(tmp_db, 1, answers=True), _counted_scan(tmp_db, 2, answers=True)
+    finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
+    assert [row.category for row in compare_reports(tmp_db, new).rows] == ["no_longer_detected"]
+
+
+def test_how_a_report_counted_is_not_a_setting_that_changed(tmp_db: sqlite3.Connection) -> None:
+    """Every issue type of an older report would be "cannot compare" with a newer one."""
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2, answers=True)
+    finding(tmp_db, old, RULE_FOCUS_OBSCURED, pipeline="focus")
+    result = compare_reports(tmp_db, new)
+    assert result.settings_changed == []
+    assert [row.category for row in result.rows] == ["no_longer_detected"]
 
 
 @pytest.mark.parametrize(

@@ -28,7 +28,7 @@ def seed_form_error(conn: sqlite3.Connection, scan_id: int) -> None:
         scan_id=scan_id,
         page_id=int(contact),
         rule_id=forms_base.RULE_CLEAR,
-        help_text=forms_base.TITLE_NOT_DESCRIBED,
+        help_text="Form shows an error without describing it in text",
         target="form#signup",
         impact="serious",
         wcag_sc="3.3.1",

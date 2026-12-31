@@ -1,0 +1,24 @@
+{
+  "label": "Focus check",
+  "counted_since": "focus_visual_coverage_version",
+  "seen_in_a_picture": true,
+  "code_kept": 300,
+  "settings": {
+    "skip_focus": {
+      "stored_as": "focus_checks_enabled",
+      "option": "focus_check",
+      "default": false,
+      "help": "Check that keyboard focus is never hidden: that no sticky header or footer covers the link, button or field it reaches. It does not check for a focus outline.",
+      "why": "What it finds, and what its name suggests but it does not, is said here as on New scan: an agent tells the person what a scan will look for from these words."
+    }
+  },
+  "new_scan": {
+    "controls": [
+      {
+        "switch": "skip_focus",
+        "label": "Check that keyboard focus is never hidden",
+        "hint": "Finds links, buttons and fields that a sticky header or footer hides completely when the keyboard reaches them. This is WCAG 2.4.11, which is new in WCAG 2.2. A WCAG 2.1 scan reports it as Best practice. Also finds elements that change the Tab order (positive tabindex). It does not check for a focus outline, the box that shows where the keyboard is."
+      }
+    ]
+  }
+}

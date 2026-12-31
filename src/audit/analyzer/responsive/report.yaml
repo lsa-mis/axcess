@@ -1,0 +1,268 @@
+# The words of the zoom and layout check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: "Checks narrow screens, 200% text, and wider text spacing for cut-off content."
+  limit: "A person confirms whether cut-off content is a barrier."
+
+# Its row under "Coverage and method" in the audit report.
+audit_report:
+  name: "Responsive & zoom probe"
+  checks: >-
+    SC 1.4.10 reflow at 320px, SC 1.4.4 text clipping at 200% zoom, SC 1.4.12 clipping
+    under user text-spacing.
+  confidence: >-
+    Medium, deterministic geometry is useful evidence, but designed truncation and
+    state-specific clipping need an expert decision.
+
+# Its row on the coverage page (/tracking).
+coverage_page:
+  name: "Responsive / zoom probe"
+  engine: "Deterministic Playwright (viewport mutation + CSS inject)"
+  scs: "1.4.4 Resize Text, 1.4.10 Reflow, 1.4.12 Text Spacing"
+
+# How sure Axcess is of an issue, and why.
+evidence_summary: >-
+  Found by measuring the page's layout in a browser. Check it by hand at 320 pixels wide,
+  at 200% zoom, and with wider text spacing.
+# The two rules for cut-off text are not here on purpose, so they are Not sure. They were
+# "measured" until a live check of a real report found responsive-text-clipped wrong: it
+# flagged a visually hidden status line, 1 px on purpose (taken out 2026-11-12).
+# responsive-text-spacing-clipped uses the same detector, so it followed on 2026-11-13. The
+# detector was fixed on 2026-11-12 to skip text hidden on purpose, but the fix has not been
+# checked on a real site. Putting them back is a decision, not a cleanup.
+rules:
+  responsive-reflow-overflow: {review_lane: measured}
+
+# The LSA audit report leaves out what it writes of an occurrence: a card says the same.
+measurement_only: true
+
+# The guidance for each issue, by its WCAG criterion: rules of one criterion share a card.
+# How to write one: the top of audit/rules/audit_report.yaml, and of lsa_report.yaml for
+# "in_short".
+cards:
+  "1.4.10":
+    title: "Page scrolls sideways on a narrow screen"
+    wcag_sc: "1.4.10"
+    wcag_name: "Reflow"
+    wcag_level: "AA"
+    abilities_affected: [vision]
+    what_happening: >-
+      The zoom and layout check makes the browser window 320 pixels wide (CSS
+      pixels). That is the same as a 1280-pixel-wide window zoomed to 400%. It
+      reports the page when it needs more than 8 pixels of sideways scrolling.
+      Each occurrence names an element wider than the window, or the whole
+      page (<code>html</code>) when no single element stands out. The check
+      names up to 5 elements per page, so others can appear after you fix
+      these.
+    why_matters: >-
+      Many people with low vision zoom in to read. When the page does not fit,
+      they must scroll left and right on every line, which takes much more
+      effort to read and use. It can also make the page hard to use on small
+      phones.
+    owner: dev
+    effort: under_2h
+    fix_steps:
+      - >-
+        Open the live page with the browser's developer tools (DevTools) in
+        device mode at 320 pixels wide. Find the element from the element
+        locator (CSS selector). It is wider than the window, but a box around
+        it may already hide the extra width, so look for other causes too.
+      - >-
+        Look for the usual causes: fixed widths such as <code>width:
+        900px</code>, wide tables, and images without <code>max-width:
+        100%</code>. Layouts that do not wrap and long words or web addresses
+        cause it too.
+      - >-
+        Fix the cause. Use <code>max-width: 100%</code> or percentages instead
+        of fixed widths. Let rows wrap with flexbox or grid, for example
+        <code>flex-wrap: wrap</code>. Give images <code>max-width: 100%;
+        height: auto</code>. For long strings, add <code>overflow-wrap:
+        break-word</code>, or <code>overflow-wrap: anywhere</code> inside flex
+        and grid items.
+      - >-
+        Content that needs two directions to make sense, such as a data table
+        or a map, may scroll inside its own box. For example: <code>&lt;div
+        tabindex="0" style="overflow-x:
+        auto"&gt;&lt;table&gt;…&lt;/table&gt;&lt;/div&gt;</code>. Text,
+        headings, and controls around it must still fit.
+    fix_options:
+      - label: "Use flexible widths and wrapping layouts"
+        approach: >-
+          Replace fixed pixel widths with max-width and percentages, and use
+          flexbox or grid so columns stack into one column on narrow screens.
+        watch_out: >-
+          Check that nothing disappears at 320 pixels. Hiding content to make
+          the page fit fails WCAG 1.4.10 unless the same content is still
+          available (failure F102).
+      - label: "Let long words and web addresses wrap"
+        approach: >-
+          Add overflow-wrap: break-word to text that holds long words or web
+          addresses, so they break onto the next line. Inside flex and grid
+          items, use overflow-wrap: anywhere, which also lets the item shrink.
+        watch_out: >-
+          This only helps text. A wide image, table, or fixed-width box still
+          needs its own fix.
+      - label: "Scroll wide tables and maps inside their own box"
+        approach: >-
+          Wrap content that needs two directions, such as a data table, in a
+          box with overflow-x: auto, so only that box scrolls sideways.
+        watch_out: >-
+          Keyboard users must be able to scroll the box. Make sure it, or
+          something inside it, can take keyboard focus, for example with
+          tabindex="0" on the box.
+    verify_manual: >-
+      Set a 1280-pixel-wide browser window to 400% zoom, or use DevTools
+      device mode at 320 pixels wide. Check that you only need to scroll up
+      and down, and that all text, links, and controls are still there.
+    verify_automated: >-
+      Scan again with Check narrow screens and zoom turned on, and see if the
+      element is still found.
+    acceptance: >-
+      Every affected page shows all its content in a 320-pixel-wide window
+      without sideways scrolling, except parts that need two directions, like
+      data tables and maps.
+    confidence_default: high
+    in_short:
+      fix:
+        - 'Replace fixed widths with max-width: 100%, and let rows wrap.'
+        - 'Let only tables and maps scroll sideways, in their own box.'
+      check: 'Set the window to 1280 pixels wide and zoom to 400%. The page scrolls sideways.'
+
+  "1.4.4":
+    title: "Text is cut off when the page is zoomed"
+    wcag_sc: "1.4.4"
+    wcag_name: "Resize Text"
+    wcag_level: "AA"
+    abilities_affected: [vision]
+    what_happening: >-
+      The zoom and layout check sets the browser window to 640 by 450 pixels.
+      That lays out the page like a 1280-pixel-wide window zoomed to 200%. It
+      then looks for text in a box set to <code>overflow: hidden</code> that
+      is more than 4 pixels too small for it. Part of that text is cut off. It
+      skips text cut off on purpose with <code>text-overflow: ellipsis</code>
+      ("…"), but a person should still check that text. It reports up to 5
+      elements per page, so others can appear after you fix these.
+    why_matters: >-
+      Many people with low vision zoom pages to 200% to read them. When a box
+      has a fixed size and hides what does not fit, the extra text is cut off
+      and they cannot read it. Often there is no scroll bar to reach it
+      either.
+    owner: dev
+    effort: under_2h
+    fix_steps:
+      - >-
+        Find the element from its element locator (CSS selector) and element
+        code (HTML). The occurrence says how much is cut off, for example
+        "content 96px in a 72px box".
+      - >-
+        Let the box grow with its text. Remove the fixed <code>height</code>
+        or <code>width</code>, or the <code>overflow: hidden</code>. For
+        example, change <code>.card-title { height: 48px; overflow: hidden;
+        }</code> to <code>.card-title { min-height: 3rem; }</code>.
+      - >-
+        Size text boxes in <code>em</code> or <code>rem</code> units, so the
+        box grows when the text does.
+    fix_options:
+      - label: "Use min-height instead of height"
+        approach: >-
+          Replace a fixed height with min-height, so the box keeps its size at
+          normal zoom but grows when the text gets bigger.
+        watch_out: >-
+          A box that grows can push into or cover nearby content. Text that is
+          covered fails too, so check the whole area at 200% zoom.
+      - label: "Size boxes in em or rem"
+        approach: >-
+          Set the width and height of text boxes in em or rem, so they grow
+          with the text. The W3C technique C28 describes this.
+        watch_out: >-
+          If the text is sized in rem but its box is sized in pixels, the text
+          can still be cut off. Size both the same way.
+    verify_manual: >-
+      Set the browser window to about 1280 pixels wide and zoom to 200% (press
+      Ctrl or Cmd and the plus key). Check that all text is fully visible and
+      not covered. Text hidden on purpose for screen readers, such as a skip
+      link before you Tab to it, is not a problem. For text cut to a set
+      number of lines on purpose, check that people can still reach all of it.
+    verify_automated: >-
+      Scan again with Check narrow screens and zoom turned on, and see if the
+      element is still found.
+    acceptance: >-
+      Every affected piece of text stays fully visible, not cut off or
+      covered, at 200% zoom in a 1280-pixel-wide window.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Let the box grow: use min-height, not height, and remove overflow: hidden.'
+      check: 'Zoom to 200%. The text is cut off.'
+
+  "1.4.12":
+    title: "Text is cut off when people add more spacing"
+    wcag_sc: "1.4.12"
+    wcag_name: "Text Spacing"
+    wcag_level: "AA"
+    abilities_affected: [vision, cognition]
+    what_happening: >-
+      The zoom and layout check adds the WCAG text spacing to every element.
+      Line height becomes 1.5 times the font size, letter spacing 0.12 times,
+      and word spacing 0.16 times. Each paragraph (<code>&lt;p&gt;</code>)
+      gets space of 2 times the font size after it. Then the check looks for
+      text in a box set to <code>overflow: hidden</code> that does not fit, so
+      part of it is cut off. It does not compare with the page before the
+      change, so it also reports text that was already cut off. It runs in a
+      1440-pixel-wide window. It reports up to 5 elements per page, so others
+      can appear after you fix these.
+    why_matters: >-
+      People with dyslexia, low vision, or other reading difficulties add more
+      space between lines, words and letters so they can read. Boxes sized
+      exactly for the default spacing then cut off their text.
+    owner: dev
+    effort: under_2h
+    fix_steps:
+      - >-
+        Find the element from its element locator (CSS selector) and element
+        code (HTML). The occurrence says how much is cut off, for example
+        "clipped vertically: content 96px in a 72px box".
+      - >-
+        Do not set a fixed <code>height</code> on boxes that hold text. Use
+        <code>min-height</code> or no height, so the box grows. Remove
+        <code>overflow: hidden</code> where it cuts off text.
+      - >-
+        Leave room in the width too. Letter and word spacing make lines
+        longer, so let text wrap instead of setting a fixed width on buttons
+        and labels.
+    fix_options:
+      - label: "Let text boxes grow"
+        approach: >-
+          Remove fixed heights from text boxes so paragraphs can grow as
+          spacing increases. The W3C technique C36 describes this.
+        watch_out: >-
+          Axcess checks only for text cut off by overflow: hidden. Text that
+          spills out and covers other content also fails, so look for overlap
+          by eye.
+      - label: "Keep a designed cut-off, but show the full text"
+        approach: >-
+          Where a box cannot grow, cut the text with "…". Then give people a
+          way to read all of it, such as a link to the full page.
+        watch_out: >-
+          WCAG accepts "…" here only when the full content is still available.
+          A cut-off with no way to read the rest still fails. Axcess skips
+          text cut off with "…", so a person must check this.
+    verify_manual: >-
+      At 100% zoom, apply the four spacing values with a tool such as the Text
+      Adaptation Bookmarklet or the Stylus extension. Check at the screen
+      widths your site uses that no text is cut off or overlaps other content.
+      Text hidden on purpose for screen readers is fine, and so is text cut
+      short on purpose if people can still read all of it.
+    verify_automated: >-
+      Scan again with Check narrow screens and zoom turned on, and see if the
+      element is still found.
+    acceptance: >-
+      Every affected page shows all its content, with nothing cut off or
+      overlapping, when someone applies the four WCAG text spacing values.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Let the box grow: use min-height, not height, and let text wrap.'
+      check: 'Use a text spacing tool. The text is cut off.'

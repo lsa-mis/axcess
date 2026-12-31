@@ -19,8 +19,8 @@ not SC 2.1.2.
 What it does NOT detect
 =======================
 
-* Traps that only appear after user interaction (clicking to mount a
-  modal we never see).
+* Traps in page states that Click-Through does not reach. In the ones it
+  does, ``run_after_click`` walks (``audit.analyzer.state_checks``).
 * Traps inside closed shadow DOM or embedded browsing contexts.
 * Pages behind login.
 * Traps that only manifest with screen-reader virtual cursors.
@@ -44,16 +44,19 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.keyboard.base import (
     RULE_IFRAME,
     RULE_NO_ESCAPE,
     RULE_STUCK,
     KeyboardTrap,
 )
+from audit.analyzer.revealed import SCOPE_JS
 from audit.crawler.stuck_page import press_key
 
 if TYPE_CHECKING:
@@ -85,6 +88,54 @@ DEFAULT_MAX_MODALS = 5
 # rendering / debugging.
 _SNIPPET_CHARS = 240
 
+# For ``run_after_click``. The element that has focus, open shadow roots included.
+_FOCUSED_JS = """
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+"""
+# Focuses the first thing in the part a click opened that takes focus, and says
+# how many Tab may stop at there.
+_FOCUS_REVEALED_JS = (
+    "() => {"
+    + SCOPE_JS
+    + """
+  const all = [];
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.tabIndex >= 0 && !el.disabled && el.getClientRects().length && inScope(el)) {
+        all.push(el);
+      }
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  for (const el of all) {
+    try { el.focus(); } catch (e) { continue; }
+    if (el.matches(':focus')) return all.length;
+  }
+  return 0;
+}"""
+)
+_FOCUS_IS_REVEALED_JS = (
+    "() => {" + SCOPE_JS + _FOCUSED_JS + " return !!el && el !== document.body && inScope(el); }"
+)
+_FOCUS_IS_PRESSABLE_JS = (
+    "() => {"
+    + _FOCUSED_JS
+    + """
+  return !!el && el.matches('button, summary, a[href], input[type=button], input[type=submit], ' +
+    'input[type=reset], input[type=image], [role=button], [role=link], [role=menuitem]');
+}"""
+)
+# Whether the element that has focus still shows. The browser takes focus off a
+# hidden element only at its next paint, late in a tab behind another one: a
+# dialog Escape had closed counted as a trap.
+_FOCUS_SHOWS_JS = (
+    "() => {" + _FOCUSED_JS + " return !!el && el.checkVisibility({visibilityProperty: true}); }"
+)
+# How long Escape, and then Tab, get to free the focus: a dialog can fade out.
+_LET_GO_S = 1.0
+
 
 @dataclass
 class KeyboardProbe:
@@ -97,19 +148,40 @@ class KeyboardProbe:
     # protected companion opts into terse, non-evidence diagnostics instead.
     suppress_diagnostics: bool = False
 
-    async def run(self, page: Page) -> list[KeyboardTrap]:
-        """Probe ``page`` for keyboard traps. Returns a (possibly empty) list.
+    async def run_after_click(self, page: Page) -> ProbeResult[KeyboardTrap]:
+        """The Tab walk inside what a click opened (``audit.analyzer.revealed``).
+
+        Starts at the first thing there that takes focus, and ends once Tab has
+        left it. Never raises.
+
+        A dialog with one button keeps Tab on it in both directions, as it should
+        (WAI-ARIA Authoring Practices, dialog pattern), and closes with Escape or
+        with that button. So here, unlike on the loaded page, focus that stays put
+        is reported only when Escape does not free it either, and when it is not on
+        a button or link, which may well be the way out.
+        """
+        try:
+            stops = await page.evaluate(_FOCUS_REVEALED_JS)
+            if not stops:
+                return ProbeResult([])
+            limit = min(int(stops), self.max_focusable) * 2 + 4
+            return ProbeResult(await self._walk(page, limit, after_click=True))
+        except Exception as exc:
+            self._log_failure("tab_walk", exc, page=page)
+            return ProbeResult([], checked=False)
+
+    async def run(self, page: Page) -> ProbeResult[KeyboardTrap]:
+        """Probe ``page`` for keyboard traps.
 
         Safe to call from inside ``JsFetcher.fetch``, operates on the
         live page before the context closes. Never raises; any failure
-        logs at WARNING and returns the findings collected so far.
+        logs at WARNING, and the page does not count as checked.
         """
-        findings: list[KeyboardTrap] = []
         try:
-            findings.extend(await self._probe_tab_walk(page))
+            return ProbeResult(await self._probe_tab_walk(page))
         except Exception as exc:
             self._log_failure("tab_walk", exc, page=page)
-        return findings
+            return ProbeResult([], checked=False)
 
     # -----------------------------------------------------------------
     # Check 1, Tab walk.
@@ -142,18 +214,25 @@ class KeyboardProbe:
         # Walk up to `max_focusable * 2 + 4` Tab presses; enough
         # headroom even for chrome that injects pseudo-focusable
         # elements (scrollbars, etc.).
-        max_tabs = self.max_focusable * 2 + 4
+        return await self._walk(page, self.max_focusable * 2 + 4)
+
+    async def _walk(
+        self, page: Page, max_tabs: int, *, after_click: bool = False
+    ) -> list[KeyboardTrap]:
+        """Press Tab up to ``max_tabs`` times from where focus is now.
+
+        Raises when a key press fails: the walk then says nothing about the rest of
+        the page, and there is no trap to lose, because the first one ends the walk.
+        """
         last_id: int | None = None
         stuck_count = 0
         for _ in range(max_tabs):
-            try:
-                await press_key(page, "Tab")
-            except Exception as exc:
-                self._log_failure("tab_press", exc, page=page)
-                break
+            await press_key(page, "Tab")
             sig = await self._active_element_signature(page)
             if sig is None:
                 # The page detached / navigated away. Stop cleanly.
+                break
+            if after_click and not await page.evaluate(_FOCUS_IS_REVEALED_JS):
                 break
             el_id = int(sig["el_id"])
 
@@ -179,6 +258,8 @@ class KeyboardProbe:
                 stuck_count += 1
                 if stuck_count >= self.stuck_threshold:
                     reverse_blocked = await self._confirm_reverse_exit_blocked(page, el_id)
+                    if reverse_blocked and after_click and await self._way_out(page, el_id):
+                        return []
                     if reverse_blocked:
                         attempts = self.stuck_threshold
                         return [
@@ -195,6 +276,7 @@ class KeyboardProbe:
                                     "or opaque iframe focus as a trap. Confirm manually that "
                                     "the component has no documented keyboard exit command "
                                     "before recording a WCAG 2.1.2 failure."
+                                    + (" Escape did not free it either." if after_click else "")
                                 ),
                                 html_snippet=str(sig.get("html", ""))[:_SNIPPET_CHARS],
                             )
@@ -211,6 +293,25 @@ class KeyboardProbe:
 
         return []
 
+    async def _way_out(self, page: Page, candidate_id: int) -> bool:
+        """Whether the element that holds focus is a control that can be pressed,
+        or lets go of it for Escape, or for Tab after Escape."""
+        if await page.evaluate(_FOCUS_IS_PRESSABLE_JS):
+            return True
+        for key in ("Escape", "Tab"):
+            await press_key(page, key)
+            until = time.monotonic() + _LET_GO_S
+            while True:
+                sig = await self._active_element_signature(page)
+                if sig is None or int(sig["el_id"]) != candidate_id:
+                    return True
+                if not await page.evaluate(_FOCUS_SHOWS_JS):
+                    return True
+                if time.monotonic() > until:
+                    break
+                await page.wait_for_timeout(100)
+        return False
+
     async def _confirm_reverse_exit_blocked(self, page: Page, candidate_id: int) -> bool:
         """Require the same focus identity after repeated reverse exits.
 
@@ -219,11 +320,7 @@ class KeyboardProbe:
         an automated SC 2.1.2 review lead from this observation.
         """
         for _ in range(self.stuck_threshold):
-            try:
-                await press_key(page, "Shift+Tab")
-            except Exception as exc:
-                self._log_failure("reverse_tab_press", exc, page=page)
-                return False
+            await press_key(page, "Shift+Tab")
             sig = await self._active_element_signature(page)
             if sig is None or sig.get("opaque") == "true":
                 return False

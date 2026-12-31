@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from audit import browser_checks
 from audit.crawler import url_policy
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
 from audit.db import crawl_coverage
@@ -343,10 +344,7 @@ def _crawl(origin: str, key: AnswerKey, *, max_depth: int, max_pages: int) -> di
                 vlm_enabled=False,
                 semantic_enabled=False,
                 axe_enabled=False,
-                keyboard_probe_enabled=False,
-                responsive_checks_enabled=False,
-                focus_checks_enabled=False,
-                visual_checks_enabled=False,
+                **browser_checks.only(),
                 interaction_checks_enabled=False,
                 synthesize_enabled=False,
                 capture_screenshots=False,

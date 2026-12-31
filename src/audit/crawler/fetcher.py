@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Protocol
@@ -27,14 +27,9 @@ if TYPE_CHECKING:
 
     from audit.analyzer.alfa_states import AlfaPageChecks
     from audit.analyzer.axe import AxeViolation
-    from audit.analyzer.focus import FocusFinding
-    from audit.analyzer.forms import FormFinding
+    from audit.analyzer.browser_check import CheckResult, Found
     from audit.analyzer.interaction import RevealedViolation, StateCapture
     from audit.analyzer.interaction.base import RevealedLink
-    from audit.analyzer.keyboard import KeyboardTrap
-    from audit.analyzer.markup import MarkupFinding
-    from audit.analyzer.responsive import ResponsiveFinding
-    from audit.analyzer.visual import VisualFinding
     from audit.crawler.frame_snapshot import SavedFrame
     from audit.crawler.search import SearchResult
     from audit.crawler.style_snapshot import StyleSnapshot
@@ -117,35 +112,16 @@ class FetchResult:
     # (the log says why), None when the fetcher does not say (older fakes and
     # fetchers without axe), which the orchestrator reads as before.
     axe_checked: bool | None = None
-    # SC 2.1.2 keyboard-trap probe results. Populated only by JsFetcher
-    # when a KeyboardProbe is attached (default on; ``--skip-keyboard``
-    # disables). Static fetches always leave it empty (probing requires
-    # a live Playwright page).
-    keyboard_traps: tuple[KeyboardTrap, ...] = field(default=())
-    # Responsive/zoom/text-spacing probe results (SC 1.4.4 / 1.4.10 /
-    # 1.4.12). Same population rules as the keyboard probe; default on,
-    # ``--skip-responsive`` disables.
-    responsive_findings: tuple[ResponsiveFinding, ...] = field(default=())
-    # SC 2.4.11 Focus Not Obscured, live-page focus probe results. Same
-    # population rules: JsFetcher only, default on, ``--skip-focus`` disables.
-    # ``ran`` says the check gave an answer on this page (``FocusResult``), so
-    # a page with nothing found counts and a page where it failed does not.
-    focus_findings: tuple[FocusFinding, ...] = field(default=())
-    focus_check_ran: bool = False
-    # Page code check results (``pipeline='markup'``). JsFetcher only, run
-    # right after axe; default on, ``--skip-markup`` disables. ``ran`` says
-    # the check ran on this page, so a page with nothing found still counts.
-    markup_findings: tuple[MarkupFinding, ...] = field(default=())
-    markup_check_ran: bool = False
-    # SC 1.3.2 Meaningful Sequence, visual (VLM) probe. JsFetcher only;
-    # no-op without a vision model. ``--skip-visual`` disables. Its two parts
-    # say apart whether they gave an answer here (``VisualResult``).
-    visual_findings: tuple[VisualFinding, ...] = field(default=())
-    motion_check_ran: bool = False
-    reading_order_check_ran: bool = False
+    # What each browser check did on this page, by its key
+    # (``audit.analyzer.page_checks``). JsFetcher only. A check that did not
+    # run here, or failed, is not in it.
+    checks: Mapping[str, CheckResult] = field(default_factory=dict)
+    # What the page's other checks found in the states that Click-Through
+    # opened (``audit.analyzer.state_checks``), each with the click it took.
+    state_findings: tuple[Found, ...] = field(default=())
     # Violations reachable only by operating a control (opening a menu,
-    # expanding a form). Same population rules as the probes above;
-    # opt-in via ``--interaction``. Each carries the accessible name of
+    # expanding a form). JsFetcher only.
+    # Each carries the accessible name of
     # the control that revealed it.
     interaction_findings: tuple[RevealedViolation, ...] = field(default=())
     # DOM states the interaction probe reached on this page: clicks that
@@ -196,18 +172,6 @@ class FetchResult:
     # touched it (see ``audit.crawler.frame_snapshot``). JsFetcher only, and
     # never for a sign-in scan.
     frames: tuple[SavedFrame, ...] = field(default=())
-    # SC 3.3.1 form error check: forms that detected an error without
-    # describing it. JsFetcher only, when the check is turned on, and never
-    # in a sign-in scan.
-    form_findings: tuple[FormFinding, ...] = field(default=())
-    # Their screenshots: target_hash -> (before the press, after it), each an
-    # outlined PNG or None. Empty when the scan keeps no screenshots.
-    form_screenshots: dict[str, tuple[bytes | None, bytes | None]] = field(default_factory=dict)
-    # Whether the form error check ran on this page, and how many forms ended
-    # in each outcome ("fail", "pass", "skipped", "not_checked", ...), for the
-    # report's "What was checked" counts.
-    form_check_ran: bool = False
-    form_outcomes: dict[str, int] = field(default_factory=dict)
     # Alfa's checks of this page, at load and in each state Click-Through
     # opened. They finish in the background (the tab only took snapshots),
     # so the orchestrator awaits them with ``alfa_states.settle``. ``None``

@@ -600,7 +600,7 @@ def _add_a11y_evidence(conn: sqlite3.Connection, blob_dir: Path, scan_id: int) -
     # (``before_screenshot_hash``, migration 0035), so the issue's pages carry
     # a populated ``before_screenshot_hashes`` beside the other rows' nulls.
     after_hash, _ = BlobStore(blob_dir).store(_pixel_png(color=(255, 0, 0)), "image/png")
-    repo.upsert_keyboard_finding(
+    repo.upsert_check_finding(
         conn,
         page_id=home,
         scan_id=scan_id,

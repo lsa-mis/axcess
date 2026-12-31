@@ -12,6 +12,7 @@ import {
   STUDY_CHECK_LABEL,
 } from "../../lib/terms";
 import { RAIL_LABELS } from "../newScan/copy";
+import { checkRuns } from "../newScan/checkSettings";
 import { PUBLIC_DEFAULTS } from "../newScan/scanPolicy";
 import Loading from "../Loading";
 import { Button, Card, Disclosure, Select, StatusMessage } from "../ui";
@@ -636,7 +637,7 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
   },
   {
     name: CHECK_LABEL.markup,
-    on: !PUBLIC_DEFAULTS.skip_markup,
+    on: checkRuns(PUBLIC_DEFAULTS, "markup"),
     criteria: "1.3.1, 3.3.2",
     points: [
       "Finds fields named only by their placeholder text, and labels tied to no field.",
@@ -655,7 +656,7 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
   },
   {
     name: CHECK_LABEL.responsive,
-    on: !PUBLIC_DEFAULTS.skip_responsive,
+    on: checkRuns(PUBLIC_DEFAULTS, "responsive"),
     criteria: "1.4.4, 1.4.10, 1.4.12",
     points: [
       "Finds sideways scrolling at 320 pixels wide.",
@@ -664,19 +665,19 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
   },
   {
     name: CHECK_LABEL.keyboard,
-    on: !PUBLIC_DEFAULTS.skip_keyboard,
+    on: checkRuns(PUBLIC_DEFAULTS, "keyboard"),
     criteria: "2.1.2",
     points: ["Finds places where Tab and Shift+Tab can't move focus."],
   },
   {
     name: CHECK_LABEL.focus,
-    on: !PUBLIC_DEFAULTS.skip_focus,
+    on: checkRuns(PUBLIC_DEFAULTS, "focus"),
     criteria: "2.4.3, 2.4.11",
     points: ["Finds elements that change the normal Tab order.", "Finds focused controls hidden behind sticky bars."],
   },
   {
     name: CHECK_LABEL.forms,
-    on: !PUBLIC_DEFAULTS.skip_forms,
+    on: checkRuns(PUBLIC_DEFAULTS, "forms"),
     criteria: "3.3.1",
     points: [
       "Presses each form's submit button once, with nothing typed. Finds forms that show an error without saying in words what is wrong.",
@@ -697,10 +698,10 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
   },
   {
     name: CHECK_LABEL.visual,
-    on: !PUBLIC_DEFAULTS.skip_visual,
+    on: checkRuns(PUBLIC_DEFAULTS, "visual"),
     criteria: "1.3.2, 1.4.2, 2.2.2",
-    // Why flashing is named and sound is not: SWITCHES.motion in
-    // components/newScan/copy.ts.
+    // Why flashing is named and sound is not: `why` in
+    // src/audit/analyzer/visual/check.json.
     points: [
       "Finds video at the top of a page that plays on its own with no pause button the keyboard can reach, and scrolling text.",
       "Does not look for flashing, which can cause seizures.",

@@ -387,8 +387,14 @@ def test_a_second_reading_in_the_same_second_is_a_later_one(
     [
         (repo.upsert_axe_violation, {"rule_id": "x", "wcag_sc": None, "impact": None}),
         (
-            repo.upsert_keyboard_finding,
-            {"rule_id": "x", "wcag_sc": None, "impact": None, "criterion_sc": None},
+            repo.upsert_check_finding,
+            {
+                "pipeline": "focus",
+                "rule_id": "x",
+                "wcag_sc": None,
+                "impact": None,
+                "criterion_sc": None,
+            },
         ),
         (repo.upsert_semantic_finding, {"criterion_sc": "1.3.1", "impact": None}),
         (

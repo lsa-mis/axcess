@@ -98,7 +98,7 @@ async def test_a_field_with_a_name_or_out_of_sight_is_not_flagged(page, body: st
 
 async def test_the_summary_quotes_the_placeholder(page) -> None:  # type: ignore[no-untyped-def]
     await page.set_content('<input id="f" placeholder="Email address">')
-    [finding] = await MarkupProbe().run(page)
+    [finding] = (await MarkupProbe().run(page)).findings
     assert '"Email address"' in finding.failure_summary
     assert finding.html_snippet.startswith("<input")
 
@@ -147,7 +147,7 @@ async def test_a_label_tied_to_its_field_is_not_flagged(page, body: str) -> None
 
 async def test_the_summary_names_the_field_it_probably_meant(page) -> None:  # type: ignore[no-untyped-def]
     await page.set_content('<label for="phone-number">Phone</label><input id="phone">')
-    [finding] = await MarkupProbe().run(page)
+    [finding] = (await MarkupProbe().run(page)).findings
     assert finding.rule_id == RULE_LABEL_FOR_MISSING
     assert 'for="phone-number"' in finding.failure_summary
     assert 'id="phone"' in finding.failure_summary

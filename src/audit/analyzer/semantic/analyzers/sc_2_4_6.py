@@ -75,6 +75,7 @@ class HeadingsAndLabelsAnalyzer(PromptedAnalyzer):
                     prompt, model=self._model, json_schema=violations_schema(len(batch))
                 )
             except OllamaError as exc:
+                ctx.unanswered.add(self.criterion_sc)
                 log.warning(
                     "sc_2_4_6.llm_failed",
                     page_url=ctx.page_url,

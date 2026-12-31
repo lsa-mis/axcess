@@ -1,3 +1,5 @@
+import CheckControls from "./CheckControls";
+import { checksIn } from "./checkSettings";
 import { GROUPS, SWITCHES } from "./copy";
 import type { GroupProps } from "./groupProps";
 import { isFixed, switchOn, switchPatch } from "./scanPolicy";
@@ -17,14 +19,11 @@ function formatBytes(value: number | null): string {
  * "not installed" and "turn on OCR first" are the two reasons, and both
  * are things the reviewer can act on.
  * AI off blocks only model reviews, not the browser motion check, so that
- * switch stays usable. Its hint names the switch its one model review needs,
- * and says what the review costs only while that switch is on, because the
- * scan runs it only then. It used to promise the review whenever a model was
- * installed, with the vision model switch off too
- * (repo plain-language rules; WCAG 2.2 SC 3.3.2 Labels or Instructions,
- * Level A).
+ * switch stays usable. What its one model review needs and costs is in the
+ * check's own words (`vision_model` in analyzer/visual/check.json).
  */
-export default function LocalAiGroup({ settings, update, policy, capabilities }: GroupProps) {
+export default function LocalAiGroup(props: GroupProps) {
+  const { settings, update, policy, capabilities } = props;
   const local = capabilities.local;
   const ocrOff = local?.ocr.available === false;
   const visionOff = local?.vision.available === false;
@@ -73,18 +72,9 @@ export default function LocalAiGroup({ settings, update, policy, capabilities }:
             }
           />
         )}
-        {!isFixed(policy, "skip_visual") && (
-          <SwitchRow
-            checked={switchOn(settings, "motion")}
-            onChange={(on) => update(switchPatch(settings, "motion", on))}
-            label={SWITCHES.motion.label}
-            hint={
-              switchOn(settings, "vision")
-                ? `${SWITCHES.motion.hint} Adds one vision model review per page.`
-                : SWITCHES.motion.hint
-            }
-          />
-        )}
+        {checksIn("local_ai").map((key) => (
+          <CheckControls key={key} check={key} {...props} />
+        ))}
       </SwitchList>
     </SettingsGroup>
   );

@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 import audit
+from audit import browser_checks
 from audit.analyzer.axe import _extract_wcag_scs, tags_for_level
 from audit.synthesizer.alt_compare import AltAdequacy
 from audit.web.image_findings_queries import _CLASSIFICATION_LABELS
@@ -62,7 +63,7 @@ BANNED = (
 
 def _cards() -> dict[str, Any]:
     text = (resources.files("audit.rules") / "audit_report.yaml").read_text(encoding="utf-8")
-    return yaml.safe_load(text)
+    return {**yaml.safe_load(text), **browser_checks.cards()}
 
 
 def _axe_rules_a_scan_runs() -> dict[str, list[str]]:
@@ -134,11 +135,10 @@ def test_every_page_code_rule_has_its_own_card() -> None:
     no wcag_* fields for a best practice (so the issue shows Best practice)."""
     from audit.analyzer.markup import RULES
 
-    cards = _cards()["markup_rules"]
+    cards = _cards()["markup"]
     assert sorted(set(RULES) ^ set(cards)) == []
     for rule_id, rule in RULES.items():
         card = cards[rule_id]
-        assert card["title"] == rule.title, rule_id
         if rule.criterion_sc:
             assert (card["wcag_sc"], card["wcag_level"]) == (rule.criterion_sc, rule.wcag_level)
         else:

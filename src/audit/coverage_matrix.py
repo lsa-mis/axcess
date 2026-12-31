@@ -21,18 +21,17 @@ from importlib import resources
 
 import yaml
 
+from audit import browser_checks
+
 _RULES_PACKAGE = "audit.rules"
 _MATRIX_FILE = "wcag_coverage.yaml"
 
 # The four honesty buckets, ordered most → least automated for display.
 METHODS: tuple[str, ...] = ("automated", "partial", "ai-assisted", "manual")
+# What a criterion may name as its check. Whether one does is the matrix's decision.
 PIPELINES: tuple[str, ...] = (
     "axe",
-    "markup",
-    "keyboard",
-    "responsive",
-    "focus",
-    "visual",
+    *browser_checks.KEYS,
     "image",
     "semantic",
 )

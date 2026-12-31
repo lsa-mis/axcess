@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from support.rich_scan import seed_rich_scan
 
+from audit import browser_checks
 from audit.analyzer.markup import base as markup_base
 from audit.db import repo
 from audit.db.reports import end_scan
@@ -333,7 +334,8 @@ def test_every_check_is_counted_as_the_issue_list_counts_it(
         ("forms", "form-error-not-described"),
         ("markup", "a rule this version does not know"),
         *(("markup", rule_id) for rule_id in markup_base.RULES),
-        *issues._MEASURED_RULES,
+        # Each says how sure Axcess is of it, or when it is an older record.
+        *((key, rule) for key in browser_checks.KEYS for rule in browser_checks.words(key).rules),
     }
     pages = [row[0] for row in tmp_db.execute("SELECT id FROM pages WHERE scan_id = ?", (scan_id,))]
     tmp_db.executemany(

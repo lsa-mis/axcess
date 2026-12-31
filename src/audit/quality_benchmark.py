@@ -23,6 +23,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeAlias, TypeVar
 
+from audit import browser_checks
+
 
 class BenchmarkError(ValueError):
     """The benchmark corpus is malformed or cannot support its quality claim."""
@@ -60,7 +62,7 @@ class DetectionLayer(StrEnum):
 _LAYER_PIPELINES: dict[DetectionLayer, frozenset[str]] = {
     DetectionLayer.AXE: frozenset({"axe"}),
     DetectionLayer.ALFA: frozenset({"alfa"}),
-    DetectionLayer.BEHAVIORAL: frozenset({"keyboard", "responsive", "focus", "visual", "forms"}),
+    DetectionLayer.BEHAVIORAL: frozenset(browser_checks.KEYS),
     DetectionLayer.OCR_VLM: frozenset({"image", "visual"}),
     DetectionLayer.SEMANTIC: frozenset({"semantic"}),
 }

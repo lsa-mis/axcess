@@ -1,0 +1,25 @@
+{
+  "label": "Keyboard check",
+  "counted_tries_until": "counts_answers_version",
+  "older_than_its_setting": true,
+  "counted_since": "method_coverage_version",
+  "code_kept": 240,
+  "settings": {
+    "skip_keyboard": {
+      "stored_as": "keyboard_probe_enabled",
+      "option": "keyboard_check",
+      "default": false,
+      "help": "Check for keyboard traps.",
+      "why": "On, but partial on purpose: only an element that keeps the focus both ways, twice, becomes an occurrence. The number of key presses is bounded, and the page is open already."
+    }
+  },
+  "new_scan": {
+    "controls": [
+      {
+        "switch": "skip_keyboard",
+        "label": "Check for keyboard traps",
+        "hint": "A keyboard trap is a control you can Tab into but not back out of. Adds 1–3 seconds per page."
+      }
+    ]
+  }
+}

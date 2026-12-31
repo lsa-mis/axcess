@@ -68,12 +68,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.responsive.base import (
     RULE_REFLOW,
     RULE_SPACING_CLIPPED,
     RULE_TEXT_CLIPPED,
     ResponsiveFinding,
 )
+from audit.analyzer.revealed import SCOPE_JS
 
 if TYPE_CHECKING:
     from playwright.async_api import JSHandle, Page
@@ -120,7 +122,9 @@ _MAX_CLIP_CANDIDATES = 200
 #
 # ``hiddenOnPurpose`` has a twin in audit/analyzer/focus/probe.py
 # (``paintsNothing``). Keep the two in step.
-_CLIP_HELPERS_JS = """
+_CLIP_HELPERS_JS = (
+    SCOPE_JS
+    + """
   const sel = (el) => {
     const tag = el.tagName.toLowerCase();
     if (el.id) return tag + '#' + el.id;
@@ -196,6 +200,7 @@ _CLIP_HELPERS_JS = """
     return false;
   };
 """
+)
 
 # First half, run UNDER the test condition (zoom viewport, or spacing
 # override): leaf elements whose text their own box cuts off, leaving out
@@ -205,7 +210,7 @@ _CLIP_CANDIDATES_JS = """
 (maxCandidates) => {
 %(helpers)s
   const out = [];
-  const els = document.querySelectorAll('body *');
+  const els = scoped(document.querySelectorAll('body *'));
   const limit = Math.min(els.length, %(scan_cap)d);
   for (let i = 0; i < limit && out.length < maxCandidates; i++) {
     const el = els[i];
@@ -247,7 +252,7 @@ _FOCUS_CLIP_JS = """
   const focusTarget = (el) =>
     el.closest('a[href], button, input, select, textarea, summary, [tabindex]');
   const out = [];
-  const els = document.querySelectorAll('body *');
+  const els = scoped(document.querySelectorAll('body *'));
   const limit = Math.min(els.length, %(scan_cap)d);
   const previous = document.activeElement;
   for (let i = 0; i < limit && out.length < maxOffenders; i++) {
@@ -317,11 +322,12 @@ _CLIP_CONFIRM_JS = """
 # current (320px) viewport, and which elements are wider than it?
 _REFLOW_JS = """
 () => {
+%(scope)s
   const doc = document.scrollingElement || document.documentElement;
   const overflow = doc.scrollWidth - doc.clientWidth;
   if (overflow <= %(tolerance)d) return null;
   const out = [];
-  const els = document.querySelectorAll('body *');
+  const els = scoped(document.querySelectorAll('body *'));
   const limit = Math.min(els.length, %(scan_cap)d);
   const sel = (el) => {
     const tag = el.tagName.toLowerCase();
@@ -346,9 +352,12 @@ _REFLOW_JS = """
       });
     }
   }
+  // The page can scroll sideways because of something else than what a click opened.
+  if (!out.length && window.__axcessOnlyRevealed) return null;
   return { overflow: overflow, viewport: doc.clientWidth, offenders: out };
 }
 """ % {
+    "scope": SCOPE_JS,
     "tolerance": _OVERFLOW_TOLERANCE_PX,
     "scan_cap": _MAX_ELEMENTS_SCANNED,
     "max_offenders": _MAX_OFFENDERS_PER_CHECK,
@@ -365,7 +374,9 @@ class ResponsiveProbe:
     # Keep logs terse when the companion asks for a private diagnostic mode.
     suppress_diagnostics: bool = False
 
-    async def run(self, page: Page, *, shot: ShotFn | None = None) -> list[ResponsiveFinding]:
+    async def run(
+        self, page: Page, *, shot: ShotFn | None = None
+    ) -> ProbeResult[ResponsiveFinding]:
         """Probe ``page``; returns findings, never raises.
 
         Restores the original viewport on exit regardless of failures —
@@ -376,24 +387,28 @@ class ResponsiveProbe:
         shows the overflow or the cut-off text rather than the restored page.
         """
         findings: list[ResponsiveFinding] = []
+        checked = True
         try:
             findings.extend(await self._photograph(page, await self._check_reflow(page), shot))
         except Exception as exc:
+            checked = False
             self._log_failure("reflow", exc, page=page)
         try:
             findings.extend(await self._check_zoom_clipping(page, shot))
         except Exception as exc:
+            checked = False
             self._log_failure("zoom_clipping", exc, page=page)
         try:
             findings.extend(await self._check_text_spacing(page, shot))
         except Exception as exc:
+            checked = False
             self._log_failure("text_spacing", exc, page=page)
         # Always restore the crawl's standard viewport.
         with contextlib.suppress(Exception):
             await page.set_viewport_size(
                 {"width": self.base_viewport_width, "height": self.base_viewport_height}
             )
-        return findings
+        return ProbeResult(findings, checked)
 
     async def _photograph(
         self, page: Page, findings: list[ResponsiveFinding], shot: ShotFn | None

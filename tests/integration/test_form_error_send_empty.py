@@ -138,7 +138,7 @@ async def _check(browser: Any, url: str, *, send: bool) -> list[Any]:
     page = await context.new_page()
     try:
         await page.goto(url)
-        return await ErrorIdentificationProbe(send_empty=send).run(page)
+        return (await ErrorIdentificationProbe(send_empty=send).run(page)).findings
     finally:
         await context.close()
 
@@ -187,7 +187,7 @@ async def test_buttons_ticked_by_click_through_are_cleared_before_sending(browse
             assert await page.evaluate(
                 "() => [...document.querySelectorAll('input[type=radio]')].some(r => r.checked)"
             ), "Click-Through no longer ticks the buttons; this test proves nothing"
-            results = await ErrorIdentificationProbe(send_empty=True).run(page)
+            results = (await ErrorIdentificationProbe(send_empty=True).run(page)).findings
         finally:
             await context.close()
         posts = list(_Site.posts)

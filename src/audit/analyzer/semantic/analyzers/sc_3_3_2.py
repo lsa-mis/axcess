@@ -62,6 +62,7 @@ class LabelsOrInstructionsAnalyzer(PromptedAnalyzer):
                 prompt, model=self._model, json_schema=violations_schema(len(chunk))
             )
         except OllamaError as exc:
+            ctx.unanswered.add(self.criterion_sc)
             log.warning("sc_3_3_2.llm_failed", page_url=ctx.page_url, error=str(exc))
             return []
 

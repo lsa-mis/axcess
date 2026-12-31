@@ -8,6 +8,7 @@ import type {
   ScanMethodCoverage,
   ScanMethodState,
 } from "../api/types";
+import { eachBrowserCheck } from "../lib/browserChecks";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
 
 /**
@@ -43,14 +44,9 @@ const METHOD_STATE_LABEL: Record<ScanMethodState, string> = {
 const METHOD_PIPELINE: Partial<Record<ScanMethodCoverage["key"], IssueRow["pipeline"][]>> = {
   axe: ["axe"],
   alfa: ["alfa"],
-  keyboard: ["keyboard"],
-  focus: ["focus"],
-  responsive: ["responsive"],
-  visual: ["visual"],
+  ...eachBrowserCheck((_, key): IssueRow["pipeline"][] => [key]),
   image: ["image", "protected_image"],
   semantic: ["semantic"],
-  forms: ["forms"],
-  markup: ["markup"],
 };
 
 /** The methods that actually ran, fully or in part. The report's one-line

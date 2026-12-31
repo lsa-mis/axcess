@@ -37,6 +37,8 @@ merge.
   memory while it scans, and takes them out of older reports. Such a report can
   have fewer pages after that. It could hold a page twice, with and without the
   password, and Axcess keeps one of them.
+- A sign-in scan no longer writes a page's address to its log when the motion check
+  fails there. The other checks never did.
 
 ### Added
 
@@ -212,6 +214,30 @@ merge.
   happens when you start". It still names the site when Axcess shows a sign-in
   that was already in progress instead of opening a new one.
 - A running scan: **Pages and checks** no longer has a paragraph over its table.
+- When a page breaks one of the browser checks, such as the keyboard check, the
+  page loses only that check, and the log says so. The other checks still run.
+- When a scan stops or a page's browser tab crashes in the middle of a page, the
+  checks already done on that page are kept. **Continue scan**, or the next try in
+  the same scan, runs only the checks that were not done. Before, a tab that
+  crashed lost all of the page's checks, and a page that Stop cut off kept the
+  checks it had missed. **Continue scan** now counts such pages, as in
+  "1 page not fully checked yet". A page that is different by then is checked from
+  the start. A check that loses the page's tab twice is left out, and the page's
+  other checks go on without it.
+- A page where a check failed or ran out of time no longer counts as checked, in
+  **What was checked** and in Compare reports. A new report can show a lower
+  number than an older one of the same site. The form error check also no longer
+  skips a form it had no time for, when another page has the same form.
+- The audit report's **Coverage and method** table and the Product roadmap page
+  now list the form error check. Both had left it out.
+- **What was checked** in the report of a hosted sign-in scan now says that this
+  kind of scan does not record which pages the keyboard, zoom and layout, page
+  code and form error checks ran on.
+- Click-Through now runs more checks on the menus, tabs and dialogs it opens:
+  page code, keyboard traps, hidden focus, moving content, narrow screens and
+  zoom, and form errors. Before, only the rule check ran there. A scan opens some
+  of them a second time for this, so a page with many takes longer. An empty form
+  in a dialog is never sent, even when you let a scan send empty forms.
 - A report whose address had wildcards, such as `*.mheducation.com`, is
   listed and named by that address everywhere: in Reports, where it is a site
   of its own, in its title and breadcrumb, and in `axcess report list`. Before,
@@ -613,6 +639,16 @@ merge.
 - Click-Through presses links that run a script instead of naming a page
   (`href="javascript:void(0)"`). It skipped them, so a scan could miss every
   page behind one, such as a class listed in a course site's menu.
+- `axcess sign-in open` says so when you choose to send empty forms but the form
+  check is off. It ignored that choice before.
+- Compare reports names the setting for sending empty forms in words, not by its
+  name in the code.
+- **Check narrow screens and zoom** now looks at each page as it opens. Before,
+  it could blame the page for a menu or panel that Click-Through had left open.
+- The page inspector no longer says **No longer here** about a form field that is
+  in the saved page. Taking the scan's pictures changed the field's code a little,
+  so the two did not match. Older reports keep this until the site is scanned
+  again.
 - A scan with its browser window shown no longer opens print dialogs. A page
   that prints itself as it opens stopped the scan until someone closed the
   dialog.

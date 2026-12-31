@@ -290,15 +290,16 @@ def test_upsert_axe_violation_round_trips_screenshot_hash(
     assert row["screenshot_hash"] == "abc123"
 
 
-def test_upsert_keyboard_finding_round_trips_screenshot_hash(
+def test_upsert_check_finding_round_trips_screenshot_hash(
     tmp_db: sqlite3.Connection,
 ) -> None:
     """The shared keyboard/responsive/focus/visual upsert threads the hash too."""
     scan_id, page_id = _seed_scan_page(tmp_db)
-    fid = repo.upsert_keyboard_finding(
+    fid = repo.upsert_check_finding(
         tmp_db,
         page_id=page_id,
         scan_id=scan_id,
+        pipeline="keyboard",
         rule_id="keyboard-trap-stuck",
         wcag_sc="2.1.2",
         wcag_scs="2.1.2",

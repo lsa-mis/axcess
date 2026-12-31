@@ -3,7 +3,7 @@
 The probe itself is dynamic and tested with real Playwright in the
 integration suite. This module pins the *contract* between the probe
 and the rest of the system: the KeyboardTrap shape, the dedupe hash,
-and the to_repo_kwargs() round-trip via upsert_keyboard_finding.
+and the to_repo_kwargs() round-trip via upsert_check_finding.
 """
 
 from __future__ import annotations
@@ -141,7 +141,7 @@ def test_to_repo_kwargs_keys_match_upsert_signature() -> None:
         html_snippet="<x/>",
     )
     kwargs = t.to_repo_kwargs()
-    sig = inspect.signature(repo.upsert_keyboard_finding)
+    sig = inspect.signature(repo.upsert_check_finding)
     # Every kwarg the dataclass produces must be acceptable to the helper.
     # The helper also takes page_id + scan_id (which the caller passes
     # separately) and has the `pipeline` param with a default — both
@@ -163,11 +163,11 @@ def test_to_repo_kwargs_keys_match_upsert_signature() -> None:
 
 
 # --------------------------------------------------------------------
-# upsert_keyboard_finding — round-trip through the real DB.
+# upsert_check_finding — round-trip through the real DB.
 # --------------------------------------------------------------------
 
 
-def test_upsert_keyboard_finding_inserts_with_pipeline_tag(
+def test_upsert_check_finding_inserts_with_pipeline_tag(
     tmp_scan_and_page: tuple[sqlite3.Connection, int, int],
 ) -> None:
     """A new keyboard finding lands with pipeline='keyboard' and criterion_sc='2.1.2'."""
@@ -179,7 +179,7 @@ def test_upsert_keyboard_finding_inserts_with_pipeline_tag(
         failure_summary="Focus stuck after 4 Tabs.",
         html_snippet="<button id='trap'>x</button>",
     )
-    fid = repo.upsert_keyboard_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
+    fid = repo.upsert_check_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
     assert fid > 0
     row = conn.execute(
         "SELECT pipeline, criterion_sc, wcag_sc, wcag_level, impact, rule_id, status "
@@ -198,7 +198,7 @@ def test_upsert_keyboard_finding_inserts_with_pipeline_tag(
     assert row["status"] == "new"
 
 
-def test_upsert_keyboard_finding_is_idempotent(
+def test_upsert_check_finding_is_idempotent(
     tmp_scan_and_page: tuple[sqlite3.Connection, int, int],
 ) -> None:
     """Re-running a probe on the same page updates, doesn't duplicate."""
@@ -210,8 +210,8 @@ def test_upsert_keyboard_finding_is_idempotent(
         failure_summary="Escape did not release focus.",
         html_snippet="<div role='dialog'>...</div>",
     )
-    a = repo.upsert_keyboard_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
-    b = repo.upsert_keyboard_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
+    a = repo.upsert_check_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
+    b = repo.upsert_check_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
     assert a == b, "second upsert should hit the same row id"
     count = conn.execute(
         "SELECT COUNT(*) AS n FROM page_a11y_findings WHERE page_id = ?",
@@ -220,7 +220,7 @@ def test_upsert_keyboard_finding_is_idempotent(
     assert count == 1
 
 
-def test_upsert_keyboard_finding_preserves_human_status(
+def test_upsert_check_finding_preserves_human_status(
     tmp_scan_and_page: tuple[sqlite3.Connection, int, int],
 ) -> None:
     """A triager who marked a trap accepted_risk shouldn't be bumped back to new."""
@@ -232,7 +232,7 @@ def test_upsert_keyboard_finding_preserves_human_status(
         failure_summary="Untitled iframe.",
         html_snippet="<iframe src='x'/>",
     )
-    fid = repo.upsert_keyboard_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
+    fid = repo.upsert_check_finding(conn, page_id=page_id, scan_id=scan_id, **t.to_repo_kwargs())
     conn.execute(
         "UPDATE page_a11y_findings SET status = 'accepted_risk' WHERE id = ?",
         (fid,),
@@ -245,7 +245,7 @@ def test_upsert_keyboard_finding_preserves_human_status(
         failure_summary="Untitled iframe (refined wording).",  # changed
         html_snippet="<iframe src='x'/>",
     )
-    repo.upsert_keyboard_finding(
+    repo.upsert_check_finding(
         conn, page_id=page_id, scan_id=scan_id, **t_refreshed.to_repo_kwargs()
     )
     row = conn.execute(

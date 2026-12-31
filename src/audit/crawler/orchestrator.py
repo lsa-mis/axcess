@@ -16,16 +16,17 @@ import functools
 import gzip
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import wraps
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 import structlog
 
-from audit import check_log
+from audit import browser_checks, check_log
 from audit.ai.model_client import Backend, ModelEndpoint, open_model_http_client
 from audit.analyzer.alfa import (
     AlfaFinding,
@@ -37,8 +38,7 @@ from audit.analyzer.alfa_states import settle as settle_alfa
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeViolation, bundled_axe_version
 from audit.analyzer.axe import Level as AxeLevel
-from audit.analyzer.focus import FocusFinding, FocusProbe
-from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
+from audit.analyzer.browser_check import CheckResult, Found, Setup
 from audit.analyzer.interaction import (
     DEFAULT_BLOCKED_LABELS,
     DEFAULT_MAX_STATE_CAPTURES,
@@ -48,11 +48,8 @@ from audit.analyzer.interaction import (
     RevealedViolation,
     StateCapture,
 )
-from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
-from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.ocr.pool import OcrPool
-from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
-from audit.analyzer.visual import VisualFinding, VisualProbe
+from audit.analyzer.page_checks import Checks, build_checks
 from audit.analyzer.vlm.base import VlmProvider
 from audit.analyzer.vlm.ollama import OllamaProvider
 from audit.analyzer.vlm.vision import OllamaVisionProvider
@@ -65,6 +62,7 @@ from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFe
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.links import discover_links
 from audit.crawler.load_problems import TryPageAgain
+from audit.crawler.page_progress import PageProgress, half_checked_pages
 from audit.crawler.rate_limit import HostLimiter
 from audit.crawler.render_detect import (
     BotCheckService,
@@ -72,7 +70,7 @@ from audit.crawler.render_detect import (
     is_js_only,
 )
 from audit.crawler.robots import RobotsChecker
-from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
+from audit.crawler.search import SearchConfig, SearchExplorer, SearchResult, search_url_allowed
 from audit.crawler.sitemap import (
     FolderQueue,
     SitemapHints,
@@ -128,8 +126,18 @@ JOB_KIND = "fetch"
 PRIVATE_AI_TIMEOUT_S = 300.0
 
 
+if TYPE_CHECKING:
+
+    class _CheckSettings:
+        """The browser checks' settings (``CheckSetting.stored``). Give them to
+        ``CrawlConfig`` with ``browser_checks.to_store`` or ``browser_checks.only``."""
+
+else:
+    _CheckSettings = browser_checks.stored_fields()
+
+
 @dataclass(frozen=True)
-class CrawlConfig:
+class CrawlConfig(_CheckSettings):
     seed_url: str
     # Where the crawl *begins*, when that differs from what defines its scope.
     #
@@ -355,48 +363,8 @@ class CrawlConfig:
     # setup for this computer's size. ``None`` keeps the per-criterion
     # picks in ``analyzer_models.yaml``.
     semantic_model: str | None = None
-    # SC 2.1.2 keyboard-exit probe. Default ON, but intentionally partial:
-    # only repeated bidirectional exit failure on the same observable element
-    # becomes a review lead. Cost is bounded (≤ max_focusable*2+4 forward
-    # presses plus a small reverse confirmation), and the page is already open
-    # in Playwright for axe. Disable with ``--skip-keyboard`` when crawl speed
-    # matters more than this evidence.
-    keyboard_probe_enabled: bool = True
+    #: The most elements the keyboard check moves through on a page.
     keyboard_probe_max_focusable: int = 50
-    # Responsive/zoom/text-spacing probe (Phase 10). Three dynamic checks
-    # on the live page: 320px reflow (SC 1.4.10), ~200% zoom text
-    # clipping (SC 1.4.4), and the WCAG text-spacing override
-    # (SC 1.4.12). The zoom-lock viewport-meta check is deliberately NOT
-    # here, axe's `meta-viewport` rule already covers it. ~1-2s per
-    # page; disable with ``--skip-responsive``.
-    responsive_checks_enabled: bool = True
-    # SC 2.4.11 Focus Not Obscured, live-page focus probe. Deterministic
-    # (focuses each element, checks for a sticky/fixed overlay over its
-    # centre); no model. Default on; disable with ``--skip-focus``.
-    focus_checks_enabled: bool = True
-    # Page code check: deterministic questions about the rendered page code
-    # that axe-core does not ask (a field named only by its placeholder, a
-    # label tied to no field, a title that repeats the text, text styled as
-    # a heading). Reads the page right after axe and changes nothing; no
-    # model. Default on; disable with ``--skip-markup``.
-    markup_checks_enabled: bool = True
-    # SC 3.3.1 Error Identification, form error check. Presses each form's
-    # submit control once, empty, inside the network guard, and reports a
-    # form that detects an error without describing it in text. Off by
-    # default until it is validated on real forms
-    # (docs/internal/form-error-check.md); public scans only.
-    form_error_checks_enabled: bool = False
-    # Let that check send a form to the site when every field it can see is
-    # empty, and judge the page the site sends back. Off unless the person
-    # starting the scan chose it; public scans only. Without it, a form the
-    # site checks only on its server is "not checked".
-    form_send_empty_forms: bool = False
-    # SC 1.3.2 Meaningful Sequence, visual (VLM) probe. Screenshots the page
-    # and asks a local vision model whether the visual reading order matches
-    # the DOM order. Needs Ollama + a vision model; no-ops cleanly without
-    # one. One VLM call per page, so it respects the same vlm_enabled gate.
-    # Default on; disable with ``--skip-visual``.
-    visual_checks_enabled: bool = True
     # Interaction probe. Clicks the page's controls and re-runs axe on
     # each state a click reveals, so defects inside closed menus,
     # unopened dialogs, and unswitched tabs become visible. Findings
@@ -555,18 +523,10 @@ class CrawlSummary:
     alfa_cant_tell_total: int = 0
     # Page states a click opened that Alfa checked in the crawler's tab.
     alfa_states_checked: int = 0
-    keyboard_pages_probed: int = 0
-    keyboard_traps_total: int = 0
-    responsive_pages_probed: int = 0
-    responsive_findings_total: int = 0
-    focus_pages_checked: int = 0
-    focus_findings_total: int = 0
-    markup_pages_checked: int = 0
-    markup_findings_total: int = 0
-    form_error_findings_total: int = 0
-    motion_pages_checked: int = 0
-    reading_order_pages_checked: int = 0
-    visual_findings_total: int = 0
+    # Per browser check, by its key: its counts (``CheckResult``: the pages it gave
+    # an answer on, the forms it pressed) and how many occurrences it found.
+    check_counts: dict[str, Counter[str]] = field(default_factory=dict)
+    check_findings: Counter[str] = field(default_factory=Counter)
     interaction_pages_probed: int = 0
     # DOM states reached across the scan: clicks that changed the page.
     interaction_states_total: int = 0
@@ -768,7 +728,6 @@ async def run_crawl(
     axe_analyzer = checks.axe_analyzer
     alfa_worker = checks.alfa_worker
     interaction_probe = checks.interaction_probe
-    visual_probe = checks.visual_probe
     js_holder: _LazyJs | None = None
     if js_fetcher is not None or config.js_enabled:
         js_holder = _LazyJs(
@@ -838,6 +797,7 @@ async def run_crawl(
         ),
         connection=connection,
         bot_check_pause=bot_check_pause,
+        check_settings=_check_settings(config),
     )
     _log_check_plan(
         config,
@@ -846,7 +806,7 @@ async def run_crawl(
         interaction=interaction_probe is not None,
         ocr=ocr_config is not None,
         vlm=vlm_config is not None,
-        reading_order=visual_probe is not None and visual_probe.provider is not None,
+        reading_order=checks.reading_order,
         semantic=bool(semantic_analyzers),
         documents=ctx.linked_files is not None,
     )
@@ -1137,15 +1097,15 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
     if isinstance(stored, dict):
         for used in ("google_sign_in", "start_address_sign_in"):
             new[used] = new[used] or stored.get(used) is True
-        # A report begun before migration 0058 has pages its focus and motion
-        # counts leave out, so it goes on without this mark: "Not recorded",
-        # never the count of its later pages alone.
-        mark = "focus_visual_coverage_version"
-        if (
-            mark not in stored
-            and conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone()
-        ):
-            del new[mark]
+        # A report begun before a check's pages were counted has pages that its count
+        # leaves out, so it goes on without the check's mark: "Not recorded", never
+        # the count of its later pages alone.
+        if conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone():
+            # So does one whose earlier pages counted where a check was only tried.
+            for check in browser_checks.every().values():
+                for mark in (check.counted_since, check.counted_tries_until):
+                    if mark is not None and mark not in stored:
+                        new.pop(mark, None)
     return json.dumps(new, sort_keys=True)
 
 
@@ -1253,24 +1213,27 @@ def config_json_for_scan(config: CrawlConfig) -> str:
                 config.alfa_enabled and config.js_enabled and config.capture_screenshots
             ),
             "semantic_enabled": config.semantic_enabled,
-            "keyboard_probe_enabled": config.keyboard_probe_enabled,
-            "responsive_checks_enabled": config.responsive_checks_enabled,
-            "focus_checks_enabled": config.focus_checks_enabled,
-            "markup_checks_enabled": config.markup_checks_enabled,
-            "form_error_checks_enabled": config.form_error_checks_enabled,
-            "form_send_empty_forms": config.form_send_empty_forms,
-            "visual_checks_enabled": config.visual_checks_enabled,
+            **{
+                setting.stored: getattr(config, setting.stored)
+                for setting in browser_checks.every_setting()
+            },
             "interaction_checks_enabled": config.interaction_checks_enabled,
             # 1: scan-level probed/states counters are persisted.
             # 2: adds the per-page scan_interaction_runs ledger, so a
             # report may state controls operated and the bounds hit.
-            "interaction_coverage_version": 2,
+            # 3: the other checks run in page states too
+            # (``analyzer.state_checks``), not only axe and Alfa.
+            "interaction_coverage_version": 3,
             # 1: the form error check's scan counts are kept (migration 0036),
             # so a zero is a count, not a missing record.
             "form_check_coverage_version": 1,
             # 1: the same for the focus check and the Motion and reading-order
             # check (migration 0058).
             "focus_visual_coverage_version": 1,
+            # 1: a page where a browser check failed or ran out of time is not in the
+            # check's count (the developer's decision, 2026-12-25). Before, the keyboard,
+            # zoom and layout, page code and form error checks counted it.
+            "counts_answers_version": 1,
             "interaction_safety_version": 1,
             "interaction_max_clicks": config.interaction_max_clicks,
             "interaction_max_repeated": config.interaction_max_repeated,
@@ -1312,6 +1275,39 @@ def config_json_for_scan(config: CrawlConfig) -> str:
 
 # Backwards-compatible private alias (existing call sites/tests).
 _config_json = config_json_for_scan
+
+#: What a continued scan can change that no check looks at: how much the scan visits,
+#: and how fast.
+_NO_CHECKS_SETTINGS = frozenset(
+    {
+        "alfa_concurrency",
+        "alfa_timeout_s",
+        "browser_headless",
+        "browser_minimized",
+        "concurrency_per_host",
+        "excluded_scopes",
+        "google_sign_in",
+        "ignore_robots",
+        "linked_files_enabled",
+        "max_depth",
+        "max_documents",
+        "max_pages",
+        "read_sitemaps",
+        "rps",
+        "start_address_sign_in",
+        "start_url",
+        "workers",
+    }
+)
+
+
+def _check_settings(config: CrawlConfig) -> str:
+    """The settings that decide what a page's checks find."""
+    stored = json.loads(config_json_for_scan(config))
+    return json.dumps(
+        {key: value for key, value in stored.items() if key not in _NO_CHECKS_SETTINGS},
+        sort_keys=True,
+    )
 
 
 def _linked_files_on(config: CrawlConfig) -> bool:
@@ -1396,6 +1392,29 @@ def retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
         ],
     )
     return retried
+
+
+def queue_half_checked_pages(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Queue the pages a scan stopped in the middle of, for Continue scan.
+
+    They are in the report, so they are not among the pages it missed, and Stop took
+    them out of the queue. What was done on them is not done again
+    (``audit.crawler.page_progress``). Returns how many were queued.
+    """
+    queued = 0
+    for url in half_checked_pages(conn, scan_id):
+        known = crawl_coverage.get_known(conn, scan_id=scan_id, url=url)
+        key = _dedupe_key(scan_id, url)
+        job = queue.enqueue(
+            conn,
+            JOB_KIND,
+            {"url": url, "depth": known.min_depth if known else 0, "scan_id": scan_id},
+            dedupe_key=key,
+        )
+        queued += 1 if job is not None else queue.retry_completed(conn, [key])
+    if queued:
+        log.info("crawl.half_checked_pages_queued", scan_id=scan_id, count=queued)
+    return queued
 
 
 def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
@@ -1489,12 +1508,9 @@ class PageChecks:
     axe_analyzer: AxeAnalyzer | None
     axe_level: AxeLevel
     wcag_version: WcagVersion
-    keyboard_probe: KeyboardProbe | None
-    responsive_probe: ResponsiveProbe | None
-    focus_probe: FocusProbe | None
-    markup_probe: MarkupProbe | None
-    form_error_probe: ErrorIdentificationProbe | None
-    visual_probe: VisualProbe | None
+    checks: Checks
+    #: The motion check has a model for its reading-order part.
+    reading_order: bool
     interaction_probe: InteractionProbe | None
     search_explorer: SearchExplorer | None
     alfa_worker: AlfaWorker | None
@@ -1511,12 +1527,7 @@ class PageChecks:
             "axe_analyzer": self.axe_analyzer,
             "axe_level": self.axe_level,
             "wcag_version": self.wcag_version,
-            "keyboard_probe": self.keyboard_probe,
-            "responsive_probe": self.responsive_probe,
-            "focus_probe": self.focus_probe,
-            "markup_probe": self.markup_probe,
-            "form_error_probe": self.form_error_probe,
-            "visual_probe": self.visual_probe,
+            "checks": self.checks,
             "interaction_probe": self.interaction_probe,
             "search_explorer": self.search_explorer,
             "alfa_worker": self.alfa_worker,
@@ -1576,42 +1587,13 @@ async def build_page_checks(
                 processes=config.workers,
                 private=private,
             )
-    # Browser checks, default on unless noted. Each is built once per crawl
-    # and reused across all pages; they hold no state between pages.
-    keyboard_probe = (
-        KeyboardProbe(
-            max_focusable=config.keyboard_probe_max_focusable,
-            suppress_diagnostics=private,
-        )
-        if config.keyboard_probe_enabled
-        else None
-    )
-    # SC 1.4.4/1.4.10/1.4.12 zoom, reflow and text spacing.
-    responsive_probe = (
-        ResponsiveProbe(suppress_diagnostics=private) if config.responsive_checks_enabled else None
-    )
-    # SC 2.4.11 focus not obscured.
-    focus_probe = FocusProbe(suppress_diagnostics=private) if config.focus_checks_enabled else None
-    # Page code check: read-only.
-    markup_probe = (
-        MarkupProbe(suppress_diagnostics=private) if config.markup_checks_enabled else None
-    )
-    # SC 3.3.1 form error check, off by default. One per crawl, so a form
-    # repeated on every page (a footer sign-up) is checked once.
-    form_error_probe = (
-        ErrorIdentificationProbe(send_empty=config.form_send_empty_forms, private=private)
-        if config.form_error_checks_enabled
-        else None
-    )
-    # Visual pipeline probe. SC 2.2.2 (motion) is deterministic and always
-    # runs; SC 1.3.2 (meaningful sequence) needs a vision model, so we attach
-    # the provider only when one is reachable (else that check no-ops).
-    visual_probe: VisualProbe | None = None
-    if config.visual_checks_enabled:
-        vision_provider = None
-        if config.vlm_enabled:
-            vision_provider = await build_vision_provider(config, model_client)
-        visual_probe = VisualProbe(provider=vision_provider)
+    # The browser checks the scan's settings turn on (``page_checks.CHECKS``). The
+    # motion check's reading-order part needs a vision model; without one that is
+    # reachable, that part does nothing.
+    vision = None
+    if config.vlm_enabled and browser_checks.uses_vision_model(config):
+        vision = await build_vision_provider(config, model_client)
+    checks = build_checks(Setup(config, private=private, vision=vision))
     # Click-Through: runs with axe, with Alfa in the crawler's tab, or both;
     # each state a click opens is checked by whichever rule check tools the
     # scan runs. Shares the crawl's one AxeAnalyzer.
@@ -1662,12 +1644,8 @@ async def build_page_checks(
         axe_analyzer=axe_analyzer,
         axe_level=axe_level,
         wcag_version=config.wcag_version,
-        keyboard_probe=keyboard_probe,
-        responsive_probe=responsive_probe,
-        focus_probe=focus_probe,
-        markup_probe=markup_probe,
-        form_error_probe=form_error_probe,
-        visual_probe=visual_probe,
+        checks=checks,
+        reading_order=vision is not None,
         interaction_probe=interaction_probe,
         search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker, signed_in=private),
         alfa_worker=alfa_worker,
@@ -1923,6 +1901,9 @@ class _WorkerContext:
     # Holds the workers while a person passes a bot check; None in a scan
     # with no window (``audit.crawler.bot_check_pause``).
     bot_check_pause: BotCheckPause | None = None
+    # The settings the page checks run with (``_check_settings``): what is done on a
+    # page counts only for the same ones (``PageProgress.same_page``).
+    check_settings: str = ""
 
 
 async def _build_vlm(
@@ -2104,10 +2085,20 @@ async def _worker(ctx: _WorkerContext) -> None:
             continue
         ctx.in_flight += 1
         ctx.unfetched.add(job.id)
+        progress = PageProgress(
+            ctx.conn,
+            scan_id=ctx.scan_id,
+            url=str(job.payload["url"]),
+            settings=ctx.check_settings,
+            private=ctx.config.browser_only,
+        )
         try:
             with live_progress.page(ctx.scan_id, str(job.payload["url"]), _tracked_checks(ctx)):
-                await _process_job(ctx, job)
-            queue.complete(ctx.conn, job.id)
+                finished = await _process_job(ctx, job, progress)
+            with write_batch(ctx.conn, immediate=True):
+                queue.complete(ctx.conn, job.id)
+                if finished:
+                    progress.finish()
         except TryPageAgain as again:
             # The page did not load and has tries left (load_problems). It
             # goes back in the queue to wait, the try counted, and this
@@ -2159,6 +2150,7 @@ async def _worker(ctx: _WorkerContext) -> None:
                         depth=int(job.payload.get("depth") or 0),
                     )
         finally:
+            progress.close()
             ctx.in_flight -= 1
             ctx.unfetched.discard(job.id)
 
@@ -2184,25 +2176,11 @@ def _tracked_checks(ctx: _WorkerContext) -> list[str]:
     if ctx.js is not None:
         if config.axe_enabled:
             checks.append("axe")
-        if config.markup_checks_enabled:
-            checks.append("markup")
-        if config.keyboard_probe_enabled:
-            checks.append("keyboard")
-        # The focus, motion and reading-order, and form error checks run in
-        # the page's browser like the others, and each marks its cell
-        # (js_fetcher). Untracked until 2026-11-30, they ran with no cell
-        # reading "Checking", so a page in one of them looked finished but
-        # for the document check (report 96).
-        if config.focus_checks_enabled:
-            checks.append("focus")
-        if config.visual_checks_enabled:
-            checks.append("visual")
-        if config.responsive_checks_enabled:
-            checks.append("responsive")
+        # Every one of them, also the slow ones: with no cell that reads "Checking",
+        # a page in one of them looked finished (report 96, 2026-11-30).
+        checks += _checks_on(config)
         if config.interaction_checks_enabled and (config.axe_enabled or config.alfa_enabled):
             checks.append("interaction")
-        if config.form_error_checks_enabled:
-            checks.append("forms")
         if config.alfa_enabled:
             checks.append("alfa")
     # Reading text in images runs with OCR alone; it needed the vision model
@@ -2274,13 +2252,8 @@ def _log_check_plan(
                 "Click-Through or site search opens."
             ),
         )
-    for check, enabled in (
-        ("markup", config.markup_checks_enabled),
-        ("keyboard", config.keyboard_probe_enabled),
-        ("focus", config.focus_checks_enabled),
-        ("responsive", config.responsive_checks_enabled),
-        ("forms", config.form_error_checks_enabled),
-    ):
+    for check, facts in browser_checks.every().items():
+        enabled = getattr(config, facts.setting)
         if not enabled:
             off(check)
         elif not browser:
@@ -2298,19 +2271,13 @@ def _log_check_plan(
         )
     else:
         runs.append("interaction")
-    if not config.visual_checks_enabled:
-        off("visual")
-    elif not browser:
-        broken("visual", no_browser)
-    else:
-        runs.append("visual")
-        if not reading_order:
-            broken(
-                "visual",
-                "The visual reading order part needs the vision model, which is turned off "
-                "or not reachable; the motion part still runs.",
-                part="reading_order",
-            )
+    if "visual" in runs and not reading_order:
+        broken(
+            "visual",
+            "The visual reading order part needs the vision model, which is turned off "
+            "or not reachable; the motion part still runs.",
+            part="reading_order",
+        )
     if not config.image_extraction_enabled:
         off("image")
     else:
@@ -2345,36 +2312,19 @@ def _log_check_plan(
     log.info("check.plan", runs=runs, protected_context=protected or None)
 
 
-# Checks that need the page open in the crawler's browser, by report key.
-_BROWSER_CHECKS = (
-    "axe",
-    "alfa",
-    "markup",
-    "keyboard",
-    "focus",
-    "responsive",
-    "visual",
-    "forms",
-    "interaction",
-)
+def _checks_on(config: CrawlConfig) -> list[str]:
+    """The browser checks of ``audit.browser_checks`` that this scan runs."""
+    return [key for key in browser_checks.KEYS if browser_checks.is_on(key, config)]
 
 
 def _browser_checks_on(ctx: _WorkerContext) -> list[str]:
-    """The browser checks this scan runs, by report key."""
+    """Every check this scan runs that needs the page open in the crawler's browser."""
     config = ctx.config
-    on = {
-        "axe": config.axe_enabled,
-        "alfa": config.alfa_enabled,
-        "markup": config.markup_checks_enabled,
-        "keyboard": config.keyboard_probe_enabled,
-        "focus": config.focus_checks_enabled,
-        "responsive": config.responsive_checks_enabled,
-        "visual": config.visual_checks_enabled,
-        "forms": config.form_error_checks_enabled,
-        "interaction": config.interaction_checks_enabled
-        and (config.axe_enabled or config.alfa_enabled),
-    }
-    return [check for check in _BROWSER_CHECKS if on[check]]
+    rule_checks = [
+        key for key, on in (("axe", config.axe_enabled), ("alfa", config.alfa_enabled)) if on
+    ]
+    clicks = config.interaction_checks_enabled and rule_checks
+    return [*rule_checks, *_checks_on(config), *(["interaction"] if clicks else [])]
 
 
 def _log_page_checks_not_run(
@@ -2468,7 +2418,13 @@ def _page_limit_reached(ctx: _WorkerContext, *, taken: int = 0) -> bool:
     return limit is not None and ctx.summary.pages_fetched + taken >= limit
 
 
-async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
+async def _process_job(ctx: _WorkerContext, job: queue.Job, progress: PageProgress) -> bool:
+    """Visit one page, run its checks and save them. ``progress`` holds what an earlier
+    visit got done, which is not done again.
+
+    True when nothing is left to do on the page. False for one that was not checked: it
+    was left out, or it did not load, and what is known of it is kept.
+    """
     url: str = job.payload["url"]
     depth: int = int(job.payload["depth"])
 
@@ -2478,7 +2434,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if not url_policy.is_in_scope(url, ctx.scope, allow_subdomains=ctx.config.allow_subdomains):
         ctx.summary.pages_skipped_scope += 1
         log.info("crawl.skipped", url=url, reason="out_of_scope")
-        return
+        return False
 
     # Re-checked here as well as at enqueue, for the same reason scope is:
     # a job may have been queued before the operator added a pattern, and a
@@ -2491,7 +2447,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         crawl_coverage.set_outcome(
             ctx.conn, scan_id=ctx.scan_id, url=url, outcome="blocked", depth=depth
         )
-        return
+        return False
 
     if not ctx.config.ignore_robots and not await ctx.robots.allowed(url):
         ctx.summary.pages_skipped_robots += 1
@@ -2499,12 +2455,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         crawl_coverage.set_outcome(
             ctx.conn, scan_id=ctx.scan_id, url=url, outcome="blocked", depth=depth
         )
-        return
+        return False
 
     duplicate_of = _known_duplicate(ctx, url)
     if duplicate_of is not None:
         _skip_duplicate(ctx, url, duplicate_of, depth=depth, fetched=False)
-        return
+        return True
 
     # Logged before the fetch, not after, so the order pages are *visited* is
     # recoverable even when a later one fails or the process dies.
@@ -2523,14 +2479,14 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # politeness and cost about a second per page on a local target,
         # which is a separate decision from fetching each page once.
         try:
-            result = await (await ctx.js.get()).fetch(url)
+            result = await (await ctx.js.get()).fetch(url, progress=progress)
             render_mode = "js"
         except FetchError as exc:
             # A closed browser fails every page: stop the crawl (_worker)
             # rather than save this one without its browser checks.
             if ctx.js.browser_closed:
                 raise
-            _try_in_another_tab(job, exc)
+            _try_in_another_tab(job, exc, progress)
             # Nor fall back when the site cannot be reached at all: the
             # page waits for the connection instead (_worker).
             await ctx.connection.check_after_failure()
@@ -2545,8 +2501,16 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 except FetchError as static_exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
-                    _no_answer(ctx, job, url, static_exc, render_mode="static", depth=depth)
-                    return
+                    _no_answer(
+                        ctx,
+                        job,
+                        url,
+                        static_exc,
+                        render_mode="static",
+                        depth=depth,
+                        progress=progress,
+                    )
+                    return False
             render_mode = "static"
     else:
         async with ctx.limiter.throttle(url):
@@ -2556,14 +2520,16 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         "Browser-only crawling requires an injected browser fetcher."
                     )
                 try:
-                    result = await (await ctx.js.get()).fetch(url, pace=ctx.limiter.pace)
+                    result = await (await ctx.js.get()).fetch(
+                        url, pace=ctx.limiter.pace, progress=progress
+                    )
                     render_mode = "js"
                 except FetchError as exc:
                     # A closed browser is not this page failing (_worker),
                     # and neither is a site that cannot be reached at all.
                     if ctx.js.browser_closed:
                         raise
-                    _try_in_another_tab(job, exc)
+                    _try_in_another_tab(job, exc, progress)
                     await ctx.connection.check_after_failure()
                     # The class only, never the message or the URL. A protected
                     # target's address and a failure string can both carry session
@@ -2578,16 +2544,18 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         protected_context=True,
                         error_type=type(exc).__name__,
                     )
-                    _no_answer(ctx, job, url, exc, render_mode="js", depth=depth)
-                    return
+                    _no_answer(ctx, job, url, exc, render_mode="js", depth=depth, progress=progress)
+                    return False
             else:
                 try:
                     result = await ctx.static.fetch(url)
                 except FetchError as exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
-                    _no_answer(ctx, job, url, exc, render_mode="static", depth=depth)
-                    return
+                    _no_answer(
+                        ctx, job, url, exc, render_mode="static", depth=depth, progress=progress
+                    )
+                    return False
                 render_mode = "static"
 
     # The server's copy of a page goes into UTF-8 before anything reads it. A
@@ -2601,7 +2569,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if render_mode != "js" and ctx.js is not None and _should_escalate_to_js(ctx, result):
         try:
             js_fetcher = await ctx.js.get()
-            result = await js_fetcher.fetch(url, pace=ctx.limiter.pace)
+            result = await js_fetcher.fetch(url, pace=ctx.limiter.pace, progress=progress)
             render_mode = "js"
         except FetchError as exc:
             # A closed browser is not this page failing (_worker). Nor is a
@@ -2609,7 +2577,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # is checked again, with its browser checks, once it answers.
             if ctx.js.browser_closed:
                 raise
-            _try_in_another_tab(job, exc)
+            _try_in_another_tab(job, exc, progress)
             await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
@@ -2629,18 +2597,26 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     duplicate_of = _fetched_duplicate(ctx, url, result)
     if duplicate_of is not None:
         _skip_duplicate(ctx, url, duplicate_of, depth=depth, fetched=True)
-        return
+        return True
 
-    page_id = _record_page(
-        ctx,
-        url,
-        status_code=result.status_code,
-        result=result,
-        render_mode=render_mode,
-        problem=problem,
-        bot_check=bot_check,
-        depth=depth,
-    )
+    with write_batch(ctx.conn, immediate=True):
+        page_id = _record_page(
+            ctx,
+            url,
+            status_code=result.status_code,
+            result=result,
+            render_mode=render_mode,
+            problem=problem,
+            bot_check=bot_check,
+            depth=depth,
+            progress=progress,
+        )
+    if progress.saved("browser") and result.is_ok:
+        # What is left reads the page's copy in the report, which the rest is about.
+        # The page may have changed since.
+        copy = repo.page_copy(ctx.conn, page_id) if page_id is not None else None
+        if copy is not None:
+            result = replace(result, body=gzip.decompress(copy), sent=None)
     ctx.summary.pages_fetched += 1
     # The site answered, so a later failure may mean the connection is lost.
     await ctx.connection.page_loaded()
@@ -2649,16 +2625,9 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         ctx, url, result, render_mode=render_mode, browser_failure=browser_failure
     )
     if result.search_result is not None and page_id is not None:
-        repo.record_search_run(
-            ctx.conn, scan_id=ctx.scan_id, page_id=page_id, outcome=result.search_result.outcome
-        )
-        _persist_interaction(
-            ctx,
-            page_id=page_id,
-            findings=result.search_result.findings,
-            states=0,
-            screenshots={},
-            count_page=False,
+        progress.save_once(
+            "search",
+            functools.partial(_persist_search, ctx, page_id=page_id, search=result.search_result),
         )
     # A linked file the crawler fetched itself: an in-scope PDF or Office
     # file, or an address with no extension that answered with a file's
@@ -2703,6 +2672,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         and result.is_html
         and result.is_ok
         and page_id is not None
+        and not progress.saved("image")
     ):
         try:
             # Inside the ``try``: an error must leave this block, or the
@@ -2718,6 +2688,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     ocr=ctx.ocr,
                     vlm=ctx.vlm,
                 )
+            # Not when an image could not be read: a next visit tries it again. Each
+            # picture is saved once, however often it is read.
+            if not (extraction.errors or extraction.vlm_errors):
+                progress.mark_saved("image")
         except Exception as exc:
             # Costs the page its images and nothing else, like any other
             # check that fails on a page. Until 2026-12-24 the error went on
@@ -2746,166 +2720,22 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     # default, but axe, keyboard, responsive, focus, Alfa, and semantic work
     # must still be retained for every successfully rendered HTML page.
     if result.is_html and result.is_ok and page_id is not None:
-        # Persist axe-core violations attached by JsFetcher. Static fetches
-        # never carry violations (axe needs a browser); we count an axe-page
-        # only when violations is a real attached tuple, even an empty one
-        # , that distinguishes "we scanned and found nothing" from "we
-        # never scanned this page." JsFetcher always returns a tuple after
-        # a successful axe run, so the proxy here is `render_mode == "js"`
-        # AND axe was on.
-        # A page axe failed on (result.axe_checked is False) is not counted
-        # as checked: an empty result there is not "nothing found". The
-        # fetcher logged the reason.
-        if render_mode == "js" and ctx.config.axe_enabled and result.axe_checked is not False:
-            _persist_axe(
-                ctx,
-                page_id=page_id,
-                violations=result.axe_violations,
-                screenshots=result.screenshots,
-            )
-
-        # Alfa is a distinct ACT-rule engine, not an axe wrapper. A page
-        # opened in the crawler's browser was snapshotted in that tab, at
-        # load and in each state Click-Through opened, like axe
-        # (``result.alfa_checks``); those checks finish here. A page read
-        # without a browser gets no Alfa check, as it gets no axe check
-        # (``_log_page_checks_not_run`` names both). Until 2026-12-07 Alfa
-        # opened its own browser for such a page: a second copy of the page,
-        # checked by one rule tool and not the other (the developer's
-        # choice: Alfa uses the scan browser, like everything else).
-        # States Alfa first saw an occurrence in: their tentative captures
-        # are kept with the page's states below, so the inspector can show
-        # an occurrence only Alfa found in the state it exists in.
-        alfa_state_keys: set[str] = set()
+        # Alfa's checks of the page finish here; the rest was over with the visit.
+        alfa_outcome: AlfaPageOutcome | None = None
         if result.alfa_checks is not None:
             with live_progress.check("alfa"):
                 alfa_outcome = await settle_alfa(result.alfa_checks)
-            alfa_state_keys = {item.state_key for item in alfa_outcome.revealed if item.state_key}
-            _persist_alfa_outcome(
+        progress.save_once(
+            "browser",
+            functools.partial(
+                _persist_browser_checks,
                 ctx,
                 page_id=page_id,
-                url=result.url,
-                outcome=alfa_outcome,
-                screenshots=result.screenshots,
-            )
-
-        # SC 2.1.2 keyboard-trap probe. Only runs when the page was
-        # JS-rendered (the probe needs a live page; static fetches
-        # have no FetchResult.keyboard_traps populated). On by default;
-        # ``--skip-keyboard`` disables. Persist via the dedicated
-        # keyboard helper so the row is tagged ``pipeline='keyboard'``.
-        if render_mode == "js" and ctx.config.keyboard_probe_enabled:
-            _persist_keyboard(
-                ctx,
-                page_id=page_id,
-                traps=result.keyboard_traps,
-                screenshots=result.screenshots,
-            )
-
-        # Responsive/zoom/text-spacing probe (SC 1.4.4/1.4.10/1.4.12).
-        # Same gating shape as the keyboard probe; rows are tagged
-        # ``pipeline='responsive'``.
-        if render_mode == "js" and ctx.config.responsive_checks_enabled:
-            _persist_responsive(
-                ctx,
-                page_id=page_id,
-                findings=result.responsive_findings,
-                screenshots=result.screenshots,
-            )
-
-        # SC 2.4.11 focus-obscured probe. Same gating; rows tagged
-        # ``pipeline='focus'``.
-        if render_mode == "js" and ctx.config.focus_checks_enabled:
-            _persist_focus(
-                ctx,
-                page_id=page_id,
-                findings=result.focus_findings,
-                screenshots=result.screenshots,
-                ran=result.focus_check_ran,
-            )
-
-        # Page code check. Rows tagged ``pipeline='markup'``; the page is
-        # counted only when the check ran on it.
-        if render_mode == "js" and ctx.config.markup_checks_enabled and result.markup_check_ran:
-            _persist_markup(
-                ctx,
-                page_id=page_id,
-                findings=result.markup_findings,
-                screenshots=result.screenshots,
-            )
-
-        # SC 3.3.1 form error check. Rows tagged ``pipeline='forms'``.
-        if render_mode == "js" and ctx.config.form_error_checks_enabled:
-            _persist_form_errors(
-                ctx,
-                page_id=page_id,
-                findings=result.form_findings,
-                screenshots=result.form_screenshots,
-                ran=result.form_check_ran,
-                outcomes=result.form_outcomes,
-            )
-
-        # SC 1.3.2 visual probe. Rows tagged ``pipeline='visual'``.
-        if render_mode == "js" and ctx.config.visual_checks_enabled:
-            _persist_visual(
-                ctx,
-                page_id=page_id,
-                findings=result.visual_findings,
-                screenshots=result.screenshots,
-                motion_ran=result.motion_check_ran,
-                reading_order_ran=result.reading_order_check_ran,
-            )
-
-        # Interaction probe. Unlike the probes above these are NOT tagged
-        # with their own pipeline: what the probe found is an axe
-        # violation, so it goes down the ordinary axe path and inherits
-        # its (page_id, rule_id, target_hash) dedupe. All that is added is
-        # ``revealed_by``.
-        if (
-            render_mode == "js"
-            and ctx.config.interaction_checks_enabled
-            and result.interaction_evaluated
-        ):
-            _persist_interaction(
-                ctx,
-                page_id=page_id,
-                findings=result.interaction_findings,
-                states=result.interaction_states,
-                screenshots=result.screenshots,
-                # A tuple, never None: this pass owns the page's states, and an
-                # empty one legitimately means it captured none this time.
-                captures=_states_to_keep(
-                    result.interaction_captures,
-                    result.interaction_tentative_captures,
-                    alfa_state_keys,
-                ),
-            )
-            # The per-page ledger is written even when the sweep produced no
-            # findings: "37 of 52 controls operated, stopped by the click
-            # budget" is the part of an exploratory pass a reader has to be
-            # able to check, and a clean page would otherwise record nothing.
-            try:
-                repo.record_interaction_run(
-                    ctx.conn,
-                    scan_id=ctx.scan_id,
-                    page_id=page_id,
-                    controls_found=result.interaction_controls,
-                    clicks_attempted=result.interaction_clicks_attempted,
-                    clicks_succeeded=result.interaction_clicks_succeeded,
-                    controls_operated=result.interaction_controls_operated,
-                    states=result.interaction_states,
-                    blocked_controls=result.interaction_blocked_controls,
-                    limits=result.interaction_limits,
-                    dialogs_opened=result.interaction_dialogs_opened,
-                    dialogs_stuck=result.interaction_dialogs_stuck,
-                    detail=result.interaction_detail,
-                )
-            except (sqlite3.Error, ValueError) as exc:
-                log.warning(
-                    "interaction.coverage_persist_failed",
-                    page_id=page_id,
-                    error=str(exc),
-                )
+                result=result,
+                render_mode=render_mode,
+                alfa_outcome=alfa_outcome,
+            ),
+        )
 
         # Phase 9+: per-criterion semantic analyzers. Works on both
         # static and JS-rendered fetches because the first wave is
@@ -2914,10 +2744,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # ``render_mode == 'js'`` themselves before running.
         if ctx.semantic_analyzers:
             with live_progress.check("semantic"):
-                await _run_semantic(ctx, page_id=page_id, result=result)
+                await _run_semantic(ctx, page_id=page_id, result=result, progress=progress)
 
     if not result.is_html or not result.is_ok:
-        return
+        return False
     # Before the depth and page limits: a page at the last depth still links
     # to files, and its files are checked even though its pages are not.
     if ctx.linked_files is not None and page_id is not None:
@@ -2956,6 +2786,127 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         taken = ctx.sitemap_folders.add_hints(sitemap_hints(result.url, result.body))
         # Kept, so a continued run reads what this one does not get to.
         sitemap_places.record(ctx.conn, ctx.scan_id, taken)
+    return True
+
+
+def _persist_browser_checks(
+    ctx: _WorkerContext,
+    *,
+    page_id: int,
+    result: FetchResult,
+    render_mode: str,
+    alfa_outcome: AlfaPageOutcome | None,
+) -> None:
+    """Put in the report all that the browser's checks found on one page.
+
+    All of it in one transaction (``PageProgress.save_once``), so a scan that stops
+    here has none of the page or the whole of it, and counts it once.
+    """
+    # Persist axe-core violations attached by JsFetcher. Static fetches
+    # never carry violations (axe needs a browser); we count an axe-page
+    # only when violations is a real attached tuple, even an empty one
+    # , that distinguishes "we scanned and found nothing" from "we
+    # never scanned this page." JsFetcher always returns a tuple after
+    # a successful axe run, so the proxy here is `render_mode == "js"`
+    # AND axe was on.
+    # A page axe failed on (result.axe_checked is False) is not counted
+    # as checked: an empty result there is not "nothing found". The
+    # fetcher logged the reason.
+    if render_mode == "js" and ctx.config.axe_enabled and result.axe_checked is not False:
+        _persist_axe(
+            ctx,
+            page_id=page_id,
+            violations=result.axe_violations,
+            screenshots=result.screenshots,
+        )
+
+    # Alfa is a distinct ACT-rule engine, not an axe wrapper. A page
+    # opened in the crawler's browser was snapshotted in that tab, at
+    # load and in each state Click-Through opened, like axe
+    # (``result.alfa_checks``); ``alfa_outcome`` is what they found. A page read
+    # without a browser gets no Alfa check, as it gets no axe check
+    # (``_log_page_checks_not_run`` names both). Until 2026-12-07 Alfa
+    # opened its own browser for such a page: a second copy of the page,
+    # checked by one rule tool and not the other (the developer's
+    # choice: Alfa uses the scan browser, like everything else).
+    # States Alfa first saw an occurrence in: their tentative captures
+    # are kept with the page's states below, so the inspector can show
+    # an occurrence only Alfa found in the state it exists in.
+    alfa_state_keys: set[str] = set()
+    if alfa_outcome is not None:
+        alfa_state_keys = {item.state_key for item in alfa_outcome.revealed if item.state_key}
+        _persist_alfa_outcome(
+            ctx,
+            page_id=page_id,
+            url=result.url,
+            outcome=alfa_outcome,
+            screenshots=result.screenshots,
+        )
+
+    # The browser checks (``analyzer.page_checks``), each under its own
+    # ``pipeline``. None on a page read without the browser.
+    for key, check_result in result.checks.items():
+        _persist_check(
+            ctx,
+            page_id=page_id,
+            key=key,
+            result=check_result,
+            screenshots=result.screenshots,
+        )
+
+    # Interaction probe. Unlike the checks above these are NOT tagged
+    # with their own pipeline: what the probe found is an axe
+    # violation, so it goes down the ordinary axe path and inherits
+    # its (page_id, rule_id, target_hash) dedupe. All that is added is
+    # ``revealed_by``.
+    if (
+        render_mode == "js"
+        and ctx.config.interaction_checks_enabled
+        and result.interaction_evaluated
+    ):
+        _persist_interaction(
+            ctx,
+            page_id=page_id,
+            findings=result.interaction_findings,
+            states=result.interaction_states,
+            screenshots=result.screenshots,
+            # A tuple, never None: this pass owns the page's states, and an
+            # empty one legitimately means it captured none this time.
+            captures=_states_to_keep(
+                result.interaction_captures,
+                result.interaction_tentative_captures,
+                alfa_state_keys | {item.state_key for item in result.state_findings},
+            ),
+        )
+        _persist_state_findings(
+            ctx, page_id=page_id, url=result.url, findings=result.state_findings
+        )
+        # The per-page ledger is written even when the sweep produced no
+        # findings: "37 of 52 controls operated, stopped by the click
+        # budget" is the part of an exploratory pass a reader has to be
+        # able to check, and a clean page would otherwise record nothing.
+        try:
+            repo.record_interaction_run(
+                ctx.conn,
+                scan_id=ctx.scan_id,
+                page_id=page_id,
+                controls_found=result.interaction_controls,
+                clicks_attempted=result.interaction_clicks_attempted,
+                clicks_succeeded=result.interaction_clicks_succeeded,
+                controls_operated=result.interaction_controls_operated,
+                states=result.interaction_states,
+                blocked_controls=result.interaction_blocked_controls,
+                limits=result.interaction_limits,
+                dialogs_opened=result.interaction_dialogs_opened,
+                dialogs_stuck=result.interaction_dialogs_stuck,
+                detail=result.interaction_detail,
+            )
+        except (sqlite3.Error, ValueError) as exc:
+            log.warning(
+                "interaction.coverage_persist_failed",
+                page_id=page_id,
+                error=str(exc),
+            )
 
 
 def _shortest_depth(ctx: _WorkerContext, page: _PageLinks) -> int:
@@ -3004,9 +2955,15 @@ def _record_page(
     result: FetchResult | None,
     render_mode: str,
     depth: int,
+    progress: PageProgress,
     problem: str | None = None,
     bot_check: str | None = None,
 ) -> int | None:
+    if progress.saved("browser"):
+        # The page is in the report with what the browser found on it, in a visit that
+        # stopped after that. Whatever the page is now, or if it does not load at all,
+        # its copy stays the one that those results are about.
+        return repo.page_id_of(ctx.conn, scan_id=ctx.scan_id, url=url)
     title = _extract_title(result.body) if result and result.is_html else None
     html_hash = result.html_hash if result and result.body else None
     # Persist the rendered document so the inspector can open instantly instead
@@ -3063,20 +3020,26 @@ def _record_page(
         except (sqlite3.Error, ValueError) as exc:
             # The inspector shows a note in place of each frame without them.
             log.warning("frames.persist_failed", page_id=page_id, error_type=type(exc).__name__)
+    if result is not None and result.is_html and result.is_ok:
+        # In the report, and not finished: Continue scan goes back to it.
+        progress.same_page(result.body)
+        progress.mark_saved("page")
     return page_id
 
 
-def _try_in_another_tab(job: queue.Job, exc: FetchError) -> None:
+def _try_in_another_tab(job: queue.Job, exc: FetchError, progress: PageProgress) -> None:
     """Put a page back in the queue when it lost its tab part way.
 
     Without this it was read again without a browser, so it got no browser
     checks, and at a bot check that plain answer was the check's own page: a
     person who closed one tab had its page saved as blocked, though they
     passed the check a moment later (2026-12-24). At once, not after a wait:
-    nothing is wrong with the site.
+    nothing is wrong with the site. The checks it had done are not run again
+    (``progress``), and one that lost the tab too often is left out. So a loss that
+    is a check's doing does not use up the page's own tries.
     """
     lost = isinstance(exc, TabClosedError) or (isinstance(exc, PageGivenUpError) and exc.try_again)
-    if lost and load_problems.has_tries_left(job.attempts):
+    if lost and (progress.tab_lost() or load_problems.has_tries_left(job.attempts)):
         raise TryPageAgain(0, "tab_lost")
 
 
@@ -3088,6 +3051,7 @@ def _no_answer(
     *,
     render_mode: str,
     depth: int,
+    progress: PageProgress,
 ) -> None:
     """A page that got no answer while its site could still be reached.
 
@@ -3108,6 +3072,7 @@ def _no_answer(
         render_mode=render_mode,
         problem=load_problems.problem_of_error(exc),
         depth=depth,
+        progress=progress,
     )
 
 
@@ -4219,6 +4184,86 @@ def _persist_interaction(
     )
 
 
+def _persist_search(ctx: _WorkerContext, *, page_id: int, search: SearchResult) -> None:
+    """Save the scan's one search, and what it found."""
+    repo.record_search_run(ctx.conn, scan_id=ctx.scan_id, page_id=page_id, outcome=search.outcome)
+    _persist_interaction(
+        ctx,
+        page_id=page_id,
+        findings=search.findings,
+        states=0,
+        screenshots={},
+        count_page=False,
+    )
+
+
+@_batched_writes
+def _persist_check(
+    ctx: _WorkerContext,
+    *,
+    page_id: int,
+    key: str,
+    result: CheckResult,
+    screenshots: Mapping[str, bytes],
+) -> None:
+    """Save what one browser check found on a page, and what it counted there.
+
+    A page it found nothing on counts too: "47 of 50 pages checked, 2 occurrences" says
+    more than "2 occurrences". What a check found before it failed is still saved,
+    without counting the page.
+    """
+    for item in result.found:
+        _save_found(ctx, page_id=page_id, item=item, screenshots=screenshots)
+    counts = Counter(result.answered) + Counter(result.counts)
+    ctx.summary.check_counts.setdefault(key, Counter()).update(counts)
+    try:
+        repo.add_check_counts(ctx.conn, scan_id=ctx.scan_id, check=key, counts=counts)
+    except sqlite3.Error as exc:
+        log.warning("checks.count_failed", check=key, page_id=page_id, error=str(exc))
+
+
+@_batched_writes
+def _persist_state_findings(
+    ctx: _WorkerContext, *, page_id: int, url: str, findings: tuple[Found, ...]
+) -> None:
+    """Save what the checks other than axe and Alfa found in opened page states.
+
+    Each with the click that opened its state, as Click-Through saves axe's. The
+    page counts as checked by its load alone, so no page is counted here.
+    """
+    for item in findings:
+        _save_found(ctx, page_id=page_id, item=item, screenshots={})
+    if findings:
+        log.info("state_checks.saved", **_page_fields(ctx, url), findings=len(findings))
+
+
+def _save_found(
+    ctx: _WorkerContext, *, page_id: int, item: Found, screenshots: Mapping[str, bytes]
+) -> None:
+    """Save one occurrence with its pictures: the check's own, or the page's of its element."""
+    row = item.to_repo_kwargs()
+    target = row["target_hash"]
+    try:
+        repo.upsert_check_finding(
+            ctx.conn,
+            page_id=page_id,
+            scan_id=ctx.scan_id,
+            screenshot_hash=_store_png(ctx, item.picture or screenshots.get(target), target),
+            before_screenshot_hash=_store_png(ctx, item.before_picture, target),
+            **row,
+        )
+    except sqlite3.Error as exc:
+        log.warning(
+            "checks.persist_failed",
+            check=row["pipeline"],
+            rule_id=row["rule_id"],
+            page_id=page_id,
+            error=str(exc),
+        )
+        return
+    ctx.summary.check_findings[row["pipeline"]] += 1
+
+
 @_batched_writes
 def _persist_alfa(
     ctx: _WorkerContext,
@@ -4277,12 +4322,14 @@ def _persist_alfa(
 def _states_to_keep(
     captures: tuple[StateCapture, ...],
     tentative: tuple[StateCapture, ...],
-    alfa_state_keys: set[str],
+    needed: set[str],
 ) -> tuple[StateCapture, ...]:
-    """The page states to save: axe's, plus the tentative ones Alfa needs.
+    """The page states to save: axe's, plus the tentative ones that turned out to be needed.
 
     A tentative capture was taken because Alfa was checking that state in
-    the background; it is kept only when Alfa first saw an occurrence there.
+    the background, or because other checks would come back to it
+    (``audit.analyzer.state_checks``); it is kept only when one of them first
+    saw an occurrence there.
     The rest are dropped, unsaved, so a state nothing points to is never
     stored. Axe's own capture wins when both exist for one state.
     """
@@ -4290,7 +4337,7 @@ def _states_to_keep(
     extra = tuple(
         capture
         for capture in tentative
-        if capture.state_key in alfa_state_keys and capture.state_key not in kept
+        if capture.state_key in needed and capture.state_key not in kept
     )
     return (*captures, *extra)
 
@@ -4432,239 +4479,12 @@ def _add_note_once(summary: CrawlSummary, note: str) -> None:
         summary.notes.append(note)
 
 
-@_batched_writes
-def _persist_keyboard(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    traps: tuple[KeyboardTrap, ...],
-    screenshots: Mapping[str, bytes],
-) -> None:
-    """Write keyboard-trap findings + bump the keyboard counters.
-
-    Mirrors :func:`_persist_axe`'s row-by-row insert pattern. Counts
-    every probed page (even ones that returned zero findings), because
-    the operator cares about coverage, "we probed 47 of 50 pages and
-    found 2 traps" is more useful than "we found 2 traps somewhere."
-    """
-    for t in traps:
-        try:
-            repo.upsert_keyboard_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, t.target_hash, screenshots),
-                **t.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "keyboard.persist_failed",
-                rule_id=t.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    repo.increment_scan_method_coverage(
-        ctx.conn,
-        scan_id=ctx.scan_id,
-        method="keyboard",
-    )
-    ctx.summary.keyboard_pages_probed += 1
-    ctx.summary.keyboard_traps_total += len(traps)
-
-
-@_batched_writes
-def _persist_responsive(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[ResponsiveFinding, ...],
-    screenshots: Mapping[str, bytes],
-) -> None:
-    """Write responsive-probe findings + bump the responsive counters.
-
-    Mirrors :func:`_persist_keyboard`, pages are counted even when the
-    probe found nothing, because the coverage signal ("we probed 47 of
-    50 pages") matters as much as the findings.
-    """
-    for f in findings:
-        try:
-            repo.upsert_responsive_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "responsive.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    repo.increment_scan_method_coverage(
-        ctx.conn,
-        scan_id=ctx.scan_id,
-        method="responsive",
-    )
-    ctx.summary.responsive_pages_probed += 1
-    ctx.summary.responsive_findings_total += len(findings)
-
-
-@_batched_writes
-def _persist_focus(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[FocusFinding, ...],
-    screenshots: Mapping[str, bytes],
-    ran: bool,
-) -> None:
-    """Write focus-probe findings (SC 2.4.11) and count the page (migration 0058).
-
-    The page counts only when the check gave an answer on it (``ran``), found
-    something or not. What a half-failed check found is still saved.
-    """
-    for f in findings:
-        try:
-            repo.upsert_focus_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "focus.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    if ran:
-        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="focus")
-        ctx.summary.focus_pages_checked += 1
-    ctx.summary.focus_findings_total += len(findings)
-
-
-@_batched_writes
-def _persist_markup(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[MarkupFinding, ...],
-    screenshots: Mapping[str, bytes],
-) -> None:
-    """Write page code check findings and count the page (migration 0038).
-
-    Counted even when nothing was found, so the report can say how many
-    pages the check ran on.
-    """
-    for f in findings:
-        try:
-            repo.upsert_markup_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "markup.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="markup")
-    ctx.summary.markup_pages_checked += 1
-    ctx.summary.markup_findings_total += len(findings)
-
-
-@_batched_writes
-def _persist_form_errors(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[FormFinding, ...],
-    screenshots: Mapping[str, tuple[bytes | None, bytes | None]] | None = None,
-    ran: bool = False,
-    outcomes: Mapping[str, int] | None = None,
-) -> None:
-    """Write the form error check's findings (SC 3.3.1), each with its form's
-    screenshots before and after the press when the scan took them: the
-    after picture as the finding's screenshot, the before one beside it."""
-    for f in findings:
-        before, after = (screenshots or {}).get(f.target_hash, (None, None))
-        try:
-            repo.upsert_keyboard_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_png(ctx, after, f.target_hash),
-                before_screenshot_hash=_store_png(ctx, before, f.target_hash),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning("forms.persist_failed", page_id=page_id, error=str(exc))
-    ctx.summary.form_error_findings_total += len(findings)
-    if ran:
-        counts = dict(outcomes or {})
-        skipped = counts.pop("skipped", 0)
-        try:
-            repo.record_form_check(
-                ctx.conn,
-                scan_id=ctx.scan_id,
-                pressed=sum(counts.values()),
-                skipped=skipped,
-                not_checked=counts.get("not_checked", 0),
-            )
-        except sqlite3.Error as exc:
-            log.warning("forms.count_failed", page_id=page_id, error=str(exc))
-
-
-@_batched_writes
-def _persist_visual(
-    ctx: _WorkerContext,
-    *,
-    page_id: int,
-    findings: tuple[VisualFinding, ...],
-    screenshots: Mapping[str, bytes],
-    motion_ran: bool,
-    reading_order_ran: bool,
-) -> None:
-    """Write visual (VLM) probe findings (SC 1.3.2) and count the page for each
-    part of the check that gave an answer on it, as :func:`_persist_focus` does."""
-    for f in findings:
-        try:
-            repo.upsert_visual_finding(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                screenshot_hash=_store_screenshot(ctx, f.target_hash, screenshots),
-                **f.to_repo_kwargs(),
-            )
-        except sqlite3.Error as exc:
-            log.warning(
-                "visual.persist_failed",
-                rule_id=f.rule_id,
-                page_id=page_id,
-                error=str(exc),
-            )
-    if motion_ran:
-        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="motion")
-        ctx.summary.motion_pages_checked += 1
-    if reading_order_ran:
-        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="reading_order")
-        ctx.summary.reading_order_pages_checked += 1
-    ctx.summary.visual_findings_total += len(findings)
-
-
 async def _run_semantic(
     ctx: _WorkerContext,
     *,
     page_id: int,
     result: FetchResult,
+    progress: PageProgress,
 ) -> None:
     """Run the registered semantic analyzers against this page + persist.
 
@@ -4676,6 +4496,8 @@ async def _run_semantic(
     from audit.analyzer.semantic.base import AnalysisContext
     from audit.analyzer.semantic.runner import analyze_page
 
+    if progress.saved("semantic"):
+        return
     semantic_ctx = AnalysisContext(
         body=result.body,
         page=None,  # The Playwright Page isn't currently surfaced
@@ -4684,8 +4506,11 @@ async def _run_semantic(
         # already attaches axe_violations.
         page_url=result.url,
     )
-    findings = await analyze_page(semantic_ctx, ctx.semantic_analyzers)
-    _persist_semantic(ctx, page_id=page_id, findings=findings)
+    findings = await analyze_page(semantic_ctx, ctx.semantic_analyzers, progress)
+    progress.save_once(
+        "semantic",
+        functools.partial(_persist_semantic, ctx, page_id=page_id, findings=findings),
+    )
 
 
 @_batched_writes
@@ -4724,11 +4549,7 @@ def _persist_semantic(
                 error=str(exc),
             )
     if written > 0 or ctx.semantic_analyzers:
-        repo.increment_scan_method_coverage(
-            ctx.conn,
-            scan_id=ctx.scan_id,
-            method="semantic",
-        )
+        repo.count_semantic_page(ctx.conn, scan_id=ctx.scan_id)
         ctx.summary.semantic_pages_analyzed += 1
         ctx.summary.semantic_findings_total += written
 

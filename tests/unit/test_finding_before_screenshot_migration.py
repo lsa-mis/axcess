@@ -33,7 +33,7 @@ def _finding(conn: sqlite3.Connection) -> int:
         "VALUES (?, 'https://x.test/', 'js')",
         (scan,),
     ).lastrowid
-    return repo.upsert_keyboard_finding(
+    return repo.upsert_check_finding(
         conn,
         page_id=int(page or 0),
         scan_id=int(scan or 0),

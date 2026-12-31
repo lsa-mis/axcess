@@ -5,6 +5,7 @@ from __future__ import annotations
 from structlog.testing import capture_logs
 
 from audit import check_log
+from audit.analyzer.visual import VisualProbe
 
 
 def test_a_check_that_did_not_run_says_where_and_why() -> None:
@@ -80,3 +81,21 @@ def test_url_of_never_raises() -> None:
 
     assert check_log.url_of(Broken()) is None
     assert check_log.url_of(None) is None
+
+
+async def test_a_failed_motion_check_names_no_page_in_a_sign_in_scan() -> None:
+    """It named the page until 2026-12-25; the other checks never did."""
+
+    class Broken:
+        url = "https://example.edu/person/42?token=abc"
+
+        async def evaluate(self, *_: object) -> None:
+            raise RuntimeError("at https://example.edu/person/42")
+
+    with capture_logs() as public:
+        await VisualProbe().run(Broken())  # type: ignore[arg-type]
+    with capture_logs() as private:
+        await VisualProbe(suppress_diagnostics=True).run(Broken())  # type: ignore[arg-type]
+    assert public[0]["url"] == Broken.url
+    assert private[0]["part"] == "motion"
+    assert "example.edu" not in str(private)

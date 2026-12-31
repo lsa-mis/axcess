@@ -1,0 +1,26 @@
+{
+  "label": "Zoom and layout check",
+  "counted_tries_until": "counts_answers_version",
+  "older_than_its_setting": true,
+  "counted_since": "method_coverage_version",
+  "seen_in_a_picture": true,
+  "code_kept": 240,
+  "settings": {
+    "skip_responsive": {
+      "stored_as": "responsive_checks_enabled",
+      "option": "zoom_check",
+      "default": false,
+      "help": "Check narrow screens and zoom."
+    }
+  },
+  "new_scan": {
+    "controls": [
+      {
+        "switch": "skip_responsive",
+        "label": "Check narrow screens and zoom",
+        "hint": "Finds sideways scrolling at 320 pixels wide, and text cut off at 200% zoom or with wider text spacing (WCAG 1.4.4, 1.4.10, 1.4.12). Adds 1–2 seconds per page.",
+        "why": "A page that stops people from zooming (its viewport tag) is not named: axe has a rule for it, meta-viewport."
+      }
+    ]
+  }
+}

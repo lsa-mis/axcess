@@ -10,10 +10,11 @@ import {
   isDefault,
   isFixed,
   limitText,
+  partsLeftOut,
   switchOn,
+  visionRuns,
   type ScanPolicy,
   type ScanSettings,
-  type SwitchKey,
 } from "./scanPolicy";
 import type { ScopePreviewState } from "./useScopePreview";
 import { AXCESS_USER_AGENT_CHOICE, CUSTOM_USER_AGENT_CHOICE, presetFor } from "./userAgents";
@@ -53,11 +54,7 @@ function lines(
         : RAIL_LABELS.click_through,
     on: switchOn(settings, "click_through") && !settings.static_only,
   };
-  const checks: Line[] = checkInventory(settings, policy).map((item) => ({
-    label: RAIL_LABELS[item.key as keyof typeof RAIL_LABELS],
-    on: item.on,
-  }));
-  return { scope: [...scope, clickThrough], clickThrough, checks };
+  return { scope: [...scope, clickThrough], clickThrough, checks: checkInventory(settings, policy) };
 }
 
 /** One labelled part of the summary, set off from the next by a rule. */
@@ -149,11 +146,9 @@ export default function ScanSummaryCard({
   const { scope, clickThrough, checks } = lines(settings, policy);
   const engine = engineName(settings.scan_engine);
   const alfaUnavailable = capabilities.alfa?.available === false && settings.scan_engine !== "axe";
-  const inventory = checkInventory(settings, policy);
-  const runs = (key: SwitchKey) => inventory.some((item) => item.key === key && item.on);
   // The motion check is not here: its one model review, of the reading order,
-  // runs only with the vision model on (copy.ts, SWITCHES.motion).
-  const usesLocalModels = runs("vision") || runs("semantic");
+  // runs only with the vision model on (analyzer/visual/check.json).
+  const usesLocalModels = visionRuns(settings) || switchOn(settings, "semantic");
 
   const siteFallback =
     preview.state === "checking"
@@ -206,13 +201,7 @@ export default function ScanSummaryCard({
       : SUMMARY.noSignIn,
     ...scope.filter((line) => !line.on).map((line) => line.label),
     ...checks.filter((line) => !line.on).map((line) => line.label),
-    // The motion check is listed as running under its report name, "Motion and
-    // reading-order check", so the half that will not run is named here, with
-    // what it needs: a person must not read the ticked line as a promise the
-    // scan does not keep (AGENTS.md, Interface language rule 5). Rejected: a
-    // second name for the check without that half, two names for one check
-    // (SC 3.2.4 Consistent Identification, Level AA).
-    ...(runs("motion") && !runs("vision") ? [SUMMARY.noReadingOrder] : []),
+    ...partsLeftOut(settings),
     ...(skipsStorage ? [SUMMARY.noRenderedCopies] : []),
     // Click-Through still opens states, but none is kept (copy.ts).
     ...(skipsStorage && !settings.skip_interaction ? [SUMMARY.noSavedStates] : []),

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from audit.crawler.orchestrator import CrawlConfig, run_crawl
+from audit.db import repo
 
 from .test_saved_copy_styles_crawl import _serve
 
@@ -125,17 +126,13 @@ def test_the_scan_counts_what_the_check_did(
     monkeypatch.setenv("AUDIT_BLOB_DIR", str(tmp_path / "blobs"))
     with _serve() as base:
         summary = asyncio.run(run_crawl(tmp_db, _config(base, form_error_checks_enabled=True)))
+    counted = {"pages": 1, "pressed": 2}
+    assert repo.check_counts(tmp_db, summary.scan_id)["forms"] == counted
     row = tmp_db.execute(
-        "SELECT forms_pages_checked, forms_pressed, forms_skipped, forms_not_checked, "
-        "config_json FROM scans WHERE id = ?",
-        (summary.scan_id,),
+        "SELECT config_json FROM scans WHERE id = ?", (summary.scan_id,)
     ).fetchone()
-    assert (row[0], row[1], row[2], row[3]) == (1, 2, 0, 0), tuple(row)
     assert '"form_check_coverage_version": 1' in row["config_json"]
 
     with _serve() as base:
         off = asyncio.run(run_crawl(tmp_db, _config(base)))
-    row = tmp_db.execute(
-        "SELECT forms_pages_checked, forms_pressed FROM scans WHERE id = ?", (off.scan_id,)
-    ).fetchone()
-    assert (row[0], row[1]) == (0, 0)
+    assert not repo.check_counts(tmp_db, off.scan_id)["forms"]

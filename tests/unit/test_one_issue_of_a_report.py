@@ -126,7 +126,7 @@ def test_each_element_read_once_gives_the_same_list(
         lambda conn, scan_id, rule: a11y_queries.grouped_by_rule(conn, scan_id, rule=rule),
     )
     assert issues.list_issues(tmp_db, report, open_locations_first=open_first) == once
-    assert any(row.pipeline in issues._BY_ELEMENT for row in once)
+    assert any(row.pipeline in issues._by_element() for row in once)
 
 
 def test_the_screens_row_is_the_whole_row_without_its_numbers(

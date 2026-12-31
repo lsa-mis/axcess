@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
+from audit import browser_checks
 from audit.extractor.html_images import image_element_html
 from audit.html_tree import as_text
 from audit.image_addresses import address_sql, redacted
@@ -41,7 +42,9 @@ _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 # Pipelines whose problem is about how the page looks, so a picture of it
 # helps the model. Others are judged from the markup alone, with the
 # smaller, faster text model.
-_VISUAL_PIPELINES = frozenset({"focus", "visual", "responsive"})
+_VISUAL_PIPELINES = frozenset(
+    key for key, check in browser_checks.every().items() if check.seen_in_a_picture
+)
 _VISUAL_RULES = frozenset({"color-contrast", "color-contrast-enhanced", "link-in-text-block"})
 
 # Browser checks and the AI review are judgments about behaviour; a fix for

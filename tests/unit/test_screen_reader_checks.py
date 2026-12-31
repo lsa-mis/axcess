@@ -7,6 +7,7 @@ from importlib import resources
 
 import pytest
 
+from audit import browser_checks
 from audit.web import issues, screen_reader_checks
 
 LANDMARK_RULES = {
@@ -29,7 +30,7 @@ EXPECTED = {
     ("axe_rules", "heading-order"): "headings",
     ("semantic_criteria", "2.4.6"): "headings",
     ("alfa_rules", "sia-r64"): "headings",
-    ("markup_rules", "markup-styled-as-heading"): "headings",
+    ("markup", "markup-styled-as-heading"): "headings",
     ("axe_rules", "link-name"): "links",
     ("axe_rules", "identical-links-same-purpose"): "links",
     ("semantic_criteria", "2.4.4"): "links",
@@ -133,6 +134,7 @@ def test_no_card_uses_the_vo_shorthand() -> None:
     """WCAG 3.1.4: "VO" is never written out as a key name."""
     text = (resources.files("audit.rules") / "audit_report.yaml").read_text(encoding="utf-8")
     assert "VO+" not in text
+    assert "VO+" not in str(browser_checks.cards())
 
 
 def test_markdown_report_prints_the_steps_under_the_manual_check() -> None:

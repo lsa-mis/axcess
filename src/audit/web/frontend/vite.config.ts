@@ -36,8 +36,9 @@ export default defineConfig(({ command }) => ({
     allowedHosts: [".trycloudflare.com"],
     // The rule for "hidden" lives in src/audit/rules/hidden_at_load.js, so
     // the server and this app run one file (see that file). The dev server
-    // serves only files under this folder unless told otherwise.
-    fs: { allow: [".", "../../rules"] },
+    // serves only files under this folder unless told otherwise. The browser
+    // checks' facts are shared the same way (src/lib/browserChecks.ts).
+    fs: { allow: [".", "../../rules", "../../analyzer"] },
     proxy: {
       // `changeOrigin: false` keeps the browser's Host header on the
       // forwarded request. Vite's string shorthand rewrites Host to the

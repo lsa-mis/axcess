@@ -66,7 +66,7 @@ async def needs_review(page):  # type: ignore[no-untyped-def]
 async def page_code(page):  # type: ignore[no-untyped-def]
     """The page code check's results at load, as a scan stores them: rule id -> element code."""
     found: dict[str, list[str]] = {}
-    for f in await MarkupProbe().run(page):
+    for f in (await MarkupProbe().run(page)).findings:
         found.setdefault(f.rule_id, []).append(f.html_snippet)
     return found
 

@@ -12,12 +12,11 @@ from audit.analyzer.focus.base import (
     RULE_POSITIVE_TABINDEX,
     FocusFinding,
 )
-from audit.analyzer.focus.probe import FocusProbe, FocusResult
+from audit.analyzer.focus.probe import FocusProbe
 
 __all__ = [
     "RULE_FOCUS_OBSCURED",
     "RULE_POSITIVE_TABINDEX",
     "FocusFinding",
     "FocusProbe",
-    "FocusResult",
 ]

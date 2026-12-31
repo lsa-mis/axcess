@@ -27,6 +27,7 @@ import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
 import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
 import { hasAddressPassword, startWaitNote } from "../lib/scanQueue";
+import { NUMBER_IDS } from "../components/newScan/checkSettings";
 import { withScheme } from "../lib/webAddress";
 
 const FIELD_IDS = {
@@ -39,6 +40,7 @@ const FIELD_IDS = {
   user_agent: "scan-user-agent",
   authorized: "scan-authorized",
   image_ack: "scan-image-ack",
+  ...NUMBER_IDS,
 } as const;
 
 /** Which settings, when edited, settle each error the alert can list. */
@@ -276,7 +278,7 @@ export default function NewScanRoute() {
     // shrinks as the reader works through it.
     if (errors.length) {
       setErrors((previous) =>
-        previous.filter((error) => !(ERROR_CLEARED_BY[error.field] ?? []).some((key) => key in patch)),
+        previous.filter((error) => !(ERROR_CLEARED_BY[error.field] ?? [error.field]).some((key) => key in patch)),
       );
     }
   };

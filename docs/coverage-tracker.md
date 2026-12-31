@@ -102,7 +102,7 @@ matrix does not count engine overlap.
 | Browser rendering | scan coverage counters | Executes JavaScript and exposes the live DOM for interaction checks. | A rendered page is not itself an accessibility pass. |
 | axe-core 4.10.2 | `axe` | Deterministic rendered-DOM rules at the selected WCAG level. | High-confidence rule evidence, but it covers only machine-testable conditions. |
 | Siteimprove Alfa | `alfa` | An independent ACT-rule evaluation with failed and cannot-tell outcomes. | Select axe, Alfa, or both. Alfa evidence is stored separately and does not inflate matrix counts simply because two engines overlap. |
-| Click-through [DOM states](./glossary.md#page-state) | `axe` rows with `revealed_by`; per-page ledger in `scan_interaction_runs` | Opens menus, tabs, dialogs, and other controls on each rendered page, then re-runs axe-core on each new state a click reveals. | On by default; needs axe-core and browser rendering. Bounded per page (100 clicks, 20 per repeated control shape, depth 5, 120 seconds) and never operates controls named for destructive actions. Hover-only content, gestures, and states with no DOM change remain manual. |
+| Click-through [DOM states](./glossary.md#page-state) | `axe` rows with `revealed_by`; per-page ledger in `scan_interaction_runs` | Opens menus, tabs, dialogs, and other controls on each rendered page, then re-runs axe-core on each new state a click reveals. The other browser checks run there too, on the part the click opened (rows with `revealed_by` in their own pipelines). | On by default; needs axe-core and browser rendering. Bounded per page (100 clicks, 20 per repeated control shape, depth 5, 120 seconds) and never operates controls named for destructive actions. Hover-only content, gestures, and states with no DOM change remain manual. |
 | Keyboard probe | `keyboard` | Tab/Shift+Tab exit evidence and Escape behavior for likely traps. | Conservative review leads; full keyboard operability is manual. |
 | Responsive and zoom probe | `responsive` | 320 CSS-pixel reflow, approximately 200% text zoom, and text-spacing overrides. | Geometry identifies likely clipping/loss; an expert determines user impact. |
 | Focus probe | `focus` | Positive `tabindex` and focus obscured by fixed/sticky overlays. | Full focus order and interaction-created overlays remain manual. |
@@ -245,8 +245,8 @@ Implementation map:
 | Shipped feature and roadmap inventory | `src/audit/web/coverage_status.py` |
 | Semantic analyzers | `src/audit/analyzer/semantic/registry.py` and `analyzers/` |
 | axe and Alfa integration | `src/audit/analyzer/axe.py`, `src/audit/analyzer/alfa.py`, `src/audit/alfa_runner/` |
-| Browser probes | `src/audit/analyzer/keyboard/`, `responsive/`, `focus/`, and `visual/` |
+| Browser checks | Listed in `src/audit/browser_checks.py`; each is a folder in `src/audit/analyzer/`: `keyboard/`, `responsive/`, `focus/`, `visual/`, `forms/` and `markup/` |
 | Click-through DOM states | `src/audit/analyzer/interaction/`, migrations `0026_interaction_runs.sql` and `0028_page_dom_states.sql` |
-| Durable method counters | migrations `0020_method_coverage.sql`, `0036_form_check_counts.sql`, `0038_markup_pipeline.sql` and `0058_focus_motion_counts.sql`, and `audit.web.server._methods_used` |
+| Durable method counters | `scan_check_counts` (migration `0065_any_check.sql`) for the browser checks, `0020_method_coverage.sql` for the others, and `audit.web.server._methods_used` |
 | Desktop dependency gate | `src/audit/desktop_server.py` and `desktop/scripts/verify-packaged.cjs` |
 | False-discovery-rate corpus | `tests/quality/corpora/detection_precision_v1.json` |

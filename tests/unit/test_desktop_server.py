@@ -151,44 +151,30 @@ def test_desktop_server_releases_lock_when_terminated_during_migration(tmp_path:
 _BACKEND_SPEC = Path(__file__).resolve().parents[2] / "desktop" / "backend.spec"
 
 
-def _package_path(node: ast.expr) -> str | None:
-    """``audit_source / "exports" / "x.py"`` as ``"exports/x.py"``, else ``None``."""
-    parts: list[str] = []
-    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        if not (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
-            return None
-        parts.append(node.right.value)
-        node = node.left
-    if not (isinstance(node, ast.Name) and node.id == "audit_source"):
-        return None
-    return "/".join(reversed(parts))
-
-
 def _shipped_package_files() -> dict[str, str]:
     """What the PyInstaller spec copies out of ``src/audit``: source -> folder.
 
-    The spec runs only inside PyInstaller, which the test environment does
-    not install, so its ``datas`` entries are read from the code as written:
-    every ``(str(audit_source / ...), "audit/...")`` pair.
+    The spec runs only inside PyInstaller, which the test environment does not
+    install, so only its ``datas = [...]`` list is worked out here. That one also
+    looks for files itself: the two of each browser check.
     """
-    shipped: dict[str, str] = {}
-    for node in ast.walk(ast.parse(_BACKEND_SPEC.read_text(encoding="utf-8"))):
-        if not (isinstance(node, ast.Tuple) and len(node.elts) == 2):
-            continue
-        source, folder = node.elts
-        if not (
-            isinstance(source, ast.Call)
-            and isinstance(source.func, ast.Name)
-            and source.func.id == "str"
-            and len(source.args) == 1
-            and isinstance(folder, ast.Constant)
-            and isinstance(folder.value, str)
-        ):
-            continue
-        path = _package_path(source.args[0])
-        if path is not None:
-            shipped[path] = folder.value
-    return shipped
+    import audit
+
+    package_dir = Path(audit.__file__).resolve().parent
+    [listed] = [
+        node.value
+        for node in ast.parse(_BACKEND_SPEC.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "datas"
+    ]
+    datas = eval(  # noqa: S307 - our own build file
+        compile(ast.Expression(listed), str(_BACKEND_SPEC), "eval"),
+        {"audit_source": package_dir},
+    )
+    return {
+        Path(source).relative_to(package_dir).as_posix(): folder
+        for source, folder in datas
+        if Path(source).is_relative_to(package_dir)
+    }
 
 
 def test_the_spec_reader_finds_the_folders_the_packaged_app_is_known_to_ship() -> None:

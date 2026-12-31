@@ -3,6 +3,7 @@ import { useLocation } from "react-router";
 import { withScheme } from "../../lib/webAddress";
 import { Disclosure } from "../ui";
 import ChecksGroup from "./ChecksGroup";
+import { numbersIn } from "./checkSettings";
 import { GROUPS, START_AT } from "./copy";
 import CoverageGroup from "./CoverageGroup";
 import FormErrorAlert from "./FormErrorAlert";
@@ -26,8 +27,8 @@ const GROUP_KEYS: GroupKey[] = ["coverage", "checks", "localAi", "speed"];
 /** The fields a failed submit can name, by the group that holds them. */
 const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
   coverage: ["max_pages", "max_depth"],
-  checks: ["max_documents"],
-  localAi: [],
+  checks: ["max_documents", ...numbersIn("checks")],
+  localAi: numbersIn("local_ai"),
   speed: ["user_agent"],
 };
 

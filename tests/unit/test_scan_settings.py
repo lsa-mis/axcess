@@ -387,7 +387,7 @@ def test_the_document_check_is_on_unless_turned_off() -> None:
 
 
 def test_the_defaults_name_every_choice_of_the_form() -> None:
-    """``scan_defaults.json`` is the one copy: the form imports it too."""
+    """``scan_defaults.json`` and each check's ``check.json``: the form imports both."""
     given_with_the_address = {"url", "start_at", "search", "user_agent"}
     assert set(SCAN_DEFAULTS) == set(ScanFormSettings.model_fields) - given_with_the_address
     assert SCAN_DEFAULTS["wcag_version"] == DEFAULT_WCAG_VERSION

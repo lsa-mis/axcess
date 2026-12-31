@@ -261,7 +261,7 @@ def test_a_page_that_did_not_load_is_not_rendered(tmp_db: sqlite3.Connection) ->
     assert _scan_progress(tmp_db, scan_id)["rendered_pages"] == 1
 
 
-def _forms_row(**scan: object) -> dict[str, object]:
+def _forms_row(counts: dict[str, int] | None = None, **scan: object) -> dict[str, object]:
     """The form error check's row of "What was checked" for one scan."""
     config = {"form_error_checks_enabled": scan.pop("selected", True)}
     version = scan.pop("version", 1)
@@ -269,16 +269,16 @@ def _forms_row(**scan: object) -> dict[str, object]:
         config["form_check_coverage_version"] = version
     row = {"status": "completed", "page_count": 2, "config_json": json.dumps(config), **scan}
     methods = _methods_used(
-        row, {"rendered_pages": 2, "analyzed_images": 0, "discovered_images": 0}
+        row,
+        {"rendered_pages": 2, "analyzed_images": 0, "discovered_images": 0},
+        {"forms": counts or {}},
     )
     return next(item for item in methods if item["key"] == "forms")
 
 
 def test_the_form_error_check_row_says_what_it_did_in_counts() -> None:
     """Pages checked, then forms pressed, not pressed and not judged (migration 0036)."""
-    method = _forms_row(
-        forms_pages_checked=2, forms_pressed=3, forms_skipped=1, forms_not_checked=1
-    )
+    method = _forms_row({"pages": 2, "pressed": 3, "skipped": 1, "not_checked": 1})
     assert method["label"] == "Form error check"
     assert method["state"] == "checked"
     assert method["result"] == (
@@ -296,7 +296,7 @@ def test_the_form_error_check_row_off_unknown_and_empty() -> None:
     # A scan that kept counts and checked no page says so.
     assert _forms_row()["state"] == "not_run"
     # One of two pages checked, every form skipped: still said in words.
-    method = _forms_row(forms_pages_checked=1, forms_skipped=2)
+    method = _forms_row({"pages": 1, "skipped": 2})
     assert method["state"] == "partial"
     assert method["result"] == (
         "1 of 2 pages checked; 0 forms pressed; "

@@ -19,11 +19,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Generic, Literal, Self, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Self, TypeVar
 from urllib.parse import quote, urlencode
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, create_model, model_validator
 
+from audit import browser_checks
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
 from audit.db.schema import MAX_STATUS_CHANGES
@@ -318,7 +319,8 @@ class ContinueScan(ActionInput):
     pages: bool = Field(
         default=True,
         serialization_alias="visit_pages",
-        description="Visit the pages the report found and did not visit.",
+        description="Visit the pages the report found and did not visit, "
+        "and finish those the scan stopped in the middle of.",
     )
     documents: bool = Field(
         default=True,
@@ -1128,6 +1130,25 @@ def _choice(
 _sign_in_choice = partial(_choice, defaults=SIGN_IN_DEFAULTS)
 
 
+def _check_choices(base: type[ActionInput], *, signed_in: bool = False) -> type[ActionInput]:
+    """``base`` with a choice for each setting of each browser check, in the check's own
+    words (``audit.check_settings``). For a sign-in scan, those that differ there."""
+    fields: dict[str, Any] = {}
+    for setting in browser_checks.every_setting():
+        words = setting.help
+        if signed_in:
+            if setting.default_signed_in is None and setting.help_signed_in is None:
+                continue
+            words = setting.help_signed_in or words
+        kind, limits = setting.typed()
+        defaults = SIGN_IN_DEFAULTS if signed_in else SCAN_DEFAULTS
+        fields[setting.in_command] = (
+            kind | None,
+            _choice(setting.field, words, defaults, **limits),
+        )
+    return create_model("CheckChoices", __base__=base, **fields)
+
+
 # A comment, not a docstring: a model's docstring is in its JSON schema, where an
 # agent reads it.
 #
@@ -1136,7 +1157,10 @@ _sign_in_choice = partial(_choice, defaults=SIGN_IN_DEFAULTS)
 # The checks are named for what they do, so each can be turned on or off
 # (``--keyboard-check``, ``--no-keyboard-check``); ``wire`` turns them into
 # the server's ``skip_*`` settings.
-class ScanChoices(ActionInput):
+#
+# In three classes, because a class's own fields come after its base's: what is
+# scanned, then the browser checks, then the rest, as the help lists them.
+class _WhereAndHowDeep(ActionInput):
     settings_of: int | None = Field(
         default=None,
         serialization_alias="scan_id",
@@ -1185,29 +1209,18 @@ class ScanChoices(ActionInput):
         "Let the buttons Click-Through presses send anything, to reach pages that open only that "
         "way. A press can start, change or delete things. Only on a site you own or a test site.",
     )
-    keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
-    # What a check finds, and what its name suggests but it does not, is said
-    # here as on New scan (SWITCHES in components/newScan/copy.ts): an agent
-    # tells the person what a scan will look for from these words.
-    focus_check: bool | None = _choice(
-        "skip_focus",
-        "Check that keyboard focus is never hidden: that no sticky header or footer covers the "
-        "link, button or field it reaches. It does not check for a focus outline.",
-    )
-    page_code_check: bool | None = _choice(
-        "skip_markup", "Check the page code for problems the rule check misses."
-    )
-    form_check: bool | None = _choice(
-        "skip_forms",
-        "Check that forms describe their errors. Presses each form's submit button once, "
-        "with nothing typed, and stops the form from being sent.",
-    )
-    send_empty_forms: bool | None = _choice(
-        "send_empty_forms",
-        "Let the form check send empty forms to the site, which may act on them, for example "
-        "by emailing a blank message. Only on a site you own or a test site.",
-    )
-    zoom_check: bool | None = _choice("skip_responsive", "Check narrow screens and zoom.")
+
+
+if TYPE_CHECKING:
+
+    class _CheckChoices(_WhereAndHowDeep):
+        """The browser checks' choices."""
+
+else:
+    _CheckChoices = _check_choices(_WhereAndHowDeep)
+
+
+class ScanChoices(_CheckChoices):
     document_check: bool | None = _choice(
         "skip_documents",
         "Check the documents the pages link to: PDF, Word (.docx) and PowerPoint (.pptx) files, "
@@ -1241,14 +1254,6 @@ class ScanChoices(ActionInput):
         "skip_semantic",
         "Review the wording of links, headings and form labels with a local AI model, and look "
         "for a transcript near each audio player. A person must confirm each result.",
-    )
-    motion_check: bool | None = _choice(
-        "skip_visual",
-        "Check motion and animation: video that plays by itself with no pause button that the "
-        "keyboard can reach, and scrolling text (marquee). It does not press the button, so "
-        "check that it works. It does not look for flashing, which can cause seizures, or for "
-        "other movement, and it misses video that starts only when you scroll to it. With the "
-        "AI image check on, it also compares the reading order on screen with the page code.",
     )
     fast: bool | None = _choice(
         "static_only",
@@ -1318,6 +1323,8 @@ class ScanChoices(ActionInput):
     )
     #: The settings of the report that ``settings_of`` names.
     _stored: dict[str, Any] = PrivateAttr(default_factory=dict)
+    #: What a scan does with what is left out.
+    _defaults: ClassVar[Mapping[str, Any]] = SCAN_DEFAULTS
 
     @model_validator(mode="after")
     def _a_whole_search(self) -> Self:
@@ -1334,8 +1341,7 @@ class ScanChoices(ActionInput):
     def _no_two_answers(self) -> Self:
         if self.every_page and self.max_pages is not None:
             raise ValueError("Choose a page limit or every page, not both.")
-        if self.send_empty_forms and self.form_check is False:
-            raise ValueError("Sending empty forms needs the form check.")
+        self._refuse_choices_of_a_check_that_is_off()
         if self.let_buttons_send and self.click_through is False:
             raise ValueError("Letting buttons send needs Click-Through (click_through).")
         if self.google_sign_in and self.document_check is False:
@@ -1348,11 +1354,28 @@ class ScanChoices(ActionInput):
             raise ValueError("A minimized browser window is a shown one. Keep show_browser on.")
         return self
 
+    def _refuse_choices_of_a_check_that_is_off(self) -> None:
+        """A choice that would count for nothing is a mistake, and not made in silence."""
+        for check in browser_checks.every().values():
+            runs = getattr(self, check.turns_on.in_command)
+            if runs is None and (self.settings_of is None or self._stored):
+                start = {**self._defaults, **self._stored}[check.turns_on.field]
+                runs = check.turns_on.other_way(start)
+            if runs is not False:
+                continue
+            for setting in check.others:
+                chosen = getattr(self, setting.in_command)
+                if chosen is not None and chosen is not False:
+                    raise ValueError(
+                        f"{setting.in_command} is only for the {check.label.lower()}, which "
+                        f"is off. Turn it on too ({check.turns_on.in_command})."
+                    )
+
     def wire(self) -> dict[str, Any]:
         sent = {
             setting: not value if setting.startswith("skip_") else value
             for setting, value in super().wire().items()
-            if setting != "scan_id" and not setting.startswith("search_")
+            if setting != "scan_id" and setting not in _SEARCH_WORDS
         }
         name = sent.get("user_agent_choice")
         if name is not None and name not in _BROWSER_CHOICES:
@@ -1365,8 +1388,10 @@ class ScanChoices(ActionInput):
             stored.pop("all_pages", None)
         if self.max_documents is not None:
             stored.pop("all_documents", None)
-        if self.form_check is False:
-            stored.pop("send_empty_forms", None)
+        for check in browser_checks.every().values():
+            if getattr(self, check.turns_on.in_command) is False:
+                for setting in check.others:
+                    stored.pop(setting.field, None)
         if self.click_through is False:
             stored.pop("let_buttons_send", None)
         if self.document_check is False:
@@ -1414,9 +1439,19 @@ class ScanStart(ScanChoices):
         return {**super().wire(), "url": with_scheme(self.address)}
 
 
-# The five choices with another default, or that mean more behind a sign-in, are
+if TYPE_CHECKING:
+
+    class _SignInCheckChoices(ScanChoices):
+        """The browser checks' choices that differ in a sign-in scan."""
+
+else:
+    _SignInCheckChoices = _check_choices(ScanChoices, signed_in=True)
+
+
+# The choices with another default, or that mean more behind a sign-in, are
 # written again (``SIGN_IN_DEFAULTS``, and ``SIGN_IN_NOTES`` in the form).
-class SignInOpen(ScanChoices):
+class SignInOpen(_SignInCheckChoices):
+    _defaults: ClassVar[Mapping[str, Any]] = SIGN_IN_DEFAULTS
     address: str = Field(
         serialization_alias="seed_url",
         min_length=1,
@@ -1425,16 +1460,6 @@ class SignInOpen(ScanChoices):
     )
     ignore_robots: bool | None = _sign_in_choice(
         "ignore_robots", "Visit pages the site's robots.txt asks scanners to skip."
-    )
-    form_check: bool | None = _sign_in_choice(
-        "skip_forms",
-        "Check that forms describe their errors. Presses each form's submit button once, as the "
-        "person signed in, with nothing typed, and stops the form from being sent.",
-    )
-    send_empty_forms: bool | None = _sign_in_choice(
-        "send_empty_forms",
-        "Let the form check send empty forms to the site, from the account of the person signed "
-        "in. Only on a site you own or a test site.",
     )
     let_buttons_send: bool | None = _sign_in_choice(
         "let_buttons_send",
@@ -1500,6 +1525,9 @@ def _the_waiting_one(given: WaitingSignIn, answer: Any) -> WaitingSignIn:
 #: The server never gives that name back (``audit.web.scan_settings``).
 _BROWSER_CHOICES = {"chrome", "axcess"}
 
+#: The choices that ``ScanChoices._search`` puts together.
+_SEARCH_WORDS = {name for name in ScanChoices.model_fields if name.startswith("search_")}
+
 
 def _search_words(typed: str) -> tuple[str, str]:
     """At the last "=": a locator can have one of its own (``input[name=q]``)."""
@@ -1541,6 +1569,10 @@ def _with_settings_of(given: ScanChoices, answer: Any) -> ScanChoices:
         for name, value in stored.items()
         if name not in {"url", "start_at", "user_agent"}
     }
+    try:
+        given._refuse_choices_of_a_check_that_is_off()
+    except ValueError as exc:
+        raise RefusedError(str(exc)) from exc
     return given
 
 

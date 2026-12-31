@@ -1304,6 +1304,7 @@ def _continue_options(**changes: Any) -> dict[str, Any]:
         "google_sign_in_used": False,
         "pages_waiting": 5,
         "pages_failed": 0,
+        "pages_half_checked": 0,
         "pages_beyond_depth": [],
         "documents": {"limit": 0, "not_checked": 0, "timed_out": 0, "waiting": 0},
         "documents_checked": True,

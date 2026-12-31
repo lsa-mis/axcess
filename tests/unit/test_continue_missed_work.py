@@ -22,6 +22,7 @@ import pytest
 
 from audit.crawler import orchestrator
 from audit.crawler.orchestrator import CrawlConfig
+from audit.crawler.page_progress import PageProgress
 from audit.db import crawl_coverage, queue, scan_runs
 from audit.db.reports import scan_coverage
 from audit.web import continuing
@@ -201,6 +202,34 @@ def test_a_sign_in_report_is_continued_after_a_new_sign_in(tmp_db: sqlite3.Conne
     assert options is not None and options.pages_waiting == 1
     assert options.site_sign_in
     assert continuing.can_continue_report(tmp_db, _row(tmp_db, scan_id))
+
+
+def test_a_page_the_scan_stopped_in_the_middle_of_is_finished(tmp_db: sqlite3.Connection) -> None:
+    """It is in the report, so it is not among the pages the report missed."""
+    scan_id = _scan(tmp_db, "interrupted", page_count=2)
+    _page(tmp_db, scan_id, SEED)
+    _page(tmp_db, scan_id, SEED + "half")
+    PageProgress(tmp_db, scan_id=scan_id, url=SEED + "half").mark_saved("page")
+    options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
+    assert options is not None and options.missed()
+    assert (options.pages_waiting, options.pages_half_checked) == (0, 1)
+    prepared = continuing.prepare_run(
+        tmp_db, _row(tmp_db, scan_id), None, CrawlConfig(seed_url=SEED, max_pages=5)
+    )
+    assert prepared.half_checked_pages == 1
+    assert _queued(tmp_db, scan_id) == [(SEED + "half", 0)]
+
+
+def test_a_half_checked_page_that_is_tried_again_anyway_counts_once(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id = _scan(tmp_db, "interrupted", page_count=1)
+    _page(tmp_db, scan_id, SEED + "half")
+    PageProgress(tmp_db, scan_id=scan_id, url=SEED + "half").mark_saved("page")
+    tmp_db.execute("UPDATE pages SET status_code = NULL, load_problem = 'timed_out'")
+    options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
+    assert options is not None
+    assert options.pages_failed + options.pages_half_checked == 1
 
 
 def test_another_reports_pages_and_documents_do_not_count(tmp_db: sqlite3.Connection) -> None:

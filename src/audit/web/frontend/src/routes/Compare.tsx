@@ -18,6 +18,7 @@ import ComparedIssuesTable, {
 import TrendChart from "../components/compare/TrendChart";
 import { count } from "../components/compare/format";
 import { useScanQuery } from "../hooks/useScanQuery";
+import { eachBrowserCheck, STORED_SETTING_NAMES } from "../lib/browserChecks";
 import { cn } from "../lib/cn";
 import { CHECK_LABEL } from "../lib/terms";
 
@@ -25,12 +26,7 @@ import { CHECK_LABEL } from "../lib/terms";
 const PIPELINE_KEYS: DetectionPipeline[] = [
   "axe",
   "alfa",
-  "keyboard",
-  "responsive",
-  "focus",
-  "visual",
-  "forms",
-  "markup",
+  ...Object.values(eachBrowserCheck((_, key) => key)),
   "semantic",
   "image",
 ];
@@ -573,12 +569,7 @@ function CoverageNotes({ data }: { data: ComparisonReport }) {
 const SETTING_NAMES: Record<string, string> = {
   alfa_enabled: CHECK_LABEL.alfa,
   axe_enabled: CHECK_LABEL.axe,
-  keyboard_probe_enabled: CHECK_LABEL.keyboard,
-  responsive_checks_enabled: CHECK_LABEL.responsive,
-  focus_checks_enabled: CHECK_LABEL.focus,
-  markup_checks_enabled: CHECK_LABEL.markup,
-  form_error_checks_enabled: CHECK_LABEL.forms,
-  visual_checks_enabled: CHECK_LABEL.visual,
+  ...STORED_SETTING_NAMES,
   semantic_enabled: CHECK_LABEL.semantic,
   ocr_enabled: CHECK_LABEL.image,
   vlm_enabled: "Image text check (vision model)",

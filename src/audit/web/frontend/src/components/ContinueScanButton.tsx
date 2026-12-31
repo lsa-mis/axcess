@@ -151,6 +151,11 @@ function pagesNotVisited(options: ContinueOptions): number {
   return options.pages_waiting + options.pages_beyond_depth.reduce((sum, row) => sum + row.pages, 0);
 }
 
+/** Pages in the report whose checks the scan stopped in the middle of. */
+function pagesHalfChecked(options: ContinueOptions): number {
+  return options.pages_half_checked ?? 0;
+}
+
 /** Documents the report did not get to. */
 function documentsNotChecked(options: ContinueOptions): number {
   const { limit, not_checked, timed_out, waiting } = options.documents;
@@ -172,6 +177,7 @@ function missedAnything(options: ContinueOptions): boolean {
   return (
     pagesNotVisited(options) +
       options.pages_failed +
+      pagesHalfChecked(options) +
       sitemapsNotRead(options) +
       documentsNotChecked(options) +
       googleFilesWaiting(options) >
@@ -214,6 +220,11 @@ export function showsContinueMissed(scan: ScanDetail, part: "pages" | "documents
  * Usable": related content together). A report with only pages that could
  * not be loaded has no count here, so its line is "Continue scan" alone.
  *
+ * A page the scan stopped in the middle of is said apart, "1 page not fully
+ * checked yet" (2026-12-25). It is in the report, so "not visited" would be
+ * wrong, and without it the count of pages visited reads as if each one had
+ * every check (W3C COGA, "Making Content Usable": say what is left to do).
+ *
  * Nothing shows while the scan runs, or when it missed nothing. A report
  * made with a sign-in to the site has the same action (2026-12-22): the
  * dialog opens the sign-in window again. Until then the sentence said it
@@ -234,6 +245,9 @@ export function ContinueMissed({ scan, part }: { scan: ScanDetail; part: "pages"
         ]
       : [
           pages > 0 ? `${plural(pages, "page", "pages")} not visited yet` : null,
+          pagesHalfChecked(options) > 0
+            ? `${plural(pagesHalfChecked(options), "page", "pages")} not fully checked yet`
+            : null,
           sitemapsNotRead(options) > 0
             ? `${plural(sitemapsNotRead(options), "sitemap", "sitemaps")} not read yet`
             : null,
@@ -532,7 +546,8 @@ function ContinueScanForm({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const caps = PUBLIC_POLICY.caps;
-  const pagesMissed = pagesNotVisited(options) + options.pages_failed + sitemapsNotRead(options);
+  const pagesMissed =
+    pagesNotVisited(options) + options.pages_failed + pagesHalfChecked(options) + sitemapsNotRead(options);
   const googleFiles = googleFilesWaiting(options);
   const documentsMissed = documentsNotChecked(options);
   const [visitPages, setVisitPages] = useState(pagesMissed > 0);
@@ -609,6 +624,9 @@ function ContinueScanForm({
       : "No page found within the link depth is waiting.",
     options.pages_failed > 0
       ? `${plural(options.pages_failed, "page", "pages")} that could not be loaded ${options.pages_failed === 1 ? "is" : "are"} tried again.`
+      : null,
+    pagesHalfChecked(options) > 0
+      ? `The scan stopped in the middle of ${plural(pagesHalfChecked(options), "page", "pages")}. This run does the checks that are left there.`
       : null,
     sitemapsNotRead(options) > 0
       ? `${plural(sitemapsNotRead(options), "sitemap", "sitemaps")} the pages point to ${sitemapsNotRead(options) === 1 ? "was" : "were"} not read yet. The run reads ${sitemapsNotRead(options) === 1 ? "it" : "them"} first and visits the pages ${sitemapsNotRead(options) === 1 ? "it lists" : "they list"}.`

@@ -168,7 +168,7 @@ async def test_a_stuck_widget_does_not_hold_the_checks_that_press_a_key(
         page = await context.new_page()
         await page.goto("http://page.test/")
 
-        assert await KeyboardProbe().run(page) == []
+        assert not (await KeyboardProbe().run(page)).checked
         assert await page.evaluate("document.activeElement.tagName") == "IFRAME"
         fetcher = JsFetcher(user_agent="test")
         assert await fetcher._capture_element(page, "a", focus=True) is None

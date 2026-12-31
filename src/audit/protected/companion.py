@@ -38,6 +38,7 @@ from cryptography.hazmat.primitives import hashes
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from audit import browser_checks
 from audit.ai.model_client import is_literal_loopback_url
 from audit.analyzer.alfa import AlfaFinding, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
@@ -45,9 +46,14 @@ from audit.analyzer.alfa_states import AlfaPageChecks
 from audit.analyzer.alfa_states import settle as settle_alfa
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeViolation
-from audit.analyzer.focus import FocusFinding, FocusProbe
-from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
-from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
+from audit.analyzer.browser_check import Found
+from audit.analyzer.focus import FocusProbe
+from audit.analyzer.focus.check import FocusCheck
+from audit.analyzer.keyboard import KeyboardProbe
+from audit.analyzer.keyboard.check import KeyboardCheck
+from audit.analyzer.page_checks import by_key
+from audit.analyzer.responsive import ResponsiveProbe
+from audit.analyzer.responsive.check import ResponsiveCheck
 from audit.crawler import url_policy
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.js_fetcher import RenderedPageTooLargeError
@@ -557,20 +563,18 @@ class _ProtectedBrowserCrawler:
             if _config_bool(self._config, "axe_enabled", True)
             else None
         )
-        keyboard = (
-            KeyboardProbe(suppress_diagnostics=True)
-            if _config_bool(self._config, "keyboard_probe_enabled", True)
-            else None
-        )
-        responsive = (
-            ResponsiveProbe(suppress_diagnostics=True)
-            if _config_bool(self._config, "responsive_checks_enabled", True)
-            else None
-        )
-        focus = (
-            FocusProbe(suppress_diagnostics=True)
-            if _config_bool(self._config, "focus_checks_enabled", True)
-            else None
+        # Only these three: the helper app's index has no place for the others
+        # (``ProtectedIndexPipeline``).
+        checks = by_key(
+            *(
+                check
+                for check in (
+                    KeyboardCheck(KeyboardProbe(suppress_diagnostics=True)),
+                    ResponsiveCheck(ResponsiveProbe(suppress_diagnostics=True)),
+                    FocusCheck(FocusProbe(suppress_diagnostics=True)),
+                )
+                if _config_bool(self._config, browser_checks.info(check.key).setting, True)
+            )
         )
         # Alfa snapshots the companion's own signed-in tab, like axe, and one
         # worker process per scan worker checks the snapshots (2026-12-07,
@@ -585,9 +589,7 @@ class _ProtectedBrowserCrawler:
             axe_analyzer=axe,
             axe_level=_config_level(self._config),
             wcag_version=stored_wcag_version(self._config),
-            keyboard_probe=keyboard,
-            responsive_probe=responsive,
-            focus_probe=focus,
+            checks=checks,
             capture_screenshots=False,
             max_rendered_html_chars=_MAX_RENDERED_HTML_CHARS,
             may_check=self._is_in_scan,
@@ -1046,30 +1048,16 @@ def _index_findings_from_result(
             result.axe_violations, page_url=result.url, index_hmac_key=index_hmac_key
         )
     )
-    findings.extend(
-        _index_findings_from_probe(
-            "keyboard",
-            result.keyboard_traps,
-            page_url=result.url,
-            index_hmac_key=index_hmac_key,
-        )
-    )
-    findings.extend(
-        _index_findings_from_probe(
-            "responsive",
-            result.responsive_findings,
-            page_url=result.url,
-            index_hmac_key=index_hmac_key,
-        )
-    )
-    findings.extend(
-        _index_findings_from_probe(
-            "focus",
-            result.focus_findings,
-            page_url=result.url,
-            index_hmac_key=index_hmac_key,
-        )
-    )
+    for key in ("keyboard", "responsive", "focus"):
+        if key in result.checks:
+            findings.extend(
+                _index_findings_from_check(
+                    ProtectedIndexPipeline(key),
+                    result.checks[key].found,
+                    page_url=result.url,
+                    index_hmac_key=index_hmac_key,
+                )
+            )
     return findings
 
 
@@ -1097,32 +1085,32 @@ def _index_findings_from_axe(
     ]
 
 
-def _index_findings_from_probe(
-    pipeline: Literal["keyboard", "responsive", "focus"],
-    findings: Iterable[KeyboardTrap | ResponsiveFinding | FocusFinding],
+def _index_findings_from_check(
+    pipeline: ProtectedIndexPipeline,
+    found: Iterable[Found],
     *,
     page_url: str,
     index_hmac_key: bytes,
 ) -> list[ProtectedIndexFinding]:
-    source = ProtectedIndexPipeline(pipeline)
     out: list[ProtectedIndexFinding] = []
-    for finding in findings:
+    for item in found:
+        row = item.to_repo_kwargs()
         out.append(
             ProtectedIndexFinding(
-                pipeline=source,
-                rule_id=finding.rule_id,
+                pipeline=pipeline,
+                rule_id=row["rule_id"],
                 occurrence_key=_opaque_index_hmac(
                     index_hmac_key,
                     "occurrence",
-                    pipeline,
+                    pipeline.value,
                     page_url,
-                    finding.rule_id,
-                    finding.target_hash,
+                    row["rule_id"],
+                    row["target_hash"],
                 ),
-                wcag_sc=finding.criterion_sc,
-                wcag_scs=(finding.criterion_sc,),
-                wcag_level=finding.wcag_level,
-                impact=finding.impact,
+                wcag_sc=row["criterion_sc"],
+                wcag_scs=(row["criterion_sc"],),
+                wcag_level=row["wcag_level"],
+                impact=row["impact"],
             )
         )
     return out

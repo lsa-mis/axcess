@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from audit import browser_checks
+
 
 @dataclass(frozen=True)
 class ShippedPipeline:
@@ -61,42 +63,10 @@ SHIPPED: tuple[ShippedPipeline, ...] = (
         note="Largest coverage source by rule count. Needs the rendered "
         "DOM, runs on every page now that JS rendering is the default.",
     ),
-    ShippedPipeline(
-        name="Keyboard-trap probe",
-        pipeline="keyboard",
-        engine="Deterministic Playwright (bidirectional Tab/Shift+Tab exit attempts)",
-        scs="2.1.2 No Keyboard Trap, conservative review leads",
-        needs_ai=False,
-        note="Suppresses ordinary focus wrapping, small cycles, modal containment, "
-        "and opaque iframe/closed-shadow focus; every lead still needs expert confirmation.",
-    ),
-    ShippedPipeline(
-        name="Responsive / zoom probe",
-        pipeline="responsive",
-        engine="Deterministic Playwright (viewport mutation + CSS inject)",
-        scs="1.4.4 Resize Text, 1.4.10 Reflow, 1.4.12 Text Spacing",
-        needs_ai=False,
-    ),
-    ShippedPipeline(
-        name="Focus probe",
-        pipeline="focus",
-        engine="Deterministic Playwright (focus geometry + tabindex)",
-        scs="2.4.11 Focus Not Obscured, 2.4.3 Focus Order (positive tabindex)",
-        needs_ai=False,
-    ),
-    ShippedPipeline(
-        name="Page code check",
-        pipeline="markup",
-        engine="Deterministic Playwright (reads the rendered DOM after axe; changes nothing)",
-        scs=(
-            "3.3.2 Labels or Instructions (field named only by its placeholder), "
-            "1.3.1 Info and Relationships (label tied to no field; text styled as a "
-            "heading, a guess); best practice "
-            "(a title that repeats the visible text)"
-        ),
-        needs_ai=False,
-        note="Each rule is its own issue type with its own How sure; see "
-        "audit/analyzer/markup/base.py.",
+    # Each browser check says its own row (``analyzer/<key>/report.yaml``).
+    *(
+        ShippedPipeline(pipeline=key, **browser_checks.words(key).coverage_page.model_dump())
+        for key in browser_checks.KEYS
     ),
     ShippedPipeline(
         name="Image-of-text (VLM)",
@@ -104,20 +74,6 @@ SHIPPED: tuple[ShippedPipeline, ...] = (
         engine="OCR (Tesseract) + VLM via Ollama",
         scs="1.4.5 Images of Text",
         needs_ai=True,
-    ),
-    ShippedPipeline(
-        name="Visual probe",
-        pipeline="visual",
-        engine=(
-            "Live-page screenshot + vision model (1.3.2); runtime media playback "
-            "measurement (1.4.2, 2.2.2)"
-        ),
-        scs="1.3.2 Meaningful Sequence, 1.4.2 Audio Control, 2.2.2 Pause/Stop/Hide",
-        needs_ai=True,
-        note=(
-            "1.3.2 needs a local vision model; media playback measurement and "
-            "marquee review leads run locally without a model."
-        ),
     ),
     ShippedPipeline(
         name="Semantic analyzer",

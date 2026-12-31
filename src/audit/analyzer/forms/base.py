@@ -31,6 +31,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from audit.browser_checks import words
+
 Outcome = Literal[
     "fail",  # an error was detected but not identified or described in text
     "pass",  # every field marked in error is described in text
@@ -194,8 +196,6 @@ class FormResult:
 RULE_CLEAR = "form-error-identification"
 RULE_UNCLEAR = "form-error-identification-unclear"
 RULE_LEGACY = "form-error-not-described"
-TITLE_NOT_DESCRIBED = "Form shows an error without describing it in text"
-TITLE_UNCLEAR = "Form may show an error without describing it in text"
 HELP_URL = "https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html"
 
 
@@ -241,7 +241,7 @@ class FormFinding:
             "wcag_scs": "3.3.1",
             "wcag_level": "A",
             "impact": "serious",
-            "help": TITLE_UNCLEAR if self.unclear else TITLE_NOT_DESCRIBED,
+            "help": words("forms").title(self.rule_id, "3.3.1"),
             "help_url": HELP_URL,
             "target_selector": self.target_selector,
             "failure_summary": self.failure_summary,

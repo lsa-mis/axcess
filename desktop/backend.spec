@@ -17,6 +17,13 @@ datas = [
     # checks on failed with "No module named audit.analyzer.semantic.prompts"
     # (developer, 2026-11-19).
     (str(audit_source / "analyzer" / "semantic" / "prompts"), "audit/analyzer/semantic/prompts"),
+    # Each browser check's facts and words, which audit/browser_checks.py reads
+    # when the server starts. A new check's two files are found here by themselves.
+    *(
+        (str(file), f"audit/analyzer/{file.parent.name}")
+        for name in ("check.json", "report.yaml")
+        for file in sorted((audit_source / "analyzer").glob(f"*/{name}"))
+    ),
     (str(audit_source / "suggest" / "prompts"), "audit/suggest/prompts"),
     (str(audit_source / "web" / "frontend" / "dist"), "audit/web/frontend/dist"),
     (str(audit_source / "web" / "frontend" / "public"), "audit/web/frontend/public"),

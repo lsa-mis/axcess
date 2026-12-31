@@ -13,7 +13,7 @@ back.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
@@ -43,6 +43,9 @@ class AnalysisContext:
     body: bytes  # rendered HTML, after JS settle if the fetcher used Playwright
     page: Any | None = None  # live Playwright Page, only set on JS-rendered fetches
     page_url: str = ""  # for logging / error messages, not for parsing
+    # The criteria for which the model gave no answer to a question, or a wrong kind of
+    # answer. An analyzer goes on without it, so its findings alone do not say so.
+    unanswered: set[str] = field(default_factory=set, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 from support.rich_scan import dom_finding, seed_rich_scan
 
+from audit import browser_checks
 from audit.db import repo
 from audit.web import issues
 
@@ -48,7 +49,12 @@ def _write_at_random(conn: sqlite3.Connection, scan_id: int, luck: random.Random
     for _ in range(300):
         target, code = luck.choice(_TARGETS), luck.choice(("<a>", "<b>", None))
         pipeline, outcome = luck.choice(
-            (("axe", "failed"), ("axe", "cant_tell"), ("markup", "failed"), ("alfa", "cant_tell"))
+            (
+                ("axe", "failed"),
+                ("axe", "cant_tell"),
+                ("alfa", "cant_tell"),
+                *((check, "failed") for check in browser_checks.KEYS),
+            )
         )
         try:
             dom_finding(

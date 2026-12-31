@@ -316,7 +316,8 @@ Ordered by what blocks using the check, then by expected value.
       id, the fields in error and the messages seen.
 - [x] Report it: the check name "Form error check" in `lib/terms.ts`, an
       ordinary Issues row (Mostly sure when clear, Not sure when unclear,
-      since 2026-11-05), a guidance card for 3.3.1 in `audit_report.yaml`.
+      since 2026-11-05), a guidance card for 3.3.1 (now in
+      `analyzer/forms/report.yaml`).
 - [x] Screenshots before and after the press, for the occurrence: the form,
       outlined, in the page itself (not in a frame), when the scan keeps
       screenshots. The after picture is the finding's `screenshot_hash`, the

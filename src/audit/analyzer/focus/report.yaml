@@ -1,0 +1,197 @@
+# The words of the focus check, wherever a report shows them.
+# What each part is for: audit.browser_checks.CheckWords.
+
+# Its row in "What was checked". One sentence each.
+checked:
+  does: >-
+    Moves keyboard focus through each page to find controls that a sticky header
+    or footer hides, and controls that change the Tab order.
+  # The number is the probe's MAX_FOCUSABLE; a test keeps the two the same.
+  limit: >-
+    It tries up to 150 controls on a page, and does not check for a focus outline,
+    the box that shows where the keyboard is.
+
+# Its row under "Coverage and method" in the audit report.
+audit_report:
+  name: "Live-page focus probe"
+  checks: "SC 2.4.11, focus hidden behind sticky headers / cookie banners / overlays."
+  # Added in a report on WCAG 2.1.
+  checks_in_wcag21: >-
+    SC 2.4.11 is a WCAG 2.2 criterion, not required under WCAG 2.1; its findings are
+    reported as best practice.
+  confidence: >-
+    Medium, catches elements whose centre is covered; partial-overlap and post-click
+    overlays still need a human.
+
+# Its row on the coverage page (/tracking).
+coverage_page:
+  name: "Focus probe"
+  engine: "Deterministic Playwright (focus geometry + tabindex)"
+  scs: "2.4.11 Focus Not Obscured, 2.4.3 Focus Order (positive tabindex)"
+
+# How sure Axcess is of an issue, and why.
+evidence_summary: >-
+  Found by moving keyboard focus through the page in a browser. Check it by hand, including
+  after you open menus and dialogs.
+# focus-not-obscured is not here on purpose, so it is Not sure. It was "measured" until
+# 2026-11-12, when a live check of a real report found it wrong: the check focuses with
+# scrolling turned off, so the answer depends on where an earlier check left the page.
+# Putting it back is a decision, not a cleanup.
+rules:
+  focus-order-positive-tabindex: {review_lane: measured}
+
+# The LSA audit report leaves out what it writes of an occurrence: a card says the same.
+measurement_only: true
+
+# The guidance for each issue, by its WCAG criterion: rules of one criterion share a card.
+# How to write one: the top of audit/rules/audit_report.yaml, and of lsa_report.yaml for
+# "in_short".
+cards:
+  "2.4.11":
+    title: "Focused control may be hidden behind a sticky bar"
+    wcag_sc: "2.4.11"
+    wcag_name: "Focus Not Obscured (Minimum)"
+    wcag_level: "AA"
+    abilities_affected: [motor, vision, cognition]
+    what_happening: >-
+      The focus check looks at the first 150 links, buttons, form fields and
+      other elements that can take focus on each page. It moves focus to each
+      one without scrolling, and tests those that show in the browser window.
+      It reports a control when its center is covered by an element that stays
+      in place when you scroll (<code>position: fixed</code> or
+      <code>position: sticky</code>). Examples are a sticky header, a footer
+      or a cookie banner. WCAG 2.4.11 fails only when the focused control is
+      hidden completely, so a person must check whether any part of it still
+      shows.
+    why_matters: >-
+      People who use a keyboard or speech input need to see where focus is. If
+      a sticky bar covers the focused control, they may submit a form or
+      follow a link they cannot see. It also affects people with low vision
+      and people with attention or memory limits.
+    owner: dev
+    effort: under_2h
+    fix_steps:
+      - >-
+        Open the live page and press Tab through every control, forward and
+        back. Watch whether a sticky header, footer, or banner covers the
+        focused control completely.
+      - >-
+        Add scroll padding so the browser keeps focused controls clear of the
+        sticky bar. For example, use <code>html { scroll-padding-top: 5rem;
+        }</code> for a header 5rem tall, or <code>scroll-padding-bottom</code>
+        for a sticky footer or banner. <code>scroll-margin-top</code> on the
+        controls also works in some browsers, but it has had bugs in Safari.
+      - >-
+        Or make the sticky bar shorter. For a cookie banner, you can also make
+        it a pop-up window (modal dialog) that takes focus until the person
+        closes it.
+    fix_options:
+      - label: "Add scroll padding"
+        approach: >-
+          Set scroll-padding-top or scroll-padding-bottom on the html element
+          to the height of the sticky bar. When focus moves, the browser
+          scrolls the control into the space the bar does not cover.
+        watch_out: >-
+          The value must match the bar's real height. If the bar changes
+          height, for example when its text wraps on a narrow screen, update
+          the value. The W3C example measures the height with a script.
+      - label: "Make the sticky bar smaller or not sticky"
+        approach: >-
+          Reduce the bar's height, or stop it from staying in place on small
+          or zoomed screens.
+        watch_out: >-
+          Test at 200% and 400% zoom too. A bar that is small at normal size
+          can cover much more of a zoomed page.
+      - label: "Turn the banner into a modal dialog"
+        approach: >-
+          Show a cookie notice or similar banner as a pop-up window (modal
+          dialog) that takes focus when it opens. People then close it before
+          they tab through the page.
+        watch_out: >-
+          The dialog must move focus inside when it opens and back to the page
+          when it closes. A banner that only looks like a dialog still hides
+          focus.
+    verify_manual: >-
+      Press Tab and Shift+Tab through the whole live page, at normal size and
+      when zoomed in. Every control must stay at least partly visible when it
+      has focus. For WCAG 2.4.12 (Level AAA), no part of it may be hidden.
+    verify_automated: >-
+      Scan again with Check that keyboard focus is never hidden turned on, and
+      see if the control is still found.
+    acceptance: >-
+      Every control on the affected pages stays at least partly visible when
+      it has keyboard focus.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Add scroll-padding as tall as the sticky bar.'
+        - 'Or make the bar shorter.'
+      check: 'Press Tab or Shift+Tab to this control. A sticky bar covers all of it, not just part.'
+      impact: 'Keyboard users cannot see which control has focus.'
+
+  "2.4.3":
+    title: "Tab order set by hand with a positive tabindex"
+    wcag_sc: "2.4.3"
+    wcag_name: "Focus Order"
+    wcag_level: "A"
+    abilities_affected: [motor, vision, cognition]
+    what_happening: >-
+      The focus check lists elements whose <code>tabindex</code> is above 0,
+      for example <code>tabindex="1"</code>. It looks at the first 150
+      elements with a tabindex on each page. The browser moves focus to these
+      elements first, in number order, before everything else. So the Tab
+      order often stops matching the reading order. WCAG 2.4.3 fails only if
+      the order no longer makes sense (WCAG failure F44), so a person must
+      check the order. The New scan switch Check that keyboard focus is never
+      hidden also runs this check.
+    why_matters: >-
+      Keyboard and screen reader users move through a page in Tab order.
+      Sudden jumps can leave them lost or unsure where focus went, especially
+      in forms. It also confuses people with reading difficulties, and screen
+      magnifier users, who see only a small part of the page.
+    owner: dev
+    effort: under_15m
+    fix_steps:
+      - >-
+        Open the live page and press Tab from the top. Note where focus goes
+        first, and whether the order follows the reading order.
+      - >-
+        Remove the positive value. Links, buttons, and form fields need no
+        <code>tabindex</code>. Use <code>tabindex="0"</code> on a custom
+        control that must take focus.
+      - >-
+        If an element must come earlier, move it earlier in the page code
+        (DOM), and use CSS for its place on screen.
+    fix_options:
+      - label: "Remove the positive tabindex"
+        approach: >-
+          Delete values above 0 and let the Tab order follow the order of the
+          page code (DOM).
+        watch_out: >-
+          If CSS shows things in a different order from the page code, the Tab
+          order can still look wrong after this change. Fix the order in the
+          page code too.
+      - label: "Fix it where the value comes from"
+        approach: >-
+          Find the template, component, or plug-in that adds the tabindex, and
+          change it there.
+        watch_out: >-
+          Fixing one page by hand leaves every other page that uses the same
+          template or plug-in unchanged.
+    verify_manual: >-
+      Press Tab from the top of the live page to the bottom. Focus should move
+      in an order that fits the meaning, usually the reading order, with no
+      sudden jumps.
+    verify_automated: >-
+      Scan again with Check that keyboard focus is never hidden turned on, and
+      see if the element is still found.
+    acceptance: >-
+      Every affected page has a Tab order that follows the reading order, with
+      no tabindex above 0.
+    confidence_default: medium
+    in_short:
+      fix:
+        - 'Remove the tabindex above 0. Links, buttons and form fields need none.'
+        - 'A custom control? Change it to 0, so Tab still reaches it.'
+        - 'To move the element earlier, move it in the page code.'
+      check: 'Press Tab from the top. Focus jumps out of reading order.'

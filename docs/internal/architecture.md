@@ -76,8 +76,8 @@ it accepts requests.
    journey is configured.
 4. Builds each check once for the whole crawl. `build_page_checks` makes the
    ones that run in the browser, for public and sign-in scans alike: axe-core,
-   Alfa, and the page code, keyboard, responsive, focus, form error, visual,
-   and click-through checks. Then come the lazy Chromium holder and the AI
+   Alfa, the click-through check, and the browser checks that the settings turn
+   on (`build_checks` in `src/audit/analyzer/page_checks.py`). Then come the lazy Chromium holder and the AI
    language checks.
 5. Starts `config.workers` asyncio workers. Each one leases jobs from the
    SQLite queue with a 120 second lease and runs `_process_job`.
@@ -123,8 +123,8 @@ it accepts requests.
    (`AlfaAnalyzer`, `alfa_runner/runner.mjs`) was removed the same day: the
    sign-in companion and the desktop start-up check snapshot their own tab
    too, so Alfa runs one way everywhere.
-6. **Browser checks.** Keyboard, responsive, focus, page code, form error,
-   visual, and click-through results are persisted. These exist only for
+6. **Browser checks.** Each one's results are persisted in the same way
+   (`_persist_check`), then the click-through check's. These exist only for
    rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
    when the page was rendered. They get no screenshots.
@@ -135,7 +135,11 @@ it accepts requests.
 ### Checks inside the browser, in order
 
 The browser checks run inside `JsFetcher.fetch` (`src/audit/crawler/js_fetcher.py`)
-while the page is still open, in a fixed order:
+while the page is still open, in a fixed order. The browser checks are the ones
+listed in `src/audit/analyzer/page_checks.py`, which gives the reason for each
+place. The crawler knows only their one form
+(`src/audit/analyzer/browser_check.py`), and a check that fails costs the page
+only that check:
 
 1. axe-core, first, because it needs a quiet DOM. Alfa takes its snapshot
    right after.
@@ -152,9 +156,10 @@ while the page is still open, in a fixed order:
 9. The configured search journey, only on its entry page.
 10. The form error check, last, because it loads the page again.
 
-Results travel back on `FetchResult` fields (`src/audit/crawler/fetcher.py`).
-Only axe-core and Alfa run again in revealed states. The other checks run
-once, on the page as it loaded.
+Results travel back on `FetchResult` (`src/audit/crawler/fetcher.py`), whose
+`checks` holds each browser check's result by its key. The browser checks run in
+the page states that a click opened too, on the part the click opened
+(`src/audit/analyzer/state_checks.py`).
 
 ## The image-of-text pipeline in detail
 
@@ -297,6 +302,7 @@ paired with a `.rollback.sql` file; the few written in Python hold both steps.
 | `0026` | `scan_interaction_runs` | A per-page ledger of the click-through check |
 | `0028` | `page_dom_states` | Markup of click-revealed states that held a new finding |
 | `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0053`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other. A repeat names the confirmed problem it is the same as (`repeat_of`), a confirmed problem can have a `title`, each answer has an ID (`answer_id`), and notes say whether they were last saved with an answer (`notes_with_answer`), so that "Undo answer" never takes back anything newer (all four `0056`). `src/audit/repeat_groups.py` says which occurrences are of one kind, and `src/audit/element_words.py` what an element is called without a title, which is never what somebody typed (`src/audit/typed_text.py`). The page inspector, the LSA audit report and `axcess` all use those |
+| `0066` | `page_progress` | What is done on a page that the scan has not finished. Empty when every page is |
 
 Later migrations also add columns. For example, `scans` gained
 `axe_pages_scanned` and `axe_violations_total` (`0002`), per-method coverage
@@ -308,6 +314,11 @@ counters (`0020`), and `failure_reason` (`0021`), and `pages` gained
 at, which can be on another site. The address to show is the page's own,
 `page_images.src_url` (`0054`). Read it through `audit/image_addresses.py`,
 which also says what is shown when it is not known.
+
+`scan_check_counts` (`0065`) holds what each browser check counted: `pages`, the
+pages it gave an answer on, and what else it counts, such as the forms pressed.
+No row means zero. The older count columns on `scans` are no longer read or
+written; they stay so that an older Axcess can still open the database.
 
 `page_dom_states.path_labels` names every control clicked to reach a page
 state, in order. `page_a11y_findings.revealed_by` holds only the last one.
@@ -321,8 +332,9 @@ AI language criteria.
 
 ### The pipeline discriminator
 
-`page_a11y_findings.pipeline` says which check wrote a row. Its CHECK
-constraint (last widened in `0038`) allows exactly these values:
+`page_a11y_findings.pipeline` says which check wrote a row. The column takes any
+name since `0065`; the code refuses a browser check that is not in `KEYS` in
+`src/audit/browser_checks.py`. These are the values:
 
 | Value | Written by | Added in |
 | --- | --- | --- |
@@ -345,11 +357,8 @@ Two things trip people up:
   `pipeline`. A new check must use rule IDs no other check uses, which is why
   the focus check prefixes its IDs.
 
-SQLite cannot change a CHECK constraint in place, so adding a value means
-rebuilding the column. `0038_markup_pipeline.sql` is the latest rebuild. It
-also drops and recreates the two indexes that name `pipeline`, or SQLite
-refuses to drop the column. [Adding a check](adding-a-check.md) has the full
-recipe.
+A new browser check needs no migration. [Adding a check](adding-a-check.md) has
+the full recipe.
 
 ### Content-addressed blobs
 
@@ -427,6 +436,35 @@ checking the queue, and marks it `running`, which `_ensure_scan` then adopts.
 So starting a stopped scan's address again from the app continues that
 report. This is a known gap between the two paths. Login scans are never
 resumable.
+
+#### In the middle of a page
+
+A page's checks can take many minutes, so what is done on a page is written down
+as each check ends (`page_progress`, `src/audit/crawler/page_progress.py`). A
+second visit to a page that was not finished runs only what is not there. It is a
+second try in the same scan after a crashed tab, the scan that carries on after a
+quit, or **Continue scan**.
+
+- **A check's result** is kept under the check's name, for a page state with the
+  state's fingerprint, and for an AI language check with its criterion. One that
+  failed, or got only a part of its answers (`CheckResult.unfinished`,
+  `AnalysisContext.unanswered`), is not kept. Neither is one whose tab was lost by
+  the time it ended: a check can take the browser's error for its own and give half
+  a result as a whole one (`stuck_page.require_tab`).
+- **A step's results** (the page itself, the search journey, images, the browser's
+  checks, the AI language checks) are put in the report once, in one transaction
+  with their mark.
+- **A lost tab** is counted against the check it was lost in. After two
+  (`MAX_LOSSES`) the check is left out, and logged. After six on one page
+  (`MAX_LOSSES_ON_PAGE`) so is every check not done yet, and the page is saved with
+  the checks that are.
+- **Another page** at the next visit starts from nothing: other elements, ids or
+  words, or other check settings. Numbers in the words do not count.
+
+The worker removes a page's rows in the transaction that completes its job. So
+rows are left only for pages that are not finished, and **Continue scan** queues
+those (`queue_half_checked_pages`). A page that ended with a failed check is
+finished: the report counts it as not checked, and it is not visited again.
 
 ## Issue grouping and report groups
 
@@ -658,7 +696,8 @@ Rules that are fixed for login scans:
 
 The checks, robots.txt, and Fast scan are choices, as in a public scan. Only
 some defaults differ, such as ignoring robots.txt. The `sign_in` part of
-`src/audit/rules/scan_defaults.json` lists them.
+`src/audit/rules/scan_defaults.json` lists them, and a browser check's
+`check.json` has its own (`default_signed_in`).
 
 A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By

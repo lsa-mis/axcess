@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from audit import cli, labels
+from audit.analyzer.browser_check import CheckResult, Found
 from audit.analyzer.responsive.base import RULE_REFLOW, ResponsiveFinding
 from audit.config import Settings
 from audit.crawler.fetcher import FetchResult
@@ -122,7 +123,8 @@ async def _scan(
             raise PageGivenUpError
         status = 404 if page == "missing" else 200
         kind = "application/pdf" if page == "file" else "text/html"
-        return FetchResult(url, status, kind, links, None, responsive_findings=found)
+        checks = {"responsive": CheckResult(tuple(Found(item) for item in found))}
+        return FetchResult(url, status, kind, links, None, checks=checks)
 
     signed_in = MagicMock(spec=companion.ManualAuthenticationSession)
     signed_in.enter_scan_mode.return_value = "https://app.example.test/secure/"

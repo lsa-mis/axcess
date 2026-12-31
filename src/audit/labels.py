@@ -22,6 +22,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from audit import browser_checks
+
 # --------------------------------------------------------------------------
 # Click-Through.
 # --------------------------------------------------------------------------
@@ -124,34 +126,16 @@ REVIEW_LANE_HELP: dict[ReviewLane, str] = {
 #: ``image`` is the image text check, stored in ``findings``; every other
 #: check stores its occurrences in ``page_a11y_findings``.
 #: ``protected_image`` is the hosted sign-in service's image text check.
-CheckType = Literal[
-    "axe",
-    "alfa",
-    "keyboard",
-    "responsive",
-    "focus",
-    "visual",
-    "forms",
-    "markup",
-    "semantic",
-    "image",
-    "protected_image",
-]
-
+#:
 #: Every check type, in the order a report lists them. The one list: the
 #: issue list, the exports and Compare reports read it, so a new check
 #: cannot be known to one and missing from another. The form error check
 #: was once added to the issue list only, and the exported audit report then
 #: looked its occurrences up in the image table and showed no page for them.
-CHECK_TYPES: tuple[CheckType, ...] = (
+CHECK_TYPES: tuple[str, ...] = (
     "axe",
     "alfa",
-    "keyboard",
-    "responsive",
-    "focus",
-    "visual",
-    "forms",
-    "markup",
+    *browser_checks.KEYS,
     "semantic",
     "image",
     "protected_image",
@@ -159,7 +143,7 @@ CHECK_TYPES: tuple[CheckType, ...] = (
 
 #: The check types whose occurrences are stored per page, in
 #: ``page_a11y_findings``: every type but the image text check.
-PAGE_CHECK_TYPES: tuple[CheckType, ...] = tuple(t for t in CHECK_TYPES if t != "image")
+PAGE_CHECK_TYPES: tuple[str, ...] = tuple(t for t in CHECK_TYPES if t != "image")
 
 #: Each check by its interface name, with the tool in parentheses where it
 #: helps (docs/plain-language.md). Mirrors ``CHECK_LABEL`` in
@@ -171,12 +155,7 @@ PAGE_CHECK_TYPES: tuple[CheckType, ...] = tuple(t for t in CHECK_TYPES if t != "
 CHECK_LABEL: dict[str, str] = {
     "axe": "Rule check (axe)",
     "alfa": "Rule check (Alfa)",
-    "keyboard": "Keyboard check",
-    "responsive": "Zoom and layout check",
-    "focus": "Focus check",
-    "visual": "Motion and reading-order check",
-    "forms": "Form error check",
-    "markup": "Page code check",
+    **{key: check.label for key, check in browser_checks.every().items()},
     "semantic": "AI review",
     "image": "Image text check",
     "protected_image": "Image text check",

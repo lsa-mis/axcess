@@ -10,11 +10,38 @@ earlier reports (Compare reports, first seen).
 from __future__ import annotations
 
 import hashlib
-from typing import Any, ClassVar
+from dataclasses import dataclass
+from typing import Any, ClassVar, Final, Generic, TypeVar
 
 #: Where a criterion's own Understanding page is not listed, the index of
 #: the WCAG 2.2 ones. The zoom and layout check fell back to WCAG 2.1's.
 UNDERSTANDING_INDEX = "https://www.w3.org/WAI/WCAG22/Understanding/"
+
+#: How every picture hides the blinking text cursor. Playwright's own way writes
+#: to each field's ``style``: an empty one is left behind, and ``color:red`` comes
+#: back as ``color: red;``. The saved copy then differed from the code recorded for
+#: the field, and the inspector called the field "No longer here". This adds a
+#: stylesheet while the picture is taken, inside components (shadow DOM) too.
+PICTURE_OPTIONS: Final[dict[str, Any]] = {
+    "caret": "initial",
+    "style": "*{caret-color:transparent !important}",
+}
+
+
+_Found = TypeVar("_Found")
+
+
+@dataclass(frozen=True)
+class ProbeResult(Generic[_Found]):
+    """What a probe found on one page, and whether it gave an answer.
+
+    ``checked`` is False when a part of it failed, or it ran out of time before the
+    end of the page, so a report never counts that page as checked. What it did find
+    there is still true, and is kept.
+    """
+
+    findings: list[_Found]
+    checked: bool = True
 
 
 class BrowserCheckFinding:
@@ -49,7 +76,7 @@ class BrowserCheckFinding:
         return h.hexdigest()
 
     def to_repo_kwargs(self) -> dict[str, Any]:
-        """The row ``repo.upsert_keyboard_finding`` saves, the format every
+        """The row ``repo.upsert_check_finding`` saves, the format every
         browser check and axe share (``page_a11y_findings``)."""
         return {
             "rule_id": self.rule_id,

@@ -117,19 +117,19 @@ async def test_keyboard_probe_never_opens_a_closed_dialog(page, variant: str) ->
     Known limit: includes hard-trap, a real SC 2.1.2 failure.
     """
     await page.goto(_url(variant))
-    assert await KeyboardProbe(max_focusable=20, stuck_threshold=4).run(page) == []
+    assert (await KeyboardProbe(max_focusable=20, stuck_threshold=4).run(page)).findings == []
 
 
 @pytest.mark.parametrize("variant", ("good", *SOFT_FAILURES))
 async def test_keyboard_probe_reports_nothing_for_open_soft_failures(page, variant: str) -> None:  # type: ignore[no-untyped-def]
     """Missing Tab containment, Escape or focus return is not a 2.1.2 lead."""
     await page.goto(_url(variant, open_at_load=True))
-    assert await KeyboardProbe(max_focusable=20, stuck_threshold=4).run(page) == []
+    assert (await KeyboardProbe(max_focusable=20, stuck_threshold=4).run(page)).findings == []
 
 
 async def test_keyboard_probe_catches_hard_trap_open_at_load(page) -> None:  # type: ignore[no-untyped-def]
     await page.goto(_url("hard-trap", open_at_load=True))
-    findings = await KeyboardProbe(max_focusable=20, stuck_threshold=4).run(page)
+    findings = (await KeyboardProbe(max_focusable=20, stuck_threshold=4).run(page)).findings
     assert [(f.rule_id, f.target_selector) for f in findings] == [(RULE_STUCK, "input#name")]
     assert "4 Tab attempts and 4 Shift+Tab attempts" in findings[0].failure_summary
 

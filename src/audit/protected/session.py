@@ -39,18 +39,13 @@ from urllib.parse import urlsplit
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.axe import Level as AxeLevel
-from audit.analyzer.focus import FocusProbe
-from audit.analyzer.forms import ErrorIdentificationProbe
 from audit.analyzer.interaction import InteractionProbe
 from audit.analyzer.interaction.safety import (
     asks_by_itself,
     guard_closes_tabs_of,
     request_signs_out,
 )
-from audit.analyzer.keyboard import KeyboardProbe
-from audit.analyzer.markup import MarkupProbe
-from audit.analyzer.responsive import ResponsiveProbe
-from audit.analyzer.visual import VisualProbe
+from audit.analyzer.page_checks import Checks
 from audit.blob_store import BlobStore
 from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import AuthenticatedStaticFetcher
@@ -978,19 +973,13 @@ class ManualAuthenticationSession:
         axe_analyzer: AxeAnalyzer | None = None,
         axe_level: AxeLevel = "AA",
         wcag_version: WcagVersion = LEGACY_WCAG_VERSION,
-        keyboard_probe: KeyboardProbe | None = None,
-        responsive_probe: ResponsiveProbe | None = None,
-        focus_probe: FocusProbe | None = None,
-        markup_probe: MarkupProbe | None = None,
-        visual_probe: VisualProbe | None = None,
+        # The browser checks, by key (``audit.analyzer.page_checks``).
+        checks: Checks | None = None,
         # Operates the page's controls and re-runs axe on each state a click
         # reveals. Omitting it was silent: a login scan ran with interaction
         # enabled in its config, recorded every page as probed, and reached
         # zero DOM states, because the fetcher had no probe to run.
         interaction_probe: InteractionProbe | None = None,
-        # The form error check (SC 3.3.1), offered in sign-in scans since
-        # 2026-11-16; off unless the scan asked for it.
-        form_error_probe: ErrorIdentificationProbe | None = None,
         capture_screenshots: bool = False,
         max_rendered_html_chars: int | None = None,
         shared_pages: tuple[Page, ...] = (),
@@ -1023,14 +1012,9 @@ class ManualAuthenticationSession:
             axe_analyzer=axe_analyzer,
             axe_level=axe_level,
             wcag_version=wcag_version,
-            keyboard_probe=keyboard_probe,
-            responsive_probe=responsive_probe,
-            focus_probe=focus_probe,
-            markup_probe=markup_probe,
-            visual_probe=visual_probe,
+            checks=checks,
             copied_session=self.scan_tabs_copied,
             interaction_probe=interaction_probe,
-            form_error_probe=form_error_probe,
             capture_screenshots=capture_screenshots,
             shared_context=self.context,
             shared_pages=shared_pages,

@@ -11,7 +11,6 @@ from audit.analyzer.markup.base import (
     RULES,
     MarkupFinding,
     MarkupRule,
-    rule_for,
 )
 from audit.analyzer.markup.probe import MarkupProbe
 
@@ -22,5 +21,4 @@ __all__ = [
     "MarkupFinding",
     "MarkupProbe",
     "MarkupRule",
-    "rule_for",
 ]

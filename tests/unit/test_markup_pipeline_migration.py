@@ -13,8 +13,6 @@ from pathlib import Path
 import pytest
 from support.migrations import undo_after
 
-from audit.db import repo
-
 MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0038_markup_pipeline"
 
 
@@ -51,8 +49,6 @@ def test_forward_rollback_forward(tmp_db: sqlite3.Connection) -> None:
     scan, page = _page(tmp_db)
     _insert(tmp_db, scan, page, "markup", "a")
     _insert(tmp_db, scan, page, "forms", "b")
-    repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="markup")
-    assert tmp_db.execute("SELECT markup_pages_checked FROM scans").fetchone()[0] == 1
 
     undo_after(tmp_db, MIGRATION)
     tmp_db.executescript(MIGRATION.with_suffix(".rollback.sql").read_text())

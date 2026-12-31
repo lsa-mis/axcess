@@ -320,7 +320,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
-from audit import click_paths, coverage_matrix, evaluation
+from audit import browser_checks, click_paths, coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import NOT_SAVED
 from audit.blob_store import BlobStore
 from audit.db.reports import ScanCoverage, scan_coverage
@@ -774,7 +774,7 @@ class _Practice:
 
 
 #: Where each check's guidance is, in the cards and in the short texts.
-_CARD_GROUPS = {"axe": "axe_rules", "markup": "markup_rules"}
+_CARD_GROUPS = {"axe": "axe_rules", **{key: key for key in browser_checks.KEYS}}
 
 
 @cache
@@ -1223,11 +1223,15 @@ def _reported(issue: _Issue, place: IssueLocation) -> str:
     if contrast:
         return contrast
     if issue.short.get("check") and (
-        issue.row.pipeline in {"keyboard", "focus", "responsive"}
+        _says_only_what_it_measured(issue.row.pipeline)
         or (issue.row.pipeline in {"axe", "alfa"} and not _SPECIFIC.search(place.messages[0]))
     ):
         return ""
     return _cut(_SENTENCE_END.split(place.messages[0], maxsplit=1)[0], TESTER_SEE_CHARS)
+
+
+def _says_only_what_it_measured(pipeline: str) -> bool:
+    return pipeline in browser_checks.KEYS and browser_checks.words(pipeline).measurement_only
 
 
 def _how_to_reproduce(issue: _Issue) -> str:

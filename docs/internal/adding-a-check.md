@@ -20,8 +20,8 @@ any threshold.
   fixed, machine-testable rule that failed. Today that means axe-core
   violations, Siteimprove Alfa `failed` outcomes, the form error check's clear
   failures, and the page code check's two facts of the page code (a field
-  named only by its placeholder, a label tied to no field). The page code
-  check keeps each rule's group in `audit/analyzer/markup/base.py` `RULES`.
+  named only by its placeholder, a label tied to no field). Each browser check
+  names its rules' groups in its own `report.yaml`.
 - **[Measured](../glossary.md#measured) (`measured`)** is for what a browser
   check measured with no model, such as sideways scrolling at 320 px. Add a
   rule here only after its results held up on real pages: three rules were
@@ -44,359 +44,252 @@ probes go to Measured or Not sure.
 Keeping Mostly sure this narrow is how we work toward the
 [zero false positive goal](../glossary.md#zero-false-positive-goal).
 
-### Why the default for an unknown pipeline is dangerous
+### A pipeline that is not listed
 
-`_axe_issue_rows` in `src/audit/web/issues.py` has one branch per known
-pipeline and a final `else` meant for axe. Any `pipeline` value without its own
-branch falls into that `else` and is treated exactly like axe: issue key
-`axe:<rule_id>`, group `likely_barrier`, high confidence, and the summary
-"The rule check (axe) found the page code breaks this rule."
+Every browser check is listed in `KEYS` in `src/audit/browser_checks.py`. The
+table takes any name (migration `0065`), so the code refuses one that is not
+listed when it saves (`upsert_check_finding` in `src/audit/db/repo.py`). A
+rule with no entry in its check's `report.yaml` is Not sure, so nothing a new
+check finds can be Mostly sure by accident.
 
-So the moment your migration allows a new `pipeline` value, every row it
-writes is marked Mostly sure. It counts toward the dashboard's Mostly sure tile,
-sorts to the top of the Issues table, and can become an issue card in the audit
-report. Meanwhile the issue page looks for its card and its
-pages in the image tables, because `rule_meta_for` and `CHECK_TYPES`
-(`src/audit/labels.py`) do not know the new value either.
+Another rule engine is not in that list, and needs its own code in `issues.py`
+([below](#another-rule-engine)). Without it, `_axe_issue_rows` describes the
+engine's rows as axe's.
 
-Nothing fails loudly when this happens, because no test covers an unknown
-value. Add the branch in the same change as the migration, and add a test that
-asserts the group (step 13 below).
+## Checklist: a new browser check
 
-## Checklist: a new browser probe
+A browser check is one folder, `src/audit/analyzer/<key>/`:
 
-This checklist follows the focus probe (`src/audit/analyzer/focus/`) through
-the code. To see one whole check arrive, read commit `d4be9c3d`: it added the
-page code check, with no rules yet, from the migration to the switch on the
-form. It is older than `build_page_checks` and the action catalogue, so follow
-steps 4 and 5 for those. Replace `x` with your pipeline name.
+| File | What it holds |
+| --- | --- |
+| `probe.py`, `base.py` | How it finds the problems, its rule ids and its finding. |
+| `check.py` | The check in the one form that a scan runs: when it is needed, and how it runs on a page and in a page state. |
+| `check.json` | Its name, its settings, and the controls that New scan has for them. The server and the app both read it. |
+| `report.yaml` | Every word a report shows for it, how sure Axcess is of each rule, and the guidance cards. |
+
+Two things are not in the folder, on purpose. The order the checks run in is in
+`page_checks.py`, because each check leaves the page as the next one needs it.
+And the folder describes its controls on New scan, but holds no code for them:
+Axcess draws them, so that every check's controls look and work the same, with
+the keyboard and a screen reader too.
+
+Everything else reads those files: the saving and the page counts, the log, the
+issue list, "What was checked", Compare reports, the page inspector, every
+export, the Coverage and Product roadmap pages, and the packaged app. A new
+check needs no database migration, and no change to the crawler, to
+`issues.py` or to an export.
+
+`tests/unit/test_browser_checks.py` names most of what was forgotten. The focus
+check (`src/audit/analyzer/focus/`) is the smallest one to copy.
 
 Collect real pages that show the problem before you write the probe, and ask
 before you visit them. The rules are in
 [Building a check](../../AGENTS.md#building-a-check-real-pages-first).
 
-1. **Analyzer package.** Create `src/audit/analyzer/<x>/` with `__init__.py`,
-   `base.py`, and `probe.py`.
+1. **The probe.** Write `base.py` and `probe.py`.
    - In `base.py`, copy `FocusFinding`: a frozen dataclass built on
      `BrowserCheckFinding` (`src/audit/analyzer/browser_check_finding.py`),
      which supplies `target_hash` and `to_repo_kwargs()`. Set
-     `pipeline: ClassVar[str] = "<x>"`.
-   - Prefix every rule id with the pipeline name, like `focus-not-obscured`.
-     The dedupe key `UNIQUE (page_id, rule_id, target_hash)` ignores
-     `pipeline`, and an upsert conflict does not update it, so a reused rule
-     id would merge into another pipeline's row.
-   - In `probe.py`, `run(page)` must never raise, because the browser fetch
-     relies on it. Catch the error, log it with `check_log.not_run`
+     `pipeline: ClassVar[str] = "<key>"`.
+   - Name each rule id in a constant that begins with `RULE_`, and begin the id
+     with the check's name, like `focus-not-obscured`. The dedupe key
+     `UNIQUE (page_id, rule_id, target_hash)` ignores `pipeline`, so a reused
+     rule id would merge into another check's row.
+   - In `probe.py`, catch an error, log it with `check_log.not_run`
      (`src/audit/check_log.py`), and return what you have. Accept
      `suppress_diagnostics`, as the focus probe does: it keeps a signed-in
      page's details out of the log. Bound the work, as the focus probe does
      with its 150-element cap.
    - Name an element with `ELEMENT_PATH_JS`
      (`src/audit/analyzer/element_path.py`), not with a selector of your own.
-2. **Storage.**
-   - Add a migration pair in `src/audit/db/migrations/`:
-     `<number>_<x>_pipeline.sql` and `<number>_<x>_pipeline.rollback.sql`. Take
-     the next free number, and look at the open pull requests too, because
-     they may already use it.
-   - SQLite cannot change a CHECK in place, so copy the newest pair that
-     widened the list, today `0038_markup_pipeline.sql` and its rollback
-     (`grep -l "pipeline IN" src/audit/db/migrations/*.sql` lists them all).
-     It drops the two indexes that name `pipeline`, rebuilds the column with
-     every value listed, and puts the indexes back. The rollback deletes the
-     new rows first.
-   - Before you write it, list the indexes that name `pipeline`, in case a
-     later migration added another. SQLite will not drop a column that an
-     index names:
-     `SELECT name, sql FROM sqlite_master WHERE tbl_name = 'page_a11y_findings' AND type = 'index' AND sql LIKE '%pipeline%';`
-   - The [developer guide](developer-guide.md#add-a-migration) shows how to
-     apply and roll back a migration safely. Tests pick it up on their own.
-     Add a forward and rollback test like
-     `tests/unit/test_markup_pipeline_migration.py`.
-   - Add `upsert_<x>_finding` to `src/audit/db/repo.py`, delegating to
-     `upsert_keyboard_finding(pipeline="<x>")` like `upsert_focus_finding`.
-   - Optional: a per-scan coverage counter, so the report can say how many
-     pages the check covered. Add a `scans` column, as `0038` does with
-     `markup_pages_checked`, and extend the `Literal` and column map in
-     `increment_scan_method_coverage`.
-3. **Browser fetch.**
-   - In `src/audit/crawler/fetcher.py`, add a `FetchResult` field like
-     `focus_findings`. With a coverage counter, add one like
-     `markup_check_ran` too, so only pages the check read are counted.
-   - In `src/audit/crawler/js_fetcher.py`, add a `JsFetcher.__init__`
-     parameter, a run step in `_fetch()` inside
-     `with live_progress.check("<x>")`, the findings to the screenshot
-     candidates, and the field to the returned `FetchResult`.
-   - Order matters. A step that resizes the viewport or injects CSS goes after
-     the ones that read the page, like the responsive probe. One that loads
-     the page again goes last, like the form error check.
-4. **Orchestrator wiring** in `src/audit/crawler/orchestrator.py`.
-   - Add a `CrawlConfig` flag like `focus_checks_enabled`, and add it to
-     `config_json_for_scan`, so every scan records whether the check ran.
-   - Build the probe in `build_page_checks`, with
-     `suppress_diagnostics=private`, and add it to `PageChecks` and its
-     `fetcher_kwargs()`. Public and sign-in scans both get their checks there.
-   - Give `create_shared_js_fetcher` in `src/audit/protected/session.py` a
-     `<x>_probe` parameter and pass it on to `JsFetcher`. Without it, every
-     sign-in scan stops with a `TypeError`.
-   - Write `_persist_<x>` with the `@_batched_writes` decorator, like
-     `_persist_focus`. Call it from `_process_job` when `render_mode == "js"`
-     and the flag is on. With a coverage counter, copy `_persist_markup`,
-     which counts the page too.
-   - Add the check to the lists of what a scan runs: `_tracked_checks` (the
-     running scan's pages-by-checks table), and `_log_check_plan` and
-     `_browser_checks_on` with `_BROWSER_CHECKS` (the log says why a check did
-     not run).
-   - The checks' counters on `CrawlSummary`, such as `keyboard_pages_probed`,
-     are read only by tests now. Add one only if your integration test needs
-     it.
-5. **The setting: its default, API, command, and form.**
-   - Default: `skip_<x>` under `public` in `src/audit/rules/scan_defaults.json`,
-     and under `sign_in` only if a sign-in scan starts with another value.
-     Write the reason in `src/audit/scan_defaults.py`. The form, the API, and
-     the command all read that file, and a request that leaves the setting
-     out gets its value, so choose it on purpose.
-   - Server, in `src/audit/web/scan_settings.py`: the `skip_<x>` field of
-     `ScanFormSettings`, its line in `snapshot_from_config`, and the flag in
-     `build_crawl_config`. The snapshot is an allow-list, so a setting left
-     out of it is not prefilled when someone chooses "Change settings first".
-   - Sign-in scans: the same field on `LocalLoginScanRequest` in
-     `src/audit/web/server.py`, with its default from `SIGN_IN_DEFAULTS`. The
-     rest of their settings and checks come from `build_crawl_config` and
-     `build_page_checks`, as a public scan's do.
-   - Command: `<x>_check: bool | None = _choice("skip_<x>", "...")` in
-     `ScanChoices` in `src/audit/actions/catalogue.py`. `axcess scan start`,
-     `axcess sign-in open`, and the tools for AI agents (`axcess mcp`) all come
-     from it, and its help text reads the default from the file. Write it
-     again in `SignInOpen`, with `_sign_in_choice`, only when a sign-in scan
-     has another default or needs other words. No test fails when a setting
-     has no option.
-   - Protected scans run only axe-core, Alfa, and the keyboard, responsive,
-     and focus probes, plus the protected image lead. They build their own
-     config in `src/audit/web/protected_api.py` and run checks in the
-     companion. If your check belongs there, every one of these closed lists
-     needs the new value, or its rows show as "unavailable" or are rejected:
-     - the probe build in `_ProtectedBrowserCrawler.crawl` and the index
-       rows in `_index_findings_from_result`, in
-       `src/audit/protected/companion.py`;
-     - `ProtectedIndexPipeline` in `src/audit/protected/models.py`;
-     - the source layer set in `_protected_issue_group_payload` in
-       `src/audit/web/protected_api.py`;
-     - `_PIPELINE_LABELS` in `src/audit/protected/export.py`;
-     - the `ProtectedIssueIndexGroup.source_layer` union in
-       `frontend/src/api/types.ts`, and `SOURCE_LABEL` in
-       `frontend/src/routes/ProtectedIssueIndex.tsx`;
-     - the protected pipeline enum in `tests/ui/golden/api_openapi.json`
-       (step 12 regenerates it).
-   - Review app, under `src/audit/web/frontend/src/`: the `NewScanPayload`
-     and `LocalLoginScanPayload` types in `api/types.ts`; `SETTING_KEYS`,
-     `toLocalLoginPayload`, `SwitchKey`, `SWITCH_FIELDS`, and `CHECKS` in
-     `components/newScan/scanPolicy.ts` (`CHECKS` feeds every check count
-     and the summary in `ScanSummaryCard.tsx`); the switch in
-     `ChecksGroup.tsx`; and, in `copy.ts`, the label and hint in `SWITCHES`
-     and the short name in `RAIL_LABELS`. Searching the frontend for
-     `skip_focus` finds every spot except the `SwitchKey`, `CHECKS`,
-     `SWITCHES`, and `RAIL_LABELS` entries, which are keyed `focus`.
-6. **Report group branch** in `src/audit/web/issues.py`. Do this in the same
-   change as the migration.
-   - Add `elif pipeline == "<x>":` to `_axe_issue_rows`. Set
-     `issue_key = f"{pipeline}:{raw_rule_id}"`, a default title, and an
-     `evidence_summary` that tells a reviewer what to confirm. Leave
-     `review_lane` at its `expert_review` default unless you decided on Mostly
-     sure above. For Measured, add the rule to `_MEASURED_RULES` instead.
-   - Add `"<x>"` to the pipeline tuples in `rule_meta_for` and
-     `_axe_issue_rows`, which find a card by its criterion.
-   - A criterion that only WCAG 2.2 has is best practice in a WCAG 2.1 scan.
-     The code does this for 2.4.11 alone (`_WCAG22_ONLY_FOCUS_SC`), so extend
-     it if your check is about another one.
-7. **Report card.**
-   - Add an entry under `semantic_criteria:` in
-     `src/audit/rules/audit_report.yaml`, keyed by the WCAG success criterion.
-     Probe rows find their card by criterion, so one card covers every rule
-     id for that criterion.
-   - If two of your rules need different cards for one criterion, or a rule
-     has no criterion, give each rule its own card, as the page code check
-     does: `markup_rules:` in that file, read by `_markup_card` in
-     `issues.py`.
-   - Copy the fields of the `"2.4.11"` card, from `title` through
-     `confidence_default`. No test notices a browser check's rule with no
-     card.
-   - Add the same key to `src/audit/rules/lsa_report.yaml`: the card's fix and
-     check in a few words, for the LSA audit report's cells. Its header gives
-     the fields and limits. `tests/unit/test_lsa_report_texts.py` fails for a
-     card with no short text.
+2. **`check.py`.** Write a `BrowserCheck` (`src/audit/analyzer/browser_check.py`
+   says what each part is for).
+   - `build(setup)` makes it from the scan's settings. `setup.private` is a
+     sign-in scan: pass it to the probe as `suppress_diagnostics`.
+   - `needed(holds)` is the quick question before it runs: could it find
+     anything here? Say no only when it could find nothing at all.
+   - `run(page, visit)` returns a `CheckResult`. Its `answered` says whether
+     the page counts as checked: `(PAGES,)` when the check gave an answer,
+     also when it found nothing, and empty when it failed. An answer is written
+     down (`page_progress`), and the check does not run on this page again when
+     the scan stops in the middle of it. Say `unfinished` when a part of the check
+     got no answer: what it found is saved, and it runs again on such a page.
+   - In a page state (`visit.in_state`), judge only the part that the click
+     opened (`src/audit/analyzer/revealed.py`).
+   - An error that gets out costs the page only this check, and is logged.
+3. **`check.json`.** `label` is the check's name in the app. `settings` and
+   `new_scan` are step 6. The others are optional; `CheckInfo` says what each
+   means.
+4. **`report.yaml`.** `CheckWords` says what each part is for, and refuses a
+   file that lacks one.
+   - Under `rules`, name only a rule that is not simply Not sure with medium
+     confidence, or that needs its own words.
+   - Under `cards`, write one card for each WCAG criterion, or one for a rule by
+     its id when it needs its own or has no criterion. The fields are those of
+     the cards in `src/audit/rules/audit_report.yaml`, whose top says how to
+     write one. `in_short` is the same in a few words for the LSA audit report;
+     the top of `lsa_report.yaml` gives its limits.
    - A rule with no WCAG criterion also needs an entry in
      `src/audit/rules/best_practices.yaml`: its Category on the LSA form, and
-     the W3C page that says it. Read the page first. Without one, the report has
-     nothing to cite for it. `tests/unit/test_best_practices.py` expects the axe
-     and page code rules only, so add yours to its list.
-   - Leave `rules/remediation.yaml` alone; it holds image-of-text hints only.
-8. **Coverage.**
+     the W3C page that says it. Read the page first. Add the rule to the list in
+     `tests/unit/test_best_practices.py`.
+   - A criterion that only WCAG 2.2 has is best practice in a WCAG 2.1 scan.
+     The code does this for 2.4.11 alone (`_WCAG22_ONLY_FOCUS_SC` in
+     `issues.py`), so extend it if your check is about another one.
+5. **The lists.** Add the key to `KEYS` in `browser_checks.py`, where lists and
+   reports show it, and to `web/frontend/src/lib/browserChecks.ts` in the same
+   place. Then put the class in the orders at the top of
+   `src/audit/analyzer/page_checks.py`: when it runs on a page, when it runs in
+   a page state, and whose pictures come first. Read the reasons there. A check
+   that resizes the window goes after those that read the page, and one that
+   loads the page again goes last. Add the key to `_CHECKED_ORDER` in
+   `src/audit/web/server.py`, the order of "What was checked".
+6. **The settings and their controls**, in `check.json` too. From them Axcess
+   makes the fields of `CrawlConfig`, of a report's stored settings and of the
+   API, the options of `axcess scan start` and `axcess sign-in open`, the inputs
+   of the tools for AI agents, and what New scan shows. So there is nothing to
+   write in any of those. `src/audit/check_settings.py` says what each part
+   means, and refuses a file that is not whole. A check with one switch needs
+   this much:
+
+   ```json
+   {
+     "label": "Contrast check",
+     "settings": {
+       "contrast_check": {
+         "default": true,
+         "help": "Check that text stands out from its background."
+       }
+     },
+     "new_scan": {
+       "controls": [
+         {
+           "switch": "contrast_check",
+           "label": "Check that text stands out from its background",
+           "hint": "Measures the text over pictures too. Adds about 1 second per page."
+         }
+       ]
+     }
+   }
+   ```
+
+   - The first setting turns the check on. The others count, and show, only
+     while it is on. The name is the same everywhere. Only the checks from
+     before 2026-12-31 have `stored_as`, `option` and a `skip_` name.
+   - A setting is on or off (`"switch"`), a whole number with `least` and `most`
+     (`"number"`), or a word from `one_of`. A word, or two settings that make
+     one decision, is a question with `answers`, each with the settings it
+     `sets`. The form error check has one.
+   - The first setting's `default` is also what a request gets that leaves the
+     setting out, so choose it on purpose. `default_signed_in` is for a sign-in
+     scan. Give `when_not_said` when an older report that says nothing of the
+     check means something else, as it does for a check that presses things.
+   - Write the words by [the guide](../plain-language.md): what the check finds,
+     and what its name suggests but it does not find. `help` is for the command
+     and for agents, `hint` for New scan. `help_signed_in` and `hint_signed_in`
+     say what more it means there, such as acting as the person signed in.
+     Never leave out a risk.
+   - `"group": "local_ai"` puts the check under **Local AI checks**.
+     `"in_quick_retry": false` leaves it out of a quick retry.
+   - Put your reasons in `why`, beside what they explain. Nothing shows it.
+   - `check.py` reads a setting with `setup.setting("<its stored name>")`.
+   - A check that is not in `FIRST` in `components/newScan/checkSettings.ts`
+     comes after the others on New scan.
+7. **Coverage.**
    - In `src/audit/rules/wcag_coverage.yaml`, update `method`, `pipelines`,
      and `confidence` for the criterion. The file's header explains each
-     value.
-   - No written rule picks `method` and `confidence` for a browser probe, and
-     today's values differ. The responsive criteria (1.4.4, 1.4.10, and
-     1.4.12) are `automated` with `high` confidence, while the keyboard and
-     focus criteria (2.1.2, 2.4.3, and 2.4.11) are `partial` with `medium`,
-     although none of these rows lands in Mostly sure. Agree on the values in
-     review, and never claim more than the probe can show.
-   - Three different fields are called confidence. The matrix `confidence`
-     here is what the public site's coverage page shows ("How sure the checks
-     are: High").
-     A card's `confidence_default` in `audit_report.yaml` is what the audit
-     report shows on the issue card. An issue's `evidence_confidence`, set
-     in `issues.py`, is what the review app shows on the issue page.
-   - Add the name to `PIPELINES` in `src/audit/coverage_matrix.py`, or the
-     loader rejects the matrix.
-   - Update `SHIPPED_PIPELINE_SCS` in `tests/unit/test_coverage_matrix.py`.
-   - In `src/audit/web/coverage_status.py`, add a `SHIPPED` entry and update
-     any `ROADMAP` item the check delivers. The in-app Product roadmap page
-     (`/tracking`) shows both; the public site shows only the roadmap.
-   - In `src/audit/web/coverage_checks.py`, `PLAIN` says in a few words what
-     Axcess does for each criterion, for the app's Coverage page. Update the
-     criterion's words.
-9. **Methods used and rescan comparison.**
-   - Add a row to `_methods_used` in `src/audit/web/server.py`. It feeds the
-     Overview's "What was checked" table.
-   - In `src/audit/web/comparison.py`, extend the `Pipeline` literal and
-     `_FLAGS`. `PIPELINES` there follows `CHECK_TYPES` (step 11). Rows whose
-     pipeline is not in it are silently left out of the comparison.
-   - If you added a counter, add it to `_COUNTERS`. If you did not, add the
-     pipeline to the set in `_coverage` of checks with no recorded coverage;
-     otherwise `_coverage` looks it up in `_COUNTERS` and raises `KeyError`.
-   - A report made before your check has no flag for it. Say that the check
-     did not run, as `_coverage` and `_method_coverage` do for `markup`.
-10. **Frontend types and labels**, under `src/audit/web/frontend/src/`:
-    - the `DetectionPipeline` union in `api/types.ts`;
-    - the check's name in `CHECK_LABEL` in `lib/terms.ts`. Every screen shows
-      it, and `make typecheck` fails until it is there;
-    - the `ScanMethodCoverage.key` union in `api/types.ts`, if you added a
-      row to `_methods_used`. It is a closed union, so add the key there
-      before `METHOD_PIPELINE`, or `make typecheck` fails;
-    - `METHOD_PIPELINE` in `components/MethodCoverageLedger.tsx`;
-    - `PIPELINE_KEYS` and `SETTING_NAMES` in `routes/Compare.tsx`. A missing
-      entry shows the stored key on the Compare reports page;
-    - `CHECK_NAME` in `components/ScanProgress.tsx`, so the running scan's
-      pages-by-checks table has a column for it. The column also needs the
-      `_methods_used` row, and the key in `_tracked_checks` (step 4);
-    - `HOW` in `components/coverage/ChecksView.tsx`, which says on the Coverage
-      page how each check works;
-    - a card in `CHECK_CARDS` in `site/src/pages/coverage.astro`, keyed as in
-      `_methods_used`: the "What was checked" table links each row to
-      `coverage/#check-<key>`, and `make site-test` fails without it.
-11. **Exports.**
-    - In `src/audit/labels.py`: `CheckType`, `CHECK_TYPES`, and
-      `CHECK_LABEL`, the check's interface name as `CHECK_LABEL` in
-      `lib/terms.ts` gives it (`tests/unit/test_check_types.py` compares
-      them). Every export takes its check names from there. The issue page,
-      Compare reports, the audit report, the ITS technical review and the LSA
-      audit report look a check's occurrences up by it.
-    - `_PIPELINE_COVERAGE` in `src/audit/exports/audit_report.py`.
-    - The exports find a row's card with `rule_meta_for` in `issues.py`, the
-      same lookup the issue page uses (`_meta_for_row` in `audit_report.py`
-      calls it), so a card added for step 7 reaches the audit report and the
-      LSA audit report's fix options with no export change. Adding your pipeline to
-      `rule_meta_for` is the only step.
-    - Alfa rows use the `alfa_rules:` cards, for guidance only: an Alfa issue
-      keeps the title and criterion Alfa reported (`_ALFA_OWN_FIELDS`).
-12. **Goldens.** `tests/ui/golden/api_openapi.json` pins the pipeline
-    enums, and a new probe can also change the export goldens. Regenerate
-    them with:
+     value. No written rule picks them for a browser check, and today's values
+     differ, so agree on them in review, and never claim more than the check
+     can show.
+   - Three different fields are called confidence. The one here is what the
+     public site's coverage page shows ("How sure the checks are: High"). A
+     card's `confidence_default` is what the audit report shows on the issue
+     card. A rule's `evidence_confidence` is what the app shows on the issue
+     page.
+   - Update `SHIPPED_PIPELINE_SCS` in `tests/unit/test_coverage_matrix.py`,
+     any `ROADMAP` item in `src/audit/web/coverage_status.py` that the check
+     delivers, and the criterion's words in `PLAIN` in
+     `src/audit/web/coverage_checks.py`.
+   - `HOW` in `components/coverage/ChecksView.tsx` says how each check works, on
+     the app's Coverage page.
+8. **Hosted sign-in scans, if the check belongs there.** They run only axe-core,
+   Alfa, and the keyboard, responsive, and focus checks, plus the protected
+   image lead. Each of these closed lists needs the new value, or its rows show
+   as "unavailable" or are rejected:
+   - the checks built in `_ProtectedBrowserCrawler` in
+     `src/audit/protected/companion.py`, and the settings in
+     `src/audit/web/protected_api.py`;
+   - `ProtectedIndexPipeline` in `src/audit/protected/models.py`;
+   - the source layer set in `_protected_issue_group_payload` in
+     `protected_api.py`;
+   - `_PIPELINE_LABELS` in `src/audit/protected/export.py`;
+   - the `ProtectedIssueIndexGroup.source_layer` union in `api/types.ts`, and
+     `SOURCE_LABEL` in `routes/ProtectedIssueIndex.tsx`.
+9. **Tests and fixtures.**
+   - Fixture pages in `tests/fixtures/site/<key>/`, with failing and clean
+     cases, and a cut-down copy of every real page the check got wrong.
+   - An integration test like `tests/integration/test_focus_probe.py`, and one
+     for page states in `tests/integration/test_state_checks.py`.
+   - `tests/unit/test_issue_sureness.py` names every rule that is Mostly sure
+     or Measured, so add yours there if it is one.
+   - The setting in `_CUSTOM_FORM` in `tests/unit/test_scan_settings.py`, with
+     a value that is not its default, so a dropped or reversed setting fails.
+   - Decide whether `tests/integration/test_crawl_end_to_end.py` should turn
+     the check off. Its other tests use `CrawlConfig`'s own defaults.
+   - The goldens. `tests/ui/golden/api_openapi.json` pins the API, and a new
+     check can also change the export goldens. Regenerate them with:
 
-    ```bash
-    AUDIT_UPDATE_GOLDEN=1 uv run pytest tests/ui/test_api_surface.py \
-      tests/ui/test_api_contract.py tests/unit/test_export_goldens.py \
-      tests/unit/test_audit_report.py tests/unit/test_exports_csv_json.py \
-      tests/unit/test_exports_jira_markdown.py
-    ```
+     ```bash
+     AUDIT_UPDATE_GOLDEN=1 uv run pytest tests/ui/test_api_surface.py \
+       tests/ui/test_api_contract.py tests/unit/test_export_goldens.py \
+       tests/unit/test_audit_report.py tests/unit/test_exports_csv_json.py \
+       tests/unit/test_exports_jira_markdown.py
+     ```
 
-    The API surface and contract tests and `test_export_goldens.py` write
-    their goldens and fail on purpose (under `CI` they refuse to write).
-    `test_audit_report.py`, `test_exports_csv_json.py`, and
-    `test_exports_jira_markdown.py` write theirs and pass, with no `CI`
-    guard. Either way, review `git diff tests/ui/golden tests/unit/golden`,
-    then run the same tests again without the variable.
-13. **Tests and fixtures.**
-    - Fixture pages in `tests/fixtures/site/<x>/`, with failing and clean
-      cases, like the focus probe's `obscured.html` and `clean.html`. Add a
-      cut-down copy of every real page the check got wrong.
-    - An integration test like `tests/integration/test_focus_probe.py`, and a
-      unit test for the dataclass like `tests/unit/test_keyboard_probe_base.py`.
-    - A report group test like `tests/unit/test_markup_issue.py` that asserts
-      `review_lane`, `evidence_confidence`, `issue_key`, and the card fallback.
-      `tests/unit/test_issue_sureness.py` names every Measured rule, so add
-      yours there if it is one.
-    - Optional: rows in `tests/support/rich_scan.py`, so the export goldens
-      cover the pipeline. It seeds no focus, responsive, visual, form error, or
-      page code rows today.
-    - The setting in `_CUSTOM_FORM` in `tests/unit/test_scan_settings.py`, with
-      a value that is not its default, so a dropped or reversed setting fails.
-      That file also fails while the setting is missing from the defaults or
-      from `LocalLoginScanRequest`.
-    - A route test that the setting reaches `CrawlConfig`, like the
-      `skip_focus` case in `test_api_create_scan_respects_whole_host` in
-      `tests/ui/test_routes.py`.
-    - Decide whether `tests/integration/test_crawl_end_to_end.py` should turn
-      the probe off. Only `test_crawl_discovers_hash_router_pages` turns the
-      browser probes off, one by one. The other tests that open a browser use
-      `CrawlConfig`'s own defaults, so a probe that is on there runs in them.
-14. **Precision corpus.**
-    - Add the pipeline to the right layer in `_LAYER_PIPELINES` in
-      `src/audit/quality_benchmark.py`, usually `behavioral`, or the loader
-      rejects its samples. If your check changes the group policy, update
-      `_REVIEW_ONLY_LAYERS` or `_FINDING_ONLY_LAYERS` to match `issues.py`;
-      no test checks that for you.
+     The API surface and contract tests and `test_export_goldens.py` write
+     their goldens and fail on purpose (under `CI` they refuse to write).
+     `test_audit_report.py`, `test_exports_csv_json.py`, and
+     `test_exports_jira_markdown.py` write theirs and pass, with no `CI`
+     guard. Either way, review `git diff tests/ui/golden tests/unit/golden`,
+     then run the same tests again without the variable.
+10. **Precision corpus.** The `behavioral` layer takes every browser check.
     - Add labeled samples to `tests/quality/corpora/detection_precision_v1.json`
-      and bump `corpus_version`. Also update the corpus's `producers` entry
-      for the layer so it names your probe; today `behavioral` reads "Axcess
-      keyboard, responsive, focus, and deterministic motion probes".
-    - Update the pinned version and pipeline set in
+      and bump `corpus_version`. Name your check in the layer's `producers`
+      entry. Update the pinned version and pipeline set in
       `tests/quality/test_detection_precision_gate.py`.
     - Follow [the corpus rules](../../tests/quality/README.md): never relabel
       a sample to make the gate pass.
     - The corpus catches regressions. It does not say how well the check works:
       that comes from a labeled set of real pages in `tests/real_pages/`
       (`make real-pages`, run only on request, never in CI).
-15. **Glossary.** If the check introduces a term people will see in the app or
-    a report, add it to [the glossary](../glossary.md) and link to it
-    everywhere else. Check that the Measured, Not sure and Browser check
-    entries still describe what goes there.
-16. **Public site.** The numbers and criteria on the
-    [What Axcess checks](https://lsa-mis.github.io/axcess/coverage/) page come
-    from `wcag_coverage.yaml` and `coverage_status.py`, through
-    `site/export_data.py`.
-    - Add the check's name to `CHECK_LABEL` in `site/src/pages/coverage.astro`
-      and `site/src/pages/volume.astro`, and to `PIPELINE_NAMES` in
-      `site/volume.py`.
-    - Update the hand-written copy that lists the checks. In `coverage.astro`:
-      the `CHECKS` table (including its Siteimprove and axe DevTools columns)
-      and the How sure cards. Elsewhere: `CHECKS` in
-      `site/src/pages/how-it-works.astro`, and the answers in
+11. **Public site.** Its numbers come from `wcag_coverage.yaml` and
+    `coverage_status.py`, through `site/export_data.py`. The rest is written by
+    hand:
+    - the check's name in `CHECK_LABEL` in `site/src/pages/coverage.astro` and
+      `volume.astro`, and in `PIPELINE_NAMES` in `site/volume.py`;
+    - in `coverage.astro`, its card in `CHECK_CARDS` (each row of "What was
+      checked" links to it, and `make site-test` fails without it), its row in
+      `CHECKS`, and the How sure cards;
+    - `CHECKS` in `site/src/pages/how-it-works.astro`, and the answers in
       `site/src/data/questions.ts`.
-    - Run `make site-test`. Nothing it builds is committed, as
-      [Editing the public site](../../CONTRIBUTING.md#editing-the-public-site)
-      explains.
-17. **These docs.** Add the check to the tables in
-    [Detection pipelines](detection-pipelines.md): the pipelines, the default
-    states, and where the code decides the report group.
-18. **Other docs that list the checks by hand.**
-    - [The coverage tracker](../coverage-tracker.md): its table of shipped
-      checks and its roadmap. `coverage_status.py` describes the same data
-      but does not generate this file.
-    - The list of checks in the [README](../../README.md).
-    - [Reading your report](../reading-your-report.md), where it says what
-      "What was checked" shows.
-    - The report groups diagram, if your check changes what a group holds.
-      Follow the [diagram sources guide](../images/diagrams/source/README.md),
-      copy the new PNG to `site/public/diagrams/`, and update its alt text
-      everywhere it appears: `README.md`, `docs/reading-your-report.md`, and
-      [Detection pipelines](detection-pipelines.md).
-19. **Desktop build.** `desktop/backend.spec` lists the data folders the
-    packaged app includes, by hand. If your probe reads any file that is not
-    Python (JavaScript, JSON, or a prompt), add its folder to `datas` and
-    check a packaged build with `make desktop-backend`. A desktop release does
-    not wait for CI, as [Releases](releases.md#what-does-not-gate-a-release)
-    explains, so get CI and the browser suites green first.
+
+    Run `make site-test`. Nothing it builds is committed, as
+    [Editing the public site](../../CONTRIBUTING.md#editing-the-public-site)
+    explains.
+12. **Docs that list the checks by hand.** The tables in
+    [Detection pipelines](detection-pipelines.md) and
+    [the coverage tracker](../coverage-tracker.md), the
+    [README](../../README.md), [the glossary](../glossary.md) for a new term,
+    and [Reading your report](../reading-your-report.md). If the check changes
+    what a report group holds, update the report groups diagram too: follow the
+    [diagram sources guide](../images/diagrams/source/README.md), copy the new
+    PNG to `site/public/diagrams/`, and update its alt text everywhere.
+13. **Desktop build.** `desktop/backend.spec` takes every check's `check.json`
+    and `report.yaml`. If your probe reads any other file that is not Python,
+    add it to `datas` and check a packaged build with `make desktop-backend`. A
+    desktop release does not wait for CI, as
+    [Releases](releases.md#what-does-not-gate-a-release) explains, so get CI and
+    the browser suites green first.
 
 ## Adding axe rules or another engine
 
@@ -432,8 +325,8 @@ never run.
 
 ### Another rule engine
 
-Follow the Alfa template, then work through the browser probe checklist for
-everything downstream:
+A rule engine is not a browser check: it runs on every page and in every page
+state, and its rules come from outside Axcess. Follow the Alfa template:
 
 - An analyzer and evidence parser like `src/audit/analyzer/alfa.py` and
   `alfa_evidence.py`, with any runner kept in its own folder like
@@ -444,9 +337,12 @@ everything downstream:
 - Its own upsert and counters, like `upsert_alfa_finding` and
   `increment_scan_alfa_counters` in `repo.py`. Each row says `failed` or
   `cant_tell` in the `engine_outcome` column, which is already there.
-- A migration that widens the pipeline CHECK, as in step 2.
-- An explicit branch in `_axe_issue_rows`. The Alfa branch sets Mostly sure only
-  for `failed`. `grouped_by_rule` (`src/audit/web/a11y_queries.py`) gives
+- Its name in the lists that `alfa` is in. Search `src/audit/` for `"alfa"`:
+  `CHECK_TYPES` in `labels.py`, `comparison.py`, `_methods_used` in `server.py`
+  and `_LAYER_PIPELINES` in `quality_benchmark.py` are among them. In the app,
+  the types in `api/types.ts` lead to the rest. The tables need no migration.
+- Its own place in `_review_lane` and an explicit branch in `_axe_issue_rows`.
+  Alfa is Mostly sure only for `failed`. `grouped_by_rule` (`src/audit/web/a11y_queries.py`) gives
   `cant_tell` rows a group of their own for every pipeline, so a failure and a
   "cannot tell" result never share an issue.
 - Engine selection through `scan_engine`: in `scan_settings.py`, the form, and
@@ -608,13 +504,14 @@ change to a check, also run the commands that match what you touched:
 
 | Command | What it shows |
 | --- | --- |
-| `uv run pytest tests/unit/test_issues_view.py tests/unit/test_<x>_issue.py` | Report groups, issue keys, and card fallbacks, including your new group test. |
+| `uv run pytest tests/unit/test_browser_checks.py` | A browser check is in every place that must know it. |
+| `uv run pytest tests/unit/test_issues_view.py tests/unit/test_issue_sureness.py tests/unit/test_guidance_cards.py tests/unit/test_lsa_report_texts.py` | Report groups, issue keys, and the cards with their short texts. |
 | `uv run pytest tests/integration/test_<x>_probe.py` | The probe against its fixture pages in a real browser. Needs Playwright Chromium from `make setup`. |
 | `make quality-gate` | The precision corpus loads and passes, and its pins match. |
 | `make detection-evals` | The efficacy, efficiency, and scale gates. Reports land in `artifacts/detection-evals/`. |
 | `uv run pytest tests/unit/test_export_goldens.py tests/ui/test_api_contract.py tests/ui/test_api_surface.py` | Export and API goldens still match. |
 | `uv run pytest tests/unit/test_coverage_matrix.py`, then `make site-test` | The coverage matrix loads, and the public site builds from it and passes its tests. |
-| `make a11y-check` | The review app's axe tests, if you changed the New scan form. |
+| `make a11y-check` | The review app's axe tests, if your check has a new control on New scan. |
 | `make test` | Everything. Run it when a change crosses the crawler, storage, or UI, which a new probe always does. |
 
 Before you ask for review, add the `run-browser-tests` label to the pull

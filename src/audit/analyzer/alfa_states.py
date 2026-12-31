@@ -57,6 +57,15 @@ class AlfaStateCheck:
     state_key: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class AlfaStatesDone:
+    """The finished checks of some page states, to write down (``page_progress``):
+    each state's result or why there is none, its control and its key."""
+
+    states: tuple[tuple[AlfaResult | None, str | None, str, str], ...] = ()
+    errors: tuple[str, ...] = ()
+
+
 @dataclass(slots=True)
 class AlfaPageChecks:
     """Pending Alfa checks for one page, filled in by the tab."""
@@ -71,6 +80,22 @@ class AlfaPageChecks:
     def tasks(self) -> list[asyncio.Task[AlfaResult]]:
         found = [check.task for check in self.states]
         return [self.load, *found] if self.load is not None else found
+
+    def mark(self) -> tuple[int, int]:
+        """Where the states stand now, for ``since``."""
+        return len(self.states), len(self.state_errors)
+
+    def since(self, mark: tuple[int, int]) -> tuple[AlfaStateCheck, ...]:
+        return tuple(self.states[mark[0] :])
+
+    def errors_since(self, mark: tuple[int, int]) -> tuple[str, ...]:
+        return tuple(self.state_errors[mark[1] :])
+
+    def take_back(self, done: AlfaStatesDone) -> None:
+        """Add states that were checked at an earlier visit to the page."""
+        for result, error, revealed_by, state_key in done.states:
+            self.states.append(AlfaStateCheck(finished(result, error), revealed_by, state_key))
+        self.state_errors.extend(done.errors)
 
     def cancel(self) -> None:
         """Stop every pending check, for a page that will not be saved."""
@@ -102,6 +127,25 @@ class AlfaPageOutcome:
     #: Failures and "can't tell" results among the revealed occurrences.
     revealed_failed: int = 0
     revealed_cant_tell: int = 0
+
+
+def finished(result: AlfaResult | None, error: str | None = None) -> asyncio.Task[AlfaResult]:
+    """A check that has ended, in the form of one that runs."""
+
+    async def give() -> AlfaResult:
+        if result is None:
+            raise AlfaError(error or "Alfa did not return a result.")
+        return result
+
+    return asyncio.create_task(give())
+
+
+def states_done(states: tuple[AlfaStateCheck, ...], errors: tuple[str, ...]) -> AlfaStatesDone:
+    """What ``states`` found. Call once every one of their checks has ended."""
+    return AlfaStatesDone(
+        tuple((*_result(state.task), state.revealed_by, state.state_key) for state in states),
+        errors,
+    )
 
 
 async def settle(checks: AlfaPageChecks) -> AlfaPageOutcome:
