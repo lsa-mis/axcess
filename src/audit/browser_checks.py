@@ -259,6 +259,11 @@ class CheckWords(BaseModel):
     def rule(self, rule_id: str) -> RuleWords:
         return self.rules.get(rule_id) or RuleWords()
 
+    @property
+    def depends_on_what_it_says(self) -> bool:
+        """Whether the words of an occurrence decide how sure Axcess is of some rule."""
+        return any(rule.measured_when_it_says for rule in self.rules.values())
+
     def title(self, rule_id: str, criterion: str | None) -> str | None:
         """The rule's title, or None for one that this version does not know."""
         return self.rule(rule_id).title or card_of(self.cards, rule_id, criterion).get("title")

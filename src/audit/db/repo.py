@@ -195,7 +195,8 @@ def saved_copy_styles(
     rows = conn.execute(
         "SELECT s.state_key, s.sheets_json, s.complete, s.fingerprint_json "
         "FROM saved_copy_styles s JOIN pages p ON p.id = s.page_id "
-        "WHERE s.page_id = ? AND s.scan_id = ? AND p.scan_id = ?",
+        # "+": by page, never the whole report (as in pages_queries._page_rows).
+        "WHERE s.page_id = ? AND +s.scan_id = ? AND p.scan_id = ?",
         (page_id, scan_id, scan_id),
     ).fetchall()
     out: dict[str, StoredStyles] = {}
@@ -815,7 +816,7 @@ def upsert_check_finding(
 ) -> int:
     """Idempotent upsert for what a browser check found.
 
-    ``pipeline`` is the check's key. The table takes any name (migration 0059), so
+    ``pipeline`` is the check's key. The table takes any name (migration 0065), so
     one that ``audit.labels`` does not list is refused here: no report would show it.
 
     ``revealed_by`` names the control that had to be pressed before the
@@ -1086,7 +1087,7 @@ def check_counts(conn: sqlite3.Connection, scan_id: int) -> dict[str, Counter[st
     if not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scan_check_counts'"
     ).fetchone():
-        return counts  # Before migration 0059. A report still opens.
+        return counts  # Before migration 0065. A report still opens.
     for row in conn.execute(
         "SELECT check_key, name, value FROM scan_check_counts WHERE scan_id = ?", (scan_id,)
     ):

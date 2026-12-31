@@ -990,17 +990,10 @@ async def test_running_scan_shows_factual_pipeline_progress(
                 "Document check",
             ]
         )
-        # The document check's column finds links; the line over the table
-        # says each PDF is checked once, and that pages do not wait for them.
-        await playwright_async.expect(
-            page.get_by_text(
-                "Document check finds the documents each page links to and checks "
-                "its PDFs, each PDF once. The next page starts while a page\u2019s "
-                "PDFs download, so a page marked Checked can still show Checking "
-                "under Document check.",
-                exact=False,
-            )
-        ).to_be_visible()
+        # No paragraph over the table (2026-12-25), and no line about missing
+        # checks either, since this scan has them.
+        for gone in ("The pages being checked now", "is not available for this scan"):
+            await playwright_async.expect(page.get_by_text(gone)).to_have_count(0)
 
         def row(path: str) -> Any:
             return table.get_by_role("row").filter(

@@ -3,7 +3,7 @@
 A page's checks take from seconds to many minutes, and the page used to be saved
 only at the end of them. When its tab crashed or the scan stopped, every check that
 was done went with it. Now each check's result is written down as the check ends
-(table ``page_progress``, migration 0060). When the page is visited again, in the
+(table ``page_progress``, migration 0066). When the page is visited again, in the
 same scan or by **Continue scan**, the checks that are written down are not run
 again: only the others are. The page's rows go when it is finished.
 
@@ -98,7 +98,7 @@ class PageProgress:
         settings: str = "",
         private: bool = False,
     ) -> None:
-        # A scan can run before migration 0060 has. It then goes on as it did before it.
+        # A scan can run before migration 0066 has. It then goes on as it did before it.
         self._conn = conn if conn is not None and has_table(conn) else None
         self._page = (scan_id, url)
         self._settings = settings
@@ -296,7 +296,7 @@ def _is_loss(part: str) -> bool:
 
 
 def has_table(conn: sqlite3.Connection) -> bool:
-    """Whether the database has migration 0060."""
+    """Whether the database has migration 0066."""
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page_progress'"
     ).fetchone()

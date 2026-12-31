@@ -23,12 +23,13 @@ host) and keep that rule; see :data:`SubdomainRule`.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 import tldextract
 
@@ -62,9 +63,113 @@ def is_blocked(url: str, patterns: Iterable[str]) -> bool:
     Substring rather than path-segment matching, matching a11y-crawler's
     ``isBlocked``. It is deliberately broad: over-blocking costs a page of
     coverage, while under-blocking costs the whole authenticated scan.
+
+    A list that blocks anything also blocks every address that signs the
+    person out (:func:`signs_out`), however the site spells it.
     """
     lowered = url.lower()
-    return any(pattern and pattern.lower() in lowered for pattern in patterns)
+    wanted = [pattern.lower() for pattern in patterns if pattern]
+    return any(pattern in lowered for pattern in wanted) or (bool(wanted) and signs_out(url))
+
+
+# The names sites use for signing out. Written together they count anywhere
+# ("userlogout", "wsignout1.0"). Written apart, at most one word may come before
+# them in a part of the address ("users/sign_out", "user_sign_out"), so that an
+# article such as "how-to-log-out" is still read. A "." is a new word in
+# "doLogOut" (``_words``). Not "logoutUrl": that only says where signing out is.
+_SIGN_OUT = re.compile(
+    r"(?:log|(?<!de)sign)(?:me)?out(?!put|reach|line|let|come|[-_.]?(?:ur[il]|link))"
+    r"|(?:log|(?<!de)sign)off(?![a-z])"
+    r"|(?:^|[/=?#&:.${])(?:[a-z0-9]+[-_])?(?:log|sign)[-_.](?:(?:me|user)[-_.])?(?:out|off)"
+    r"(?![a-z]|[-_.](?:ur[il]|link))"
+    r"|(?<![a-z])(?:end|kill|destroy|terminate|invalidate|revoke|expire|delete|remove|clear|close)"
+    r"[-_.]?sessions?(?![a-z])"
+    r"|sessions?[-_./](?:end|kill|destroy|terminate|invalidate|revoke|expire|delete|remove|clear"
+    r"|close)(?![-_a-z])"
+    r"|(?:saml2?|sso|shibboleth)\b.{0,80}/slo(?![a-z])"
+    r"|/(?:oauth2?|openid-connect|connect|tokens?|auth|v\d)/(?:revoke|revocation)(?![a-z])"
+    r"|revoke[-_.]?(?:(?:access|refresh)[-_.]?)?tokens?(?![a-z])"
+    r"|d[eé]connexion|d[eé]connecter|cerrar[-_.]?sesi[oó]n|abmeld(?:en|ung)|ausloggen|uitloggen"
+)
+_EXIT_PAGE = re.compile(r"/(?:exit|quit)(?:\.[a-z]+)?/?$")
+# What a DELETE request signs the person out of ("/api/sessions/current").
+_SIGN_IN_RECORD = re.compile(
+    r"/(?:sessions?|login|auth|(?:(?:access|refresh)[-_.]?)?tokens?)(?:/[^/]+)?/?$"
+)
+# Files that a page needs to be drawn: an icon named "logout" signs nobody out.
+_PAGE_FILE = re.compile(
+    r"\.(?:css|m?js|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp[34]|webm|wasm)$"
+)
+# Names of values that say where to go later, not what to do now.
+_FOR_LATER = re.compile(r"ur[il]$|return|redirect|^next$|^continue$|^dest|relaystate|refer")
+_FORM_PART = re.compile(r'name="([^"]*)"[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n([^\r\n]*)')
+
+
+def _words(text: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", ".", text).lower()
+
+
+def _value_signs_out(name: str, value: str) -> bool:
+    if len(name) > 100:  # A text sent by itself.
+        return False
+    if _FOR_LATER.search(name.lower()) or value.strip().lower() in {"0", "false", "no", "none"}:
+        return False
+    words = value.split()
+    if words and words[0].startswith("mutation"):  # GraphQL
+        said = "".join(words)
+    elif len(words) <= 3 and len(value) <= 100 and "," not in value:
+        said = "-".join(words)  # "Log out", the value of a form's button
+    else:  # A text someone wrote, or a list of names.
+        said = ""
+    return bool(_SIGN_OUT.search(_words(f"{name}={said}")))
+
+
+def _values_sent(body: str) -> list[tuple[str, str]]:
+    """The names and values in a request's body: JSON, or either kind of form."""
+    if body.lstrip()[:1] in {"{", "["}:
+        found: list[tuple[str, Any]] = []
+
+        def keep(pairs: list[tuple[str, Any]]) -> bool:
+            found.extend(pairs)
+            return True
+
+        try:
+            json.loads(body, object_pairs_hook=keep)
+        except (ValueError, RecursionError):
+            return []
+        return [(name, str(value)) for name, value in found]
+    return _FORM_PART.findall(body) or parse_qsl(body, keep_blank_values=True)
+
+
+def signs_out(url: str, method: str = "GET", body: str = "") -> bool:
+    """Whether this request asks a site to sign the person out.
+
+    Known by its names only: an address, a value or a method that says so. A
+    request that says nothing about it ("/api/act" with "id=7") cannot be told.
+    """
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+    except ValueError:  # Not an address that a browser could ask for.
+        return False
+    path = _words("-".join(unquote(parts.path).split()))
+    if _PAGE_FILE.search(path):
+        return False
+    # A route that an app shows by itself, not a place in a page.
+    route = parts.fragment if parts.fragment.startswith(("/", "!/")) else ""
+    if (
+        _SIGN_OUT.search(path)
+        or _SIGN_OUT.search(_words(unquote(route)))
+        or _EXIT_PAGE.search(path)
+        # "logout.example.edu", but not a site whose own name is "signoff.com".
+        or re.search(r"\.(?:log|sign)-?(?:out|off)\.", f".{_extract(host).subdomain}.")
+    ):
+        return True
+    values = parse_qsl(parts.query, keep_blank_values=True) + _values_sent(body)
+    deletes = method == "DELETE" or ("_method", "delete") in [(n, v.lower()) for n, v in values]
+    return (deletes and bool(_SIGN_IN_RECORD.search(path))) or any(
+        _value_signs_out(name, value) for name, value in values
+    )
 
 
 def is_excluded(url: str, scopes: Iterable[str]) -> bool:

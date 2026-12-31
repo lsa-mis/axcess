@@ -131,7 +131,7 @@ const path = Astro.url.pathname;
       align-items: center;
       min-height: var(--ax-target);
       padding: 0 0.75rem;
-      border-radius: 0.5rem;
+      border-radius: var(--ax-radius);
       color: var(--ax-fg);
       font-weight: 600;
       text-decoration: none;
@@ -172,14 +172,18 @@ const path = Astro.url.pathname;
       height: 1.375rem;
     }
   }
+  /* The one main button in the header: the app's main button, flat and
+     solid (navy in light, light blue with dark words in dark), with no
+     shadow or gradient, so one thing in the bar is loud. Hover steps the
+     fill and underlines the words, so the change is not colour alone. */
   .download {
     display: inline-flex;
     align-items: center;
     min-height: var(--ax-target);
     padding: 0 1.1rem;
-    border-radius: 0.5rem;
-    background: var(--ax-inverse-bg);
-    color: var(--ax-inverse-fg);
+    border-radius: var(--ax-radius);
+    background: var(--ax-action);
+    color: var(--ax-action-fg);
     font-weight: 700;
     text-decoration: none;
     white-space: nowrap;
@@ -189,6 +193,7 @@ const path = Astro.url.pathname;
     text-underline-offset: 0.2em;
   }
   .download:hover {
+    background: var(--ax-action-hover);
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }

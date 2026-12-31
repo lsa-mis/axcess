@@ -1,13 +1,15 @@
--- 0059 — a new browser check needs no migration.
+-- 0065 — a new browser check needs no migration.
 --
 -- Until now each one needed two changes here: its name in the list of names that
 -- page_a11y_findings.pipeline accepts, and columns on scans for its counts. The
 -- list of checks is now one place in the code (audit.browser_checks), which
 -- refuses a name it does not have (audit.db.repo). So:
 --
--- 1. pipeline takes any name. SQLite cannot drop a CHECK constraint in place, so
---    the column is rebuilt as 0038 did, keeping every value. The two indexes that
---    cover it are dropped first, because SQLite will not drop an indexed column.
+-- 1. pipeline takes any name. The CHECK is taken out of the table's own text, the
+--    way SQLite documents for a change that no row depends on
+--    (https://www.sqlite.org/lang_altertable.html, section 7). Building the column
+--    anew, as 0038 did, would write every occurrence again, which is minutes for a
+--    large database, and drop the triggers and indexes of 0059 to 0064 first.
 --
 -- 2. scan_check_counts holds what each browser check counted in a scan: "pages",
 --    the pages it gave an answer on, and what else it counts (the form error
@@ -17,18 +19,14 @@
 -- The old columns of scans stay, unread from here on, so that an older Axcess can
 -- still open this database. It shows a zero for a scan made after this.
 
-DROP INDEX IF EXISTS idx_a11y_pipeline;
-DROP INDEX IF EXISTS idx_a11y_rule_lookup;
-ALTER TABLE page_a11y_findings ADD COLUMN _pipeline_tmp TEXT;
-UPDATE page_a11y_findings SET _pipeline_tmp = pipeline;
-ALTER TABLE page_a11y_findings DROP COLUMN pipeline;
-ALTER TABLE page_a11y_findings ADD COLUMN pipeline TEXT NOT NULL DEFAULT 'axe';
-UPDATE page_a11y_findings SET pipeline = _pipeline_tmp
- WHERE _pipeline_tmp IS NOT NULL;
-ALTER TABLE page_a11y_findings DROP COLUMN _pipeline_tmp;
-CREATE INDEX idx_a11y_pipeline ON page_a11y_findings(scan_id, pipeline);
-CREATE INDEX idx_a11y_rule_lookup
-    ON page_a11y_findings(scan_id, pipeline, rule_id, page_id);
+PRAGMA writable_schema = ON;
+UPDATE sqlite_schema
+   SET sql = rtrim(substr(sql, 1, instr(sql, 'CHECK (pipeline IN (') - 1), ' ' || char(10))
+             || substr(sql, instr(sql, 'CHECK (pipeline IN (')
+                + instr(substr(sql, instr(sql, 'CHECK (pipeline IN (')), '))') + 1)
+ WHERE type = 'table' AND name = 'page_a11y_findings'
+   AND instr(sql, 'CHECK (pipeline IN (') > 0;
+PRAGMA writable_schema = RESET;
 
 CREATE TABLE scan_check_counts (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,

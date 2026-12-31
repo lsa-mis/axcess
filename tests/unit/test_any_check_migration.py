@@ -1,4 +1,4 @@
-"""Migration 0059: a new browser check needs no migration of its own.
+"""Migration 0065: a new browser check needs no migration of its own.
 
 An occurrence can carry the name of any check, and each check's counts are rows, not
 columns. What older reports counted is copied, and the rollback puts it back.
@@ -13,7 +13,7 @@ import pytest
 
 from audit.db import repo
 
-MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0059_any_check"
+MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0065_any_check"
 #: Where the counts were before, and where they are now.
 MOVED = {
     "keyboard_pages_probed": ("keyboard", "pages"),

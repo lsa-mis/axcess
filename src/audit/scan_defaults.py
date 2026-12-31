@@ -34,6 +34,8 @@ _FILE: Mapping[str, Any] = json.loads(
 #:   review are off. Reading text in images (OCR) stays on. Repeated model
 #:   calls give leads for a person to review, which a report does not need, and
 #:   can take most of a scan's time.
+#: * ``let_buttons_send`` is never a default: with it, a button Click-Through
+#:   presses really acts on the site (2026-12-22).
 #: * ``skip_documents`` off (2026-11-14, the developer's request): it lists the
 #:   files the pages link to and checks each PDF, downloading it once and
 #:   keeping the result, not the file.

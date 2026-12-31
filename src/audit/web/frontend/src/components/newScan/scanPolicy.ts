@@ -84,6 +84,7 @@ const SETTING_KEYS = [
   "minimize_browser",
   "scan_engine",
   "skip_interaction",
+  "let_buttons_send",
   "skip_semantic",
   "skip_documents",
   "google_sign_in",
@@ -405,6 +406,8 @@ export function toLocalLoginPayload(
     axe_level: settings.axe_level,
     wcag_version: settings.wcag_version,
     skip_interaction: settings.skip_interaction,
+    // Only with Click-Through, as each check's other settings need their check.
+    let_buttons_send: !settings.skip_interaction && settings.let_buttons_send,
     ...checkFields(settings),
     skip_documents: settings.skip_documents,
     // Only with the document check, which alone uses it: its switch is
@@ -435,6 +438,7 @@ export type SwitchKey =
   | "include_subdomain"
   | "ignore_robots"
   | "click_through"
+  | "let_buttons_send"
   | "documents"
   | "google"
   | "skip_rendered_storage"
@@ -448,6 +452,7 @@ const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: bo
   include_subdomain: { field: "include_subdomain", inverted: false },
   ignore_robots: { field: "ignore_robots", inverted: false },
   click_through: { field: "skip_interaction", inverted: true },
+  let_buttons_send: { field: "let_buttons_send", inverted: false },
   documents: { field: "skip_documents", inverted: true },
   google: { field: "google_sign_in", inverted: false },
   skip_rendered_storage: { field: "skip_rendered_storage", inverted: false },
@@ -561,6 +566,7 @@ export function quickRetrySettings(url: string, wcagVersion: ScanSettings["wcag_
     url,
     wcag_version: wcagVersion,
     skip_interaction: true,
+    let_buttons_send: false,
     ...quickRetryFields(PUBLIC_DEFAULTS),
   };
 }

@@ -176,6 +176,12 @@ async def note_shown(page: Page) -> None:
         await page.evaluate(_NOTE_JS)
 
 
+async def note_nothing_shown(page: Page) -> None:
+    """Call all of the page new: a click opened it in the tab. Never raises."""
+    with contextlib.suppress(Exception):
+        await page.evaluate("() => { window.__axcessShown = new WeakSet(); }")
+
+
 async def look_at_revealed(page: Page) -> Needs | None:
     """What can be seen now and could not at ``note_shown``.
 

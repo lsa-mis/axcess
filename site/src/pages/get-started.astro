@@ -908,13 +908,15 @@ const SMARTSCREEN_TEXT =
   /* Text on top, the button in its own last row, so the buttons line up
      across a row of cards however long each card's text is. */
   .downloads li {
+    /* The app's card: see "Cards" in styles/theme.css. */
     display: grid;
     grid-template-rows: 1fr auto;
     gap: 1rem 1.5rem;
     padding: 1.25rem 1.5rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .dl-text {
     flex: 1 1 auto;
@@ -963,17 +965,19 @@ const SMARTSCREEN_TEXT =
     margin: 0;
     min-height: max(var(--ax-target), 3.25rem);
     padding: 0.75rem 1.25rem;
-    border: 2px solid var(--ax-border-strong);
-    border-radius: 0.5rem;
-    background: var(--ax-surface);
-    color: var(--ax-link);
+    /* The app's quiet button inside a card: see "Buttons" in
+       styles/theme.css. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-quiet-in-card);
+    color: var(--ax-fg);
     font-size: 1.0625rem;
     font-weight: 700;
     line-height: 1.2;
     text-decoration: none;
   }
   .downloads :global(.dl-button:hover) {
-    border-color: var(--ax-link);
+    background: var(--ax-quiet-in-card-hover);
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
@@ -987,12 +991,14 @@ const SMARTSCREEN_TEXT =
   }
 
   .callout {
+    /* The app's card: see "Cards" in styles/theme.css. */
     margin: 1.5rem 0;
     padding: 1rem 1.25rem;
-    border: 2px solid var(--ax-border-strong);
+    border: 1px solid var(--ax-edge);
     border-inline-start: 6px solid var(--ax-maize);
-    border-radius: 0.5rem;
-    background: var(--ax-surface-subtle);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .callout p {
     margin: 0;
@@ -1012,8 +1018,10 @@ const SMARTSCREEN_TEXT =
     gap: 0.25rem;
     margin: 1.5rem 0 0.5rem;
     padding: 0.25rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.625rem;
+    /* The app's switch (segments): a recessed track with an 8 px corner and
+       chips of 5 px on it, so the two curves run side by side. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
     background: var(--ax-surface-muted);
   }
   :global(.ax-js) .os-note {
@@ -1031,7 +1039,7 @@ const SMARTSCREEN_TEXT =
     min-height: var(--ax-target);
     padding: 0 1.25rem;
     border: 0;
-    border-radius: 0.375rem;
+    border-radius: var(--ax-radius-in);
     background: transparent;
     color: var(--ax-fg);
     font: inherit;
@@ -1142,9 +1150,15 @@ const SMARTSCREEN_TEXT =
     align-items: center;
     gap: 0.5rem;
     min-height: var(--ax-target);
-    padding: 0 0.875rem 0 0.375rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 999px;
+    padding: 0 0.875rem 0 0.5rem;
+    /* The app's quiet button on the page, with its 8 px corner: see
+       "Buttons" in styles/theme.css. They were outlined pills; the app tried
+       pills and the developer found them too round (2026-12-16). The
+       number keeps its circle, as small counts do in the app. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-quiet-bg);
+    box-shadow: var(--ax-shadow-sm);
     color: var(--ax-fg);
     font-weight: 600;
     text-decoration: none;
@@ -1161,7 +1175,7 @@ const SMARTSCREEN_TEXT =
     font-size: 0.875rem;
   }
   .step-nav a:hover {
-    border-color: var(--ax-fg);
+    background: var(--ax-surface-lifted);
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
@@ -1173,16 +1187,18 @@ const SMARTSCREEN_TEXT =
     margin: 1.5rem 0 0.5rem;
   }
   .systems a {
+    /* The app's card: see "Cards" in styles/theme.css. */
     display: flex;
     flex-direction: column;
     gap: 0.125rem;
     min-height: var(--ax-target);
     padding: 1rem 1.25rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
     color: var(--ax-fg);
     text-decoration: none;
+    box-shadow: var(--ax-shadow-card);
   }
   .systems strong {
     font-size: 1.125rem;

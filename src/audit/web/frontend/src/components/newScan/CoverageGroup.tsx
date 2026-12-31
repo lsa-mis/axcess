@@ -1,5 +1,13 @@
 import SearchSettings from "../SearchSettings";
-import { ALL_PAGES, GROUPS, NUMBERS, SEARCH_COPY, SWITCHES } from "./copy";
+import {
+  ALL_PAGES,
+  CLICK_THROUGH_COPY,
+  GROUPS,
+  NUMBERS,
+  SEARCH_COPY,
+  SIGN_IN_NOTES,
+  SWITCHES,
+} from "./copy";
 import type { GroupProps } from "./groupProps";
 import NumberField from "./NumberField";
 import { isFixed, LIMIT_MIN, switchOn, switchPatch } from "./scanPolicy";
@@ -8,9 +16,28 @@ import SwitchRow from "./SwitchRow";
 
 /**
  * Where the scan goes and how far: host, subdomains, robots, what it keeps
- * of each page, search discovery, then the limits (scan every page it
- * finds, maximum pages, maximum link depth). Click-Through is a check, so it
- * is under Checks.
+ * of each page, Click-Through and what its presses may send, search
+ * discovery, then the limits (scan every page it finds, maximum pages,
+ * maximum link depth).
+ *
+ * Click-Through moved here from Checks on 2026-12-25 (the developer:
+ * "click through is not really a check but discovery"). It tests nothing
+ * itself: it opens what a page keeps behind its controls, for the rule check
+ * tool to check, and adds the pages those controls lead to. So it answers
+ * this group's question, as site search does, and the two sit together: they
+ * reach what ordinary links do not, and neither works with Fast scan. The
+ * summary beside the form lists it under the same name (ScanSummaryCard; SC
+ * 3.2.4 Consistent Identification, Level AA). W3C COGA "Making Content
+ * Usable" (https://www.w3.org/TR/coga-usable/, paraphrased): group related
+ * content, and put it where people look for it. Rejected: leaving it under
+ * Checks, because most of what it opens is on the page being checked. A
+ * reader who wants the scan to get past a button asks how far it goes, not
+ * what it tests. Also rejected: moving only the sending switch, which shows
+ * only while Click-Through is on: a switch in one group would then make
+ * another appear or go in a group that may be closed (SC 3.2.2 On Input,
+ * Level A, and COGA: keep controls predictable). The report's What was
+ * checked still has a Click-Through row, as it has one for site search: it
+ * says how much was opened.
  *
  * The limits joined this group on 2026-11-02, from "Limits and rule check
  * tool" (see ScanForm). They come last: first which pages are in reach, then
@@ -21,6 +48,7 @@ import SwitchRow from "./SwitchRow";
  */
 export default function CoverageGroup({ settings, update, policy, errors, fieldIds }: GroupProps) {
   const login = policy.mode === "login";
+  const clickThroughOn = !settings.static_only && switchOn(settings, "click_through");
   const errorFor = (field: "max_pages" | "max_depth") => errors.find((error) => error.field === field)?.message;
   const offersAllPages = !isFixed(policy, "all_pages");
   const allPages = offersAllPages && settings.all_pages;
@@ -66,6 +94,48 @@ export default function CoverageGroup({ settings, update, policy, errors, fieldI
           label={SWITCHES.skip_rendered_storage.label}
           hint={SWITCHES.skip_rendered_storage.hint}
         />
+        {/* Only Fast scan disables Click-Through, and the server really turns
+            it off then; the hint says why (SC 3.3.2 Labels or Instructions,
+            Level A). */}
+        <SwitchRow
+          checked={switchOn(settings, "click_through")}
+          onChange={(on) => update(switchPatch(settings, "click_through", on))}
+          disabled={settings.static_only}
+          label={SWITCHES.click_through.label}
+          hint={
+            settings.static_only
+              ? CLICK_THROUGH_COPY.unavailableStatic
+              : settings.let_buttons_send
+                ? SWITCHES.click_through.hintSends
+                : SWITCHES.click_through.hint
+          }
+        />
+        {/* Let the pressed buttons send (2026-12-22, the developer's
+            request): right under Click-Through, and only while it is on,
+            as the Google switch is under the document check, because it
+            changes only what those presses may do (W3C COGA "Making
+            Content Usable", https://www.w3.org/TR/coga-usable/,
+            paraphrased: group related content; SC 3.2.4 Consistent
+            Identification, Level AA). Off by default and warning-toned:
+            the site really acts on each press, so its hint says that, with
+            examples, before the reader turns it on (SC 3.3.2 Labels or
+            Instructions, Level A). Rejected: on for every scan, which would
+            press real buttons on sites nobody meant to change; and a box
+            to name the buttons (built and dropped, 2026-12-22), which reached more
+            pages but asked the reader to know every button's name first. */}
+        {clickThroughOn && (
+          <SwitchRow
+            tone="warning"
+            checked={switchOn(settings, "let_buttons_send")}
+            onChange={(on) => update(switchPatch(settings, "let_buttons_send", on))}
+            label={SWITCHES.let_buttons_send.label}
+            hint={
+              login
+                ? `${SWITCHES.let_buttons_send.hint} ${SIGN_IN_NOTES.letButtonsSend}`
+                : SWITCHES.let_buttons_send.hint
+            }
+          />
+        )}
         {/* Search discovery reaches pages only a search box links to, so it
             decides how much of the site is visited. It needs a browser; any
             rule check tool checks the results (axe, or Alfa since

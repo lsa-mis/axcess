@@ -114,11 +114,13 @@ const href = (h: string) => (h.startsWith("/") ? url(h) : h);
   }
 
   .glossary {
+    /* The app's card: see "Cards" in styles/theme.css. */
     margin-bottom: 2rem;
     padding: 1.5rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .glossary h2 {
     margin: 0 0 0.5rem;
@@ -144,12 +146,14 @@ const href = (h: string) => (h.startsWith("/") ? url(h) : h);
     gap: 0.75rem;
   }
   details {
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    /* The app's card: see "Cards" in styles/theme.css. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
     /* A linked question is not hidden under the fixed header (SC 2.4.11
        Focus Not Obscured (Minimum), Level AA). */
     scroll-margin-top: calc(var(--sl-nav-height, 4rem) + 1rem);
+    box-shadow: var(--ax-shadow-card);
   }
   /* The linked question gets a visible edge, so it is clear which one the
      link meant, shown by a thicker border and not by colour alone. */

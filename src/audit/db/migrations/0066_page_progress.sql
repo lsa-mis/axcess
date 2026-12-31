@@ -1,4 +1,4 @@
--- 0060 — the checks already done on a page that a scan has not finished yet.
+-- 0066 — the checks already done on a page that a scan has not finished yet.
 --
 -- A page is saved in the report when its whole visit is over. Until now a scan
 -- that stopped before that, or a tab that crashed, threw away every check that was

@@ -1,0 +1,14 @@
+DROP TRIGGER report_issues_page_changed;
+DROP TRIGGER report_issues_page_added;
+DROP TRIGGER report_issues_element_changed;
+DROP TRIGGER report_issues_element_added;
+ALTER TABLE report_issues DROP COLUMN status_false_positive;
+ALTER TABLE report_issues DROP COLUMN status_accepted_risk;
+ALTER TABLE report_issues DROP COLUMN status_remediated;
+ALTER TABLE report_issues DROP COLUMN status_in_progress;
+ALTER TABLE report_issues DROP COLUMN status_reviewing;
+ALTER TABLE report_issues DROP COLUMN status_new;
+ALTER TABLE report_issues DROP COLUMN repeat_pages;
+ALTER TABLE report_issues DROP COLUMN pages;
+ALTER TABLE report_issues DROP COLUMN revealed;
+ALTER TABLE report_issues DROP COLUMN elements;

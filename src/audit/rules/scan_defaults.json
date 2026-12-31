@@ -15,6 +15,7 @@
     "minimize_browser": false,
     "scan_engine": "axe",
     "skip_interaction": false,
+    "let_buttons_send": false,
     "skip_semantic": true,
     "skip_documents": false,
     "google_sign_in": false,

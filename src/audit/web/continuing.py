@@ -575,7 +575,8 @@ def _pages_tried_again(conn: sqlite3.Connection, scan_id: int) -> set[str]:
         "FROM jobs "
         "WHERE state = 'failed' "
         "AND json_extract(payload_json, '$.scan_id') = ? "
-        "UNION SELECT p.url_normalized FROM pages p WHERE p.scan_id = ? AND "
+        # "+": from idx_pages_loading, not in address order from each page's own row.
+        "UNION SELECT +p.url_normalized FROM pages p WHERE p.scan_id = ? AND "
         + CONTINUE_TRIES_AGAIN_SQL,
         (scan_id, scan_id),
     ).fetchall()

@@ -160,7 +160,9 @@ async def test_unguarded_service_worker_context_is_not_reported_as_checked() -> 
     from types import SimpleNamespace
 
     page = SimpleNamespace(
-        url="https://example.test/", context=SimpleNamespace(service_workers=[object()])
+        url="https://example.test/",
+        frames=[],
+        context=SimpleNamespace(service_workers=[object()]),
     )
     result = await InteractionProbe(axe=None).run(page)  # type: ignore[arg-type]
     assert not result.evaluated

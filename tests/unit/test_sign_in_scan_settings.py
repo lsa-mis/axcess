@@ -63,6 +63,7 @@ def _both(**choices: Any) -> tuple[Any, Any]:
         {"all_pages": True, "show_browser": True, "skip_forms": False, "send_empty_forms": True},
         {"show_browser": True, "minimize_browser": True},
         {"all_documents": True},
+        {"let_buttons_send": True},
         {"max_documents": 5},
     ],
 )

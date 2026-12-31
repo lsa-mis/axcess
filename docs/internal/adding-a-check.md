@@ -47,7 +47,7 @@ Keeping Mostly sure this narrow is how we work toward the
 ### A pipeline that is not listed
 
 Every browser check is listed in `KEYS` in `src/audit/browser_checks.py`. The
-table takes any name (migration `0059`), so the code refuses one that is not
+table takes any name (migration `0065`), so the code refuses one that is not
 listed when it saves (`upsert_check_finding` in `src/audit/db/repo.py`). A
 rule with no entry in its check's `report.yaml` is Not sure, so nothing a new
 check finds can be Mostly sure by accident.

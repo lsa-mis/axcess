@@ -54,6 +54,9 @@ _CUSTOM_FORM: dict[str, Any] = {
     "minimize_browser": True,
     "scan_engine": "both",
     "skip_interaction": True,
+    # Only with Click-Through, which is off here, so it reads back off;
+    # test_letting_buttons_send_needs_click_through sets it.
+    "let_buttons_send": False,
     "skip_keyboard": True,
     "skip_responsive": True,
     "skip_semantic": False,
@@ -161,6 +164,21 @@ def test_an_old_report_without_the_form_setting_never_presses_submit() -> None:
 def test_fast_crawl_with_alfa_round_trips() -> None:
     form = {**_CUSTOM_FORM, "static_only": True, "scan_engine": "alfa", "skip_interaction": True}
     assert _round_trip(form) == form
+
+
+def test_letting_buttons_send_needs_click_through() -> None:
+    form = {
+        **_CUSTOM_FORM,
+        "skip_interaction": False,
+        "static_only": False,
+        "let_buttons_send": True,
+    }
+    assert _round_trip(form) == form
+    assert _round_trip({**form, "skip_interaction": True})["let_buttons_send"] is False
+    # Never a default, and never on for a caller or a report that says nothing.
+    assert SCAN_DEFAULTS["let_buttons_send"] is False
+    unsaid = {k: v for k, v in form.items() if k != "let_buttons_send"}
+    assert server.build_crawl_config(unsaid, Settings()).interaction_sends is False
 
 
 def test_google_sign_in_round_trips_with_the_document_check() -> None:

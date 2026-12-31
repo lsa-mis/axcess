@@ -1,6 +1,6 @@
 """Migration 0036: a scan keeps the form error check's counts.
 
-Forward, rollback and forward again; the counts start at zero. Migration 0059 moved them.
+Forward, rollback and forward again; the counts start at zero. Migration 0065 moved them.
 """
 
 from __future__ import annotations

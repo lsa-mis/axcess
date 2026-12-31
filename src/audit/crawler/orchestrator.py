@@ -41,6 +41,9 @@ from audit.analyzer.axe import Level as AxeLevel
 from audit.analyzer.browser_check import CheckResult, Found, Setup
 from audit.analyzer.interaction import (
     DEFAULT_BLOCKED_LABELS,
+    DEFAULT_MAX_STATE_CAPTURES,
+    DEFAULT_TIMEOUT_S,
+    SENDS_LIMITS,
     InteractionProbe,
     RevealedViolation,
     StateCapture,
@@ -380,6 +383,10 @@ class CrawlConfig(_CheckSettings):
     interaction_max_clicks: int = 100
     interaction_max_repeated: int = 20
     interaction_max_depth: int = 5
+    # Let a pressed control send anything, and load the page it asks for on a
+    # site the scan covers; that page's address joins the scan
+    # (``safety.Sends``). Off unless the person starting the scan chose it.
+    interaction_sends: bool = False
     # Per-finding element screenshots. When on (default), the JS fetcher
     # captures an outlined screenshot of each live-page finding's element
     # at scan time; the orchestrator stores it in the blob store and threads
@@ -1231,6 +1238,7 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "interaction_max_clicks": config.interaction_max_clicks,
             "interaction_max_repeated": config.interaction_max_repeated,
             "interaction_max_depth": config.interaction_max_depth,
+            "interaction_sends": config.interaction_sends,
             # Whether per-finding element screenshots were taken. Absent from
             # older reports, whose screenshot state can only be inferred by
             # looking for blobs. A report that cannot say which evidence it
@@ -1604,12 +1612,15 @@ async def build_page_checks(
                 ),
             )
         else:
+            more = SENDS_LIMITS if config.interaction_sends else 1
             interaction_probe = InteractionProbe(
                 axe=axe_analyzer,
                 alfa=alfa_worker,
                 level=axe_level,
                 version=config.wcag_version,
-                max_clicks=config.interaction_max_clicks,
+                max_clicks=config.interaction_max_clicks * more,
+                timeout_s=DEFAULT_TIMEOUT_S * more,
+                max_state_captures=DEFAULT_MAX_STATE_CAPTURES * more,
                 max_repeated=config.interaction_max_repeated,
                 max_depth=config.interaction_max_depth,
                 # A scan that opted out of storing rendered pages has opted
@@ -1627,6 +1638,7 @@ async def build_page_checks(
                 blocked_labels=DEFAULT_BLOCKED_LABELS + tuple(config.blocked_url_patterns),
                 # A sign-in scan's log lines carry no page addresses (_page_fields).
                 log_addresses=not config.browser_only,
+                may_send=_covered_site(config) if config.interaction_sends else None,
             )
     return PageChecks(
         axe_analyzer=axe_analyzer,
@@ -1729,6 +1741,27 @@ class _LazyJs:
             self._fetcher = None
 
 
+def _config_scope(config: CrawlConfig) -> HostScope:
+    return url_policy.build_scope(
+        config.seed_url,
+        whole_host=config.whole_host,
+        subdomain_rule=config.subdomain_rule,
+        host_pattern=config.host_pattern,
+    )
+
+
+def _covered_site(config: CrawlConfig) -> Callable[[str], bool]:
+    """Whether an address is on a site the scan covers, whatever its path.
+
+    A site's own services rarely sit under the start address's folder.
+    """
+    whole_site = replace(_config_scope(config), path_prefix="/")
+    return lambda address: (
+        url_policy.is_in_scope(address, whole_site, allow_subdomains=config.allow_subdomains)
+        and not url_policy.is_excluded(address, config.excluded_scopes)
+    )
+
+
 def build_search_explorer(
     config: CrawlConfig,
     axe: AxeAnalyzer | None,
@@ -1745,12 +1778,7 @@ def build_search_explorer(
         )
     if not search_url_allowed(config.search, config.seed_url, whole_host=config.whole_host):
         raise ValueError("Search page must be inside the scan scope.")
-    scope = url_policy.build_scope(
-        config.seed_url,
-        whole_host=config.whole_host,
-        subdomain_rule=config.subdomain_rule,
-        host_pattern=config.host_pattern,
-    )
+    scope = _config_scope(config)
 
     def can_visit(url: str) -> bool:
         try:

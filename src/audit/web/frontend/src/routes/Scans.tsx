@@ -429,11 +429,24 @@ export default function ScansRoute() {
       if (next) p.set("q", next);
       else p.delete("q");
     });
+  // The rows first, their counts after: the first count of a large report
+  // takes seconds, and until 2026-12-29 the whole list waited for it. Until
+  // then a count says "Counting", as in a site's scan rows (ScanCountCells).
+  // Rejected: one request per site, as those rows have. The list can be
+  // sorted by its counts, and each answer would move the rows again (SC 3.2.5
+  // Change on Request, Level AAA).
+  const queryClient = useQueryClient();
+  const withoutCounts = useQuery({
+    queryKey: ["scans", "sites-without-counts"],
+    queryFn: api.listSitesWithoutCounts,
+    enabled: !queryClient.getQueryData(["scans", "sites"]),
+  });
   // Under the "scans" prefix so every existing invalidation of the scan
   // list (create, cancel, delete) refreshes the grouped view as well.
   const { data: sites = NO_SITES, isLoading, isError } = useQuery({
     queryKey: ["scans", "sites"],
     queryFn: api.listSites,
+    placeholderData: withoutCounts.data,
     // While a scan runs, refresh so the list and the Last scanned card move on
     // by themselves when it finishes; the desktop app gets no focus event to
     // refetch on. Nothing running, nothing polled, unless a refresh failed.
@@ -770,13 +783,13 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
             <Cell numeric className="text-fg">
               <ShownCount
                 shown={site.most_recent_report_shown_issue_count}
-                total={site.most_recent_report_issue_count ?? 0}
+                total={site.most_recent_report_issue_count}
               />
             </Cell>
             <Cell numeric className="text-fg">
               <ShownCount
                 shown={site.most_recent_report_shown_occurrence_count}
-                total={site.most_recent_report_occurrence_count ?? 0}
+                total={site.most_recent_report_occurrence_count}
               />
             </Cell>
             <Cell numeric className="text-fg">
@@ -1190,7 +1203,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
                   {sized(
                     <ShownCount
                       shown={site.most_recent_report_shown_issue_count}
-                      total={site.most_recent_report_issue_count ?? 0}
+                      total={site.most_recent_report_issue_count}
                     />,
                   )}
                 </Cell>
@@ -1198,7 +1211,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
                   {sized(
                     <ShownCount
                       shown={site.most_recent_report_shown_occurrence_count}
-                      total={site.most_recent_report_occurrence_count ?? 0}
+                      total={site.most_recent_report_occurrence_count}
                     />,
                   )}
                 </Cell>
@@ -1363,7 +1376,8 @@ function PagesSoFar({ scan }: { scan: ScanSummary }) {
  * `shown` is absent from a response cached before the field existed; the
  * total then stands alone, as it did before, until the next fetch.
  */
-function ShownCount({ shown, total }: { shown: number | null | undefined; total: number }) {
+function ShownCount({ shown, total }: { shown: number | null | undefined; total: number | null }) {
+  if (total === null) return <span className="text-fg-muted">Counting</span>;
   const visible = shown ?? total;
   const hidden = total - visible;
   return (

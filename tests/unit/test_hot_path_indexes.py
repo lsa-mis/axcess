@@ -13,12 +13,16 @@ or to update migration 0029 to match the new one.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
 from collections.abc import Callable
 
 import pytest
+from support.rich_scan import seed_rich_scan
 
-from audit.db import queue
+from audit import evaluation
+from audit.db import queue, repo
+from audit.web import a11y_queries, issues
 from audit.web.pages_queries import list_scan_pages
 from audit.web.program_access import picture_is_shown
 from audit.web.server import _public_report_has_screenshot
@@ -113,3 +117,61 @@ def test_pages_for_one_rule_is_covered(tmp_db: sqlite3.Connection) -> None:
     assert "idx_a11y_rule_lookup" in plan
     # The index carries page_id, so the grouping needs no temporary B-tree.
     assert "temp b-tree" not in plan
+
+
+def test_the_screens_read_counters_and_not_occurrences(tmp_db: sqlite3.Connection) -> None:
+    """Reports and Issues read every occurrence once: a large report took 28 s."""
+    seed_rich_scan(tmp_db)
+    for ask in (issues._count_page_checks, issues._counted_groups):
+        plan = _plan_of(tmp_db, functools.partial(ask, tmp_db, 1))
+        assert "report_issues using index sqlite_autoindex_report_issues_1 (scan_id=?)" in plan
+        # Those of the two checks whose words say how sure Axcess is are few.
+        # Two indexes begin with these columns (0059, 0064), and either will do.
+        reads = [step for step in plan.split(" | ") if "page_a11y_findings using" in step]
+        assert all(
+            step.endswith(("(scan_id=? and pipeline=?)", "integer primary key (rowid=?)"))
+            for step in reads
+        ), reads
+
+
+def test_the_issues_list_reads_no_page_from_the_table(tmp_db: sqlite3.Connection) -> None:
+    """A page's row holds its saved code: 30,447 addresses took 5 s from there."""
+    plan = _plan_of(tmp_db, lambda: issues._groups_by_element(tmp_db, 1, None))
+    assert "using covering index idx_pages_names (scan_id=?)" in plan
+    assert "using covering index idx_a11y_issue_list (scan_id=? and pipeline=?)" in plan
+
+
+def test_one_page_is_read_by_page(tmp_db: sqlite3.Connection) -> None:
+    """By report, opening one page read every occurrence of a large report (0064)."""
+    scan_id = seed_rich_scan(tmp_db)
+    page_id = tmp_db.execute("SELECT MIN(id) FROM pages WHERE scan_id = ?", (scan_id,)).fetchone()[
+        0
+    ]
+    plan = _plan_of(
+        tmp_db, lambda: evaluation.get_page_evidence(tmp_db, scan_id=scan_id, page_id=page_id)
+    )
+    assert "search a using index idx_a11y_page (page_id=?)" in plan
+    assert "page_a11y_findings using covering index idx_a11y_issue_list (scan_id=?)" not in plan
+    plan = _plan_of(
+        tmp_db, lambda: repo.saved_copy_styles(tmp_db, scan_id=scan_id, page_id=page_id)
+    )
+    assert "sqlite_autoindex_saved_copy_styles_1 (page_id=?)" in plan
+
+
+def test_report_screens_read_no_page_rows(tmp_db: sqlite3.Connection) -> None:
+    """A page's row holds its saved copy, and an occurrence's its code (0064)."""
+    scan_id = seed_rich_scan(tmp_db)
+    plan = _plan_of(tmp_db, lambda: list_scan_pages(tmp_db, scan_id))
+    assert "search p using covering index idx_pages_loading (scan_id=?)" in plan
+    assert "search pages using covering index idx_pages_loading (scan_id=?)" in plan
+    plan = _plan_of(tmp_db, lambda: a11y_queries.by_sc(tmp_db, scan_id))
+    assert plan.count("using covering index idx_a11y_rollup (scan_id=?)") == 2
+    plan = _plan_of(tmp_db, lambda: a11y_queries.ids_by_rule(tmp_db, scan_id))
+    assert "using covering index idx_a11y_rollup (scan_id=?)" in plan
+    plan = _plan_of(tmp_db, lambda: a11y_queries.findings_by_id(tmp_db, scan_id, (1, 2)))
+    assert "search a using integer primary key (rowid=?)" in plan
+
+
+def test_no_outdated_statistics(tmp_db: sqlite3.Connection) -> None:
+    """Statistics of an early, small report made SQLite read whole reports (0064)."""
+    assert tmp_db.execute("SELECT COUNT(*) FROM sqlite_stat1").fetchone()[0] == 0

@@ -741,6 +741,9 @@ export interface NewScanPayload extends CheckFields {
   /** "Download every document it finds": no document limit.
    *  `max_documents` then only keeps the form's value. */
   all_documents: boolean;
+  /** Let the buttons Click-Through presses send anything. Off unless
+   *  chosen; counts only when Click-Through is on. */
+  let_buttons_send: boolean;
   /**
    * Do not persist each page's rendered HTML snapshot. Keeps the report
    * database smaller; the Page inspector then re-renders the live page on
@@ -850,6 +853,7 @@ export interface LocalLoginScanPayload extends CheckFields {
   /** As in `NewScanPayload`. */
   all_documents: boolean;
   skip_semantic: boolean;
+  let_buttons_send: boolean;
   user_agent_choice: string;
   /** The exact browser name to send; empty for Axcess's own. */
   user_agent: string;

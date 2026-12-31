@@ -1204,6 +1204,11 @@ class _WhereAndHowDeep(ActionInput):
         "skip_interaction",
         "Open menus, tabs and pop-up windows, and check what they show (Click-Through).",
     )
+    let_buttons_send: bool | None = _choice(
+        "let_buttons_send",
+        "Let the buttons Click-Through presses send anything, to reach pages that open only that "
+        "way. A press can start, change or delete things. Only on a site you own or a test site.",
+    )
 
 
 if TYPE_CHECKING:
@@ -1337,6 +1342,8 @@ class ScanChoices(_CheckChoices):
         if self.every_page and self.max_pages is not None:
             raise ValueError("Choose a page limit or every page, not both.")
         self._refuse_choices_of_a_check_that_is_off()
+        if self.let_buttons_send and self.click_through is False:
+            raise ValueError("Letting buttons send needs Click-Through (click_through).")
         if self.google_sign_in and self.document_check is False:
             raise ValueError("The Google sign-in is for the document check. Keep that check on.")
         if self.every_document and self.max_documents is not None:
@@ -1385,6 +1392,8 @@ class ScanChoices(_CheckChoices):
             if getattr(self, check.turns_on.in_command) is False:
                 for setting in check.others:
                     stored.pop(setting.field, None)
+        if self.click_through is False:
+            stored.pop("let_buttons_send", None)
         if self.document_check is False:
             stored.pop("google_sign_in", None)
         if self.show_browser is False:
@@ -1451,6 +1460,12 @@ class SignInOpen(_SignInCheckChoices):
     )
     ignore_robots: bool | None = _sign_in_choice(
         "ignore_robots", "Visit pages the site's robots.txt asks scanners to skip."
+    )
+    let_buttons_send: bool | None = _sign_in_choice(
+        "let_buttons_send",
+        "Let the buttons Click-Through presses send anything, from the account of the person "
+        "signed in, to reach pages that open only that way. A press can start, change or delete "
+        "things. Only on a site you own or a test account.",
     )
     image_text_check: bool | None = _sign_in_choice(
         "skip_ocr",

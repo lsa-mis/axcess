@@ -1,4 +1,4 @@
--- Rollback for 0059: put the counts back on scans, and accept only the checks
+-- Rollback for 0065: put the counts back on scans, and accept only the checks
 -- there were. The occurrences of any later check go with it.
 UPDATE scans SET
     keyboard_pages_probed = COALESCE((SELECT value FROM scan_check_counts
@@ -27,20 +27,14 @@ DELETE FROM page_a11y_findings WHERE pipeline NOT IN (
     'axe', 'semantic', 'keyboard', 'responsive', 'focus', 'visual',
     'alfa', 'protected_image', 'forms', 'markup'
 );
-DROP INDEX IF EXISTS idx_a11y_pipeline;
-DROP INDEX IF EXISTS idx_a11y_rule_lookup;
-ALTER TABLE page_a11y_findings ADD COLUMN _pipeline_tmp TEXT;
-UPDATE page_a11y_findings SET _pipeline_tmp = pipeline;
-ALTER TABLE page_a11y_findings DROP COLUMN pipeline;
-ALTER TABLE page_a11y_findings
-    ADD COLUMN pipeline TEXT NOT NULL DEFAULT 'axe'
+PRAGMA writable_schema = ON;
+UPDATE sqlite_schema
+   SET sql = replace(sql, 'pipeline TEXT NOT NULL DEFAULT ''axe''',
+                     'pipeline TEXT NOT NULL DEFAULT ''axe''
     CHECK (pipeline IN (
-        'axe', 'semantic', 'keyboard', 'responsive', 'focus', 'visual',
-        'alfa', 'protected_image', 'forms', 'markup'
-    ));
-UPDATE page_a11y_findings SET pipeline = _pipeline_tmp
- WHERE _pipeline_tmp IS NOT NULL;
-ALTER TABLE page_a11y_findings DROP COLUMN _pipeline_tmp;
-CREATE INDEX idx_a11y_pipeline ON page_a11y_findings(scan_id, pipeline);
-CREATE INDEX idx_a11y_rule_lookup
-    ON page_a11y_findings(scan_id, pipeline, rule_id, page_id);
+        ''axe'', ''semantic'', ''keyboard'', ''responsive'', ''focus'', ''visual'',
+        ''alfa'', ''protected_image'', ''forms'', ''markup''
+    ))')
+ WHERE type = 'table' AND name = 'page_a11y_findings'
+   AND instr(sql, 'CHECK (pipeline IN (') = 0;
+PRAGMA writable_schema = RESET;

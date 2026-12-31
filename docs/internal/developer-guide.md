@@ -461,9 +461,10 @@ SQL alone cannot do.
 
 Write standard SQLite in both SQL files. A new browser check needs no migration:
 `page_a11y_findings.pipeline` takes any name, and `scan_check_counts` holds any
-check's counts (`0059_any_check.sql`). SQLite cannot alter a CHECK in place. To
-change one on another column, copy how `0059` rebuilds `pipeline`: it drops the
-indexes that name the column first, or the rebuild fails.
+check's counts (`0065_any_check.sql`). SQLite cannot alter a CHECK in place. To
+change one, copy how `0065` takes the CHECK out of the table's own text. Building
+the column anew writes every row again, and fails while an index or a trigger
+names the column.
 
 Apply it with `make migrate`. The Makefile describes `make migrate-rollback`
 as rolling back the last migration, so try it on a scratch database rather

@@ -442,11 +442,20 @@ sign-in pages behind a full-tunnel VPN loaded very slowly or not at all. The
 note at the top of `src/audit/protected/egress.py` records the tradeoff.
 
 The companion leaves out every link that the app's own scans leave out
-(`url_policy.link_refusal`): an address with `/logout`, `/sign-out`, `/delete`,
-`/remove` or the like in it, and one that names a document, such as a PDF or a
+(`url_policy.link_refusal`): an address that signs the person out
+(`url_policy.signs_out`), one with `/delete`, `/remove` or the like in it, and one that names a document, such as a PDF or a
 Word file. `blocked_url_patterns` and `excluded_scopes` in the work item can add
 to these, and cannot take any away. A link that changes something under another
 word, such as `?action=delete`, is still opened.
+
+Signing out is blocked for every request, not only for links, from the moment
+the scan starts (`SignedInScanPolicy`; the developer's decision, 2026-12-31).
+The session's route refuses each request that would do it, by its address, its
+method (`DELETE /session`) or what it sends (`action=logout`).
+`scan_browser.guard_page` refuses the same for a redirect, which no route sees.
+While the person signs in, nothing of this applies: they may sign out and in
+again as someone else. Another company's page inside a frame has a guard of its own there. Known gap:
+what such a page asks for in the very first moment, before that guard is on.
 
 The companion takes an anchor such as `#contact` off every page address before it
 checks it, and never keeps it, because a sign-in can leave a token there. A route

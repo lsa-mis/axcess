@@ -47,9 +47,6 @@ async def _switch_label(switch: Any) -> str:
 
 # Each check switch and the short name the rail lists it by.
 _RAIL_NAME = {
-    "Open menus, tabs, and pop-up windows (Click-Through)": (
-        "Opens menus and pop-up windows (Click-Through)"
-    ),
     "Check for keyboard traps": "Keyboard check",
     "Check that keyboard focus is never hidden": "Focus check",
     "Check the page code for problems the rule check misses": "Page code check",
@@ -68,7 +65,10 @@ _RAIL_NAME = {
 # document check downloads Google files, and the rail lists that check.
 # Switches in the Checks group that change how a check works, not whether
 # one runs, so the rail does not list them.
-_NOT_A_CHECK = {"Sign in to Google for Google files", "Download every document it finds"}
+_NOT_A_CHECK = {
+    "Sign in to Google for Google files",
+    "Download every document it finds",
+}
 
 
 # Interactive elements in the form that are shorter than 44 px. Native
@@ -766,7 +766,6 @@ async def test_depth_dots_are_gone(live_server: tuple[str, int], new_page: Any) 
         (
             "public",
             [
-                "Opens menus and pop-up windows (Click-Through)",
                 "Keyboard check",
                 "Focus check",
                 # On by default: it only reads the page code.
@@ -791,7 +790,6 @@ async def test_depth_dots_are_gone(live_server: tuple[str, int], new_page: Any) 
             # Every check the public form has (2026-11-16); the form error
             # check starts off in a sign-in scan.
             [
-                "Opens menus and pop-up windows (Click-Through)",
                 "Keyboard check",
                 "Focus check",
                 "Page code check",
@@ -821,7 +819,8 @@ async def test_rail_names_every_switch_on_the_side_its_state_says(
 ) -> None:
     """What is on is listed under Checks that run, what is off under Not
     included, each by its short rail name, and a check that cannot run is
-    off."""
+    off. Click-Through finds pages and page states, so it is listed under
+    Pages to scan (2026-12-25), and under Not included when it is off."""
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans/new?mode={mode}", wait_until="networkidle")
@@ -832,6 +831,9 @@ async def test_rail_names_every_switch_on_the_side_its_state_says(
     )
     assert await _rail_items(summary, "Checks that run") == included
     assert await _rail_items(summary, "Not included") == left_out
+    click_through = "Opens menus and pop-up windows (Click-Through)"
+    pages = summary.locator("dt", has_text=re.compile("^Pages to scan$")).locator("xpath=..")
+    await playwright_async.expect(pages).to_contain_text(click_through)
     await _open_groups(page)
 
     async def agrees() -> None:
@@ -872,6 +874,8 @@ async def test_rail_names_every_switch_on_the_side_its_state_says(
             "Fast scan: the browser opens only pages that need scripts"
         )
         assert "Keyboard check" not in await _rail_items(summary, "Not included")
+        assert click_through in await _rail_items(summary, "Not included")
+        await playwright_async.expect(pages).not_to_contain_text(click_through)
         await agrees()
 
 
@@ -1046,6 +1050,45 @@ async def test_failed_scan_explains_both_retries(
     assert posted[-1]["skip_forms"] is True
     assert posted[-1]["send_empty_forms"] is False
     assert posted[-1]["max_pages"] == 2500
+
+
+async def test_letting_buttons_send_is_off_and_only_offered_with_click_through(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    posted: list[dict[str, Any]] = []
+
+    async def capture(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        await route.fulfill(status=409, json={"error": "A crawl is already running."})
+
+    await page.route("**/api/scans", capture)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    # Both are under Pages to scan: they decide what the scan reaches.
+    group = page.get_by_role("group", name="Pages to scan", exact=True)
+    await playwright_async.expect(
+        group.get_by_role("switch", name=re.compile("^Open menus, tabs, and pop-up"))
+    ).to_have_accessible_description(re.compile("also visits the pages they lead to"))
+    send = group.get_by_role("switch", name="Let the buttons it presses send anything")
+    await playwright_async.expect(send).not_to_be_checked()
+    await playwright_async.expect(send).to_have_accessible_description(
+        re.compile("blocks nothing a button sends.*it can start, change, or delete things")
+    )
+    await send.click()
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    await playwright_async.expect(summary).to_contain_text("lets buttons send anything")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await page.get_by_role("button", name="Start scan").click()
+    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    assert posted[-1]["let_buttons_send"] is True
+
+    await page.get_by_role("switch", name=re.compile("Open menus, tabs, and pop-up")).click()
+    await playwright_async.expect(send).to_have_count(0)
 
 
 async def test_the_form_error_check_is_on_for_public_websites_and_absent_when_signed_in(

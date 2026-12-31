@@ -1,4 +1,4 @@
-"""What is written down of a page that a scan has not finished (migration 0060).
+"""What is written down of a page that a scan has not finished (migration 0066).
 
 A check that is written down is not run again, one that is not is, and nothing is
 counted twice (the developer's request, 2026-12-25).
@@ -46,7 +46,7 @@ from audit.crawler.page_progress import (
 from audit.crawler.stuck_page import TabClosedError
 from audit.crawler.style_snapshot import CapturedSheet, StyleSnapshot
 
-MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0060_page_progress"
+MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0066_page_progress"
 URL = "https://x.test/"
 PAGE = b"<!doctype html><title>Shop</title><main id='m'><p>12 visitors at 9:30</p></main>"
 NUMBERS: Part[list[int]] = Part("numbers", list[int])

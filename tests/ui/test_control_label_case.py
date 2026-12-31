@@ -117,6 +117,11 @@ _PHRASES = (
     # Google for Google files" ("File, Details"): matched whole, so a lone
     # "File" or "Details" elsewhere still fails.
     "File, Details",
+    # A course site's own buttons, quoted in the hint of "Let the buttons it
+    # presses send anything". With their quotation marks, so a label such as
+    # "Save And Continue" still fails.
+    "\u201cLaunch\u201d",
+    "\u201cContinue\u201d",
 )
 
 _WORD = re.compile("[A-Za-z][A-Za-z'\u2019-]*")

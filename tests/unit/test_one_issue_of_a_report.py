@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+from dataclasses import asdict
 
 import pytest
 from support.rich_scan import dom_finding, seed_rich_scan
 
 from audit.labels import CHECK_TYPES
 from audit.suggest import context
-from audit.web import issues
+from audit.web import a11y_queries, issues
 
 #: What the rich scan has none of, so that every kind of issue is here.
 _OTHER_KINDS = (
@@ -79,9 +80,10 @@ def test_an_issue_is_read_from_its_own_occurrences(tmp_db: sqlite3.Connection, r
     tmp_db.set_trace_callback(ran.append)
     issues.get_issue_detail(tmp_db, report, "axe:link-name")
     tmp_db.set_trace_callback(None)
-    grouping = [sql for sql in ran if "engine_evidence_json" in sql]
-    assert grouping
-    assert all("a.rule_id = 'link-name'" in sql for sql in grouping)
+    # Any other read of the occurrences is of one, by its id.
+    reads = [sql for sql in ran if "FROM page_a11y_findings" in sql and "WHERE id = " not in sql]
+    assert reads
+    assert all("rule_id = 'link-name'" in sql for sql in reads)
 
 
 def test_a_fix_is_offered_where_one_can_be_asked_for(
@@ -110,3 +112,29 @@ def test_a_fix_is_offered_where_one_can_be_asked_for(
             context.locate(
                 tmp_db, scan_id=report, occurrence_kind="a11y", occurrence_id=row.finding_ids[0]
             )
+
+
+@pytest.mark.parametrize("open_first", [False, True])
+def test_each_element_read_once_gives_the_same_list(
+    tmp_db: sqlite3.Connection, report: int, monkeypatch: pytest.MonkeyPatch, open_first: bool
+) -> None:
+    """The list reads repeats as numbers only (migration 0059), and must say the same."""
+    once = issues.list_issues(tmp_db, report, open_locations_first=open_first)
+    monkeypatch.setattr(
+        issues,
+        "_issue_groups",
+        lambda conn, scan_id, rule: a11y_queries.grouped_by_rule(conn, scan_id, rule=rule),
+    )
+    assert issues.list_issues(tmp_db, report, open_locations_first=open_first) == once
+    assert any(row.pipeline in issues._by_element() for row in once)
+
+
+def test_the_screens_row_is_the_whole_row_without_its_numbers(
+    tmp_db: sqlite3.Connection, report: int
+) -> None:
+    """``/issues?numbers=false`` leaves out two fields, and changes no other."""
+    for row in issues.list_issues(tmp_db, report):
+        whole = asdict(row)
+        assert whole.pop("finding_ids") == row.finding_ids
+        assert whole.pop("repeat_finding_ids") == row.repeat_finding_ids
+        assert issues.without_numbers(row) == whole

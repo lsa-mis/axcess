@@ -10,6 +10,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from support.migrations import undo_after
 
 MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0034_forms_pipeline"
 
@@ -44,6 +45,7 @@ def test_forward_rollback_forward(tmp_db: sqlite3.Connection) -> None:
     _insert(tmp_db, scan, page, "forms", "a")
     _insert(tmp_db, scan, page, "focus", "b")
 
+    undo_after(tmp_db, MIGRATION)
     tmp_db.executescript(MIGRATION.with_suffix(".rollback.sql").read_text())
     pipelines = [r[0] for r in tmp_db.execute("SELECT pipeline FROM page_a11y_findings")]
     assert pipelines == ["focus"]

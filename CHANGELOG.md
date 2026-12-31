@@ -69,6 +69,26 @@ merge.
   program. It holds no codes, typed reasons or page text. Only your account can
   read it. On Windows, the zip and a copy from source are as private as the folder
   they are in.
+- New scan: **Let the buttons it presses send anything**, under **Open
+  menus, tabs, and pop-up windows (Click-Through)**, reaches what opens only
+  after a button sends something, such as an online homework after "Launch"
+  and "Continue", and the question behind its next "Continue". Off by default:
+  Axcess then blocks nothing a button sends, except signing out, so a press can
+  start, change, or delete things. It goes through what opened in the same tab, embedded parts
+  such as a graph tool included, if the scan covers its site. A page that opens in a new tab by a sent form,
+  such as a course's eBook, is added to the scan if the scan covers its site,
+  and is not opened otherwise. Buttons named Submit, Save, Delete, or Pay are
+  still never pressed, nor are "Check my work", "Turn in", "Finish", "Hint",
+  "Renew", "Free trial", "Chat", and language menus, nor "Send", "Save",
+  "Delete" and "Pay" in Spanish, French, and German. A name counts whether it
+  is shown, read out, or part of a picture. In the sign-in form too, and in `axcess scan start` as
+  `--let-buttons-send`.
+- A scan never signs you out, whichever page, link or button asks for it. It
+  blocks more sign-out addresses than before, such as `/users/sign_out`,
+  `/Account/LogOff` and `?action=logout`, also when a link or an answer sends the
+  browser on to one. It does not press "Log off", "Sign me out", "End session",
+  "Switch account" or "Exit" either. A site that signs you out without saying so
+  in the button or the request can still do it.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
@@ -178,6 +198,22 @@ merge.
 
 ### Changed
 
+- **The website looks like the app.** The public site now has the app's new
+  design: a tinted page with a soft light at the top, white cards with a faint
+  shadow instead of grey outlines, a header and sidebar with no line under
+  them, a flat main button, and quieter second buttons. The dark theme is the
+  app's near-black "ink" instead of navy. Page titles are 32 px bold, and
+  headings under them are smaller, so the title leads. The home page's
+  sections all sit on the page instead of alternating grey and white bands.
+  Text keeps 7:1 contrast in both themes, and outlines come back for readers
+  who ask their system for more contrast.
+
+- Desktop app: the loading screen is dark when Axcess opens in dark mode.
+- Sign-in scan: the card you see while you sign in is shorter. It no longer
+  shows the "Sign-in" label, the line that names the site, or the box "What
+  happens when you start". It still names the site when Axcess shows a sign-in
+  that was already in progress instead of opening a new one.
+- A running scan: **Pages and checks** no longer has a paragraph over its table.
 - When a page breaks one of the browser checks, such as the keyboard check, the
   page loses only that check, and the log says so. The other checks still run.
 - When a scan stops or a page's browser tab crashes in the middle of a page, the
@@ -297,6 +333,10 @@ merge.
   Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
 - A switch with a few choices, as in Settings, shows a tick on the chosen one.
+- New scan: **Open menus, tabs, and pop-up windows (Click-Through)** is under
+  **Pages to scan**, above the site search, no longer under **Checks**. It finds
+  what is behind a page's controls, and adds the pages they lead to. **What this
+  scan will do** lists it under **Pages to scan** too. Scans work as before.
 - New scan: **Checks** is in three parts, each with a heading and an icon:
   **Standard** (the level, the WCAG version and the rule check tool),
   **Checks on each web page**, and **Documents** (the document check and its
@@ -491,8 +531,7 @@ merge.
   window, forgets the sign-in, and takes you back to the form with your
   entries kept.
 - **New scan returns to a waiting sign-in.** The New scan link shows the
-  card for your sign-in in progress, with the site's name, instead of an
-  empty form. The "Public website" tab is still one click away.
+  card for your sign-in in progress instead of an empty form. The "Public website" tab is still one click away.
 
 - Versions: 0.2.0 starts a release line the team chooses, and each release
   counts up the last part (0.2.1, 0.2.2 ...). The previews 0.60 to 0.63
@@ -586,6 +625,20 @@ merge.
 
 ### Fixed
 
+- Large reports open much faster. With a report of 20,000 pages, Reports took
+  9 seconds to appear and the report itself could run out of memory. Now Reports
+  shows its sites at once and says "Counting" until the counts are ready, and the
+  report opens in about 2 seconds. The first start after this update can take a
+  minute or more, while Axcess prepares your saved reports.
+- Issues inside a frame (another page shown within the page, such as an
+  embedded tool or video) are now reported on the page that shows it. The
+  axe check read only the page itself: a frame's issues were reported only
+  when pressing something in it brought them up. Frames from other sites
+  count too. A new report can list more issues than an older one of the same
+  site for this reason.
+- Click-Through presses links that run a script instead of naming a page
+  (`href="javascript:void(0)"`). It skipped them, so a scan could miss every
+  page behind one, such as a class listed in a course site's menu.
 - `axcess sign-in open` says so when you choose to send empty forms but the form
   check is off. It ignored that choice before.
 - Compare reports names the setting for sending empty forms in words, not by its

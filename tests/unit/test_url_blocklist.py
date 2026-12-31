@@ -7,6 +7,7 @@ substring test against the whole URL, ``is_excluded`` is an exact / path-prefix
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import Any, cast
 from urllib.parse import urljoin
@@ -19,6 +20,7 @@ from audit.crawler.url_policy import (
     is_blocked,
     is_excluded,
     link_refusal,
+    signs_out,
 )
 from audit.protected.companion import _ProtectedBrowserCrawler
 from audit.protected.egress import ProtectedEgressPolicy
@@ -70,6 +72,109 @@ def test_substring_matching_over_blocks_and_that_is_the_trade(url: str) -> None:
     rather than an accident.
     """
     assert is_blocked(url, DEFAULT_BLOCKED_URL_PATTERNS)
+
+
+_SIGN_OUT = [
+    "/logout",
+    "/users/sign_out",  # Devise (Ruby on Rails)
+    "/Account/LogOff",  # ASP.NET
+    "/portal/log-off?from=menu",
+    "/signoff.do",
+    "/wp-login.php?action=logout&_wpnonce=1",  # WordPress
+    "/index.php?title=Special:UserLogout",  # MediaWiki
+    "/?logout=1",
+    "/doLogout",
+    "/webLogout",
+    "/api/auth/signout",
+    "/connect/endsession?id_token_hint=x",  # OpenID Connect
+    "/oidc/session/end",
+    "/saml/slo",
+    "/Shibboleth.sso/SLO/Redirect",
+    "/adfs/ls/?wa=wsignout1.0",
+    "/sessions/destroy",
+    "/api/killSession",
+    "/sign%20out",
+    "/app#/logout",  # a page an app shows by itself
+    "/exit",
+    "/portal/exit.php?x=1",
+]
+_NOT_SIGN_OUT = [
+    "/",
+    "/login",
+    "/signup",
+    "/catalog-offers",
+    "/blog-outreach",
+    "/design-outline",
+    "/api/logOutput",
+    "/api/logOffset",
+    "/weekend-session",
+    "/sessions/12",
+    "/session/ended",
+    "/exit-survey",
+    "/research/slo",
+    "/help/how-to-log-out",  # an article about it
+    # Files a page needs to be drawn, whatever they are called.
+    "/assets/logout.svg",
+    "/static/js/logout-3f2c.js?v=2",
+    "/api/logoutUrl",
+]
+
+
+@pytest.mark.parametrize("path", _SIGN_OUT)
+def test_an_address_that_signs_the_person_out_is_known(path: str) -> None:
+    url = f"https://app.example.edu{path}"
+    assert signs_out(url)
+    assert is_blocked(url, DEFAULT_BLOCKED_URL_PATTERNS)
+
+
+@pytest.mark.parametrize("path", _NOT_SIGN_OUT)
+def test_an_address_that_only_looks_like_it_is_not(path: str) -> None:
+    assert not signs_out(f"https://app.example.edu{path}")
+
+
+def test_a_page_cannot_make_the_check_slow() -> None:
+    """It runs for every request, on the scan's one loop."""
+    started = time.perf_counter()
+    assert not signs_out("https://a.example/" + "sso/" * 50_000)
+    assert not signs_out("https://a.example/save", "POST", "sso " * 5_000)
+    assert time.perf_counter() - started < 1
+
+
+def test_a_site_named_like_it_is_not_but_a_sign_out_server_is() -> None:
+    assert not signs_out("https://www.blogout.example/news")
+    assert signs_out("https://logout.example.edu/")
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("DELETE", "/api/session", ""),
+        ("DELETE", "/rest/auth/1/sessions/current", ""),
+        ("POST", "/session", "_method=delete&authenticity_token=x"),  # Ruby on Rails
+        ("POST", "/ajax.php", "id=4&action=logout"),
+        ("POST", "/ajax.php", '--x\r\nname="action"\r\n\r\nlogout\r\n--x'),
+        ("POST", "/api", '{"action": "userLogout"}'),
+        ("POST", "/graphql", '{"query":"mutation { logout { ok } }"}'),
+    ],
+)
+def test_what_is_sent_can_sign_the_person_out_too(method: str, path: str, body: str) -> None:
+    assert signs_out(f"https://app.example.edu{path}", method, body)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("DELETE", "/api/sessions/12/notes/3", ""),
+        ("DELETE", "/cart/4", ""),
+        ("POST", "/session", "user=me"),
+        # A course tool is told where to send the person afterwards.
+        ("POST", "/lti", "return_url=https%3A%2F%2Fa.example%2Flogout&user=1"),
+        ("POST", "/save", "Then I log out, or logout as the book says, " * 3),
+        ("PUT", "/homework/1", '{"answer": "Log out before you leave", "logoutUrl": "/x"}'),
+    ],
+)
+def test_what_is_sent_for_something_else_is_not_sign_out(method: str, path: str, body: str) -> None:
+    assert not signs_out(f"https://app.example.edu{path}", method, body)
 
 
 def test_empty_patterns_never_block() -> None:

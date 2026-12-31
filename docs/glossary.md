@@ -612,10 +612,41 @@ page).
 
 ### Click-Through
 
-The check that opens menus, tabs, dialogs, and other controls, then checks the
-page again in each new [page state](#page-state) it reaches. It is on by
-default. On the New scan form it is **Open menus, tabs, and pop-up windows
-(Click-Through)**.
+The part of a scan that opens menus, tabs, dialogs, and other controls to find
+what is behind them. Axcess checks the page again in each new
+[page state](#page-state) it reaches, and adds the pages the controls lead to,
+if the scan covers them. It is on by default. On the New scan form it is **Open
+menus, tabs, and pop-up windows (Click-Through)**, under **Pages to scan**.
+
+Click-Through presses buttons but stops what they send to the site. Some pages
+open only after a button sends something, such as an online homework after
+"Launch" and "Continue". To reach them, turn on **Let the buttons it presses
+send anything**, under Click-Through. It is off by default, because Axcess then
+blocks nothing a button sends, to this site or another, except signing out: a
+press can start, change, or delete something. Use it only on a site you own, a
+test site, or a test account.
+
+Axcess never signs out, with that switch on or off. It does not press a button
+named "Sign out", "Log off", or "Exit", and it does not follow a link to sign
+out. In a [sign-in scan](#sign-in-scan) it also blocks every request that would
+sign you out, whichever page or button sends it. It knows such a request by its
+words, such as `/logout` or `action=logout`. A site that signs you out without
+saying so in the button or the request can still do it.
+
+With it on, Axcess still never presses buttons with words such as Submit, Save,
+Delete, or Pay in their names. It adds each page a button opens to the scan, if
+the scan covers that page's site. It also goes through that page right away, in
+the tab where it opened, and presses its buttons too, because some sites show a
+homework or a question only there. The report keeps these as page states of the
+page the scan started from. Some buttons open a new tab by sending a form, as a
+course does for its eBook. Axcess finds out that page's address and adds it to
+the scan, but stops as soon as the tab would leave the sites the scan covers.
+With **Open but minimized**, the scan does not find these pages. It also leaves
+alone buttons that would act on the account or use up something: "Check my
+work", "Turn in", "Finish", "Hint", "Renew", "Free trial", "Chat", and the
+language menu, and the common words for sending, saving, deleting, and paying
+in Spanish, French, and German. It cannot know every name: a button called
+"Yes" or "Complete" is pressed.
 
 ### Browser the site sees
 

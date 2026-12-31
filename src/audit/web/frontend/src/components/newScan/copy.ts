@@ -67,7 +67,7 @@ export const START_AT = {
 export const GROUPS = {
   coverage: {
     legend: "Pages to scan",
-    description: "How much of the site to visit.",
+    description: "How much of the site to visit, and what to open on each page.",
   },
   checks: {
     legend: "Checks",
@@ -123,8 +123,18 @@ export const SWITCHES = {
   },
   click_through: {
     label: `Open menus, tabs, and pop-up windows (${CLICK_THROUGH})`,
+    // It finds pages as well as page states, and the hint says so since it
+    // moved to Pages to scan (2026-12-25).
     hint:
-      "Axcess opens controls on each page, then checks the content they show. This makes the scan take longer. It never submits forms, pays, or subscribes.",
+      "Axcess opens controls on each page, then checks the content they show. It also visits the pages they lead to, if the scan covers them. This makes the scan take longer. It never submits forms, pays, or subscribes.",
+    /** In place of the hint above while `let_buttons_send` is on. */
+    hintSends:
+      "Axcess opens controls on each page, then checks the content they show. It also visits the pages they lead to, if the scan covers them. This makes the scan take longer. It never presses buttons named Submit, Save, Pay, or Subscribe.",
+  },
+  let_buttons_send: {
+    label: "Let the buttons it presses send anything",
+    hint:
+      "Reaches what opens only after a button sends something, such as an online homework after “Launch” and “Continue”. Axcess then blocks nothing a button sends, to this site or another, except signing out: it can start, change, or delete things. Use only on a site you own or a test site.",
   },
   documents: {
     label: "Check the documents the pages link to",
@@ -381,6 +391,8 @@ export const ENGINE = {
  * Interface language rule 4: never drop a safety fact).
  */
 export const SIGN_IN_NOTES = {
+  letButtonsSend:
+    "In a sign-in scan, the site acts on each press as if you pressed the button. Use a test account.",
   staticOnly:
     "In a sign-in scan, Axcess loads each page with your sign-in cookies. A site that keeps your sign-in only inside the page (session storage) shows its signed-out pages instead.",
   userAgent: "In a sign-in scan, the sign-in window sends this name too, so the site sees one browser throughout.",
@@ -524,14 +536,12 @@ const PROGRESS_HERE = "Keep Axcess running. Progress appears on this page.";
 
 /**
  * The sign-in card: what New scan says while someone signs in, before any
- * scan exists. "Sign-in", not "Sign-in scan #N": there is no scan, and so no
+ * scan exists. It never says "Sign-in scan #N": there is no scan, and so no
  * number, until "I'm signed in, start scan" creates one. The limit of a kept
  * sign-in and the 30 minutes are stated, never dropped for length (rule 12
  * in docs/plain-language.md).
  */
 export const SIGN_IN = {
-  progress: PROGRESS_HERE,
-  eyebrow: "Sign-in",
   scanEyebrow: (scanId: number) => `Sign-in scan #${scanId}`,
   site: (host: string) => `You have a sign-in in progress for ${host}.`,
   alreadyWaiting:
@@ -614,13 +624,12 @@ export const SIGN_IN = {
   },
 } as const;
 
+// Continue scan's dialog closes when the scan goes on, and the report's page opens.
 const PROGRESS_ON_REPORT = "Keep Axcess running. The report’s page opens and shows the progress.";
 
 /** The same card in Continue scan's dialog: "continue" for "start". */
 export const SIGN_IN_CONTINUE = {
   ...SIGN_IN,
-  // Its dialog closes when the scan goes on, and the report's page opens.
-  progress: PROGRESS_ON_REPORT,
   closed: {
     title: SIGN_IN.closed.title,
     detail: "Axcess has kept your sign-in, so you can continue the scan or reopen the window.",
@@ -738,6 +747,7 @@ export const RAIL_LABELS = {
   whole_host_login: "Whole signed-in website",
   include_subdomain: "Subdomains",
   click_through: `Opens menus and pop-up windows (${CLICK_THROUGH})`,
+  click_through_sends: `Opens menus and pop-up windows, and lets buttons send anything (${CLICK_THROUGH})`,
   // The glossary's name for it ("Document check", docs/glossary.md), as the
   // other checks use their report names here.
   documents: "Document check",

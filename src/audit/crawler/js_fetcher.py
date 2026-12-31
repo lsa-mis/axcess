@@ -66,7 +66,12 @@ from audit.analyzer.state_checks import LIMIT as STATE_CHECKS_LIMIT
 from audit.analyzer.state_checks import CleanStates, StateChecks, StatesDone
 from audit.crawler import live_progress
 from audit.crawler.bot_check_pause import BotCheckPause
-from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
+from audit.crawler.fetcher import (
+    AddressRefusedError,
+    FetchError,
+    FetchResult,
+    parse_retry_after,
+)
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
 from audit.crawler.minimized_browser import (
     MinimizedWindows,
@@ -102,7 +107,9 @@ if TYPE_CHECKING:
         Browser,
         BrowserContext,
         FloatRect,
+        FrameLocator,
         HttpCredentials,
+        Locator,
         Page,
         Playwright,
         Response,
@@ -110,7 +117,7 @@ if TYPE_CHECKING:
         ViewportSize,
     )
 
-    from audit.protected.egress import ScanAddressRule
+    from audit.protected.egress import AddressRule
 
 log = get_logger(__name__)
 
@@ -633,7 +640,7 @@ class JsFetcher:
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
-        address_rule: ScanAddressRule | None = None,
+        address_rule: AddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
         # Which addresses this scan's pages may go to
@@ -1047,6 +1054,9 @@ class JsFetcher:
                     # With the tab in hand, so the load starts when its turn comes.
                     await pace(url)
                 guard = self._guards.get(page)
+                if guard is None and self._address_rule is not None:
+                    # A sign-in scan's tab, opened by its session.
+                    guard = self._guards[page] = await guard_page(page, self._address_rule)
                 if guard is not None:
                     guard.refused = None  # The last page's.
             else:
@@ -1133,6 +1143,10 @@ class JsFetcher:
                 if empty is not None:
                     return empty
                 if self._private_context:
+                    if guard is not None and guard.refused:
+                        # A cause that is not tried again: it would end there each time.
+                        cause = AddressRefusedError(guard.refused)
+                        raise FetchError(guard.refused) from cause
                     raise FetchError("Protected browser navigation failed.") from exc
                 if guard is not None and guard.refused:
                     raise FetchError(f"{url}: {guard.refused}") from exc
@@ -1248,6 +1262,7 @@ class JsFetcher:
                                 level=self._axe_level,
                                 version=self._wcag_version,
                                 include_incomplete=True,
+                                frames=True,
                             )
                             axe_checked = True
                             progress.keep(_AXE, tuple(axe_violations))
@@ -1935,8 +1950,8 @@ class JsFetcher:
         not cover the focus ring.
         """
         try:
-            loc = page.locator(selector).first
-            if await loc.count() == 0:
+            loc = await _find_element(page, selector)
+            if loc is None:
                 return None
             box = await loc.bounding_box()
             if box is None or box["width"] < 2 or box["height"] < 2:
@@ -2000,6 +2015,25 @@ _CSP_META = re.compile(r"<meta\b[^>]*http-equiv\s*=\s*[\"']?content-security-pol
 _STYLE_BLOCK = re.compile(r"<style\b[^>]*>[\s\S]*?</style>", re.I)
 _LINK_TAG = re.compile(r"<link\b[^>]*>", re.I)
 _REL = re.compile(r"\brel\s*=\s*(\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
+
+
+async def _find_element(within: Page | FrameLocator, selector: str) -> Locator | None:
+    """The element at ``selector``, in a frame too; None when it is not there.
+
+    Axe names an element in a frame by the frame's locator, then its own,
+    joined with " > " (``axe._flatten``). No CSS selector reaches into a
+    frame, so when the whole matches nothing, a first part that is a frame
+    says where to look for the rest.
+    """
+    found = within.locator(selector).first
+    if await found.count():
+        return found
+    parts = selector.split(" > ")
+    for cut in range(1, len(parts)):
+        outer = " > ".join(parts[:cut])
+        if await within.locator(outer).and_(within.locator("iframe, frame")).count():
+            return await _find_element(within.frame_locator(outer), " > ".join(parts[cut:]))
+    return None
 
 
 def _saved_state_document(html: str, styles: StyleSnapshot | None) -> str:

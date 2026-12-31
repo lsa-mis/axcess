@@ -1,10 +1,23 @@
 /* Axcess site theme.
  *
- * Colours are the app's own tokens (src/audit/web/frontend/src/styles.css),
- * so the site looks like the product people will install. Every text pair
- * clears 7:1 in both themes (SC 1.4.6 Contrast (Enhanced), Level AAA, which
- * the app already meets): light fg 17.7:1, muted 10.3:1, subtle 7.2:1 on the
- * greyest panel; dark fg 16.6:1, muted 12.2:1, subtle 7.8:1.
+ * The site wears the app's look since the app's overhaul (December 2026;
+ * docs/internal/ui-overhaul-plan.md, the app's src/styles.css), so the
+ * site looks like the product people will install: a tinted page with a
+ * soft light at its top, white cards that stand off it with a hairline and a
+ * wide, faint, navy-tinted shadow instead of a grey outline, a header and
+ * sidebar a little lighter than the page with no line under them, one flat
+ * main button, and an "ink" dark theme (a very dark grey with a trace of
+ * navy) in place of navy. The developer asked on 2026-12-31 for the site to
+ * follow the app's new design. Before that the site had its own white page,
+ * outlined cards and outlined buttons, and the home page a separate palette
+ * copied from a design artifact (2026-10-03); that palette now comes from the
+ * same tokens.
+ *
+ * Every text colour clears 7:1 on every surface it lands on, in both themes
+ * (SC 1.4.6 Contrast (Enhanced), Level AAA, which the app meets): the values
+ * are the app's, which audits/contrast_helper.py checks there, and the
+ * site's own pairs are listed beside each token. Field and control edges
+ * keep 3:1 (SC 1.4.11 Non-text Contrast, Level AA).
  *
  * Only the --ax-* tokens change between themes. Starlight's --sl-* colours
  * are mapped from them once, below, so light and dark cannot drift apart.
@@ -12,80 +25,215 @@
  * defaults without !important.
  */
 
-/* Dark: the light palette inverted, as in the app. Text is off-white
-   (#e3e9f0, 15.4:1 on the page) rather than near-white, for less glare
-   (halation) for readers with astigmatism, and the strong border is
-   #687c96 so a control's edge reaches 3:1 on every dark surface (WCAG 2.2
-   SC 1.4.11 Non-text Contrast, Level AA); #5b6e86 fell to 2.96:1 on
-   #1a2533. The app uses the same values; see its styles.css. Shadows stay
-   dark (black at 60-80%), as the dark themes of Primer, Carbon and Fluent
-   do; a light glow was tried on 2026-10-26 and rejected. */
+/* Dark: the app's ink. The page is near black (#07090d), a card is clearly
+   lighter (#1e2329, 1.26:1 off the page), and a raised part lighter still, as
+   a surface that stands up is in a dark theme; a shadow barely shows on near
+   black, so tone does the separating and each card has a thin light along
+   its top (an inset shadow). The navy it replaced made links, the main button
+   and the current page one more blue among blues; Atlassian and Linear took
+   blue out of their dark themes for the same reason (ui-overhaul-plan.md,
+   "The dark colours"). Text on a card: fg 13.9:1, muted 11.6:1, subtle 9.6:1,
+   links 9.4:1; subtle on the lightest surface it meets (#2f343b) 7.6:1.
+   --ax-surface-lifted is only the fill of a quiet button while pointed at,
+   under fg text (7.8:1): muted and subtle text never go on it. Text is
+   off-white rather than white, for less glare for readers with
+   astigmatism. */
 :root {
-  --ax-fg: #e3e9f0;
-  --ax-fg-muted: #c8d1dc;
-  --ax-fg-subtle: #aeb9c7;
-  --ax-border: #2c3a4d;
-  --ax-border-strong: #687c96;
-  --ax-surface: #111a26;
-  --ax-surface-subtle: #0b121b;
-  --ax-surface-muted: #1a2533;
-  --ax-link: #9ec5ee;
-  --ax-link-hover: #b8d5f3;
-  --ax-tint: #1a2533;
+  --ax-fg: #eef0f3;
+  --ax-fg-muted: #d9dde3;
+  --ax-fg-subtle: #c5cad2;
+  --ax-border: #444a54;
+  --ax-border-strong: #8b94a1;
+  --ax-page: #07090d;
+  --ax-surface: #1e2329;
+  --ax-surface-subtle: #272b32;
+  --ax-surface-muted: #2f343b;
+  --ax-surface-lifted: #444a52;
+  --ax-quiet-bg: #2f343b;
+  --ax-link: #a6cbf3;
+  --ax-link-hover: #bed9f7;
+  --ax-tint: #2f343b;
+  --ax-action: #a6cbf3;
+  --ax-action-hover: #bed9f7;
+  --ax-action-fg: #0b0d12;
   --ax-inverse-bg: #cfe0f3;
-  --ax-inverse-fg: #0b121b;
-  --ax-inverse-fg-subtle: #22303f;
-  --ax-inverse-focus: #0b121b;
-  --ax-focus: #9ec5ee;
+  --ax-inverse-fg: #0b0d12;
+  --ax-inverse-fg-subtle: #272c32;
+  --ax-inverse-focus: #0b0d12;
+  --ax-focus: #a6cbf3;
   --ax-maize: #ffcb05;
-  --ax-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.7);
+  --ax-wash-cool: 16 24 36;
+  --ax-wash-warm: 21 20 17;
+  --ax-edge: rgb(255 255 255 / 0.06);
+  --ax-shadow-sm: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --ax-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --ax-shadow-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  --ax-shadow-raised:
+    inset 0 1px 0 rgb(255 255 255 / 0.07), 0 8px 20px -4px rgb(2 6 12 / 0.5),
+    0 28px 64px -12px rgb(2 6 12 / 0.7);
+  --ax-shadow-bar: 0 0 2px rgb(2 6 12 / 0.12), 0 0 28px rgb(2 6 12 / 0.2);
 }
 
-/* Light, the U-M palette. Written twice on purpose: once for the switch,
- * once for a reader whose scripts are off. Starlight always writes
- * data-theme="dark" into the HTML, and only its script changes it, so when
- * scripts have not run (no ax-js class, see overrides/ThemeProvider.astro)
- * the system setting decides. This is what
- * keeps "Every page can be read and navigated without JavaScript" true for
- * colour too. */
+/* Light, the app's U-M palette. The page is #f0f3f8, deep enough that a
+   white card stands out without a grey outline. Text on the page: fg
+   16.0:1, muted 9.9:1, subtle 8.3:1; on the deepest tint (#e7ecf3) subtle
+   is 7.8:1. The field edge (#707c8e) is 4.2:1 on white and 3.6:1 on that
+   tint.
+
+   Written twice on purpose: once for the switch, once for a reader whose
+   scripts are off. Starlight always writes data-theme="dark" into the HTML,
+   and only its script changes it, so when scripts have not run (no ax-js
+   class, see overrides/ThemeProvider.astro) the system setting decides. This
+   is what keeps "Every page can be read and navigated without JavaScript"
+   true for colour too. */
 :root[data-theme="light"] {
   --ax-fg: #111827;
-  --ax-fg-muted: #374151;
-  --ax-fg-subtle: #475263;
+  --ax-fg-muted: #333d4d;
+  --ax-fg-subtle: #3d4858;
   --ax-border: #dce3ec;
-  --ax-border-strong: #b8c4d2;
+  --ax-border-strong: #707c8e;
+  --ax-page: #f0f3f8;
   --ax-surface: #ffffff;
-  --ax-surface-subtle: #f7f9fc;
-  --ax-surface-muted: #f1f4f8;
+  --ax-surface-subtle: #f0f3f8;
+  --ax-surface-muted: #e7ecf3;
+  --ax-surface-lifted: #e7ecf3;
+  --ax-quiet-bg: #ffffff;
   --ax-link: #00274c;
   --ax-link-hover: #003a6c;
-  --ax-tint: #e6ebf2;
+  --ax-tint: #e7ecf3;
+  --ax-action: #00274c;
+  --ax-action-hover: #003a6c;
+  --ax-action-fg: #ffffff;
   --ax-inverse-bg: #00274c;
   --ax-inverse-fg: #ffffff;
   --ax-inverse-fg-subtle: #c9d4e0;
   --ax-inverse-focus: #ffcb05;
   --ax-focus: #00274c;
-  --ax-shadow: 0 24px 60px -30px rgb(0 39 76 / 0.35);
+  --ax-wash-cool: 224 235 250;
+  --ax-wash-warm: 252 246 228;
+  --ax-edge: rgb(0 39 76 / 0.07);
+  --ax-shadow-sm: 0 1px 2px rgb(0 39 76 / 0.06), 0 4px 10px -3px rgb(0 39 76 / 0.08);
+  --ax-shadow-card:
+    0 1px 2px rgb(0 39 76 / 0.04), 0 6px 14px -4px rgb(0 39 76 / 0.05),
+    0 20px 40px -12px rgb(0 39 76 / 0.05), 0 40px 72px -28px rgb(0 39 76 / 0.06);
+  --ax-shadow-card-hover:
+    0 2px 4px rgb(0 39 76 / 0.05), 0 10px 22px -4px rgb(0 39 76 / 0.08),
+    0 30px 56px -12px rgb(0 39 76 / 0.09), 0 56px 88px -32px rgb(0 39 76 / 0.1);
+  --ax-shadow-raised:
+    0 2px 4px rgb(0 39 76 / 0.05), 0 8px 20px -4px rgb(0 39 76 / 0.1),
+    0 28px 56px -12px rgb(0 39 76 / 0.2), 0 64px 96px -32px rgb(0 39 76 / 0.28);
+  --ax-shadow-bar: 0 0 2px rgb(0 39 76 / 0.05), 0 0 28px rgb(0 39 76 / 0.045);
 }
 @media (prefers-color-scheme: light) {
   :root:not(.ax-js) {
     --ax-fg: #111827;
-    --ax-fg-muted: #374151;
-    --ax-fg-subtle: #475263;
+    --ax-fg-muted: #333d4d;
+    --ax-fg-subtle: #3d4858;
     --ax-border: #dce3ec;
-    --ax-border-strong: #b8c4d2;
+    --ax-border-strong: #707c8e;
+    --ax-page: #f0f3f8;
     --ax-surface: #ffffff;
-    --ax-surface-subtle: #f7f9fc;
-    --ax-surface-muted: #f1f4f8;
+    --ax-surface-subtle: #f0f3f8;
+    --ax-surface-muted: #e7ecf3;
+    --ax-surface-lifted: #e7ecf3;
+    --ax-quiet-bg: #ffffff;
+  --ax-quiet-bg: #ffffff;
     --ax-link: #00274c;
     --ax-link-hover: #003a6c;
-    --ax-tint: #e6ebf2;
+    --ax-tint: #e7ecf3;
+    --ax-action: #00274c;
+    --ax-action-hover: #003a6c;
+    --ax-action-fg: #ffffff;
     --ax-inverse-bg: #00274c;
     --ax-inverse-fg: #ffffff;
     --ax-inverse-fg-subtle: #c9d4e0;
     --ax-inverse-focus: #ffcb05;
     --ax-focus: #00274c;
-    --ax-shadow: 0 24px 60px -30px rgb(0 39 76 / 0.35);
+    --ax-wash-cool: 224 235 250;
+    --ax-wash-warm: 252 246 228;
+    --ax-edge: rgb(0 39 76 / 0.07);
+    --ax-shadow-sm: 0 1px 2px rgb(0 39 76 / 0.06), 0 4px 10px -3px rgb(0 39 76 / 0.08);
+    --ax-shadow-card:
+      0 1px 2px rgb(0 39 76 / 0.04), 0 6px 14px -4px rgb(0 39 76 / 0.05),
+      0 20px 40px -12px rgb(0 39 76 / 0.05), 0 40px 72px -28px rgb(0 39 76 / 0.06);
+    --ax-shadow-card-hover:
+      0 2px 4px rgb(0 39 76 / 0.05), 0 10px 22px -4px rgb(0 39 76 / 0.08),
+      0 30px 56px -12px rgb(0 39 76 / 0.09), 0 56px 88px -32px rgb(0 39 76 / 0.1);
+    --ax-shadow-raised:
+      0 2px 4px rgb(0 39 76 / 0.05), 0 8px 20px -4px rgb(0 39 76 / 0.1),
+      0 28px 56px -12px rgb(0 39 76 / 0.2), 0 64px 96px -32px rgb(0 39 76 / 0.28);
+    --ax-shadow-bar: 0 0 2px rgb(0 39 76 / 0.05), 0 0 28px rgb(0 39 76 / 0.045);
+  }
+}
+
+/* Shared by both themes. --ax-shadow is the old name of the raised shadow,
+   kept for the pictures that float (the home page's report and the guide's
+   screens). The light on the page (--ax-wash) is the app's: a cool glow from
+   the top left and a warm one from the top right, in the two brand colours,
+   fading out before the content starts. Text sits on the glow, the page or a
+   colour between them, so it keeps the page's contrast. --ax-radius is the
+   app's 8 px corner for cards, buttons, fields and pictures; --ax-radius-in
+   its 5 px corner for a part inside another shape (a chip on a track, a key
+   cap), so the two curves run side by side. Pills, 12 px fields and 20 px
+   cards were tried in the app and taken back as too round. */
+:root {
+  --ax-shadow: var(--ax-shadow-raised);
+  --ax-radius: 8px;
+  --ax-radius-in: 5px;
+  --ax-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ax-wash:
+    radial-gradient(min(46rem, 60vw) 26rem at 100% -9rem, rgb(var(--ax-wash-warm)), rgb(var(--ax-wash-warm) / 0)),
+    radial-gradient(min(62rem, 110vw) 34rem at 18% -13rem, rgb(var(--ax-wash-cool)), rgb(var(--ax-wash-cool) / 0));
+}
+
+/* Cards. A box on the page is a card: the card colour (white in light, a
+   step lighter than the page in dark), a hairline edge (--ax-edge, navy at
+   7% in light, white at 6% in dark), the 8 px corner and a wide, faint,
+   layered shadow tinted with the brand's navy (--ax-shadow-card), the app's
+   ax-panel. Before, every box on the site was a pale grey fill inside a grey
+   outline; the overhaul's research found that tone and a faint shadow part
+   things with less to look past (Cash App's white cards on a grey page, no
+   borders; Wise's 4% shadows), and the app dropped its outlines in December
+   2026. The hairline is a real border, so Windows High Contrast draws it,
+   and for a reader who asks for more contrast it becomes the field edge
+   (below). In dark a shadow cannot show on near black, so a card is a
+   lighter surface with a thin light along its top. Lines inside a card (a
+   table's rows, a divider above a card's proof) stay, in the lighter line
+   colour.
+
+   Buttons. The one main action of a section is the app's main button: one
+   flat colour (--ax-action: navy in light, light blue with dark words in
+   dark), no gradient and no shadow, so one thing is loud. Every other button
+   is the app's quiet button: on the page, the card colour (--ax-quiet-bg,
+   a step lighter than a card in dark, where a card-coloured button read as
+   plain words) with the small shadow and a hairline, and full-strength text,
+   not the link colour; inside a card, a soft tint of the link colour with no
+   shadow (--ax-quiet-in-card), because white on white would not show. The
+   hairline is not counted as an outline: the words and the fill say it is a
+   button, and WCAG does not ask for an edge round a control with a text
+   label (Understanding SC 1.4.11, paraphrased). A field keeps a real edge at
+   3:1 or more (--ax-border-strong), so a button and a field, which share
+   the 8 px corner, still look different. Rejected: the site's old outlined
+   buttons, which looked like fields, and pills, which the app tried and the
+   developer found too round. Hover steps the fill and underlines the words,
+   so the change is not colour alone (SC 1.4.1 Use of Color, Level A).
+   Text on every fill: fg 9:1 or more; on the dark hover fill 7.8:1. */
+:root {
+  --ax-quiet-in-card: color-mix(in srgb, var(--ax-link) 8%, transparent);
+  --ax-quiet-in-card-hover: color-mix(in srgb, var(--ax-link) 15%, transparent);
+}
+
+/* Readers who ask their system for more contrast get real outlines back:
+   every hairline becomes the field edge (3:1 or more) and the page light
+   goes, as the app's "More" contrast setting does. Windows High Contrast
+   draws every border in its own colour already, because the hairline is a
+   real border and not only a shadow. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"],
+  :root:not(.ax-js) {
+    --ax-edge: var(--ax-border-strong);
+    --ax-wash: none;
   }
 }
 
@@ -110,9 +258,9 @@
   --sl-color-text: var(--ax-fg);
   --sl-color-text-accent: var(--ax-link);
   --sl-color-text-invert: var(--ax-surface);
-  --sl-color-bg: var(--ax-surface);
-  --sl-color-bg-nav: var(--ax-surface);
-  --sl-color-bg-sidebar: var(--ax-surface-subtle);
+  --sl-color-bg: var(--ax-page);
+  --sl-color-bg-nav: var(--ax-page);
+  --sl-color-bg-sidebar: var(--ax-page);
   --sl-color-bg-inline-code: var(--ax-surface-muted);
   --sl-color-bg-accent: var(--ax-link);
   --sl-color-hairline-light: var(--ax-border);
@@ -123,6 +271,192 @@
   --sl-content-width: 48rem;
   --sl-menu-button-size: 44px;
   --ax-target: 44px;
+
+  /* Headings, the app's scale: the page title is 32 px bold, and nothing
+     under it is as large, so the title leads (the app's page-title; Wise's
+     web account does the same, a 30 px title over 22 px numbers). Starlight's
+     own sizes put a guide's h2 at 29 px against a 35 px title, two loud lines
+     a screen. Large text is set a little tighter, because a font is spaced
+     for reading sizes and its gaps look loose when enlarged; body text keeps
+     its spacing. A reader's own text spacing (SC 1.4.12 Text Spacing, Level
+     AA) still wins: a user style that sets letter-spacing replaces these. */
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.125rem;
+  --sl-text-h5: 1rem;
+}
+
+/* The page and the light on it. The light is a layer of its own that stays
+   still in the window, as in the app (.ax-page::before): not
+   background-attachment: fixed, which makes the browser redraw the page at
+   every step of a scroll. */
+body {
+  background-color: var(--ax-page);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--ax-wash) no-repeat var(--ax-page);
+}
+
+/* The header and the sidebar stand a little above the page, set apart by
+   tone and a wide faint shadow, not by a line (the app's top bar and
+   sidebar, ax-bar). Their fill is the page under a veil of the card colour,
+   so they are lighter than the page in both themes; in dark, where a shadow
+   barely shows, tone does most of it. The veil is laid over the solid page
+   colour, never over the content: a see-through header with a blur was
+   rejected in the app, because words scrolling behind it would change the
+   contrast of the words on it (SC 1.4.3 Contrast (Minimum), Level AA). The
+   light runs on from the page with no seam: each bar draws the part of the
+   same window-sized picture it covers. Windows High Contrast drops shadows,
+   so the header keeps a transparent border there, which the system draws. */
+header.header,
+.sidebar-pane {
+  border-color: transparent !important;
+  background-color: var(--ax-page);
+  background-image: linear-gradient(color-mix(in srgb, var(--ax-surface) 65%, transparent) 0 0), var(--ax-wash);
+  background-repeat: no-repeat;
+  background-size: 100vw 100vh;
+  box-shadow: var(--ax-shadow-bar);
+}
+.sidebar-pane {
+  background-position: 0 calc(-1 * var(--sl-nav-height));
+}
+@media (forced-colors: active) {
+  header.header {
+    border-bottom: 1px solid !important;
+  }
+  .sidebar-pane {
+    border-inline-end: 1px solid !important;
+  }
+}
+/* Fewer lines: the line under a page's title and the one beside "On this
+   page" go. Space and the title's size already part them from the text, and
+   every outline is one more shape to look past (the app's overhaul, "Tone,
+   not outlines"). */
+.content-panel + .content-panel {
+  border-top-color: transparent;
+}
+.right-sidebar {
+  border-inline-start-color: transparent;
+}
+
+/* Headings: bold, as the app's titles are, and tighter as they grow. */
+:where(.sl-markdown-content, .content-panel) :is(h1, h2, h3, h4),
+h1#_top {
+  font-weight: 700;
+  line-height: 1.2;
+}
+h1#_top {
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+.sl-markdown-content h2:not(:where(.not-content *)) {
+  letter-spacing: -0.022em;
+}
+.sl-markdown-content h3:not(:where(.not-content *)) {
+  letter-spacing: -0.016em;
+}
+
+/* The page you are on, in the sidebar: a white card with a small shadow and
+   a bar at its left, the app's current place in its sidebar. Starlight fills
+   it with the link colour, which in dark was a block of light blue, the
+   loudest thing on the page. The bar and the weight say "here" without
+   colour (SC 1.4.1 Use of Color, Level A). In dark the card is the light blue
+   at 20% over the sidebar, as in the app; text on it is 10:1 or more. */
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover,
+.sidebar-content a[aria-current="page"]:focus {
+  position: relative;
+  border: 1px solid var(--ax-edge);
+  border-radius: var(--ax-radius);
+  background-color: var(--ax-surface);
+  box-shadow: var(--ax-shadow-sm);
+  color: var(--ax-link);
+  font-weight: 600;
+}
+:root:not([data-theme="light"]) .sidebar-content a[aria-current="page"] {
+  background-color: color-mix(in srgb, var(--ax-link) 20%, transparent);
+  box-shadow: none;
+  color: var(--ax-fg);
+}
+@media (prefers-color-scheme: light) {
+  :root:not(.ax-js) .sidebar-content a[aria-current="page"] {
+    background-color: var(--ax-surface);
+    box-shadow: var(--ax-shadow-sm);
+    color: var(--ax-link);
+  }
+}
+.sidebar-content a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.625rem;
+  inset-inline-start: -1px;
+  width: 4px;
+  border-radius: 0 999px 999px 0;
+  background: currentColor;
+}
+.sidebar-content a:not([aria-current="page"]):hover {
+  border-radius: var(--ax-radius);
+  background-color: color-mix(in srgb, var(--ax-surface) 70%, transparent);
+}
+
+/* Search, in the header: the app's Search button, white with a soft shadow
+   (btn-raised), not an outlined box that reads as a text field. Its words
+   and icon say what it does; the hairline turns into a real outline for a
+   reader who asks for more contrast. */
+site-search > button[data-open-modal] {
+  border: 1px solid var(--ax-edge);
+  border-radius: var(--ax-radius);
+  background-color: var(--ax-surface);
+  box-shadow: var(--ax-shadow-sm);
+}
+site-search > button[data-open-modal]:hover {
+  background-color: var(--ax-surface-lifted);
+}
+:root:not([data-theme="light"]) site-search > button[data-open-modal] {
+  background-color: var(--ax-surface-muted);
+}
+
+/* Guide tables: the app's table. A white card with a hairline and the card
+   shadow, a soft header band, faint stripes, and the thin lines between
+   columns that the app keeps (the developer's decision, 2026-12-15: in a
+   wide table they help a reader keep their place). The rows' lines are
+   real borders, so Windows High Contrast and the more-contrast setting draw
+   them too. The scroll area around the table carries the card, so the
+   corners stay round when the table scrolls sideways. */
+.sl-markdown-content .ax-table-scroll {
+  border: 1px solid var(--ax-edge);
+  border-radius: var(--ax-radius);
+  background-color: var(--ax-surface);
+  box-shadow: var(--ax-shadow-card);
+}
+.sl-markdown-content .ax-table-scroll > table {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-collapse: collapse;
+}
+.sl-markdown-content .ax-table-scroll :is(th, td) {
+  padding: 0.625rem 1rem;
+  border: 0;
+  border-top: 1px solid var(--ax-border);
+  border-inline-end: 1px solid var(--ax-border);
+}
+.sl-markdown-content .ax-table-scroll :is(th, td):last-child {
+  border-inline-end: 0;
+}
+.sl-markdown-content .ax-table-scroll thead th {
+  border-top: 0;
+  background-color: var(--ax-surface-muted);
+  color: var(--ax-fg);
+}
+.sl-markdown-content .ax-table-scroll tbody tr:nth-child(even) {
+  background-color: color-mix(in srgb, var(--ax-surface-subtle) 60%, var(--ax-surface));
 }
 
 /* Focus: a solid 3px ring in the theme's strongest colour, never maize on a
@@ -242,7 +576,8 @@ site-search > button,
 /* Previous and next page links, at the foot of each page: a quiet way on,
  * not a second headline. Starlight draws them with a drop shadow and the
  * page name at 24 px, larger than most headings on the page, with the arrow
- * centred on both lines. Here: a light border and no shadow, the page name
+ * centred on both lines. Here: a white card with the hairline and the small
+ * shadow of the app's quiet buttons (see "Buttons" above), the page name
  * at 18 px in the link colour, the "Previous" or "Next" label small and
  * muted above it, and the arrow on the name's line. On hover the border
  * darkens and the name is underlined, so the change is not colour alone
@@ -266,15 +601,16 @@ site-search > button,
   align-items: flex-end;
   gap: 0.75rem;
   padding: 0.875rem 1.125rem;
-  border-color: var(--ax-border);
-  border-radius: 0.75rem;
-  box-shadow: none;
+  border-color: var(--ax-edge);
+  border-radius: var(--ax-radius);
+  background-color: var(--ax-surface);
+  box-shadow: var(--ax-shadow-sm);
   color: var(--ax-fg-muted);
   font-size: 0.875rem;
   line-height: 1.4;
 }
 .pagination-links a:hover {
-  border-color: var(--ax-fg);
+  border-color: var(--ax-border-strong);
 }
 .pagination-links .link-title {
   color: var(--ax-link);
@@ -379,21 +715,22 @@ button.sl-menu-button {
 /* ---------------------------------------------------------------------
  * Home page (the only page with a hero).
  *
- * The home page copies the v3 design artifact's layout and palette exactly
- * (the developer's choice, 2026-10-03): full-width bands on a #f5f7fa page,
- * a 1200 px column with 32 px sides, 96 px between sections, and the
- * artifact's navy #0a2647. Three things differ from the artifact, also by
- * the developer's choice: the app's font, sentence-case section labels,
- * and a navy focus ring (the artifact's yellow ring is about 1.6:1 on this
- * page, which fails SC 1.4.11 Non-text Contrast, Level AA). The label grey
- * is #475263 instead of the artifact's #4a5b6e (6.5:1), so it clears 7:1.
- * The artifact has no dark theme; the dark values follow the app's.
- *
- * Changed from the artifact on 2026-10-06, by the developer's direction, to
- * look calmer: a lighter hero heading, the facts as a 2 by 2 grid, the two
- * report panels on one left edge, and a paler saved-copy area (#e6ecf2
- * with #173f7a text, 8.7:1, instead of #b3c0cc, the heaviest block on the
- * page). See overrides/Hero.astro.
+ * The home page keeps the v3 design artifact's layout (the developer's
+ * choice, 2026-10-03): a 1200 px column with 32 px sides and 96 px between
+ * sections, sentence-case section labels and the app's font. Its colours
+ * were the artifact's own (a #f5f7fa page with white bands between lines,
+ * navy #0a2647); since 2026-12-31 they are the shared tokens above, so the
+ * home page and the rest of the site wear the app's look in both themes
+ * (the developer's request to refresh the site with the app's design). The
+ * --h-* names stay so the page's styles did not have to be rewritten; each
+ * is one token. The sections no longer alternate grey and white bands with
+ * a line between them: they all sit on the page and its light, parted by
+ * space, and what was a box is a white card (index.astro). The comparison
+ * table's Axcess column is the link colour mixed into the card, 10% in its
+ * head and 6% in its cells, so it stands out without a heavy fill; the
+ * link-coloured head text keeps 7.5:1 on it in dark, 12.4:1 in light. The
+ * call-to-action band's outline button keeps 4:1 or more (55% of the words'
+ * colour), above the 3:1 SC 1.4.11 asks of a control's edge.
  *
  * The page keeps the sidebar for the phone menu and between 50 and 72rem,
  * where the header has no room for its links, so at every width there is
@@ -402,94 +739,28 @@ button.sl-menu-button {
  * ------------------------------------------------------------------- */
 :root[data-has-hero] {
   --sl-content-width: none;
-  --sl-color-bg: var(--h-page);
-  --h-page: #0b121b;
-  --h-band: #111a26;
-  --h-line: #2c3a4d;
-  --h-card: #16202d;
-  --h-card-line: #2c3a4d;
-  --h-divider: #2c3a4d;
-  --h-text: #e3e9f0;
-  --h-muted: #c8d1dc;
-  --h-label: #aeb9c7;
-  --h-accent: #9ec5ee;
-  --h-primary-bg: #cfe0f3;
-  --h-primary-hover: #b8d5f3;
-  --h-primary-fg: #0b121b;
-  --h-tint: #1a2533;
-  --h-th: #1a2533;
-  --h-th-ours: #1f2c3d;
-  --h-td-ours: #16202d;
-  --h-button-line: #687c96;
-  --h-chip-line: #5b6e86;
-  --h-cta-bg: #cfe0f3;
-  --h-cta-fg: #0b121b;
-  --h-cta-muted: #22303f;
-  --h-cta-line: #22303f;
-  --h-saved: #2c3a4d;
-  --h-saved-link: #b8d5f3;
-  --h-shadow-soft: 0 10px 30px -20px rgb(0 0 0 / 0.6);
-  --h-shadow: 0 30px 70px -30px rgb(0 0 0 / 0.8);
-}
-:root[data-has-hero][data-theme="light"] {
-  --h-page: #f5f7fa;
-  --h-band: #ffffff;
-  --h-line: #e1e6ed;
-  --h-card: #f8fafc;
-  --h-card-line: #dfe5ec;
-  --h-divider: #e6ebf1;
-  --h-text: #0d1b2a;
-  --h-muted: #3a4a5c;
-  --h-label: #475263;
-  --h-accent: #0a2647;
-  --h-primary-bg: #0a2647;
-  --h-primary-hover: #123a66;
-  --h-primary-fg: #ffffff;
-  --h-tint: #e8eef6;
-  --h-th: #eef2f7;
-  --h-th-ours: #e3eaf4;
-  --h-td-ours: #f6f9fc;
-  --h-button-line: #c9d2de;
-  --h-chip-line: #d3dae3;
-  --h-cta-bg: #0a2647;
-  --h-cta-fg: #ffffff;
-  --h-cta-muted: #d4deea;
-  --h-cta-line: #5d7a9e;
-  --h-saved: #e6ecf2;
-  --h-saved-link: #173f7a;
-  --h-shadow-soft: 0 10px 30px -20px rgb(10 38 71 / 0.3);
-  --h-shadow: 0 30px 70px -30px rgb(10 38 71 / 0.45);
-}
-@media (prefers-color-scheme: light) {
-  :root[data-has-hero]:not(.ax-js) {
-  --h-page: #f5f7fa;
-  --h-band: #ffffff;
-  --h-line: #e1e6ed;
-  --h-card: #f8fafc;
-  --h-card-line: #dfe5ec;
-  --h-divider: #e6ebf1;
-  --h-text: #0d1b2a;
-  --h-muted: #3a4a5c;
-  --h-label: #475263;
-  --h-accent: #0a2647;
-  --h-primary-bg: #0a2647;
-  --h-primary-hover: #123a66;
-  --h-primary-fg: #ffffff;
-  --h-tint: #e8eef6;
-  --h-th: #eef2f7;
-  --h-th-ours: #e3eaf4;
-  --h-td-ours: #f6f9fc;
-  --h-button-line: #c9d2de;
-  --h-chip-line: #d3dae3;
-  --h-cta-bg: #0a2647;
-  --h-cta-fg: #ffffff;
-  --h-cta-muted: #d4deea;
-  --h-cta-line: #5d7a9e;
-  --h-saved: #e6ecf2;
-  --h-saved-link: #173f7a;
-  --h-shadow-soft: 0 10px 30px -20px rgb(10 38 71 / 0.3);
-  --h-shadow: 0 30px 70px -30px rgb(10 38 71 / 0.45);
-  }
+  --h-page: var(--ax-page);
+  --h-line: var(--ax-border);
+  --h-divider: var(--ax-border);
+  --h-text: var(--ax-fg);
+  --h-muted: var(--ax-fg-muted);
+  --h-label: var(--ax-fg-subtle);
+  --h-accent: var(--ax-link);
+  --h-primary-bg: var(--ax-action);
+  --h-primary-hover: var(--ax-action-hover);
+  --h-primary-fg: var(--ax-action-fg);
+  --h-tint: var(--ax-tint);
+  --h-th: var(--ax-surface-muted);
+  --h-th-ours: color-mix(in srgb, var(--ax-link) 10%, var(--ax-surface));
+  --h-td-ours: color-mix(in srgb, var(--ax-link) 6%, var(--ax-surface));
+  --h-cta-bg: var(--ax-inverse-bg);
+  --h-cta-fg: var(--ax-inverse-fg);
+  --h-cta-muted: var(--ax-inverse-fg-subtle);
+  --h-cta-line: color-mix(in srgb, var(--ax-inverse-fg) 55%, var(--ax-inverse-bg));
+  --h-saved: var(--ax-surface-muted);
+  --h-saved-link: var(--ax-link);
+  --h-shadow-soft: var(--ax-shadow-card);
+  --h-shadow: var(--ax-shadow-raised);
 }
 /* The bands run edge to edge of the main column, so the content panel
    gives up its own padding and width here; each band centres a 1200 px

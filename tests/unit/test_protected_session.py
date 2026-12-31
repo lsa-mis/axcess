@@ -7,10 +7,12 @@ import os
 import threading
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from PIL import Image
 
+from audit.analyzer.interaction import safety
 from audit.analyzer.interaction.safety import mark_operated
 from audit.crawler.fetcher import FetchError
 from audit.protected import companion
@@ -175,6 +177,7 @@ class _FakeRequest:
     url: str
     resource_type: str = "document"
     frame: object = None
+    post_data_buffer: bytes | None = None
 
 
 @dataclass
@@ -194,8 +197,8 @@ class _FakeRoute:
         self.actions.append(("fetch", None))
         return _FakeResponse(status=self.response_status)
 
-    async def fulfill(self, *, response: _FakeResponse) -> None:
-        self.actions.append(("fulfill", None))
+    async def fulfill(self, *, status: int, body: str) -> None:
+        self.actions.append(("fulfill", str(status)))
 
 
 @dataclass
@@ -381,6 +384,44 @@ def _session_with_fake_browser() -> tuple[
 
 
 @pytest.mark.asyncio
+async def test_nothing_signs_the_person_out_once_the_scan_starts() -> None:
+    """The person's sign-in is what the whole scan depends on, whichever
+    page or button asks (the developer's decision, 2026-12-31)."""
+    session, *_ = _session_with_fake_browser()
+    guard = session._route_guard
+
+    async def ask(*request: Any) -> list[tuple[str, str | None]]:
+        route = _FakeRoute(_FakeRequest(*request))
+        await guard.handle_route(route)  # type: ignore[arg-type]
+        return route.actions
+
+    app = "https://app.example.edu"
+    signs_out: tuple[tuple[Any, ...], ...] = (
+        ("GET", f"{app}/users/sign_out"),
+        ("POST", f"{app}/logout", "fetch"),
+        ("GET", "https://login.example.edu/connect/endsession", "document"),
+        ("DELETE", f"{app}/api/session", "fetch"),
+        ("POST", f"{app}/ajax", "xhr", None, b"action=logout"),
+    )
+    # The person may sign out and in again as someone else while signing in.
+    assert await ask(*signs_out[0]) == [("continue", None)]
+    guard.activate_scan_mode()
+    for request in signs_out:
+        # The page that asked stays as it is, without the browser's error page.
+        page_load = request[0] == "GET"
+        refused = ("fulfill", "204") if page_load else ("abort", "blockedbyclient")
+        assert await ask(*request) == [refused], request
+    for request in (
+        ("GET", f"{app}/assets/logout.svg", "image"),
+        ("POST", f"{app}/ajax", "xhr", None, b"\xffaction=save"),
+    ):
+        assert await ask(*request) == [("continue", None)], request
+    # The pages and files Axcess asks for itself, and each redirect of theirs.
+    with pytest.raises(EgressViolation):
+        session._policies.scan.validate_url(f"{app}/logout")
+
+
+@pytest.mark.asyncio
 async def test_tab_scoped_session_survives_login_handoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -527,6 +568,8 @@ async def test_manual_session_is_headed_ephemeral_and_scans_after_verification()
 
     fetcher = session.create_shared_js_fetcher(shared_pages=scan_pages)
     assert fetcher._shared_context is context  # Shared context, never exported state.
+    # Nor may a redirect, which no route sees, sign the person out.
+    assert fetcher._address_rule is session._policies.scan
     assert fetcher._shared_pages == scan_pages
 
     await session.close()
@@ -673,6 +716,24 @@ async def test_auxiliary_tab_is_still_closed_once_scanning_starts() -> None:
     await on_page(popup)  # type: ignore[operator]
 
     assert popup.closed, "an opener-created tab survived into scan mode"
+
+
+@pytest.mark.asyncio
+async def test_a_tab_click_through_is_reading_is_left_to_its_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closed at once, the form a site sends in the tab was never seen."""
+    session, _playwright, _chromium, context, page = _session_with_fake_browser()
+    await session.start()
+    page.url = "https://app.example.edu/dashboard"
+    session.enter_scan_mode()
+    monkeypatch.setattr(safety, "_CLOSES_ITS_TABS", {page})
+    popup, other = _FakePopup(opener_page=page), _FakePopup(opener_page=_FakePage())
+
+    for tab in (popup, other):
+        await context.event_handlers["page"](tab)  # type: ignore[operator]
+
+    assert not popup.closed and other.closed
 
 
 @pytest.mark.asyncio

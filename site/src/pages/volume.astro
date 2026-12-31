@@ -281,11 +281,13 @@ const headings = hasData
     line-height: 1.55;
   }
   .callout {
+    /* The app's card: see "Cards" in styles/theme.css. */
     padding: 1rem 1.25rem;
-    border: 1px solid var(--ax-border);
+    border: 1px solid var(--ax-edge);
     border-inline-start: 4px solid var(--ax-link);
-    border-radius: 0.5rem;
-    background: var(--ax-surface-subtle);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
 
   .stats {
@@ -295,14 +297,16 @@ const headings = hasData
     margin: 1.25rem 0 0;
   }
   .stats div {
+    /* The app's card: see "Cards" in styles/theme.css. */
     display: flex;
     flex-direction: column-reverse;
     justify-content: flex-end;
     gap: 0.25rem;
     padding: 1.25rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .stats dt {
     color: var(--ax-fg-muted);
@@ -318,10 +322,13 @@ const headings = hasData
   }
 
   .table-wrap {
+    /* The app's card: see "Cards" in styles/theme.css. */
     margin-top: 1.25rem;
     overflow-x: auto;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   table {
     width: 100%;

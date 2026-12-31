@@ -144,15 +144,17 @@ def test_a_malformed_seed_is_a_site_of_its_own(tmp_db: sqlite3.Connection) -> No
 
 @pytest.fixture
 def counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """The reports counted from their evidence, in order, with no count kept yet."""
+    """The reports whose images were counted, in order, with no count kept yet."""
     calls: list[int] = []
-    real = issues._count_issues
+    real = issues._image_issue_rows
 
-    def counting(conn: sqlite3.Connection, scan_id: int) -> tuple[issues.IssueCount, ...]:
+    def counting(
+        conn: sqlite3.Connection, scan_id: int, rules: dict[str, Any], **options: bool
+    ) -> list[issues.IssueRow]:
         calls.append(scan_id)
-        return real(conn, scan_id)
+        return real(conn, scan_id, rules, **options)
 
-    monkeypatch.setattr(issues, "_count_issues", counting)
+    monkeypatch.setattr(issues, "_image_issue_rows", counting)
     monkeypatch.setattr(issues, "_counted_reports", {})
     return calls
 
@@ -393,3 +395,15 @@ def test_a_scan_without_the_counters_does_not_claim_no_rule_check_ran() -> None:
 
     row = {"id": 1, "seed_url": "https://a.example/", "status": "completed"}
     assert _scan_row_to_summary(row)["rule_checks"] is None
+
+
+def test_the_list_comes_without_waiting_for_its_counts(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Reports list shows its rows first: a large report takes seconds to count."""
+    scan_id = seed_rich_scan(tmp_db)
+    monkeypatch.setattr(sites, "report_counts", lambda *_: pytest.fail("counted"))
+    summaries = [_summary(scan_id, "https://a.example/", "completed")]
+    [group] = group_scans(tmp_db, summaries, counts=False)
+    assert group.most_recent_report is not None
+    assert group.most_recent_report_occurrence_count is None

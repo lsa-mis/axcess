@@ -25,6 +25,12 @@ found nothing is not opened again on another page that holds the same state, suc
 as the menu in a site's header (``CleanStates``). One in which they did is, so
 that every page it is on is in the report.
 
+Opening a state again never sends the site anything, also when the person lets
+the buttons Click-Through presses send (``safety.Sends``): it was sent once, and
+that is enough. So a state that needs the site's answer does not open again, and
+neither does a page that a press opened in the same tab. They get the first round
+only, and the row says so.
+
 Not in frames: these checks read the page alone at load, too.
 """
 
@@ -50,6 +56,7 @@ from audit.analyzer.page_checks import OPENED_AGAIN, WHILE_OPEN, Checks, in_orde
 from audit.analyzer.revealed import (
     Needs,
     look_at_revealed,
+    note_nothing_shown,
     note_shown,
     only_revealed,
     still_open,
@@ -103,6 +110,7 @@ class StatesDone:
     found: tuple[Found, ...] = ()
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     waiting: tuple[WaitingState, ...] = ()
+    left_out: bool = False
 
 
 @dataclass
@@ -122,11 +130,13 @@ class StateChecks:
     #: What is in the report for this page already (``_key``).
     _reported: set[tuple[str, str, str]] = field(default_factory=set)
     _waiting: list[WaitingState] = field(default_factory=list)
+    #: Whether a state that needed the second round cannot be opened again.
+    _left_out: bool = False
 
     @property
     def wants_revisits(self) -> bool:
-        """Whether a state is waiting to be opened again."""
-        return bool(self._waiting)
+        """Whether a state is waiting to be opened again, or could not be."""
+        return bool(self._waiting) or self._left_out
 
     def already_reported(self, found: Iterable[Found]) -> None:
         """Leave these out: the same checks found them on the page as it loaded."""
@@ -135,7 +145,7 @@ class StateChecks:
     def first_round(self) -> StatesDone:
         """What to write down. Call before ``revisit``, whose checks are kept one by one."""
         counts = {key: dict(counted) for key, counted in self.counts.items()}
-        return StatesDone(tuple(self.found), counts, tuple(self._waiting))
+        return StatesDone(tuple(self.found), counts, tuple(self._waiting), self._left_out)
 
     def take_back(self, done: StatesDone) -> None:
         """Go on from the first round of an earlier visit to the page."""
@@ -143,19 +153,32 @@ class StateChecks:
             self._add(key, CheckResult(counts=counted))
         self._add_found(done.found)
         self._waiting.extend(done.waiting)
+        self._left_out = self._left_out or done.left_out
 
     async def before_click(self, page: Page) -> None:
         """Call right before each click."""
         await note_shown(page)
 
     async def in_open_state(
-        self, page: Page, *, state_key: str, label: str, path: Sequence[dict[str, Any]]
+        self,
+        page: Page,
+        *,
+        state_key: str,
+        label: str,
+        path: Sequence[dict[str, Any]] | None,
+        new_page: bool = False,
     ) -> str | None:
         """Run the checks that only read, and note whether the others are needed.
+
+        ``path`` is the clicks that open the state on the page as loaded, None when
+        clicks alone cannot. ``new_page`` says that the click opened another page in
+        the tab, all of which is new.
 
         "found" when one of them found something, "later" when the state will be
         opened again, else None. Never raises.
         """
+        if new_page:
+            await note_nothing_shown(page)
         needs = await look_at_revealed(page)
         if needs is None:
             return None
@@ -174,7 +197,10 @@ class StateChecks:
         except Exception as exc:
             self._not_run(name, "The checks of an opened page state", exc)
         if self._checks_for(needs) and needs.fingerprint not in self.clean:
-            self._waiting.append(WaitingState(state_key, label, tuple(path), needs))
+            if path is None:
+                self._left_out = True
+            else:
+                self._waiting.append(WaitingState(state_key, label, tuple(path), needs))
         if len(self.found) > before:
             return "found"
         return "later" if self._waiting and self._waiting[-1].state_key == state_key else None
@@ -185,12 +211,12 @@ class StateChecks:
         """Open each waiting state again and run the checks that use the page there.
 
         ``load_again`` loads the page anew and says whether it is the same page.
-        False when a bound was reached before the last state. Raises only when the
-        page's tab is lost.
+        False when a state was not opened: a bound was reached before it, or it does
+        not open again. Raises only when the page's tab is lost.
         """
         started = time.monotonic()
         opened = 0
-        all_opened = True
+        all_opened = not self._left_out
         shapes: Counter[str] = Counter()
         # The same state behind several controls is one state: "Edit" in every row.
         fingerprints: set[str] = set()
@@ -206,7 +232,8 @@ class StateChecks:
                 all_opened = False
                 continue
             opened += 1
-            await self._revisit(page, probe, load_again, state)
+            if not await self._revisit(page, probe, load_again, state):
+                all_opened = False
         if opened:
             log.info(
                 "state_checks.done",
@@ -226,7 +253,8 @@ class StateChecks:
         probe: InteractionProbe,
         load_again: Callable[[], Awaitable[bool]],
         state: WaitingState,
-    ) -> None:
+    ) -> bool:
+        """False when the state did not open again."""
         before = len(self.found)
         complete = True
         is_open = False
@@ -259,7 +287,7 @@ class StateChecks:
                         part=None if self.private else state.label[:80],
                         reason="The page state did not open again after the page was loaded.",
                     )
-                    return
+                    return False
                 self.progress.starting(part.name)
                 with live_progress.check(check.key):
                     result = await self._run(check, page, probe, click_open, state)
@@ -276,6 +304,7 @@ class StateChecks:
                 await require_tab(page)
         if complete and len(self.found) == before:
             self.clean.add(state.needs.fingerprint)
+        return True
 
     async def _run(
         self,

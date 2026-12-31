@@ -583,8 +583,8 @@ Escape or the close button returns you to the page.
 
 ## The note that shows which button revealed a problem
 
-By default, Axcess opens menus, tabs, dialogs, and other controls (the
-[Click-Through](glossary.md#click-through) check), then checks each new
+By default, Axcess opens menus, tabs, dialogs, and other controls
+([Click-Through](glossary.md#click-through)), then checks each new
 [page state](glossary.md#page-state): with the rule check, and with the page
 code, keyboard, focus, motion, zoom and form checks where they have something to
 check. When a problem was first flagged

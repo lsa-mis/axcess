@@ -70,8 +70,10 @@ def _panel(inside: str, *, name: str = "Show more") -> str:
 class _Site:
     """Serves ``pages`` (path: body), and counts what the browser asked for."""
 
-    def __init__(self, browser: Any, pages: dict[str, str]) -> None:
+    def __init__(self, browser: Any, pages: dict[str, str], *, may_send: bool = False) -> None:
         self.browser, self.pages = browser, pages
+        #: "Let the buttons it presses send anything", on New scan.
+        self.may_send = (lambda url: url.startswith("http://page.test/")) if may_send else None
         self.asked: Counter[str] = Counter()
         #: Answers for later loads of a path: ``path -> status``.
         self.then: dict[str, int] = {}
@@ -99,7 +101,7 @@ class _Site:
             shared_context=self.context,
             axe_analyzer=axe,
             checks=by_key(*(check.build(setup) for check in CHECKS)),
-            interaction_probe=InteractionProbe(axe=axe),
+            interaction_probe=InteractionProbe(axe=axe, may_send=self.may_send),
             capture_screenshots=True,
         )
         return self
@@ -227,6 +229,53 @@ async def test_a_state_that_does_not_open_again(browser: Any) -> None:
         result = await site.scan()
     assert result.interaction_states == 1
     assert _rows(result) == []
+
+
+_FIELD = '<input placeholder="Type a name">'
+_ASKS_FIRST = """<button id=go>Start the quiz</button><div id=box hidden>{inside}</div><script>
+go.onclick = async () => {{ await fetch('/start', {{ method: 'POST' }}); {then} }};</script>"""
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        "box.hidden = false;",
+        "box.hidden = false; go.remove(); location.hash = '#/quiz';",
+        "location.href = '/quiz';",
+    ],
+    ids=["a panel", "a view of the same document", "another page"],
+)
+async def test_what_a_press_sends_is_sent_once(browser: Any, then: str) -> None:
+    """The checks that only read find the field with no label where the press opened
+    it. The others would have to send again to open it again: they do not, and the
+    page's row says that only some states got every check."""
+    start = _ASKS_FIRST.format(inside=_FIELD, then=then)
+    # The panel needs the site's answer, which opening it again does not ask for.
+    start = start.replace("await fetch(", "const answer = await fetch(").replace(
+        "}); ", "}); if (!answer.ok) return; "
+    )
+    async with _Site(browser, {"/": start, "/quiz": _FIELD}, may_send=True) as site:
+        result = await site.scan()
+        assert site.asked["POST /start"] == 1
+    if then.startswith("location"):
+        # A link to another page is the crawl's, as it always was: the page has
+        # its own address, and gets every check there.
+        assert _rows(result) == []
+        return
+    assert _rows(result) == [("markup-placeholder-only", "Start the quiz")]
+    assert LIMIT in result.interaction_limits
+
+
+async def test_a_page_opened_by_sending_a_form_is_read_where_it_opened(browser: Any) -> None:
+    """It opens only in this tab, so all of it is new and none of it opens again."""
+    form = "<form method=post action=/quiz><button type=button onclick='form.submit()'>Start"
+    async with _Site(
+        browser, {"/": f"{form}</button></form>", "/quiz": _FIELD}, may_send=True
+    ) as site:
+        result = await site.scan()
+        assert site.asked["POST /quiz"] == 1
+    assert _rows(result) == [("markup-placeholder-only", "Start")]
+    assert LIMIT in result.interaction_limits
 
 
 async def test_states_built_alike_are_sampled(browser: Any) -> None:

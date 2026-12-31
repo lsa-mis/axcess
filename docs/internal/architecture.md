@@ -302,7 +302,7 @@ paired with a `.rollback.sql` file; the few written in Python hold both steps.
 | `0026` | `scan_interaction_runs` | A per-page ledger of the click-through check |
 | `0028` | `page_dom_states` | Markup of click-revealed states that held a new finding |
 | `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0053`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other. A repeat names the confirmed problem it is the same as (`repeat_of`), a confirmed problem can have a `title`, each answer has an ID (`answer_id`), and notes say whether they were last saved with an answer (`notes_with_answer`), so that "Undo answer" never takes back anything newer (all four `0056`). `src/audit/repeat_groups.py` says which occurrences are of one kind, and `src/audit/element_words.py` what an element is called without a title, which is never what somebody typed (`src/audit/typed_text.py`). The page inspector, the LSA audit report and `axcess` all use those |
-| `0060` | `page_progress` | What is done on a page that the scan has not finished. Empty when every page is |
+| `0066` | `page_progress` | What is done on a page that the scan has not finished. Empty when every page is |
 
 Later migrations also add columns. For example, `scans` gained
 `axe_pages_scanned` and `axe_violations_total` (`0002`), per-method coverage
@@ -315,7 +315,7 @@ at, which can be on another site. The address to show is the page's own,
 `page_images.src_url` (`0054`). Read it through `audit/image_addresses.py`,
 which also says what is shown when it is not known.
 
-`scan_check_counts` (`0059`) holds what each browser check counted: `pages`, the
+`scan_check_counts` (`0065`) holds what each browser check counted: `pages`, the
 pages it gave an answer on, and what else it counts, such as the forms pressed.
 No row means zero. The older count columns on `scans` are no longer read or
 written; they stay so that an older Axcess can still open the database.
@@ -333,7 +333,7 @@ AI language criteria.
 ### The pipeline discriminator
 
 `page_a11y_findings.pipeline` says which check wrote a row. The column takes any
-name since `0059`; the code refuses a browser check that is not in `KEYS` in
+name since `0065`; the code refuses a browser check that is not in `KEYS` in
 `src/audit/browser_checks.py`. These are the values:
 
 | Value | Written by | Added in |

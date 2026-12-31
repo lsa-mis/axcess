@@ -40,7 +40,11 @@ from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.axe import Level as AxeLevel
 from audit.analyzer.interaction import InteractionProbe
-from audit.analyzer.interaction.safety import asks_by_itself
+from audit.analyzer.interaction.safety import (
+    asks_by_itself,
+    guard_closes_tabs_of,
+    request_signs_out,
+)
 from audit.analyzer.page_checks import Checks
 from audit.blob_store import BlobStore
 from audit.crawler.bot_check_pause import BotCheckPause
@@ -64,6 +68,7 @@ from audit.protected.egress import (
     PlaywrightRoutePolicy,
     ProtectedEgressPolicy,
     PublicHttpsManualAuthPolicy,
+    SignedInScanPolicy,
     ValidatedUrl,
     may_hold_secret,
     without_secrets,
@@ -219,7 +224,7 @@ class ManualAuthPolicies:
 
     target: ProtectedEgressPolicy
     setup: ProtectedEgressPolicy
-    scan: ProtectedEgressPolicy
+    scan: SignedInScanPolicy
     setup_navigation_origins: frozenset[str] | None
     setup_write_origins: frozenset[str] | None
 
@@ -266,7 +271,7 @@ def build_manual_auth_policies(
     # nothing at all. Public HTTPS with a public-address check is what
     # remains here: a scan still cannot be pointed at a loopback or private
     # host, and nothing else is second-guessed.
-    scan_policy = PublicHttpsManualAuthPolicy(resolver=resolver)
+    scan_policy = SignedInScanPolicy(resolver=resolver)
     target_origin_values = frozenset(target_policy.allowed_origins)
     auth_origin_values = frozenset(
         ProtectedEgressPolicy(auth, resolver=resolver).allowed_origins if auth else ()
@@ -371,6 +376,11 @@ class _SessionRouteGuard:
         """
 
         if self._state is ManualAuthState.AUTHENTICATED:
+            opener = None
+            with contextlib.suppress(Exception):
+                opener = await page.opener()
+            if opener is not None and guard_closes_tabs_of(opener):
+                return
             await self._auxiliary.handle_context_page(page)
             return
         # Playwright exposes downloads per page, so the cancellation guard has
@@ -391,6 +401,8 @@ class _SessionRouteGuard:
         else:
             validate = self._validate_operated_request
         try:
+            if state is ManualAuthState.AUTHENTICATED and request_signs_out(request):
+                raise EgressViolation("signs_out")
             # Off the event loop: the check includes a blocking DNS lookup and
             # runs for every request the page makes. On the loop, one slow
             # lookup stalled every other request and the Axcess API with it.
@@ -418,7 +430,12 @@ class _SessionRouteGuard:
                 reason=str(exc.args[0]) if exc.args else "unknown",
                 origin=_origin_only(request.url),
             )
-            await route.abort("blockedbyclient")
+            if exc.code == "signs_out" and request.resource_type == "document":
+                # A page that signs people out after a while stays as it is. An
+                # abort would put the browser's error page in its place.
+                await route.fulfill(status=204, body="")
+            else:
+                await route.abort("blockedbyclient")
             return
         if state is not ManualAuthState.AUTHENTICATED:
             await route.continue_()
@@ -1002,6 +1019,7 @@ class ManualAuthenticationSession:
             shared_context=self.context,
             shared_pages=shared_pages,
             private_context=True,
+            address_rule=self._policies.scan,
             # A page may ask for such an address by itself (``_validate_scan_request``).
             # The whole address counts, also after a "#", which no request shows: the
             # page's own script reads it there, and can send it on.

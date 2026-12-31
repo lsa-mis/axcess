@@ -112,6 +112,9 @@ class ScanFormSettings(_CheckChoices):
     minimize_browser: bool = False
     scan_engine: Literal["axe", "alfa", "both"]
     skip_interaction: bool
+    # Let the buttons Click-Through presses send anything. Off
+    # unless chosen, and only counts when Click-Through runs.
+    let_buttons_send: bool = False
     skip_semantic: bool
     # The document check (the Documents tab) is on unless turned off; a
     # client that sends nothing gets it.
@@ -247,6 +250,7 @@ def snapshot_from_config(
         # an older scan, which downloaded at most 200.
         max_documents=int(_number(config, "max_documents", SCAN_DEFAULTS["max_documents"])),
         all_documents="max_documents" in config and config["max_documents"] is None,
+        let_buttons_send=_flag(config, "interaction_sends", default=False),
         skip_rendered_storage=not _flag(config, "store_rendered_html", default=True),
         axe_level=axe_level,
         wcag_version=stored_wcag_version(config),
@@ -448,5 +452,8 @@ def build_crawl_config(
             if form["max_documents"] is None
             else int(form["max_documents"])
         ),
+        interaction_sends=bool(form.get("let_buttons_send", False))
+        and not bool(form.get("skip_interaction"))
+        and not bool(form.get("static_only")),
         store_rendered_html=not bool(form.get("skip_rendered_storage")),
     )

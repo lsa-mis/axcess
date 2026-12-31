@@ -158,7 +158,7 @@ was missing from the audit report's table and from the Product roadmap page.
 | `src/audit/analyzer/<key>/check.py` | One check, around its probe. |
 | `src/audit/analyzer/<key>/check.json` | Its name and settings, read by the server and the app. |
 | `src/audit/analyzer/<key>/report.yaml` | Its words, its rules and its cards. |
-| `src/audit/db/migrations/0059_any_check.sql` | Any check name, and one table for every check's counts. |
+| `src/audit/db/migrations/0065_any_check.sql` | Any check name, and one table for every check's counts. |
 
 It differs from the plan in part one in three ways. The list of checks and their
 order are two files, so that a report can read the first without a browser. The

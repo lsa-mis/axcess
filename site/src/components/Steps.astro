@@ -38,13 +38,15 @@
      running-text rule (theme.css) holds every <li> to 35em, which put the
      panels at the column's left edge, narrower than the column. */
   .steps > :global(li) {
+    /* The app's card: see "Cards" in styles/theme.css. */
     position: relative;
     min-width: 0;
     max-width: none;
     padding: 1.25rem 1.25rem 1.25rem 4.25rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .steps > :global(li)::before {
     counter-increment: step;

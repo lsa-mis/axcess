@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, nativeTheme, session, shell } = require("electron");
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -48,7 +48,11 @@ const packageJson = require("../package.json");
 // switch). Set before the app is ready, when Chromium reads its switches.
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
 
-const STARTUP_TIMEOUT_MS = 60_000;
+// Ten minutes, because an update can change the database before the backend
+// answers. Two updates' indexes took 77 s for a 7.1 GB database (2026-12-29);
+// at 60 s, Axcess would have ended the update and begun it again at each start.
+// A backend that stops is noticed at once, not after this.
+const STARTUP_TIMEOUT_MS = 600_000;
 // audit.web.launch.ServerAlreadyRunningError.EXIT_CODE.
 const SERVER_ALREADY_RUNNING = 75;
 // How often this window tells a server it did not start that it is still
@@ -323,7 +327,9 @@ function createWindow() {
     minWidth: 720,
     minHeight: 600,
     show: false,
-    backgroundColor: "#f7f8fa",
+    // What shows before a page has drawn. In dark mode it is the loading
+    // screen's own dark (static/loading.html), so no light flash comes first.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#07090d" : "#f7f8fa",
     title: "Axcess",
     icon: appIcon,
     // Hide the File/Edit/View menu bar by default. `autoHideMenuBar` rather
