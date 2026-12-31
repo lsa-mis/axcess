@@ -865,6 +865,40 @@ Moving the light changed no pixel of the sidebar or the top bar by more than 2
 of 255 levels, at three scroll places in both themes, at 1440 and 390 px (leaving
 out the menu button, which the pointer rested on in one picture of a pair).
 
+### The public site follows the app (2026-12-31)
+
+The developer asked for the public site (`site/`) to be refreshed with this
+design, on its own branch from `main`. The site is Astro with Starlight, so
+it cannot share the app's Tailwind classes; it copies the app's values into
+its own tokens in `site/src/styles/theme.css`, which says where each one
+comes from. What it took:
+
+| Part | On the site |
+| --- | --- |
+| Page | `#f0f3f8` with the app's light at the top (`body::before`, not a fixed background); dark is the ink `#07090d` |
+| Header and sidebar | the page under a 65% veil of the card colour and the bars' faint shadow, no line; the line under a page's title and beside "On this page" are gone too |
+| Current page in the sidebar | a white card with the small shadow and a 4 px bar, as in the app; in dark the light blue at 20% |
+| Cards | every box on every page: card colour, hairline, 8 px corner, card shadow (`Card.astro`, `Steps.astro` and each page's boxes) |
+| Buttons | the main one flat (`--ax-action`); the others the quiet button, white with the small shadow on the page and a link-colour tint inside a card |
+| Headings | title 32 px bold and tight; a guide's h2 24 px, h3 20 px, so nothing outweighs the title |
+| Tables | a white card, soft header band, faint stripes, the column lines kept |
+| Home page | its own palette (`--h-*`) is now aliases of the shared tokens; the sections no longer alternate grey and white bands |
+
+Kept as they were, because they were recorded decisions: the home page's
+layout (2026-10-03) and its lighter, larger hero heading (2026-10-06), the
+round number circles, and the line above the footer. The pictures of macOS
+and Windows windows on Get started keep their own 12 px corners, since they
+show those systems, not Axcess. "More contrast" in the reader's system brings
+real outlines back (`prefers-contrast: more`), and Windows High Contrast
+draws every hairline, which is a real border.
+
+Checked by building the site and looking at the home page, Get started, What
+it checks, Questions and Reading your report in light and dark at 1440 px and
+390 px, in forced colours, with more contrast, and without scripts. Every
+text colour was measured on every surface it lands on (7:1 or more; the
+quiet button's dark hover fill only ever holds full-strength text, 7.8:1).
+The site's tests (`make site-test`) have not been run yet.
+
 ### Left alone, for the developer to decide
 
 - Outlines on cards and buttons. The developer asked for them back on

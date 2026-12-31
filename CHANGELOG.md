@@ -190,6 +190,16 @@ merge.
 
 ### Changed
 
+- **The website looks like the app.** The public site now has the app's new
+  design: a tinted page with a soft light at the top, white cards with a faint
+  shadow instead of grey outlines, a header and sidebar with no line under
+  them, a flat main button, and quieter second buttons. The dark theme is the
+  app's near-black "ink" instead of navy. Page titles are 32 px bold, and
+  headings under them are smaller, so the title leads. The home page's
+  sections all sit on the page instead of alternating grey and white bands.
+  Text keeps 7:1 contrast in both themes, and outlines come back for readers
+  who ask their system for more contrast.
+
 - Desktop app: the loading screen is dark when Axcess opens in dark mode.
 - Sign-in scan: the card you see while you sign in is shorter. It no longer
   shows the "Sign-in" label, the line that names the site, or the box "What

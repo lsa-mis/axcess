@@ -125,8 +125,10 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
 </section>
 
 <style>
+  /* No fill of its own: the hero sits on the page and the light at its top
+     (styles/theme.css), as the app's screens do. */
   .hero {
-    background: var(--h-page);
+    background: none;
   }
   .wrap {
     max-width: 1200px;
@@ -177,7 +179,7 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
     align-items: center;
     gap: 10px;
     min-height: var(--ax-target);
-    border-radius: 8px;
+    border-radius: var(--ax-radius);
     font-size: 18px;
     font-weight: 600;
     text-decoration: none;
@@ -187,6 +189,7 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
+  /* The app's main button, flat: see "Buttons" in styles/theme.css. */
   .primary {
     padding: 16px 26px;
     background: var(--h-primary-bg);
@@ -195,14 +198,16 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
   .primary:hover {
     background: var(--h-primary-hover);
   }
+  /* The app's quiet button (btn-quiet): see "Buttons" in styles/theme.css. */
   .secondary {
     padding: 15px 24px;
-    border: 1px solid var(--h-button-line);
-    background: var(--h-band);
-    color: var(--h-accent);
+    border: 1px solid var(--ax-edge);
+    background: var(--ax-quiet-bg);
+    box-shadow: var(--ax-shadow-sm);
+    color: var(--ax-fg);
   }
   .secondary:hover {
-    border-color: var(--h-accent);
+    background: var(--ax-surface-lifted);
   }
   .facts {
     display: grid;
@@ -240,9 +245,11 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
     position: relative;
   }
   .panel {
-    border: 1px solid var(--h-card-line);
-    border-radius: 14px;
-    background: var(--h-band);
+    /* The app's card: see "Cards" in styles/theme.css. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   /* Two panels of one width, offset 40 px right and down, so the front
      one reads as a closer look laid on the report. */
@@ -304,9 +311,10 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
     align-items: center;
     gap: 6px;
     padding: 7px 10px;
-    border: 1px solid var(--h-chip-line);
+    border: 1px solid var(--ax-edge);
     border-radius: 7px;
-    background: var(--h-band);
+    background: var(--ax-quiet-bg);
+    box-shadow: var(--ax-shadow-sm);
     color: var(--h-text);
     font-size: 12px;
     font-weight: 600;
@@ -378,10 +386,13 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
     display: flex;
     gap: 6px;
   }
+  /* The inspector's buttons as the app draws them inside a card: a soft
+     tint, no outline (see "Buttons" in styles/theme.css). */
   .chip {
     padding: 5px 11px;
-    border: 1px solid var(--h-chip-line);
+    border: 1px solid var(--ax-edge);
     border-radius: 7px;
+    background: var(--ax-quiet-in-card);
     color: var(--h-text);
     font-size: 13px;
     font-weight: 600;
@@ -398,15 +409,17 @@ const { hero, title } = Astro.locals.starlightRoute.entry.data;
     gap: 4px;
     margin-bottom: 14px;
     padding: 4px;
-    border: 1px solid var(--h-divider);
-    border-radius: 10px;
+    /* The app's report tabs: chips on a recessed track (segments). */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface-muted);
     color: var(--h-muted);
     font-size: 12px;
     font-weight: 600;
   }
   .tab {
     padding: 6px 10px;
-    border-radius: 7px;
+    border-radius: var(--ax-radius-in);
   }
   .tab.current {
     background: var(--h-primary-bg);

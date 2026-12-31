@@ -338,10 +338,12 @@ const headings = [
     color: var(--ax-fg);
   }
   .callout {
+    /* The app's card: see "Cards" in styles/theme.css. */
     padding: 1rem 1.25rem;
-    border: 1px solid var(--ax-border);
+    border: 1px solid var(--ax-edge);
     border-inline-start: 4px solid var(--ax-link);
-    border-radius: 0.5rem;
-    background: var(--ax-surface-subtle);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
 </style>

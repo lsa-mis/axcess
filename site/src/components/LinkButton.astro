@@ -5,7 +5,9 @@
  * link, which is what it is (W3C "Using ARIA", rule 1).
  *
  * Variants: "primary" is the one filled button per section (a single main
- * action per screen); "secondary" is outlined; "on-inverse" is for the dark
+ * action per screen), the app's flat main button; "secondary" is the app's
+ * quiet button, a white fill with a soft shadow and no outline (see
+ * "Buttons" in styles/theme.css); "on-inverse" is for the dark
  * call-to-action band. Every variant is at least 44 px tall (SC 2.5.5 Target
  * Size (Enhanced), Level AAA) and underlines on hover so the change is not
  * colour alone.
@@ -27,8 +29,8 @@ const { href, variant = "primary", ...rest } = Astro.props;
     gap: 0.6rem;
     min-height: 3.25rem;
     padding: 0.75rem 1.5rem;
-    border: 2px solid transparent;
-    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    border-radius: var(--ax-radius);
     font-size: 1.125rem;
     font-weight: 700;
     line-height: 1.2;
@@ -39,16 +41,20 @@ const { href, variant = "primary", ...rest } = Astro.props;
     text-underline-offset: 0.2em;
   }
   .primary {
-    background: var(--ax-inverse-bg);
-    color: var(--ax-inverse-fg);
+    background: var(--ax-action);
+    color: var(--ax-action-fg);
+  }
+  .primary:hover {
+    background: var(--ax-action-hover);
   }
   .secondary {
-    background: var(--ax-surface);
-    border-color: var(--ax-border-strong);
-    color: var(--ax-link);
+    border-color: var(--ax-edge);
+    background: var(--ax-quiet-bg);
+    box-shadow: var(--ax-shadow-sm);
+    color: var(--ax-fg);
   }
   .secondary:hover {
-    border-color: var(--ax-link);
+    background: var(--ax-surface-lifted);
   }
   .on-inverse {
     background: var(--ax-inverse-fg);
