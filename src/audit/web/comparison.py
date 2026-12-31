@@ -506,6 +506,15 @@ def _kept_no_count(pipeline: str, cfg: dict[str, Any]) -> bool:
     return mark is not None and pipeline not in _OLDEST and not cfg.get(mark)
 
 
+# How a report counted, in its stored settings beside what the person chose.
+_COUNT_MARKS = {
+    mark
+    for check in _CHECKS.values()
+    for mark in (check.counted_since, check.counted_tries_until)
+    if mark is not None
+}
+
+
 def _checked(scan: dict[str, Any], pipeline: str) -> int:
     """On how many pages the check gave an answer."""
     if pipeline in _CHECKS:
@@ -799,6 +808,7 @@ def compare_reports(
         for k in old_cfg.keys() | new_cfg.keys()
         if old_cfg.get(k) != new_cfg.get(k)
         and not k.endswith("coverage_version")
+        and k not in _COUNT_MARKS
         # ``user_agent_choice`` never changes without ``user_agent`` (the
         # string sent) changing too, so it would name one change twice.
         and k not in {"seed_url", "db_path", "blob_dir", "workers", "user_agent_choice"}

@@ -269,6 +269,7 @@ def _scan_with_focus_findings(conn: sqlite3.Connection, config_json: str) -> int
             conn,
             page_id=page_id,
             scan_id=scan_id,
+            pipeline="focus",
             rule_id=rule_id,
             wcag_sc=sc,
             wcag_scs=sc,

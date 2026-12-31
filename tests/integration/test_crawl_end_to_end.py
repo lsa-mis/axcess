@@ -512,7 +512,7 @@ def test_a_sign_in_scans_browser_gets_the_scans_request_limit(
     async def without_scripts(_url: str) -> FetchResult:
         return page
 
-    async def in_the_browser(_url: str, *, pace: Any) -> FetchResult:
+    async def in_the_browser(_url: str, *, pace: Any, **_: Any) -> FetchResult:
         paces.append(pace)
         return page
 

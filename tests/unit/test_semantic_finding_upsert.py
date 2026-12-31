@@ -299,6 +299,7 @@ def test_upsert_check_finding_round_trips_screenshot_hash(
         tmp_db,
         page_id=page_id,
         scan_id=scan_id,
+        pipeline="keyboard",
         rule_id="keyboard-trap-stuck",
         wcag_sc="2.1.2",
         wcag_scs="2.1.2",

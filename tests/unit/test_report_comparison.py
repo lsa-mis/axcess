@@ -566,9 +566,18 @@ def test_the_form_check_cannot_say_that_a_problem_is_gone(tmp_db: sqlite3.Connec
 
 
 def test_a_count_of_answers_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
-    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2, answers=True)
+    old, new = _counted_scan(tmp_db, 1, answers=True), _counted_scan(tmp_db, 2, answers=True)
     finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
     assert [row.category for row in compare_reports(tmp_db, new).rows] == ["no_longer_detected"]
+
+
+def test_how_a_report_counted_is_not_a_setting_that_changed(tmp_db: sqlite3.Connection) -> None:
+    """Every issue type of an older report would be "cannot compare" with a newer one."""
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2, answers=True)
+    finding(tmp_db, old, RULE_FOCUS_OBSCURED, pipeline="focus")
+    result = compare_reports(tmp_db, new)
+    assert result.settings_changed == []
+    assert [row.category for row in result.rows] == ["no_longer_detected"]
 
 
 @pytest.mark.parametrize(

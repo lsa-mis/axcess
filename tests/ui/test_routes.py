@@ -2295,11 +2295,10 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     )
     # The same settings a public scan's fetcher gets.
     assert captured["idle_timeout_ms"] == config.js_idle_timeout_ms
-    keyboard = captured["keyboard_probe"]
-    assert keyboard is not None
-    assert keyboard.max_focusable == config.keyboard_probe_max_focusable  # type: ignore[attr-defined]
+    keyboard = captured["checks"]["keyboard"].probe  # type: ignore[index]
+    assert keyboard.max_focusable == config.keyboard_probe_max_focusable
     # Private: page details stay out of the log.
-    assert keyboard.suppress_diagnostics is True  # type: ignore[attr-defined]
+    assert keyboard.suppress_diagnostics is True
 
 
 async def test_login_handoff_says_so_when_interaction_cannot_run(

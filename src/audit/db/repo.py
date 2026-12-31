@@ -1083,6 +1083,10 @@ def check_counts(conn: sqlite3.Connection, scan_id: int) -> dict[str, Counter[st
     report: see ``browser_checks.CheckInfo.counted_since``.
     """
     counts: dict[str, Counter[str]] = {key: Counter() for key in browser_checks.KEYS}
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scan_check_counts'"
+    ).fetchone():
+        return counts  # Before migration 0059. A report still opens.
     for row in conn.execute(
         "SELECT check_key, name, value FROM scan_check_counts WHERE scan_id = ?", (scan_id,)
     ):

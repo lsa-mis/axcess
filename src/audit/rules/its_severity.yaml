@@ -46,14 +46,12 @@ blocker:
   - keyboard:keyboard-trap-stuck       # Keyboard focus is stuck on one element
   - keyboard:keyboard-trap-modal-no-escape  # Older scans: dialog cannot be left by keyboard
   - keyboard:keyboard-trap-iframe      # Older scans: focus stuck in a frame
-  - semantic:2.1.2                     # Keyboard focus may be stuck on one element
   # Stops a screen reader working
   - axe:aria-hidden-body               # The whole page is hidden from screen readers
   - axe:no-autoplay-audio              # Sound starts by itself with no way to stop it
   - alfa:sia-r50                       # Sound starts by itself with no way to stop it
   - visual:visual-autoplay-audio-no-control  # Sound starts by itself with no way to stop it
   - visual:visual-autoplay-audio-no-control-unclear  # The same, where the check was less sure
-  - semantic:1.4.2                     # Audio may play by itself with no stop control
   # Takes the page away before people finish
   - axe:meta-refresh                   # The page reloads or moves on after a timer
   - alfa:sia-r9                        # The page reloads or moves on after a timer
@@ -117,19 +115,15 @@ critical:
   # Keyboard users cannot see where they are
   - alfa:sia-r65                       # No visible sign of keyboard focus
   - focus:focus-not-obscured           # Focused control hidden behind a sticky bar
-  - semantic:2.4.11                    # Focused control may be hidden behind a sticky bar
   # Errors not given in words
   - forms:form-error-identification    # Form shows an error without describing it in text
   - forms:form-error-identification-unclear  # The same, where the check was less sure
   - forms:form-error-not-described     # Older scans: the same check
-  - semantic:3.3.1                     # Form shows an error without describing it in text
   # Text people cannot read at all
   - axe:meta-viewport                  # Page code blocks zoom or limits it below 200%
   - alfa:sia-r47                       # Page code blocks zoom
   - responsive:responsive-text-clipped # Text is cut off when the page is zoomed
-  - semantic:1.4.4                     # Text is cut off when the page is zoomed
   - responsive:responsive-text-spacing-clipped  # Text is cut off with more spacing
-  - semantic:1.4.12                    # Text is cut off when people add more spacing
   # Audio and video with no alternative
   - axe:video-caption                  # Video may have no captions
   - alfa:sia-r27                       # Video has no captions
@@ -156,9 +150,7 @@ critical:
   - axe:frame-title-unique             # Two or more embedded frames share the same title
   - alfa:sia-r15                       # Two or more embedded frames share the same title
   - focus:focus-order-positive-tabindex  # Tab order set by hand with a positive tabindex
-  - semantic:2.4.3                     # Tab order set by hand with a positive tabindex
   - visual:visual-meaningful-sequence  # Screen order may not match the order read aloud
-  - semantic:1.3.2                     # Screen order may not match the order read aloud
   # Tables: a value read without what it means
   - axe:td-headers-attr                # A table cell's headers list points to the wrong cells
   - alfa:sia-r45                       # A table cell's headers list points to the wrong cells
@@ -227,7 +219,6 @@ major:
 # - alfa:sia-r92                       # Word spacing is locked
 # - alfa:sia-r93                       # Line spacing is locked
 # - responsive:responsive-reflow-overflow  # Page scrolls sideways on a narrow screen
-# - semantic:1.4.10                    # Page scrolls sideways on a narrow screen
 # - alfa:sia-r44                       # Page is locked to one screen orientation
 # - axe:target-size                    # Buttons or links are too small and too close together
 # - alfa:sia-r113                      # Buttons or links are too small and too close together
@@ -235,4 +226,3 @@ major:
 # - axe:marquee                        # Scrolling text made with the old marquee element
 # - visual:visual-motion-no-pause      # Moving content may have no way to pause it
 # - visual:visual-motion-no-pause-unclear  # The same, where the check was less sure
-# - semantic:2.2.2                     # Moving content may have no way to pause it

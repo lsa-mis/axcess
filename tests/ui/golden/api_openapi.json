@@ -2765,6 +2765,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "type": "string",
                   "enum": [
                     "axe",
                     "alfa",
@@ -2776,8 +2777,7 @@
                     "markup",
                     "semantic",
                     "image"
-                  ],
-                  "type": "string"
+                  ]
                 },
                 {"type": "null"}
               ],

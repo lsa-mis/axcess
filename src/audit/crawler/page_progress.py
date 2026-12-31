@@ -65,7 +65,8 @@ MAX_LOSSES_ON_PAGE = 6
 MAX_BYTES = 50_000_000
 
 _KEPT_TEXT = 1000
-_TEXT, _BYTES = "\x00text", "\x00bytes"
+_MARK = "\0"
+_TEXT, _BYTES = _MARK + "text", _MARK + "bytes"
 _NOT_SHOWN = frozenset({"script", "style", "noscript", "template"})
 _NUMBERS = re.compile(r"\d+")
 

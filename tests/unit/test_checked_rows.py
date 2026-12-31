@@ -170,9 +170,9 @@ def test_a_scan_that_opened_some_pages_in_a_browser_ran_the_browser_checks(key: 
 
 
 def test_a_running_scan_says_how_far_each_check_is() -> None:
-    assert _row("focus", status="running", focus_pages_checked=1)[0] == "running"
+    assert _row("focus", status="running", focus={"pages": 1})[0] == "running"
     assert _row("focus", status="running") == ("waiting", "Selected; waiting to run")
-    assert _row("visual", status="running", reading_order_pages_checked=1) == (
+    assert _row("visual", status="running", visual={"reading_order_pages": 1}) == (
         "running",
         "0 pages checked for motion; reading order compared on 1 page",
     )

@@ -71,6 +71,8 @@ def test_only_the_checks_that_were_not_done_run_again(
             workers=1,
             vlm_enabled=False,
             semantic_enabled=False,
+            # It runs the checks again on each page state it opens.
+            interaction_checks_enabled=False,
         )
         whole = asyncio.run(run_crawl(tmp_db, config)).scan_id
         assert ran == ["keyboard", "focus"]
