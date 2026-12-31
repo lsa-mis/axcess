@@ -126,9 +126,12 @@ def test_the_screens_read_counters_and_not_occurrences(tmp_db: sqlite3.Connectio
         plan = _plan_of(tmp_db, functools.partial(ask, tmp_db, 1))
         assert "report_issues using index sqlite_autoindex_report_issues_1 (scan_id=?)" in plan
         # Those of the two checks whose words say how sure Axcess is are few.
-        assert "page_a11y_findings using index" not in plan.replace(
-            "page_a11y_findings using index idx_a11y_issue_list (scan_id=? and pipeline=?)", ""
-        )
+        # Two indexes begin with these columns (0059, 0064), and either will do.
+        reads = [step for step in plan.split(" | ") if "page_a11y_findings using" in step]
+        assert all(
+            step.endswith(("(scan_id=? and pipeline=?)", "integer primary key (rowid=?)"))
+            for step in reads
+        ), reads
 
 
 def test_the_issues_list_reads_no_page_from_the_table(tmp_db: sqlite3.Connection) -> None:

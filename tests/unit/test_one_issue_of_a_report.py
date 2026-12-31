@@ -80,9 +80,10 @@ def test_an_issue_is_read_from_its_own_occurrences(tmp_db: sqlite3.Connection, r
     tmp_db.set_trace_callback(ran.append)
     issues.get_issue_detail(tmp_db, report, "axe:link-name")
     tmp_db.set_trace_callback(None)
-    grouping = [sql for sql in ran if "engine_evidence_json" in sql]
-    assert grouping
-    assert all("a.rule_id = 'link-name'" in sql for sql in grouping)
+    # Any other read of the occurrences is of one, by its id.
+    reads = [sql for sql in ran if "FROM page_a11y_findings" in sql and "WHERE id = " not in sql]
+    assert reads
+    assert all("rule_id = 'link-name'" in sql for sql in reads)
 
 
 def test_a_fix_is_offered_where_one_can_be_asked_for(
