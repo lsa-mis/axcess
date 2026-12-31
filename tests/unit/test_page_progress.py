@@ -407,5 +407,5 @@ def test_only_the_settings_that_change_what_a_check_finds_count() -> None:
     config = CrawlConfig(seed_url=URL, max_pages=5)
     more = replace(config, max_pages=50, max_depth=9, workers=4)
     assert _check_settings(more) == _check_settings(config)
-    other = replace(config, wcag_version="2.1")
+    other = replace(config, wcag_version="2.2")
     assert _check_settings(other) != _check_settings(config)
