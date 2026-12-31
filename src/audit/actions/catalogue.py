@@ -318,7 +318,8 @@ class ContinueScan(ActionInput):
     pages: bool = Field(
         default=True,
         serialization_alias="visit_pages",
-        description="Visit the pages the report found and did not visit.",
+        description="Visit the pages the report found and did not visit, "
+        "and finish those the scan stopped in the middle of.",
     )
     documents: bool = Field(
         default=True,

@@ -626,7 +626,7 @@ function ContinueScanForm({
       ? `${plural(options.pages_failed, "page", "pages")} that could not be loaded ${options.pages_failed === 1 ? "is" : "are"} tried again.`
       : null,
     pagesHalfChecked(options) > 0
-      ? `${plural(pagesHalfChecked(options), "page", "pages")} the scan stopped in the middle of ${pagesHalfChecked(options) === 1 ? "is" : "are"} finished: the run does only the checks that are left.`
+      ? `The scan stopped in the middle of ${plural(pagesHalfChecked(options), "page", "pages")}. This run does the checks that are left there.`
       : null,
     sitemapsNotRead(options) > 0
       ? `${plural(sitemapsNotRead(options), "sitemap", "sitemaps")} the pages point to ${sitemapsNotRead(options) === 1 ? "was" : "were"} not read yet. The run reads ${sitemapsNotRead(options) === 1 ? "it" : "them"} first and visits the pages ${sitemapsNotRead(options) === 1 ? "it lists" : "they list"}.`

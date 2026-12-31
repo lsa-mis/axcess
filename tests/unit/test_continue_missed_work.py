@@ -226,7 +226,7 @@ def test_a_half_checked_page_that_is_tried_again_anyway_counts_once(
     scan_id = _scan(tmp_db, "interrupted", page_count=1)
     _page(tmp_db, scan_id, SEED + "half")
     PageProgress(tmp_db, scan_id=scan_id, url=SEED + "half").mark_saved("page")
-    tmp_db.execute("UPDATE pages SET status_code = NULL, load_problem = 'no_answer'")
+    tmp_db.execute("UPDATE pages SET status_code = NULL, load_problem = 'timed_out'")
     options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
     assert options is not None
     assert options.pages_failed + options.pages_half_checked == 1

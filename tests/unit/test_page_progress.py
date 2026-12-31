@@ -54,7 +54,9 @@ NUMBERS: Part[list[int]] = Part("numbers", list[int])
 
 @pytest.fixture
 def scan_id(tmp_db: sqlite3.Connection) -> int:
-    row = tmp_db.execute("INSERT INTO scans (seed_url, status) VALUES (?, 'running')", (URL,))
+    row = tmp_db.execute(
+        "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'running', '{}')", (URL,)
+    )
     return int(row.lastrowid or 0)
 
 
@@ -382,6 +384,9 @@ async def test_a_question_the_ai_model_did_not_answer_is_asked_again(
     class Model:
         asked = 0
 
+        async def count_tokens(self, _text: str, *, model: str | None = None) -> int | None:
+            return None
+
         async def generate_json(self, *_args: Any, **_options: Any) -> dict[str, Any]:
             self.asked += 1
             if self.asked == 1:
@@ -402,5 +407,5 @@ def test_only_the_settings_that_change_what_a_check_finds_count() -> None:
     config = CrawlConfig(seed_url=URL, max_pages=5)
     more = replace(config, max_pages=50, max_depth=9, workers=4)
     assert _check_settings(more) == _check_settings(config)
-    other = replace(config, wcag_version="2.1", wcag_level="AAA")
+    other = replace(config, wcag_version="2.1")
     assert _check_settings(other) != _check_settings(config)

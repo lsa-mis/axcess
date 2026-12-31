@@ -422,8 +422,8 @@ its document limit, not checked before it ended, or whose download got no
 answer in time, and Google files that need a Google sign-in. Pages that
 could not be loaded are tried again when trying again may help: no answer,
 a busy server, or a [bot check](#bot-check) (since 2026-12-19). A page that
-the scan stopped in the middle of is "not fully checked yet": it is finished,
-with only the checks that are left (since 2026-12-25). Sitemaps
+the scan stopped in the middle of is "not fully checked yet": this run does
+only the checks that are left there (since 2026-12-25). Sitemaps
 the report's pages point to that no run read yet (the scan was stopped, or
 reached its sitemap limits) are read first, and the pages they list are
 visited (since 2026-12-19). It is one sentence that ends with the
