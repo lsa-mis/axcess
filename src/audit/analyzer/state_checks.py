@@ -56,6 +56,7 @@ from audit.analyzer.revealed import (
 )
 from audit.crawler import live_progress
 from audit.crawler.page_progress import PageProgress, Part
+from audit.crawler.stuck_page import TabClosedError, require_tab
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -184,7 +185,8 @@ class StateChecks:
         """Open each waiting state again and run the checks that use the page there.
 
         ``load_again`` loads the page anew and says whether it is the same page.
-        False when a bound was reached before the last state. Never raises.
+        False when a bound was reached before the last state. Raises only when the
+        page's tab is lost.
         """
         started = time.monotonic()
         opened = 0
@@ -261,13 +263,17 @@ class StateChecks:
                 self.progress.starting(part.name)
                 with live_progress.check(check.key):
                     result = await self._run(check, page, probe, click_open, state)
-                if result.answered:
+                await require_tab(page)
+                if result.whole:
                     self.progress.keep(part, result)
                 else:
                     complete = False
+            except TabClosedError:
+                raise
             except Exception as exc:
                 complete = is_open = False
                 self._not_run(check.key, "A check of an opened page state", exc)
+                await require_tab(page)
         if complete and len(self.found) == before:
             self.clean.add(state.needs.fingerprint)
 

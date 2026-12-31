@@ -90,8 +90,9 @@ class Found:
 
     occurrence: Annotated[
         Occurrence,
-        PlainSerializer(lambda occurrence: occurrence.to_repo_kwargs()),
+        # In this order: the one that reads it back would replace the one that writes it.
         PlainValidator(SavedOccurrence),
+        PlainSerializer(lambda occurrence: occurrence.to_repo_kwargs()),
     ]
     picture: bytes | None = field(default=None, repr=False)
     #: From before the check acted: the form error check's, before its press.
@@ -123,6 +124,14 @@ class CheckResult:
     answered: tuple[str, ...] = ()
     #: What else the report counts, by name: how many forms were pressed.
     counts: Mapping[str, int] = field(default_factory=dict)
+    #: A part of it got no answer. What it has is saved, and when the page is visited
+    #: again before it is finished, the check runs again.
+    unfinished: bool = False
+
+    @property
+    def whole(self) -> bool:
+        """Whether to write it down, so that the check does not run here again."""
+        return bool(self.answered) and not self.unfinished
 
     @classmethod
     def of(

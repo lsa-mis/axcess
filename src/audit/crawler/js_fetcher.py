@@ -88,6 +88,7 @@ from audit.crawler.stuck_page import (
     CLOSE_LIMIT_S,
     PageGivenUpError,
     press_key,
+    require_tab,
     visit_while_it_answers,
 )
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
@@ -1259,6 +1260,7 @@ class JsFetcher:
                             protected=self._private_context,
                             reason=str(exc),
                         )
+                        await require_tab(page)
             # Alfa's snapshot of the loaded page, right after axe and on the
             # same quiet page, so both engines judge one page state. Only the
             # snapshot holds the tab; the rules run in the background.
@@ -1280,6 +1282,7 @@ class JsFetcher:
                                 progress.keep_when_done(_ALFA, (load,), load.result)
                     except AlfaError as exc:
                         alfa_checks.load_error = str(exc)
+                        await require_tab(page)
                 else:
                     # Not a page the checks run on; the orchestrator logs why
                     # (``_not_checked_reason``) for every check at once.
@@ -1363,6 +1366,7 @@ class JsFetcher:
                     )
                 interaction_evaluated = interaction.evaluated
                 clicked = interaction.states > 0
+                await require_tab(page)
                 progress.starting(None)
                 # One that an error ended early runs again.
                 if interaction.evaluated and not interaction.stopped_by:
@@ -1479,6 +1483,7 @@ class JsFetcher:
                         log.warning("screenshot.capture_failed", protected_context=True)
                     else:
                         log.warning("screenshot.capture_failed", url=final_url, error=str(exc))
+                await require_tab(page)
 
             if (
                 self._search_explorer is not None
@@ -1502,6 +1507,7 @@ class JsFetcher:
                         alfa_checks=alfa_checks,
                         use_axe=axe_checked is not False,
                     )
+                    await require_tab(page)
                     if search_result.outcome.status != "failed":
                         self._keep_with_alfa(
                             progress,

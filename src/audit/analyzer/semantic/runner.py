@@ -68,7 +68,8 @@ async def analyze_page(
         kept = done.get(part)
         if kept is None:
             kept = list(await analyzer.analyze(ctx))
-            done.keep(part, kept)
+            if analyzer.criterion_sc not in ctx.unanswered:
+                done.keep(part, kept)
         return kept
 
     tasks = [answer(analyzer) for analyzer in analyzers]

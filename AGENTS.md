@@ -113,6 +113,9 @@ other Asana project on behalf of this repo.
 ## Code map
 
 - `src/audit/crawler/` scopes, fetches, renders, and queues pages.
+  `page_progress.py` there writes down each check done on a page (migration
+  0060), so a page that a crash or a stop cut off goes on with the checks that
+  are left. A check that failed is not written down.
 - `src/audit/extractor/` discovers images/SVG text and stores blobs.
 - `src/audit/analyzer/` contains axe, OCR, VLM, semantic, and browser checks.
 - `src/audit/browser_checks.py` is the one list of browser checks. Each is a

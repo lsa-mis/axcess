@@ -43,6 +43,7 @@ from audit.analyzer.revealed import Needs, page_has_focusable
 from audit.analyzer.visual.check import VisualCheck
 from audit.crawler import live_progress
 from audit.crawler.page_progress import PageProgress, Part
+from audit.crawler.stuck_page import TabClosedError, require_tab
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -117,8 +118,8 @@ class ChecksOnPage:
             self._holds = replace(_ANYTHING, focusable=await page_has_focusable(page))
 
     async def run(self, page: Page, check: BrowserCheck) -> None:
-        """Run one check, unless an earlier visit to the page did. Never raises: a check
-        that fails costs the page that check."""
+        """Run one check, unless an earlier visit to the page did. A check that fails
+        costs the page that check. Raises only when the page's tab is lost."""
         done = self.progress.get(_on_page(check.key))
         if done is not None:
             with live_progress.check(check.key):
@@ -135,9 +136,12 @@ class ChecksOnPage:
             self.progress.starting(check.key)
             with live_progress.check(check.key):
                 result = await check.run(page, visit)
+            await require_tab(page)
             self.results[check.key] = result
-            if result.answered:
+            if result.whole:
                 self.progress.keep(_on_page(check.key), result)
+        except TabClosedError:
+            raise
         except Exception as exc:
             check_log.not_run(
                 check.key,
@@ -146,6 +150,7 @@ class ChecksOnPage:
                 protected=self.private,
                 reason=check_log.failure("This check", exc, protected=self.private),
             )
+            await require_tab(page)
 
     def found(self, order: Sequence[type[BrowserCheck]] = CHECKS) -> Iterator[Found]:
         for check in order:

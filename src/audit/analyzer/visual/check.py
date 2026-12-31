@@ -46,4 +46,7 @@ class VisualCheck(BrowserCheck):
         return CheckResult(
             tuple(Found(item) for item in result.findings),
             answered=tuple(name for name, checked in parts if checked),
+            # Without a model the reading order is not a part of it.
+            unfinished=not result.motion_checked
+            or (self.probe.provider is not None and not result.reading_order_checked),
         )

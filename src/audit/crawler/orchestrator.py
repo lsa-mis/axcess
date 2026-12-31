@@ -2691,8 +2691,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job, progress: PageProgre
                     ocr=ctx.ocr,
                     vlm=ctx.vlm,
                 )
-            # Each picture is saved as it is read, and once however often it is read.
-            progress.mark_saved("image")
+            # Not when an image could not be read: a next visit tries it again. Each
+            # picture is saved once, however often it is read.
+            if not (extraction.errors or extraction.vlm_errors):
+                progress.mark_saved("image")
         except Exception as exc:
             # Costs the page its images and nothing else, like any other
             # check that fails on a page. Until 2026-12-24 the error went on
@@ -3036,12 +3038,11 @@ def _try_in_another_tab(job: queue.Job, exc: FetchError, progress: PageProgress)
     person who closed one tab had its page saved as blocked, though they
     passed the check a moment later (2026-12-24). At once, not after a wait:
     nothing is wrong with the site. The checks it had done are not run again
-    (``progress``), and one that lost the tab too often is left out.
+    (``progress``), and one that lost the tab too often is left out. So a loss that
+    is a check's doing does not use up the page's own tries.
     """
     lost = isinstance(exc, TabClosedError) or (isinstance(exc, PageGivenUpError) and exc.try_again)
-    if lost:
-        progress.tab_lost()
-    if lost and load_problems.has_tries_left(job.attempts):
+    if lost and (progress.tab_lost() or load_problems.has_tries_left(job.attempts)):
         raise TryPageAgain(0, "tab_lost")
 
 

@@ -109,7 +109,10 @@ before you visit them. The rules are in
      anything here? Say no only when it could find nothing at all.
    - `run(page, visit)` returns a `CheckResult`. Its `answered` says whether
      the page counts as checked: `(PAGES,)` when the check gave an answer,
-     also when it found nothing, and empty when it failed.
+     also when it found nothing, and empty when it failed. An answer is written
+     down (`page_progress`), and the check does not run on this page again when
+     the scan stops in the middle of it. Say `unfinished` when a part of the check
+     got no answer: what it found is saved, and it runs again on such a page.
    - In a page state (`visit.in_state`), judge only the part that the click
      opened (`src/audit/analyzer/revealed.py`).
    - An error that gets out costs the page only this check, and is logged.

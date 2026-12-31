@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
@@ -29,10 +30,20 @@ from audit.analyzer.browser_check import (
 )
 from audit.analyzer.focus import FocusFinding
 from audit.analyzer.interaction import InteractionResult, RevealedViolation, StateCapture
+from audit.analyzer.ollama_base import OllamaError
+from audit.analyzer.semantic.analyzers.sc_2_4_6 import HeadingsAndLabelsAnalyzer
 from audit.analyzer.semantic.base import AnalysisContext, SemanticFinding
 from audit.analyzer.semantic.runner import analyze_page
 from audit.crawler import page_progress
-from audit.crawler.page_progress import MAX_LOSSES, PageProgress, Part, half_checked_pages
+from audit.crawler.orchestrator import CrawlConfig, _check_settings
+from audit.crawler.page_progress import (
+    MAX_LOSSES,
+    MAX_LOSSES_ON_PAGE,
+    PageProgress,
+    Part,
+    half_checked_pages,
+)
+from audit.crawler.stuck_page import TabClosedError
 from audit.crawler.style_snapshot import CapturedSheet, StyleSnapshot
 
 MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0060_page_progress"
@@ -205,6 +216,7 @@ class _Check(BrowserCheck):
     key: ClassVar[str] = "keyboard"
     ran = 0
     answers = True
+    unfinished = False
 
     @classmethod
     def build(cls, setup: Setup) -> Self:
@@ -212,7 +224,11 @@ class _Check(BrowserCheck):
 
     async def run(self, page: Any, visit: Visit) -> CheckResult:
         self.ran += 1
-        return CheckResult(answered=(PAGES,) if self.answers else (), counts={"pressed": 3})
+        return CheckResult(
+            answered=(PAGES,) if self.answers else (),
+            counts={"pressed": 3},
+            unfinished=self.unfinished,
+        )
 
 
 async def _run_on_page(check: _Check, progress: PageProgress) -> page_checks.ChecksOnPage:
@@ -221,16 +237,38 @@ async def _run_on_page(check: _Check, progress: PageProgress) -> page_checks.Che
     return on_page
 
 
-@pytest.mark.parametrize(("answers", "runs"), [(True, 1), (False, 2)])
-async def test_only_a_check_that_gave_an_answer_is_not_run_again(
-    tmp_db: sqlite3.Connection, scan_id: int, answers: bool, runs: int
+@pytest.mark.parametrize(
+    ("answers", "unfinished", "runs"),
+    [(True, False, 1), (False, False, 2), (True, True, 2)],
+    ids=["answered", "failed", "a part of it got no answer"],
+)
+async def test_only_a_check_that_gave_its_whole_answer_is_not_run_again(
+    tmp_db: sqlite3.Connection, scan_id: int, answers: bool, unfinished: bool, runs: int
 ) -> None:
     check = _Check()
-    check.answers = answers
+    check.answers, check.unfinished = answers, unfinished
     await _run_on_page(check, _visit(tmp_db, scan_id))
     on_page = await _run_on_page(check, _visit(tmp_db, scan_id))
     assert check.ran == runs
     assert on_page.results["keyboard"].counts == {"pressed": 3}
+
+
+async def test_a_result_from_a_lost_tab_is_not_written_down(
+    tmp_db: sqlite3.Connection, scan_id: int
+) -> None:
+    """A check can take the browser's error for its own, and give half a result as a
+    whole one. The loss is that check's, not the next one's."""
+
+    class Lost(_Page):
+        def locator(self, _selector: str) -> Any:
+            raise RuntimeError("Locator.count: Target page, context or browser has been closed")
+
+    progress = _visit(tmp_db, scan_id)
+    on_page = page_checks.ChecksOnPage(page_checks.by_key(_Check()), progress=progress)
+    with pytest.raises(TabClosedError):
+        await on_page.run(Lost(), _Check())  # type: ignore[arg-type]
+    progress.tab_lost()
+    assert _rows(tmp_db) == ["lost:keyboard"] and on_page.results == {}
 
 
 async def test_a_check_that_keeps_losing_the_tab_is_left_out(
@@ -247,6 +285,24 @@ async def test_a_check_that_keeps_losing_the_tab_is_left_out(
         progress.tab_lost()
     on_page = await _run_on_page(check, _visit(tmp_db, scan_id))
     assert (check.ran, on_page.results, logged) == (0, {}, ["keyboard"])
+
+
+def test_a_page_whose_every_check_loses_the_tab_is_saved_in_the_end(
+    tmp_db: sqlite3.Connection, scan_id: int
+) -> None:
+    """Each loss is a check's doing, so the page is visited again until none is left."""
+    visits = 0
+    while True:
+        progress = _visit(tmp_db, scan_id)
+        left = [name for name in "abcdefgh" if not progress.left_out(name)]
+        if not left:
+            break
+        visits += 1
+        progress.starting(left[0])
+        assert progress.tab_lost()
+    assert visits == MAX_LOSSES_ON_PAGE
+    # Lost while the page loads: that uses the page's own tries.
+    assert not progress.tab_lost()
 
 
 def test_a_tab_lost_after_a_check_is_not_that_checks_doing(
@@ -316,3 +372,35 @@ async def test_the_ai_model_is_asked_only_what_it_has_not_answered(
     second: list[Any] = [Analyzer("2.4.4"), Analyzer("2.4.6")]
     found = await analyze_page(page, second, _visit(tmp_db, scan_id))
     assert (asked, found) == (["2.4.4", "2.4.6", "2.4.6"], [finding, finding])
+
+
+async def test_a_question_the_ai_model_did_not_answer_is_asked_again(
+    tmp_db: sqlite3.Connection, scan_id: int
+) -> None:
+    """The check goes on without the answer, so it ends like one that found nothing."""
+
+    class Model:
+        asked = 0
+
+        async def generate_json(self, *_args: Any, **_options: Any) -> dict[str, Any]:
+            self.asked += 1
+            if self.asked == 1:
+                raise OllamaError("the model stopped")
+            return {"violations": []}
+
+    model: Any = Model()
+    body = b"<h1>Shop</h1><h2>Hours</h2><p>We are open every day of the week.</p>"
+    for expected in (1, 2, 2):
+        page = AnalysisContext(body=body, page=None, page_url=URL)
+        analyzers = [HeadingsAndLabelsAnalyzer(provider=model, model="m")]
+        assert await analyze_page(page, analyzers, _visit(tmp_db, scan_id)) == []
+        assert model.asked == expected
+
+
+def test_only_the_settings_that_change_what_a_check_finds_count() -> None:
+    """Continue scan has its own limits, and is still the same visit."""
+    config = CrawlConfig(seed_url=URL, max_pages=5)
+    more = replace(config, max_pages=50, max_depth=9, workers=4)
+    assert _check_settings(more) == _check_settings(config)
+    other = replace(config, wcag_version="2.1", wcag_level="AAA")
+    assert _check_settings(other) != _check_settings(config)

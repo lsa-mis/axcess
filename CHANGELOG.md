@@ -180,6 +180,14 @@ merge.
 
 - When a page breaks one of the browser checks, such as the keyboard check, the
   page loses only that check, and the log says so. The other checks still run.
+- When a scan stops or a page's browser tab crashes in the middle of a page, the
+  checks already done on that page are kept. **Continue scan**, or the next try in
+  the same scan, runs only the checks that were not done. Before, a tab that
+  crashed lost all of the page's checks, and a page that Stop cut off kept the
+  checks it had missed. **Continue scan** now counts such pages, as in
+  "1 page not fully checked yet". A page that is different by then is checked from
+  the start. A check that loses the page's tab twice is left out, and the page's
+  other checks go on without it.
 - A page where a check failed or ran out of time no longer counts as checked, in
   **What was checked** and in Compare reports. A new report can show a lower
   number than an older one of the same site. The form error check also no longer

@@ -302,6 +302,7 @@ paired with a `.rollback.sql` file; the few written in Python hold both steps.
 | `0026` | `scan_interaction_runs` | A per-page ledger of the click-through check |
 | `0028` | `page_dom_states` | Markup of click-revealed states that held a new finding |
 | `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0053`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other. A repeat names the confirmed problem it is the same as (`repeat_of`), a confirmed problem can have a `title`, each answer has an ID (`answer_id`), and notes say whether they were last saved with an answer (`notes_with_answer`), so that "Undo answer" never takes back anything newer (all four `0056`). `src/audit/repeat_groups.py` says which occurrences are of one kind, and `src/audit/element_words.py` what an element is called without a title, which is never what somebody typed (`src/audit/typed_text.py`). The page inspector, the LSA audit report and `axcess` all use those |
+| `0060` | `page_progress` | What is done on a page that the scan has not finished. Empty when every page is |
 
 Later migrations also add columns. For example, `scans` gained
 `axe_pages_scanned` and `axe_violations_total` (`0002`), per-method coverage
@@ -435,6 +436,35 @@ checking the queue, and marks it `running`, which `_ensure_scan` then adopts.
 So starting a stopped scan's address again from the app continues that
 report. This is a known gap between the two paths. Login scans are never
 resumable.
+
+#### In the middle of a page
+
+A page's checks can take many minutes, so what is done on a page is written down
+as each check ends (`page_progress`, `src/audit/crawler/page_progress.py`). A
+second visit to a page that was not finished runs only what is not there. It is a
+second try in the same scan after a crashed tab, the scan that carries on after a
+quit, or **Continue scan**.
+
+- **A check's result** is kept under the check's name, for a page state with the
+  state's fingerprint, and for an AI language check with its criterion. One that
+  failed, or got only a part of its answers (`CheckResult.unfinished`,
+  `AnalysisContext.unanswered`), is not kept. Neither is one whose tab was lost by
+  the time it ended: a check can take the browser's error for its own and give half
+  a result as a whole one (`stuck_page.require_tab`).
+- **A step's results** (the page itself, the search journey, images, the browser's
+  checks, the AI language checks) are put in the report once, in one transaction
+  with their mark.
+- **A lost tab** is counted against the check it was lost in. After two
+  (`MAX_LOSSES`) the check is left out, and logged. After six on one page
+  (`MAX_LOSSES_ON_PAGE`) so is every check not done yet, and the page is saved with
+  the checks that are.
+- **Another page** at the next visit starts from nothing: other elements, ids or
+  words, or other check settings. Numbers in the words do not count.
+
+The worker removes a page's rows in the transaction that completes its job. So
+rows are left only for pages that are not finished, and **Continue scan** queues
+those (`queue_half_checked_pages`). A page that ended with a failed check is
+finished: the report counts it as not checked, and it is not visited again.
 
 ## Issue grouping and report groups
 

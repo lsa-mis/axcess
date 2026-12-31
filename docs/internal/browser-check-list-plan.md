@@ -262,3 +262,4 @@ scan, is fixed (4405194d).
 | Part two: the settings and the screens read the list | done (747eaa63) |
 | 6. Guide and tests | done; the tests have not been run |
 | A failed check does not count | done |
+| A page goes on from the check it stopped at (see "In the middle of a page" in `architecture.md`) | done |

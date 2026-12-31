@@ -14,7 +14,9 @@ Three kinds of row, by the start of ``part``:
 - ``saved:<step>``: this step's results are in the report. A step is saved once, in
   the same transaction as its mark (``save_once``), so nothing is counted twice.
 - ``lost:<check>``: how many times the page's tab was lost during this check. At
-  ``MAX_LOSSES`` the check is left out, or the page would never get past it.
+  ``MAX_LOSSES`` the check is left out, or the page would never get past it. At
+  ``MAX_LOSSES_ON_PAGE`` in all, every check not yet done is, and the page is saved
+  with those that are.
 
 **Only for the same page.** A page can be another one at its next visit: the site
 changed, or a different person is signed in. What was written down is about elements
@@ -56,6 +58,8 @@ log = get_logger(__name__)
 VERSION = 1
 #: A check during which the page lost its tab this often is left out.
 MAX_LOSSES = 2
+#: Several checks can lose it, and each loss loads the page again.
+MAX_LOSSES_ON_PAGE = 6
 #: A larger result is not written down. The page's checks are bounded, so this
 #: guards only against a page that gets around the bounds.
 MAX_BYTES = 50_000_000
@@ -128,7 +132,7 @@ class PageProgress:
             return
         if before is not None:
             log.info("page_progress.page_changed", **self._fields())
-            lost = {part: row for part, row in self._rows.items() if part.startswith("lost:")}
+            lost = {part: row for part, row in self._rows.items() if _is_loss(part)}
             self._forget()
             for part, row in lost.items():
                 self._write(part, row)
@@ -191,15 +195,20 @@ class PageProgress:
         written down or another one starts. None: no check is running."""
         self._during = check
 
-    def tab_lost(self) -> None:
-        """The page's tab crashed or was closed."""
-        if self._during is not None:
-            part = f"lost:{self._during}"
-            self._write(part, str(self._losses(self._during) + 1).encode())
+    def tab_lost(self) -> bool:
+        """The page's tab crashed or was closed. Whether a check is why: another visit
+        then gets further, because a check can be why only so many times."""
+        if self._conn is None or self._during is None:
+            return False
+        part = f"lost:{self._during}"
+        self._write(part, str(self._losses(self._during) + 1).encode())
+        return True
 
     def left_out(self, check: str) -> bool:
         """Whether ``check`` is not to run here again. Logged when it is not."""
-        if self._losses(check) < MAX_LOSSES:
+        lost = self._losses(check)
+        lost_on_page = sum(int(row) for part, row in self._rows.items() if _is_loss(part))
+        if lost < MAX_LOSSES and lost_on_page < MAX_LOSSES_ON_PAGE:
             return False
         name, _, state = check.partition("@")
         check_log.not_run(
@@ -208,8 +217,11 @@ class PageProgress:
             url=None if self._private else self._page[1],
             protected=self._private,
             reason=(
-                f"The page's tab was lost {MAX_LOSSES} times during this check. "
+                f"The page's tab was lost {lost} times during this check. "
                 "The page's other checks went on without it."
+                if lost >= MAX_LOSSES
+                else f"The page's tab was lost {lost_on_page} times during its checks. "
+                "The checks that were not done by then were left out."
             ),
         )
         return True
@@ -276,6 +288,10 @@ class PageProgress:
 
     def _fields(self) -> dict[str, Any]:
         return {"protected_context": True} if self._private else {"url": self._page[1]}
+
+
+def _is_loss(part: str) -> bool:
+    return part.startswith("lost:")
 
 
 def has_table(conn: sqlite3.Connection) -> bool:

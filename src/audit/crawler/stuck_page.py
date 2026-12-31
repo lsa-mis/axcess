@@ -116,7 +116,8 @@ class PageGivenUpError(FetchError):
 
 
 class TabClosedError(FetchError):
-    """The page's tab was closed, by a person, before its checks were done."""
+    """The page's tab was closed, by a person or with its browser, before its checks
+    were done."""
 
 
 def was_given_up(page: Page) -> bool:
@@ -240,8 +241,30 @@ async def _until_crashed(page: Page, crash: asyncio.Event) -> str:
             return _CRASHED
 
 
+async def require_tab(page: Page) -> None:
+    """Raise :class:`TabClosedError` when ``page`` has lost its tab. Ask it after a check.
+
+    A lost tab answers a check with an error, which the check can take for its own
+    and go on from. Its result then looks whole: when the browser was killed,
+    Click-Through said that it was done, with none of the states it had yet to open
+    (2026-12-25). Such a result must not be written down, nor the loss be put down to
+    the next check, and nothing more can be done in the tab.
+    """
+    refusal = await _refusal(page)
+    if "crash" in refusal or "closed" in refusal:
+        raise TabClosedError("The page's browser tab was lost during its checks.")
+
+
 async def _has_crashed(page: Page) -> bool:
-    """Whether ``page`` itself crashed: it then refuses what it is asked, at once.
+    """Whether ``page`` itself crashed."""
+    return "crash" in await _refusal(page)
+
+
+async def _refusal(page: Page) -> str:
+    """What ``page`` says when it is asked something, or "" when it answers or is busy.
+
+    One that crashed refuses at once. Playwright's documentation: the message of a
+    crash contains "crash".
 
     What it was asked before the crash is never answered. Nor is a new question
     of the same kind, when the page had not answered any of that kind yet, as
@@ -252,9 +275,8 @@ async def _has_crashed(page: Page) -> bool:
     try:
         await asyncio.wait_for(page.locator("html").count(), CRASH_LIMIT_S)
     except Exception as error:
-        # Playwright's documentation: the message of a crash contains "crash".
-        return "crash" in str(error)
-    return False
+        return str(error)
+    return ""
 
 
 async def _end(visiting: asyncio.Task[FetchResult], page: Page) -> None:
