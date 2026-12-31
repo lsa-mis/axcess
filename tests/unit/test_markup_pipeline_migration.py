@@ -11,6 +11,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from support.migrations import undo_after
 
 from audit.db import repo
 
@@ -53,6 +54,7 @@ def test_forward_rollback_forward(tmp_db: sqlite3.Connection) -> None:
     repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="markup")
     assert tmp_db.execute("SELECT markup_pages_checked FROM scans").fetchone()[0] == 1
 
+    undo_after(tmp_db, MIGRATION)
     tmp_db.executescript(MIGRATION.with_suffix(".rollback.sql").read_text())
     pipelines = [r[0] for r in tmp_db.execute("SELECT pipeline FROM page_a11y_findings")]
     assert pipelines == ["forms"]

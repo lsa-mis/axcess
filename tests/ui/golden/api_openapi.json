@@ -656,10 +656,22 @@
     "/api/sites": {
       "get": {
         "summary": "Api List Sites",
-        "description": "Public reports grouped by site, for the Reports list.",
+        "description": "Public reports grouped by site, for the Reports list.\n\n``counts=false`` leaves the issue counts null and answers at once.",
         "operationId": "api_list_sites_api_sites_get",
+        "parameters": [
+          {
+            "name": "counts",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "boolean", "default": true, "title": "Counts"}
+          }
+        ],
         "responses": {
-          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}}
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
         }
       }
     },
@@ -2179,7 +2191,7 @@
     "/api/scans/{scan_id}/issues": {
       "get": {
         "summary": "Api Scan Issues",
-        "description": "JSON form of the unified Issues list, used by the SPA.",
+        "description": "JSON form of the unified Issues list, used by the SPA.\n\n``numbers=false`` leaves out ``finding_ids`` and ``repeat_finding_ids``,\nwhich the Issues screen does not use: with 869,672 occurrences they were\n7 MB of 7.2.",
         "operationId": "api_scan_issues_api_scans__scan_id__issues_get",
         "parameters": [
           {
@@ -2235,6 +2247,12 @@
             "in": "query",
             "required": false,
             "schema": {"type": "string", "default": "priority_desc", "title": "Sort"}
+          },
+          {
+            "name": "numbers",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "boolean", "default": true, "title": "Numbers"}
           }
         ],
         "responses": {

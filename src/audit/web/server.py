@@ -2150,8 +2150,11 @@ def create_app(
         )
 
     @app.get("/api/sites")
-    def api_list_sites() -> JSONResponse:
-        """Public reports grouped by site, for the Reports list."""
+    def api_list_sites(counts: bool = Query(default=True)) -> JSONResponse:
+        """Public reports grouped by site, for the Reports list.
+
+        ``counts=false`` leaves the issue counts null and answers at once.
+        """
         from audit.web import sites
         from audit.web.continuing import continuable_ids
 
@@ -2163,6 +2166,7 @@ def create_app(
                     _scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished)
                     for r in _public_scan_rows(conn)
                 ),
+                counts=counts,
             )
             headers = _hidden_reports_headers(conn)
         return JSONResponse([group.model_dump(mode="json") for group in groups], headers=headers)
@@ -4083,11 +4087,12 @@ def create_app(
         states. Drawn offline from the saved copies; see
         :mod:`audit.linked_files.hidden_links`.
         """
-        with get_conn() as conn:
+
+        def gather(conn: sqlite3.Connection) -> hidden_links_module.GatheredStates | None:
             _load_scan_or_404(conn, scan_id)
-            gathered = hidden_links_module.gather_states(
-                conn, blob_store, scan_id, file_id, page_id
-            )
+            return hidden_links_module.gather_states(conn, blob_store, scan_id, file_id, page_id)
+
+        gathered = await alt_check_all.in_thread(get_conn, gather)
         if gathered is None:
             raise HTTPException(
                 status_code=404, detail="This page of the report does not link to that file"
@@ -4126,9 +4131,12 @@ def create_app(
         in a local browser with no network, from the saved copy and its
         saved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.
         """
-        with get_conn() as conn:
+
+        def gather(conn: sqlite3.Connection) -> hidden_links_module.Gathered | None:
             _load_scan_or_404(conn, scan_id)
-            gathered = hidden_links_module.gather(conn, blob_store, scan_id, file_id, page)
+            return hidden_links_module.gather(conn, blob_store, scan_id, file_id, page)
+
+        gathered = await alt_check_all.in_thread(get_conn, gather)
         if gathered is None:
             raise HTTPException(status_code=404, detail="This report has no such document")
         answers = await hidden_links_module.finish(gathered)
@@ -4524,8 +4532,14 @@ def create_app(
         finding_type: str = Query(default=""),
         q: str = Query(default=""),
         sort: str = Query(default="priority_desc"),
+        numbers: bool = Query(default=True),
     ) -> JSONResponse:
-        """JSON form of the unified Issues list, used by the SPA."""
+        """JSON form of the unified Issues list, used by the SPA.
+
+        ``numbers=false`` leaves out ``finding_ids`` and ``repeat_finding_ids``,
+        which the Issues screen does not use: with 869,672 occurrences they were
+        7 MB of 7.2.
+        """
         from audit.labels import FINDING_TYPES, REVIEW_LANES
         from audit.web import issues as issues_mod
 
@@ -4535,7 +4549,7 @@ def create_app(
             # whole scan, so this endpoint needs both the filtered and the
             # unfiltered list; building each with its own `list_issues` ran
             # the scan-wide grouping queries twice for one response.
-            unfiltered = issues_mod.list_issues(conn, scan_id)
+            unfiltered = issues_mod.list_issues(conn, scan_id, numbers=numbers)
             filtered = issues_mod.filter_and_sort(
                 unfiltered,
                 conformance=_split_csv(conformance),
@@ -4553,7 +4567,11 @@ def create_app(
             review_counts = issues_mod.review_counts(conn, scan_id, unfiltered)
         return JSONResponse(
             {
-                "rows": [asdict(r) for r in filtered],
+                "rows": (
+                    [asdict(r) for r in filtered]
+                    if numbers
+                    else [issues_mod.without_numbers(r) for r in filtered]
+                ),
                 "conformance_counts": issues_mod.conformance_breakdown(unfiltered),
                 "responsibility_counts": issues_mod.responsibility_breakdown(unfiltered),
                 "abilities_counts": issues_mod.abilities_breakdown(unfiltered),
@@ -4587,9 +4605,7 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             coverage = a11y_queries.coverage(conn, scan_id)
-            groups = a11y_queries.grouped_by_rule(
-                conn, scan_id, ids_only=True, status=status if status else None
-            )
+            groups = a11y_queries.ids_by_rule(conn, scan_id, status=status if status else None)
         return JSONResponse({"coverage": coverage, "groups": groups})
 
     @app.get("/api/scans/{scan_id:int}/a11y/by-rule/findings")

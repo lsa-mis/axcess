@@ -583,6 +583,11 @@ merge.
 
 ### Fixed
 
+- Large reports open much faster. With a report of 20,000 pages, Reports took
+  9 seconds to appear and the report itself could run out of memory. Now Reports
+  shows its sites at once and says "Counting" until the counts are ready, and the
+  report opens in about 2 seconds. The first start after this update can take a
+  minute or more, while Axcess prepares your saved reports.
 - Issues inside a frame (another page shown within the page, such as an
   embedded tool or video) are now reported on the page that shows it. The
   axe check read only the page itself: a frame's issues were reported only

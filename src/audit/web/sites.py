@@ -113,8 +113,13 @@ def report_counts(conn: sqlite3.Connection, scan_id: int) -> ReportCounts:
     )
 
 
-def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -> list[SiteGroup]:
+def group_scans(
+    conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]], *, counts: bool = True
+) -> list[SiteGroup]:
     """Group scan summaries by site, most recently scanned site first.
+
+    Without ``counts``, the four counts are null: the first count of a large
+    report takes seconds, and the Reports list shows its rows before that.
 
     "Most recent" is by report id, which increases with creation and never
     ties, so a scan without a start time still has a defined place.
@@ -127,7 +132,9 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
     for site_url, scans in by_site.items():
         reports = [scan for scan in scans if scan["status"] == "completed" or scan["page_count"]]
         latest_report = reports[0] if reports else None
-        counts = report_counts(conn, int(latest_report["id"])) if latest_report else None
+        counted = (
+            report_counts(conn, int(latest_report["id"])) if latest_report and counts else None
+        )
         groups.append(
             SiteGroup(
                 site_url=site_url,
@@ -135,11 +142,11 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
                 report_count=len(reports),
                 most_recent=ScanSummaryModel(**scans[0]),
                 most_recent_report=(ScanSummaryModel(**latest_report) if latest_report else None),
-                most_recent_report_issue_count=counts.issue_count if counts else None,
-                most_recent_report_occurrence_count=counts.occurrence_count if counts else None,
-                most_recent_report_shown_issue_count=counts.shown_issue_count if counts else None,
+                most_recent_report_issue_count=counted.issue_count if counted else None,
+                most_recent_report_occurrence_count=counted.occurrence_count if counted else None,
+                most_recent_report_shown_issue_count=counted.shown_issue_count if counted else None,
                 most_recent_report_shown_occurrence_count=(
-                    counts.shown_occurrence_count if counts else None
+                    counted.shown_occurrence_count if counted else None
                 ),
                 scans=[ScanSummaryModel(**scan) for scan in scans],
             )

@@ -320,6 +320,7 @@ def test_runtime_start_states(
     from unittest.mock import Mock
 
     from audit.ai.catalog import load_catalog
+    from audit.ai.hardware import Hardware
     from audit.ai.runtime import LlamaRuntime
     from audit.ai.sandbox import IsolationError
 
@@ -355,6 +356,8 @@ def test_runtime_start_states(
 
     def init(manager, *args, **kwargs):
         kwargs["runtime"] = runtime
+        # Not the computer that runs the test: one with 8 GB is too small for this tier.
+        kwargs["probe"] = lambda: Hardware(64 * 1024**3, 100 * 10**9, True, None, "darwin", "arm64")
         original(manager, *args, **kwargs)
 
     monkeypatch.setattr(AIManager, "__init__", init)

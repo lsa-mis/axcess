@@ -1085,7 +1085,7 @@ async def test_the_table_stays_when_search_everything_cannot_load_the_list_again
 
     await _fail_the_list(page, scan_id)
     await page.clock.fast_forward(6_000)
-    failed = f"**/api/scans/{scan_id}/issues"
+    failed = f"**/api/scans/{scan_id}/issues*"
     async with page.expect_response(failed):
         await page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("dialog", name="Search everything")
@@ -2169,7 +2169,7 @@ async def test_a_report_says_that_its_scan_still_runs(
         await route.continue_()
 
     await page.route("**/api/scan-queue", queue)
-    await page.route(f"**/api/scans/{scan_id}/issues", issues)
+    await page.route(f"**/api/scans/{scan_id}/issues*", issues)
     note = page.get_by_text("This scan is still running, so these numbers will change.")
     for view in ("images", "documents", "pages", "issues"):
         await page.goto(f"{base}/app/scans/{scan_id}/{view}", wait_until="networkidle")

@@ -8,6 +8,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from support.migrations import undo_after
+
 from audit.db import repo
 
 MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
@@ -61,6 +63,7 @@ def test_forward_rollback_forward(tmp_db: sqlite3.Connection) -> None:
     ).fetchone()
     assert (row[0], row[1]) == ("after", "before")
 
+    undo_after(tmp_db, MIGRATION)
     tmp_db.executescript(INDEX.with_suffix(".rollback.sql").read_text())
     tmp_db.executescript(MIGRATION.with_suffix(".rollback.sql").read_text())
     assert "before_screenshot_hash" not in _columns(tmp_db)

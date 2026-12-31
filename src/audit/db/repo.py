@@ -192,7 +192,8 @@ def saved_copy_styles(
     rows = conn.execute(
         "SELECT s.state_key, s.sheets_json, s.complete, s.fingerprint_json "
         "FROM saved_copy_styles s JOIN pages p ON p.id = s.page_id "
-        "WHERE s.page_id = ? AND s.scan_id = ? AND p.scan_id = ?",
+        # "+": by page, never the whole report (as in pages_queries._page_rows).
+        "WHERE s.page_id = ? AND +s.scan_id = ? AND p.scan_id = ?",
         (page_id, scan_id, scan_id),
     ).fetchall()
     out: dict[str, StoredStyles] = {}

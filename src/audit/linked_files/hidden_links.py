@@ -53,6 +53,7 @@ import gzip
 import json
 import re
 import sqlite3
+import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
@@ -180,6 +181,8 @@ class Gathered:
 
 
 _cache: OrderedDict[_Key, PageHiddenLinks] = OrderedDict()
+# The warm-up and the table's requests read pages in threads of their own.
+_cache_lock = threading.Lock()
 # One drawing at a time: the warm-up takes it per batch, so a table request
 # waits for one batch at most. The machine may also be running a scan.
 _lock = asyncio.Lock()
@@ -254,10 +257,19 @@ def _key(report: _Report, file_id: int, page_id: int) -> _Key:
 
 
 def _remember(key: _Key, answer: PageHiddenLinks) -> None:
-    _cache[key] = answer
-    _cache.move_to_end(key)
-    while len(_cache) > MAX_CACHED:
-        _cache.popitem(last=False)
+    with _cache_lock:
+        _cache[key] = answer
+        _cache.move_to_end(key)
+        while len(_cache) > MAX_CACHED:
+            _cache.popitem(last=False)
+
+
+def _remembered(key: _Key) -> PageHiddenLinks | None:
+    with _cache_lock:
+        answer = _cache.get(key)
+        if answer is not None:
+            _cache.move_to_end(key)
+        return answer
 
 
 def _page_files(conn: sqlite3.Connection, scan_id: int, page_id: int) -> dict[str, int]:
@@ -343,9 +355,8 @@ def gather(
     jobs: list[_PageJob] = []
     for page_id in dict.fromkeys(page_ids[:MAX_PAGES_PER_REQUEST]):
         key = _key(report, file_id, page_id)
-        cached = _cache.get(key)
+        cached = _remembered(key)
         if cached is not None:
-            _cache.move_to_end(key)
             known.append(cached)
             continue
         reaches = conn.execute(
@@ -358,7 +369,7 @@ def gather(
         job = _read_page(conn, blob_store, report, page_id)
         if job is not None and file_id in job.links:
             jobs.append(job)
-        elif (answer := _cache.get(key)) is not None:
+        elif (answer := _remembered(key)) is not None:
             known.append(answer)
     return Gathered(report=report, file_id=file_id, known=known, jobs=jobs)
 
@@ -518,22 +529,32 @@ async def warm_report(connect: ConnectFactory, blob_store: BlobStore, scan_id: i
     batch so a table request never waits for more than one. One browser for
     the whole warm-up, started only when a page needs drawing.
     """
-    with closing(connect()) as conn:
-        report = _report(conn, scan_id)
-        pages = _pages_to_warm(conn, report) if report is not None else []
+
+    # Reading is done in a thread, as a slow disk otherwise holds up every
+    # answer of the server, the screens' own files included: 12 to 37 s for
+    # the first page of a large report (2026-12-30).
+    def plan() -> tuple[_Report | None, list[int]]:
+        with closing(connect()) as conn:
+            report = _report(conn, scan_id)
+            return report, _pages_to_warm(conn, report) if report is not None else []
+
+    def read(report: _Report, page_ids: Sequence[int]) -> list[_PageJob]:
+        with closing(connect()) as conn:
+            return [
+                job
+                for page_id in page_ids
+                if not _drawn(conn, report, page_id)
+                and (job := _read_page(conn, blob_store, report, page_id)) is not None
+            ]
+
+    report, pages = await asyncio.to_thread(plan)
     if report is None or not pages or (report.scan_id, report.stamp) in _warmed:
         return
     playwright: Any = None
     browser: Any = None
     try:
         for start in range(0, len(pages), report.workers):
-            with closing(connect()) as conn:
-                jobs = [
-                    job
-                    for page_id in pages[start : start + report.workers]
-                    if not _drawn(conn, report, page_id)
-                    and (job := _read_page(conn, blob_store, report, page_id)) is not None
-                ]
+            jobs = await asyncio.to_thread(read, report, pages[start : start + report.workers])
             if not jobs:
                 continue
             if browser is None:
