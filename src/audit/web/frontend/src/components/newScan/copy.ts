@@ -146,7 +146,7 @@ export const SWITCHES = {
   let_buttons_send: {
     label: "Let the buttons it presses send anything",
     hint:
-      "Reaches what opens only after a button sends something, such as an online homework after “Launch” and “Continue”. Axcess then blocks nothing a button sends, to this site or another: it can start, change, or delete things. Use only on a site you own or a test site.",
+      "Reaches what opens only after a button sends something, such as an online homework after “Launch” and “Continue”. Axcess then blocks nothing a button sends, to this site or another, except signing out: it can start, change, or delete things. Use only on a site you own or a test site.",
   },
   keyboard: {
     label: "Check for keyboard traps",

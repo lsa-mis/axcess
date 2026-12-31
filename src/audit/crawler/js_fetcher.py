@@ -50,7 +50,12 @@ from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
 from audit.analyzer.visual import VisualProbe, VisualResult
 from audit.crawler import live_progress
 from audit.crawler.bot_check_pause import BotCheckPause
-from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
+from audit.crawler.fetcher import (
+    AddressRefusedError,
+    FetchError,
+    FetchResult,
+    parse_retry_after,
+)
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
 from audit.crawler.minimized_browser import (
     MinimizedWindows,
@@ -94,7 +99,7 @@ if TYPE_CHECKING:
         ViewportSize,
     )
 
-    from audit.protected.egress import ScanAddressRule
+    from audit.protected.egress import AddressRule
 
 log = get_logger(__name__)
 
@@ -589,7 +594,7 @@ class JsFetcher:
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
-        address_rule: ScanAddressRule | None = None,
+        address_rule: AddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
         # Which addresses this scan's pages may go to
@@ -1015,6 +1020,9 @@ class JsFetcher:
                     # With the tab in hand, so the load starts when its turn comes.
                     await pace(url)
                 guard = self._guards.get(page)
+                if guard is None and self._address_rule is not None:
+                    # A sign-in scan's tab, opened by its session.
+                    guard = self._guards[page] = await guard_page(page, self._address_rule)
                 if guard is not None:
                     guard.refused = None  # The last page's.
             else:
@@ -1095,6 +1103,10 @@ class JsFetcher:
                 if empty is not None:
                     return empty
                 if self._private_context:
+                    if guard is not None and guard.refused:
+                        # A cause that is not tried again: it would end there each time.
+                        cause = AddressRefusedError(guard.refused)
+                        raise FetchError(guard.refused) from cause
                     raise FetchError("Protected browser navigation failed.") from exc
                 if guard is not None and guard.refused:
                     raise FetchError(f"{url}: {guard.refused}") from exc

@@ -620,9 +620,16 @@ Click-Through presses buttons but stops what they send to the site. Some pages
 open only after a button sends something, such as an online homework after
 "Launch" and "Continue". To reach them, turn on **Let the buttons it presses
 send anything**, under Click-Through. It is off by default, because Axcess then
-blocks nothing a button sends, to this site or another: a press can start,
-change, or delete something. Use it only on a site you own, a test site, or a
-test account.
+blocks nothing a button sends, to this site or another, except signing out: a
+press can start, change, or delete something. Use it only on a site you own, a
+test site, or a test account.
+
+Axcess never signs out, with that switch on or off. It does not press a button
+named "Sign out", "Log off", or "Exit", and it does not follow a link to sign
+out. In a [sign-in scan](#sign-in-scan) it also blocks every request that would
+sign you out, whichever page or button sends it. It knows such a request by its
+words, such as `/logout` or `action=logout`. A site that signs you out without
+saying so in the button or the request can still do it.
 
 With it on, Axcess still never presses buttons with words such as Submit, Save,
 Delete, or Pay in their names. It adds each page a button opens to the scan, if

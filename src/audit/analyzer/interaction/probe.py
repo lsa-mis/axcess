@@ -261,6 +261,7 @@ _DESCRIBE_JS = (
         .filter(added => added.startsWith('"')),
       ...Array.from(el.querySelectorAll('img[alt], [aria-label]'))
         .map(part => part.getAttribute('alt') || part.getAttribute('aria-label')),
+      label,
     ].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 4000),
     shape: tag + (el.id ? '#' + el.id : '.' + classes.join('.')),
     isGlobal: !!el.closest('header, nav, footer, [role="banner"], [role="navigation"]'),
@@ -434,6 +435,18 @@ _SEND_BLOCKED_WORDS = re.compile(
     r"|enviar|entregar|guardar|eliminar|borrar|comprar|pagar"
     r"|soumettre|envoyer|rendre|enregistrer|supprimer|acheter|payer"
     r"|absenden|abschicken|abgeben|senden|speichern|löschen|kaufen|bezahlen)\b"
+)
+# Refused in every scan, as whole words: the other names of signing out, also in
+# Spanish, French and German. ``blocked_labels`` has the usual two, as parts of
+# words. A button that is called "Exit" and nothing else often leaves the
+# account; "Exit ticket" is schoolwork. The name comes first and last in what is
+# searched here (``safetyLabel``), with what else the button says in between.
+_SIGN_OUT_WORDS = re.compile(
+    r"(?<![a-z])(?:log|sign)(?:ing)? ?(?:(?:me|you|user) )?(?:out|off)(?![a-z])"
+    r"|\b(end|close) (my |this )?session\b|\b(switch|change) (accounts?|users?)\b"
+    r"|\bexit (to )?(the )?(app|application|portal|site|account|login|sign in)\b"
+    r"|^(?P<leave>exit|quit|salir|quitter|beenden)(?:(?: .*)? (?P=leave))?$"
+    r"|\b(cerrar( la)? sesi[oó]n|(se )?d[eé]connecter|d[eé]connexion|abmelden|ausloggen)\b"
 )
 # Characters that are in a name but not seen: "Sub\u00admit" reads "Submit".
 _UNSEEN = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")
@@ -1241,6 +1254,8 @@ class InteractionProbe:
         # NFKC: full-width letters read the same, and are other characters.
         seen = _UNSEEN.sub("", unicodedata.normalize("NFKC", label))
         lowered = re.sub(r"[-_]+", " ", seen).casefold()
+        if _SIGN_OUT_WORDS.search(lowered):
+            return True
         if in_frame and _FRAME_BLOCKED_WORDS.search(lowered):
             return True
         if self.may_send is not None and _SEND_BLOCKED_WORDS.search(lowered):

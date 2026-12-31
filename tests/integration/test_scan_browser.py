@@ -14,11 +14,13 @@ import threading
 from collections.abc import Iterator
 
 import pytest
+from playwright.async_api import async_playwright
 
 from audit.crawler import scan_browser
 from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import JsFetcher
-from audit.protected.egress import ScanAddressRule
+from audit.crawler.load_problems import could_not_be_asked
+from audit.protected.egress import ScanAddressRule, SignedInScanPolicy
 
 _AUTH = "Basic " + base64.b64encode(b"user:pass").decode()
 
@@ -36,6 +38,9 @@ class _Site:
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                self.do_GET()
+
             def do_GET(self) -> None:
                 site.hits.append(self.path)
                 if site.needs_password and self.headers.get("Authorization") != _AUTH:
@@ -156,6 +161,75 @@ async def test_a_private_start_loads_its_styles_from_another_private_server(
         intranet.close()
     assert result.status_code == 200
     assert "/style.css" in private.hits
+
+
+async def test_a_signed_in_tab_is_never_sent_on_to_sign_out(sites: tuple[_Site, _Site]) -> None:
+    """Not by a link's answer, nor by the answer to what a page asks for.
+    Playwright shows no route for where an answer sends the browser on."""
+    _, site = sites
+    site.redirects |= {"/bye": "/hop", "/hop": "/users/sign_out"}
+    site.pages["/"] = (
+        "<h1>Class</h1><script>fetch('/bye'); navigator.sendBeacon('/bye')</script>"
+        "<iframe src='/bye'></iframe><img src='/bye'>"
+    )
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        context = await browser.new_context(service_workers="block")
+        tab = await context.new_page()
+        for tabs in ((tab,), ()):  # a tab of the sign-in's own, and one for each page
+            async with JsFetcher(
+                user_agent="test",
+                shared_context=context,
+                shared_pages=tabs,
+                private_context=True,
+                address_rule=SignedInScanPolicy(),
+                idle_timeout_ms=1000,
+            ) as fetcher:
+                page = await fetcher.fetch(f"{site.url}/")
+                with pytest.raises(FetchError) as refused:
+                    await fetcher.fetch(f"{site.url}/bye")
+                assert could_not_be_asked(refused.value)  # so it is not tried again
+            assert b"Class" in page.body
+        await browser.close()
+    assert site.hits.count("/hop") == 10  # the way there was really taken
+    assert "/users/sign_out" not in site.hits
+
+
+@pytest.mark.parametrize("asks", ["fetch('/bye', {mode: 'no-cors'})", "location = '/bye'"])
+async def test_nor_is_another_companys_page_inside_it(
+    sites: tuple[_Site, _Site], asks: str
+) -> None:
+    """Chromium runs a frame from another site apart from the page around it."""
+    site, _ = sites
+    tool = f"http://public.test:{site.port}"  # the same server under another name
+    site.redirects |= {"/bye": f"{site.url}/hop", "/hop": "/users/sign_out"}
+    site.pages["/"] = f"<h1>Class</h1><iframe src='{tool}/first'></iframe>"
+    async with async_playwright() as playwright:
+        browser = await scan_browser.launch_scan_browser(playwright)
+        page = await (await browser.new_context(service_workers="block")).new_page()
+        checked: list[str] = []
+
+        class Rule(SignedInScanPolicy):
+            async def refusal(self, url: str) -> str | None:
+                checked.append(url)
+                return await super().refusal(url)
+
+        await scan_browser.guard_page(page, Rule())
+        for _ in range(3):  # A tab loads one page after another.
+            await page.goto(f"{site.url}/")
+        # The frame's next page is in the same process, and then in a new one.
+        for address in (f"{tool}/second", f"{tool}/2", "about:blank", f"{tool}/third"):
+            await page.frames[1].goto(address)
+            await page.wait_for_timeout(200)
+        checked.clear()
+        await page.frames[1].evaluate("() => fetch('/once')")
+        await page.evaluate("() => fetch('/once')")
+        assert sorted(checked) == [f"{site.url}/once", f"{tool}/once"]
+        await page.frames[1].evaluate(f"() => {{ {asks} }}")
+        await page.wait_for_timeout(700)
+        await browser.close()
+    assert site.hits.count("/hop") == 1
+    assert "/users/sign_out" not in site.hits
 
 
 @pytest.mark.parametrize(("password", "status"), [("pass", 200), ("wrong", 401)])
