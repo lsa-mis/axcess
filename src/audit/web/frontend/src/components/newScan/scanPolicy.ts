@@ -1,7 +1,17 @@
 import type { LocalLoginScanPayload, NewScanPayload, ScanSettingsSnapshot } from "../../api/types";
 import scanDefaults from "../../../../../rules/scan_defaults.json";
+import { BROWSER_CHECKS, type BrowserCheckKey, type CheckField, type CheckFields } from "../../lib/browserChecks";
 import { withScheme } from "../../lib/webAddress";
-import { ERRORS, NUMBERS, SUBMIT, URL_COPY } from "./copy";
+import {
+  checkDefaults,
+  checkFields,
+  checkNumberErrors,
+  checkRuns,
+  checksIn,
+  quickRetryFields,
+  wholeNumberError,
+} from "./checkSettings";
+import { ERRORS, NUMBERS, RAIL_LABELS, SUBMIT, URL_COPY } from "./copy";
 import {
   CUSTOM_USER_AGENT_CHOICE,
   DEFAULT_USER_AGENT_CHOICE,
@@ -34,6 +44,8 @@ export type FieldKey =
   | "user_agent"
   | "authorized"
   | "image_ack"
+  /** A browser check's number (`NumberControl`). */
+  | CheckField
   | "form";
 export type FieldError = { field: FieldKey; message: string };
 
@@ -55,7 +67,7 @@ export type ScanPolicy = {
   validateUrl: (raw: string) => string | null;
 };
 
-/** Every setting the default card and `isDefault` compare; never the URL. */
+/** Every setting the default card and `isDefault` compare, with the browser checks' own; never the URL. */
 const SETTING_KEYS = [
   "max_pages",
   "all_pages",
@@ -72,18 +84,11 @@ const SETTING_KEYS = [
   "minimize_browser",
   "scan_engine",
   "skip_interaction",
-  "skip_keyboard",
-  "skip_responsive",
   "skip_semantic",
-  "skip_focus",
-  "skip_markup",
   "skip_documents",
   "google_sign_in",
   "max_documents",
   "all_documents",
-  "skip_visual",
-  "skip_forms",
-  "send_empty_forms",
   "skip_rendered_storage",
   "axe_level",
   "wcag_version",
@@ -98,11 +103,13 @@ const SETTING_KEYS = [
  * `SCAN_DEFAULTS` in `src/audit/scan_defaults.py`) and this form reads
  * the same file, so a scan started here, with `axcess scan start` or through
  * the API is the same scan. Until 2026-12-07 the form kept its own copy, and
- * four checks differed. Read when the app is built, not from a request, so
- * New scan never waits for its own defaults.
+ * four checks differed. A browser check's are in its own `check.json`. Read
+ * when the app is built, not from a request, so New scan never waits for its
+ * own defaults.
  */
 export const PUBLIC_DEFAULTS: ScanSettings = {
-  ...(scanDefaults.public as Omit<ScanSettings, "url" | "start_at" | "user_agent" | "search">),
+  ...(scanDefaults.public as Omit<ScanSettings, "url" | "start_at" | "user_agent" | "search" | CheckField>),
+  ...checkDefaults(false),
   url: "",
   start_at: "",
   user_agent: "",
@@ -113,7 +120,11 @@ export const PUBLIC_DEFAULTS: ScanSettings = {
  * From the same file, which the server reads too (`SIGN_IN_DEFAULTS` in
  * `src/audit/scan_defaults.py`, with the reason for each).
  */
-export const LOGIN_DEFAULTS: ScanSettings = { ...PUBLIC_DEFAULTS, ...scanDefaults.sign_in };
+export const LOGIN_DEFAULTS: ScanSettings = {
+  ...PUBLIC_DEFAULTS,
+  ...scanDefaults.sign_in,
+  ...checkDefaults(true),
+};
 
 // The site name part of an address: after any scheme, up to the first "/"
 // or "#". A "?" stays in, since a pattern may use it (bus?.umich.edu).
@@ -227,7 +238,8 @@ export const LOGIN_POLICY: ScanPolicy = {
   // then it held back the page limit's "no limit", subdomains, robots.txt,
   // the fast scan, the focus, page code, AI review, visual and form error
   // checks, and the browser name. Where a setting means something more
-  // behind a sign-in, its hint says so (SIGN_IN_NOTES in copy.ts). Defaults
+  // behind a sign-in, its hint says so (SIGN_IN_NOTES in copy.ts, and
+  // `hint_signed_in` in a browser check's check.json). Defaults
   // may still differ (LOGIN_DEFAULTS).
   // The document check too, since 2026-11-16 (the developer's decision):
   // in a sign-in scan its files download through the signed-in browser,
@@ -270,7 +282,11 @@ export function applyPolicy(settings: ScanSettings, policy: ScanPolicy): ScanSet
 
 /** True when every non-URL setting still matches the mode's defaults. */
 export function isDefault(settings: ScanSettings, policy: ScanPolicy): boolean {
-  return SETTING_KEYS.every((key) => settings[key] === policy.defaults[key]);
+  const [now, before] = [checkFields(settings), checkFields(policy.defaults)];
+  return (
+    SETTING_KEYS.every((key) => settings[key] === policy.defaults[key]) &&
+    (Object.keys(now) as (keyof CheckFields)[]).every((field) => now[field] === before[field])
+  );
 }
 
 /** The smallest value either limit accepts; the largest is the mode's cap. */
@@ -296,11 +312,7 @@ export function limitError(
 ): string | null {
   const { label } = NUMBERS[key];
   const max = policy.caps[key];
-  if (!Number.isFinite(value)) return ERRORS.limitEmpty(label, LIMIT_MIN, max);
-  if (!Number.isInteger(value)) return ERRORS.limitWhole(label);
-  if (value < LIMIT_MIN) return ERRORS.limitMin(label, LIMIT_MIN);
-  if (value > max) return ERRORS.limitMax(label, max, policy.mode);
-  return null;
+  return wholeNumberError(label, value, LIMIT_MIN, max, policy.mode);
 }
 
 /** Everything the form validates before it lets a scan start. */
@@ -323,6 +335,7 @@ export function validateScan(
     const message = limitError("max_documents", settings.max_documents, policy);
     if (message) errors.push({ field: "max_documents", message });
   }
+  errors.push(...checkNumberErrors(settings));
   if (settings.user_agent_choice === CUSTOM_USER_AGENT_CHOICE) {
     const message = userAgentError(settings.user_agent);
     if (message) errors.push({ field: "user_agent", message });
@@ -358,6 +371,7 @@ export function userAgentError(typed: string): string | null {
 export function publicPayload(settings: ScanSettings): ScanSettings {
   return {
     ...settings,
+    ...checkFields(settings),
     url: withScheme(settings.url),
     user_agent: userAgentToSend(settings.user_agent_choice, settings.user_agent) ?? "",
   };
@@ -391,10 +405,7 @@ export function toLocalLoginPayload(
     axe_level: settings.axe_level,
     wcag_version: settings.wcag_version,
     skip_interaction: settings.skip_interaction,
-    skip_keyboard: settings.skip_keyboard,
-    skip_responsive: settings.skip_responsive,
-    skip_focus: settings.skip_focus,
-    skip_markup: settings.skip_markup,
+    ...checkFields(settings),
     skip_documents: settings.skip_documents,
     // Only with the document check, which alone uses it: its switch is
     // hidden while the check is off, so a hidden "on" is never sent (the
@@ -403,9 +414,6 @@ export function toLocalLoginPayload(
     max_documents: settings.max_documents,
     all_documents: settings.all_documents,
     skip_semantic: settings.skip_semantic,
-    skip_visual: settings.skip_visual,
-    skip_forms: settings.skip_forms,
-    send_empty_forms: !settings.skip_forms && settings.send_empty_forms,
     user_agent_choice: settings.user_agent_choice,
     user_agent: userAgentToSend(settings.user_agent_choice, settings.user_agent) ?? "",
     skip_ocr: settings.skip_ocr,
@@ -419,25 +427,20 @@ export function toLocalLoginPayload(
  * The positive switches the groups render, and the payload field each one
  * writes. `on` reads the setting the way the label says it; `set` writes
  * the field the API expects, inverting the `skip_*` ones here and nowhere
- * else.
+ * else. The browser checks' own are read from their descriptions
+ * (`checkSettings.ts`).
  */
 export type SwitchKey =
   | "whole_host"
   | "include_subdomain"
   | "ignore_robots"
   | "click_through"
-  | "keyboard"
-  | "focus"
-  | "markup"
   | "documents"
   | "google"
-  | "forms"
-  | "responsive"
   | "skip_rendered_storage"
   | "ocr"
   | "vision"
   | "semantic"
-  | "motion"
   | "static_only";
 
 const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: boolean }> = {
@@ -445,18 +448,12 @@ const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: bo
   include_subdomain: { field: "include_subdomain", inverted: false },
   ignore_robots: { field: "ignore_robots", inverted: false },
   click_through: { field: "skip_interaction", inverted: true },
-  keyboard: { field: "skip_keyboard", inverted: true },
-  focus: { field: "skip_focus", inverted: true },
-  markup: { field: "skip_markup", inverted: true },
   documents: { field: "skip_documents", inverted: true },
   google: { field: "google_sign_in", inverted: false },
-  forms: { field: "skip_forms", inverted: true },
-  responsive: { field: "skip_responsive", inverted: true },
   skip_rendered_storage: { field: "skip_rendered_storage", inverted: false },
   ocr: { field: "skip_ocr", inverted: true },
   vision: { field: "skip_vlm", inverted: true },
   semantic: { field: "skip_semantic", inverted: true },
-  motion: { field: "skip_visual", inverted: true },
   static_only: { field: "static_only", inverted: false },
 };
 
@@ -477,7 +474,7 @@ export function browserWindowPatch(choice: BrowserWindow): Partial<ScanSettings>
   return { show_browser: choice !== "hidden", minimize_browser: choice === "minimized" };
 }
 
-export function switchField(key: SwitchKey): keyof ScanSettings {
+function switchField(key: SwitchKey): keyof ScanSettings {
   return SWITCH_FIELDS[key].field;
 }
 
@@ -503,55 +500,50 @@ export function switchPatch(
 }
 
 /**
- * The checks a scan runs on each page, and whether each one will run.
+ * The checks a scan runs on each page, by their report names, and whether
+ * each one will run. The summary lists them.
  *
- * Every "N of M on" on the page is counted from this one list: the Checks
- * and Local AI headers each count their own group, and the summary rail
- * counts both, so the three numbers always add up. A check counts as on
- * only when it will actually run, so a switch that is still on but cannot
- * work (a browser check under Fast crawl) is off here, and a check this
- * mode does not offer is not counted at all. Click-Through, the scope
+ * A check counts as on only when it will actually run, and a check this
+ * mode does not offer is not listed at all. Click-Through, the scope
  * switches and storage are not checks: they change which pages and states
- * are covered, and the Coverage header describes them instead.
+ * are covered, and the summary describes them instead.
  */
-export type CheckGroup = "checks" | "localAi";
-export type CheckItem = { key: SwitchKey; group: CheckGroup; label: string; on: boolean };
-
-const CHECKS: ReadonlyArray<{ key: SwitchKey; group: CheckGroup; label: string }> = [
-  { key: "keyboard", group: "checks", label: "Keyboard traps" },
-  { key: "focus", group: "checks", label: "Focus visibility" },
-  { key: "markup", group: "checks", label: "Page code" },
-  { key: "forms", group: "checks", label: "Form errors" },
-  { key: "responsive", group: "checks", label: "Responsive & zoom" },
-  // Last of the checks, as its switch is; it needs no browser (finding a
-  // page's links works in Fast scan too).
-  { key: "documents", group: "checks", label: "Documents" },
-  { key: "ocr", group: "localAi", label: "Image text (OCR)" },
-  { key: "vision", group: "localAi", label: "Vision model" },
-  { key: "semantic", group: "localAi", label: "Wording review" },
-  { key: "motion", group: "localAi", label: "Motion & animation" },
-];
+export type CheckItem = { label: string; on: boolean };
 
 export function checkInventory(settings: ScanSettings, policy: ScanPolicy): CheckItem[] {
-  return CHECKS.filter((check) => !isFixed(policy, switchField(check.key))).map((check) => ({
-    key: check.key,
-    group: check.group,
-    label: check.label,
-    on:
-      switchOn(settings, check.key) &&
-      // The vision model only reviews images OCR found text in.
-      !(check.key === "vision" && !switchOn(settings, "ocr")),
-  }));
+  const browser = (keys: BrowserCheckKey[]) =>
+    keys.map((key) => ({ label: BROWSER_CHECKS[key].label, on: checkRuns(settings, key) }));
+  const own = (key: SwitchKey & keyof typeof RAIL_LABELS, on = switchOn(settings, key)) =>
+    isFixed(policy, switchField(key)) ? [] : [{ label: RAIL_LABELS[key], on }];
+  return [
+    ...browser(checksIn("checks")),
+    // Last of the checks, as its switch is; it needs no browser (finding a
+    // page's links works in Fast scan too).
+    ...own("documents"),
+    ...own("ocr"),
+    // The vision model only reviews images OCR found text in.
+    ...own("vision", visionRuns(settings)),
+    ...own("semantic"),
+    ...browser(checksIn("local_ai")),
+  ];
 }
 
-/** "N of M on" for one group, or for every check when `group` is omitted. */
-export function checkCount(
-  settings: ScanSettings,
-  policy: ScanPolicy,
-  group?: CheckGroup,
-): { on: number; total: number } {
-  const items = checkInventory(settings, policy).filter((item) => !group || item.group === group);
-  return { on: items.filter((item) => item.on).length, total: items.length };
+/** Whether the scan asks the vision model, which has only images that OCR found text in. */
+export function visionRuns(settings: ScanSettings): boolean {
+  return switchOn(settings, "vision") && switchOn(settings, "ocr");
+}
+
+/**
+ * The parts of checks that will not run because the vision model is off,
+ * for the summary's "Not included" (`vision_model` in a check's check.json
+ * says why each is named).
+ */
+export function partsLeftOut(settings: ScanSettings): string[] {
+  if (visionRuns(settings)) return [];
+  return [...checksIn("checks"), ...checksIn("local_ai")].flatMap((key) => {
+    const part = BROWSER_CHECKS[key].new_scan.vision_model;
+    return part && checkRuns(settings, key) ? [part.left_out] : [];
+  });
 }
 
 /**
@@ -562,15 +554,14 @@ export function checkCount(
  * everything else.
  */
 export function quickRetrySettings(url: string, wcagVersion: ScanSettings["wcag_version"]): ScanSettings {
-  // Click-Through and the form error check off: both press controls, and
+  // Click-Through and the checks that press controls off (`in_quick_retry`):
   // this retry is meant to finish fast and show whether the site scans.
   return {
     ...PUBLIC_DEFAULTS,
     url,
     wcag_version: wcagVersion,
     skip_interaction: true,
-    skip_forms: true,
-    send_empty_forms: false,
+    ...quickRetryFields(PUBLIC_DEFAULTS),
   };
 }
 

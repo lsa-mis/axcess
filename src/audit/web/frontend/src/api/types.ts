@@ -1,5 +1,5 @@
 import type { HiddenCause } from "../../../../rules/hidden_at_load.js";
-import type { BrowserCheckKey } from "../lib/browserChecks";
+import type { BrowserCheckKey, CheckFields } from "../lib/browserChecks";
 
 /**
  * Shared types for the /api/* surface the FastAPI backend exposes.
@@ -686,7 +686,8 @@ export interface TerminalCommand {
   does: string | null;
 }
 
-export interface NewScanPayload {
+/** With each browser check's settings, from the check's own `check.json` (`CheckFields`). */
+export interface NewScanPayload extends CheckFields {
   search?: SearchConfig | null;
   url: string;
   /** For an address with wildcards that names no one site: where to start. */
@@ -723,15 +724,8 @@ export interface NewScanPayload {
   scan_engine: "axe" | "alfa" | "both";
   /** Skip clicking controls and re-running axe in newly revealed DOM states. */
   skip_interaction: boolean;
-  skip_keyboard: boolean;
-  skip_responsive: boolean;
   /** Skip local-AI review of contextual criteria such as link purpose. */
   skip_semantic: boolean;
-  /** Skip the deterministic focus-obscured browser probe. */
-  skip_focus: boolean;
-  /** Skip the page code check, which reads the rendered page code after axe.
-   *  On unless chosen off; the server treats a missing value as on. */
-  skip_markup: boolean;
   /** Skip the document check: listing the files the pages link to (the
    *  Documents tab) and checking each PDF. On unless chosen off; the server
    *  treats a missing value as on. Never in a sign-in scan. */
@@ -747,14 +741,6 @@ export interface NewScanPayload {
   /** "Download every document it finds": no document limit.
    *  `max_documents` then only keeps the form's value. */
   all_documents: boolean;
-  /** Skip motion and vision-assisted visual probes. */
-  skip_visual: boolean;
-  /** Skip the form error check (WCAG 3.3.1). Off unless chosen. */
-  skip_forms: boolean;
-  /** Let that check send a form to the site when every field is empty, and
-   *  judge the page the site sends back. Off unless chosen; counts only
-   *  when the check is on. */
-  send_empty_forms: boolean;
   /**
    * Do not persist each page's rendered HTML snapshot. Keeps the report
    * database smaller; the Page inspector then re-renders the live page on
@@ -825,7 +811,7 @@ export interface ProtectedScanCapability {
   requirements: string[];
 }
 
-export interface LocalLoginScanPayload {
+export interface LocalLoginScanPayload extends CheckFields {
   search?: SearchConfig | null;
   seed_url: string;
   /** As in `NewScanPayload`. */
@@ -855,10 +841,6 @@ export interface LocalLoginScanPayload {
   wcag_version: WcagVersion;
   /** Skip clicking controls and re-running axe in newly revealed DOM states. */
   skip_interaction: boolean;
-  skip_keyboard: boolean;
-  skip_responsive: boolean;
-  skip_focus: boolean;
-  skip_markup: boolean;
   skip_documents: boolean;
   /** "Sign in to Google for Google files": a second, separate Google window
    *  after the site sign-in, for the document check only. Needs the document check. */
@@ -868,9 +850,6 @@ export interface LocalLoginScanPayload {
   /** As in `NewScanPayload`. */
   all_documents: boolean;
   skip_semantic: boolean;
-  skip_visual: boolean;
-  skip_forms: boolean;
-  send_empty_forms: boolean;
   user_agent_choice: string;
   /** The exact browser name to send; empty for Axcess's own. */
   user_agent: string;

@@ -1,9 +1,73 @@
 {
   "label": "Form error check",
-  "setting": "form_error_checks_enabled",
-  "form_field": "skip_forms",
-  "off_unless_chosen": true,
   "counted_tries_until": "counts_answers_version",
   "counted_since": "form_check_coverage_version",
-  "code_kept": 600
+  "code_kept": 600,
+  "settings": {
+    "skip_forms": {
+      "stored_as": "form_error_checks_enabled",
+      "option": "form_check",
+      "default": false,
+      "default_signed_in": true,
+      "when_not_said": true,
+      "help": "Check that forms describe their errors. Presses each form's submit button once, with nothing typed, and stops the form from being sent.",
+      "help_signed_in": "Check that forms describe their errors. Presses each form's submit button once, as the person signed in, with nothing typed, and stops the form from being sent.",
+      "why": [
+        "On in a public scan (2026-11-02, the developer’s decision, after the safety review). It presses submit buttons with nothing typed, and nothing leaves the page meanwhile (docs/internal/form-error-check.md).",
+        "Off in a sign-in scan (offered since 2026-11-16): pressing a form’s submit button while signed in acts as the person signed in.",
+        "Off when a report or a program says nothing of it: it presses things, so a scan runs it only when it was asked to."
+      ]
+    },
+    "send_empty_forms": {
+      "stored_as": "form_send_empty_forms",
+      "default": false,
+      "help": "Let the form check send empty forms to the site, which may act on them, for example by emailing a blank message. Only on a site you own or a test site.",
+      "help_signed_in": "Let the form check send empty forms to the site, from the account of the person signed in. Only on a site you own or a test site.",
+      "why": "Never a default: the site may act on an empty form (a blank message emailed to someone). Chosen for each scan, on a site the person owns or a test site. Without it, a form that only the site’s server checks is counted as could not judge."
+    }
+  },
+  "new_scan": {
+    "in_quick_retry": false,
+    "controls": [
+      {
+        "label": "Check that forms describe their errors",
+        "hint": "Presses each form’s submit button once, with nothing typed. Finds forms that mark a field in error without saying in words what is wrong (WCAG 3.3.1). Never presses sign-in, payment, delete or search forms. Adds about 1–2 seconds per form.",
+        "hint_signed_in": "In a sign-in scan, Axcess presses each form as you, the person signed in.",
+        "why": [
+          "One question with three answers, in place of the old on/off switch: don’t check forms, check them without sending anything (the default for public websites), or check them and send empty ones to the site. The developer asked for the sending choice to replace the switch (2026-11-04).",
+          "Rejected: the sending switch alone, which either sends by default on every public site or loses the safe check by default; and a second switch under this one, enabled only when it is on, which splits one decision across two controls whose meanings depend on each other (W3C COGA, Making Content Usable, https://www.w3.org/TR/coga-usable/: one way to do one thing).",
+          "Each answer’s risk is in its own hint (WCAG 2.2 SC 3.3.2 Labels or Instructions, Level A). Offered in a sign-in scan too since 2026-11-16 (the developer’s decision: the two forms offer the same settings)."
+        ],
+        "answers": [
+          {
+            "value": "off",
+            "label": "Don’t check forms",
+            "sets": {
+              "skip_forms": true,
+              "send_empty_forms": false
+            }
+          },
+          {
+            "value": "page",
+            "label": "Check forms, and stop them from being sent",
+            "hint": "Nothing reaches the site. A form that only the site’s server checks is counted as could not judge.",
+            "sets": {
+              "skip_forms": false,
+              "send_empty_forms": false
+            }
+          },
+          {
+            "value": "send",
+            "label": "Check forms, and send empty ones to this site",
+            "hint": "Use only on a site you own or a test site. Axcess sends a form only when every field is empty, then checks the page the site sends back. The site may still act on it, for example by emailing a blank message to someone.",
+            "hint_signed_in": "In a sign-in scan, the site receives each empty form from your account and may act on it as if you sent it.",
+            "sets": {
+              "skip_forms": false,
+              "send_empty_forms": true
+            }
+          }
+        ]
+      }
+    ]
+  }
 }

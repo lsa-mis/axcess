@@ -88,22 +88,10 @@ export const GROUPS = {
   },
 } as const;
 
-/** The form error check's three answers (ChecksGroup). The group's name is
- *  SWITCHES.forms.label, so the rail and the report keep one name for it. */
-export const FORMS_CHOICE = {
-  off: { label: "Don’t check forms" },
-  page: {
-    label: "Check forms, and stop them from being sent",
-    hint: "Nothing reaches the site. A form that only the site’s server checks is counted as could not judge.",
-  },
-  send: {
-    label: "Check forms, and send empty ones to this site",
-    hint: "Use only on a site you own or a test site. Axcess sends a form only when every field is empty, then checks the page the site sends back. The site may still act on it, for example by emailing a blank message to someone.",
-  },
-} as const;
-
 /**
  * Switch copy, keyed by the positive setting name used in `scanPolicy.ts`.
+ * A browser check's words are in its own `check.json`, with their reasons
+ * (`src/audit/analyzer/<key>/`), and follow the same rule.
  *
  * A check's hint names what the check finds, as its code does it, and says
  * so when it does not look for something its name suggests. A person decides
@@ -137,19 +125,6 @@ export const SWITCHES = {
     label: `Open menus, tabs, and pop-up windows (${CLICK_THROUGH})`,
     hint:
       "Axcess opens controls on each page, then checks the content they show. This makes the scan take longer. It never submits forms, pays, or subscribes.",
-  },
-  keyboard: {
-    label: "Check for keyboard traps",
-    hint: "A keyboard trap is a control you can Tab into but not back out of. Adds 1–3 seconds per page.",
-  },
-  focus: {
-    label: "Check that keyboard focus is never hidden",
-    hint:
-      "Finds links, buttons and fields that a sticky header or footer hides completely when the keyboard reaches them. This is WCAG 2.4.11, which is new in WCAG 2.2. A WCAG 2.1 scan reports it as Best practice. Also finds elements that change the Tab order (positive tabindex). It does not check for a focus outline, the box that shows where the keyboard is.",
-  },
-  markup: {
-    label: "Check the page code for problems the rule check misses",
-    hint: "Reads each page’s code (HTML) for problems the rule check (axe) does not look for, such as a field named only by its placeholder text. It only reads the page and changes nothing.",
   },
   documents: {
     label: "Check the documents the pages link to",
@@ -190,15 +165,6 @@ export const SWITCHES = {
     hintSignInScan:
       "Off by default. When on, after you sign in to the site, a second, separate browser window opens for you to sign in to Google. Axcess then checks Google Docs and Slides that need a sign-in, and reads when each Google Doc, Sheet and Slides file was created and last changed (File, Details). Files kept in Google Drive download with this sign-in too, when robots.txt allows. It opens only the Google files the pages link to, as Google’s robots.txt allows, one each second, and changes nothing. Axcess uses the Google window only for these Google files. It checks the site’s pages in the site’s own browser, without your Google sign-in. When the scan ends, Axcess signs out of Google and deletes both browsers’ data.",
   },
-  forms: {
-    label: "Check that forms describe their errors",
-    hint:
-      "Presses each form’s submit button once, with nothing typed. Finds forms that mark a field in error without saying in words what is wrong (WCAG 3.3.1). Never presses sign-in, payment, delete or search forms. Adds about 1–2 seconds per form.",
-  },
-  responsive: {
-    label: "Check narrow screens and zoom",
-    hint: "Finds sideways scrolling at 320 pixels wide, and text cut off at 200% zoom or with wider text spacing (WCAG 1.4.4, 1.4.10, 1.4.12). Adds 1–2 seconds per page.",
-  },
   // The page states are said too (2026-11-30): with this on, Click-Through
   // still runs and finds occurrences after clicks, but no state is kept, so
   // the Page inspector cannot show them and they mostly get no screenshot
@@ -231,40 +197,6 @@ export const SWITCHES = {
     label: "AI review of wording",
     hint:
       "An AI language model on this computer reads links, headings and form labels for their meaning, not just their code. It also looks for a transcript near each audio player. An expert must confirm each result.",
-  },
-  // What it does not look for is said as plainly as what it finds, and
-  // flashing has a sentence of its own: content that flashes more than three
-  // times in a second can cause a seizure (WCAG 2.2 SC 2.3.1 Three Flashes or
-  // Below Threshold, Level A). Rejected: only taking the old "Finds flashing"
-  // away, because the switch's name still suggests it and a wrong guess can
-  // hurt someone (AGENTS.md, Interface language rule 4: never drop a safety
-  // fact); and a list of every movement it misses, too long to be read. The
-  // two examples are the ones many sites have. Video that starts only when you
-  // scroll to it is named because it looks as if it is covered: the check looks
-  // at the page from its top. Most silent video further down a page is like
-  // that, because the browser holds it until it is in view.
-  // Rejected: "(autoplay)" after "plays by itself", the words until 2026-12-24.
-  // The check also finds a video that a script starts, and its page code does
-  // not say autoplay.
-  // "That the keyboard can reach" is the button the check looks for
-  // (analyzer/visual/pause_control.py). One that only a mouse can press does
-  // not count, because WCAG 2.2 SC 2.1.1 Keyboard, Level A, asks for more. The
-  // check never presses a button, since that would change the page for the
-  // checks after it, so it cannot tell a broken one from a good one. The hint
-  // says so. Rejected: "without controls that Axcess can recognize", the words
-  // until 2026-12-24, which left people to guess what Axcess recognizes.
-  // Sound that starts by itself is not named: the check measures it, but the
-  // scan's browser blocks sound until a page gets a key press or a click, so
-  // most of it is missed.
-  // The last sentence names what it depends on, in the words of the switch
-  // above, "(vision model)": the scan gives this check a vision model only
-  // while that one is on (crawler/orchestrator.py). Rejected: that switch's
-  // whole name in quotation marks, which made the sentence hard to read
-  // ("With “Compare … with …” on, it also compares … with …").
-  motion: {
-    label: "Check motion and animation",
-    hint:
-      "Finds video that plays by itself with no pause button that the keyboard can reach, and scrolling text (marquee). It does not press the button, so check that it works. It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video, and video that starts only when you scroll to it. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
   },
   static_only: {
     label: "Fast scan",
@@ -449,9 +381,6 @@ export const ENGINE = {
  * Interface language rule 4: never drop a safety fact).
  */
 export const SIGN_IN_NOTES = {
-  forms: "In a sign-in scan, Axcess presses each form as you, the person signed in.",
-  sendForms:
-    "In a sign-in scan, the site receives each empty form from your account and may act on it as if you sent it.",
   staticOnly:
     "In a sign-in scan, Axcess loads each page with your sign-in cookies. A site that keeps your sign-in only inside the page (session storage) shows its signed-out pages instead.",
   userAgent: "In a sign-in scan, the sign-in window sends this name too, so the site sees one browser throughout.",
@@ -586,8 +515,9 @@ export const ERRORS = {
     `${label} is empty. Enter a whole number from ${min} to ${max.toLocaleString()}.`,
   limitWhole: (label: string) => `${label} must be a whole number.`,
   limitMin: (label: string, min: number) => `${label} must be at least ${min}.`,
-  limitMax: (label: string, max: number, mode: "public" | "login") =>
-    `${label} can be at most ${max.toLocaleString()} for a ${mode === "login" ? "sign-in" : "public website"} scan.`,
+  /** `mode` when the two kinds of scan have limits of their own. */
+  limitMax: (label: string, max: number, mode?: "public" | "login") =>
+    `${label} can be at most ${max.toLocaleString()}${mode ? ` for a ${mode === "login" ? "sign-in" : "public website"} scan` : ""}.`,
 } as const;
 
 const PROGRESS_HERE = "Keep Axcess running. Progress appears on this page.";
@@ -764,8 +694,6 @@ export const SUMMARY = {
   noRenderedCopies: "Saved copy of each page",
   /** With Click-Through on: it still runs, but keeps none of the states it opens. */
   noSavedStates: "Saved copies of page states opened by clicking",
-  /** With the motion check on but the vision model off: half of it cannot run. */
-  noReadingOrder: "Reading-order check (needs the vision model review)",
   /**
    * Also listed for a sign-in scan: its screenshots are cut from the same
    * signed-in pages, so the one switch drops both (server.py, the
@@ -810,18 +738,12 @@ export const RAIL_LABELS = {
   whole_host_login: "Whole signed-in website",
   include_subdomain: "Subdomains",
   click_through: `Opens menus and pop-up windows (${CLICK_THROUGH})`,
-  keyboard: CHECK_LABEL.keyboard,
-  focus: CHECK_LABEL.focus,
-  markup: CHECK_LABEL.markup,
-  forms: CHECK_LABEL.forms,
-  responsive: CHECK_LABEL.responsive,
   // The glossary's name for it ("Document check", docs/glossary.md), as the
   // other checks use their report names here.
   documents: "Document check",
   ocr: CHECK_LABEL.image,
   vision: "Vision model review",
   semantic: CHECK_LABEL.semantic,
-  motion: CHECK_LABEL.visual,
 } as const;
 
 /**

@@ -1,5 +1,22 @@
 {
   "label": "Page code check",
-  "setting": "markup_checks_enabled",
-  "form_field": "skip_markup"
+  "settings": {
+    "skip_markup": {
+      "stored_as": "markup_checks_enabled",
+      "option": "page_code_check",
+      "default": false,
+      "help": "Check the page code for problems the rule check misses.",
+      "why": "On: it only reads the page code."
+    }
+  },
+  "new_scan": {
+    "controls": [
+      {
+        "switch": "skip_markup",
+        "label": "Check the page code for problems the rule check misses",
+        "hint": "Reads each page’s code (HTML) for problems the rule check (axe) does not look for, such as a field named only by its placeholder text. It only reads the page and changes nothing.",
+        "why": "The hint says that it only reads the page, because the checks around it change or press the page, and a reader who decides whether to turn one off needs to know which do (W3C COGA, Making Content Usable, https://www.w3.org/TR/coga-usable/, paraphrased: say what will happen)."
+      }
+    ]
+  }
 }

@@ -18,7 +18,7 @@ import ComparedIssuesTable, {
 import TrendChart from "../components/compare/TrendChart";
 import { count } from "../components/compare/format";
 import { useScanQuery } from "../hooks/useScanQuery";
-import { eachBrowserCheck } from "../lib/browserChecks";
+import { eachBrowserCheck, STORED_SETTING_NAMES } from "../lib/browserChecks";
 import { cn } from "../lib/cn";
 import { CHECK_LABEL } from "../lib/terms";
 
@@ -569,7 +569,7 @@ function CoverageNotes({ data }: { data: ComparisonReport }) {
 const SETTING_NAMES: Record<string, string> = {
   alfa_enabled: CHECK_LABEL.alfa,
   axe_enabled: CHECK_LABEL.axe,
-  ...Object.fromEntries(Object.values(eachBrowserCheck((check) => [check.setting, check.label]))),
+  ...STORED_SETTING_NAMES,
   semantic_enabled: CHECK_LABEL.semantic,
   ocr_enabled: CHECK_LABEL.image,
   vlm_enabled: "Image text check (vision model)",

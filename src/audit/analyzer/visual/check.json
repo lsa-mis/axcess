@@ -1,9 +1,41 @@
 {
   "label": "Motion and reading-order check",
-  "setting": "visual_checks_enabled",
-  "form_field": "skip_visual",
-  "off_unless_chosen": true,
   "counted_since": "focus_visual_coverage_version",
   "seen_in_a_picture": true,
-  "code_kept": 240
+  "code_kept": 240,
+  "settings": {
+    "skip_visual": {
+      "stored_as": "visual_checks_enabled",
+      "option": "motion_check",
+      "default": true,
+      "help": "Check motion and animation: video that plays by itself with no pause button that the keyboard can reach, and scrolling text (marquee). It does not press the button, so check that it works. It does not look for flashing, which can cause seizures, or for other movement, and it misses video that starts only when you scroll to it. With the AI image check on, it also compares the reading order on screen with the page code.",
+      "why": "Off, as the AI image check and the AI review are: its reading-order part asks a model about each page, which gives leads for a person to review and can take most of a scan’s time."
+    }
+  },
+  "new_scan": {
+    "group": "local_ai",
+    "controls": [
+      {
+        "switch": "skip_visual",
+        "label": "Check motion and animation",
+        "hint": "Finds video that plays by itself with no pause button that the keyboard can reach, and scrolling text (marquee). It does not press the button, so check that it works. It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video, and video that starts only when you scroll to it. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
+        "why": [
+          "What it does not look for is said as plainly as what it finds, and flashing has a sentence of its own: content that flashes more than three times in a second can cause a seizure (WCAG 2.2 SC 2.3.1 Three Flashes or Below Threshold, Level A). Rejected: only taking the old “Finds flashing” away, because the switch’s name still suggests it and a wrong guess can hurt someone (AGENTS.md, Interface language rule 4: never drop a safety fact); and a list of every movement it misses, too long to be read. The two examples are the ones many sites have.",
+          "Video that starts only when you scroll to it is named because it looks as if it is covered: the check looks at the page from its top. Most silent video further down a page is like that, because the browser holds it until it is in view.",
+          "Rejected: “(autoplay)” after “plays by itself”, the words until 2026-12-24. The check also finds a video that a script starts, and its page code does not say autoplay.",
+          "“That the keyboard can reach” is the button the check looks for (analyzer/visual/pause_control.py). One that only a mouse can press does not count, because WCAG 2.2 SC 2.1.1 Keyboard, Level A, asks for more. The check never presses a button, since that would change the page for the checks after it, so it cannot tell a broken one from a good one. The hint says so. Rejected: “without controls that Axcess can recognize”, the words until 2026-12-24, which left people to guess what Axcess recognizes.",
+          "Sound that starts by itself is not named: the check measures it, but the scan’s browser blocks sound until a page gets a key press or a click, so most of it is missed.",
+          "The last sentence names what it depends on, in the words of the switch above, “(vision model)”: the scan gives this check a vision model only while that one is on. Rejected: that switch’s whole name in quotation marks, which made the sentence hard to read."
+        ]
+      }
+    ],
+    "vision_model": {
+      "hint": "Adds one vision model review per page.",
+      "left_out": "Reading-order check (needs the vision model review)",
+      "why": [
+        "The cost is said only while the vision model is on, because the scan asks it only then. The form once promised the review whenever a model was installed (WCAG 2.2 SC 3.3.2 Labels or Instructions, Level A).",
+        "The summary lists the check as running under its report name, “Motion and reading-order check”, so the half that will not run is named among what is left out, with what it needs: a person must not read the ticked line as a promise the scan does not keep (AGENTS.md, Interface language rule 5). Rejected: a second name for the check without that half, two names for one check (SC 3.2.4 Consistent Identification, Level AA)."
+      ]
+    }
+  }
 }

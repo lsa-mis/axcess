@@ -34,9 +34,9 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from audit import browser_checks
 from audit.ai.model_client import ModelEndpoint, endpoint_from_settings
@@ -70,7 +70,19 @@ MAX_DOCUMENTS = 20_000
 ScanMode = Literal["public", "login"]
 
 
-class ScanFormSettings(BaseModel):
+if TYPE_CHECKING:
+
+    class _CheckChoices(BaseModel):
+        """New scan's fields for the browser checks (``audit.check_settings``)."""
+
+else:
+    # A client that says nothing of a check gets what an older report means by that.
+    _CheckChoices = create_model(
+        "_CheckChoices", **browser_checks.request_fields(browser_checks.to_form({}))
+    )
+
+
+class ScanFormSettings(_CheckChoices):
     """The New scan form's fields (``NewScanPayload`` in the SPA)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -95,19 +107,12 @@ class ScanFormSettings(BaseModel):
     static_only: bool
     show_browser: bool
     # "Open but minimized": with ``show_browser``, the browser's windows are
-    # kept minimized (2026-12-14). Only counts with ``show_browser``, as
-    # ``send_empty_forms`` only counts with the form check. A client that
-    # sends nothing gets a window it can see, as before.
+    # kept minimized (2026-12-14). Only counts with ``show_browser``. A client
+    # that sends nothing gets a window it can see, as before.
     minimize_browser: bool = False
     scan_engine: Literal["axe", "alfa", "both"]
     skip_interaction: bool
-    skip_keyboard: bool
-    skip_responsive: bool
     skip_semantic: bool
-    skip_focus: bool
-    # The page code check is on unless turned off. A client that sends
-    # nothing gets it, as it gets the other checks that only read the page.
-    skip_markup: bool = False
     # The document check (the Documents tab) is on unless turned off; a
     # client that sends nothing gets it.
     skip_documents: bool = False
@@ -122,14 +127,6 @@ class ScanFormSettings(BaseModel):
     # pages. A client that sends neither gets the default, 200.
     max_documents: int = SCAN_DEFAULTS["max_documents"]
     all_documents: bool = False
-    skip_visual: bool
-    # The form error check (WCAG 3.3.1) is off unless chosen: a missing value
-    # means skip it.
-    skip_forms: bool = True
-    # Let the form error check send an empty form to the site, to read the
-    # page the site sends back (a form checked only on its server). Off
-    # unless chosen, and only counts when the check itself is on.
-    send_empty_forms: bool = False
     skip_rendered_storage: bool
     axe_level: Literal["A", "AA", "AAA"]
     wcag_version: WcagVersion
@@ -215,12 +212,6 @@ def snapshot_from_config(
     # with its Start at. The report is listed and named by the pattern too
     # (``comparison.site_scope``).
     url, start_at = stored_address(strip_userinfo(seed_url), stored_host_pattern(config))
-    # A check's setting is absent from scans made before the check existed.
-    # Running one of them again turns it on, unless a scan must ask for it.
-    browser_checks_off: dict[str, Any] = {
-        check.form_field: not _flag(config, check.setting, default=not check.off_unless_chosen)
-        for check in browser_checks.every().values()
-    }
     settings = ScanFormSettings(
         url=url,
         start_at=start_at,
@@ -244,7 +235,10 @@ def snapshot_from_config(
         scan_engine=engine,
         skip_interaction=not _flag(config, "interaction_checks_enabled", default=True),
         skip_semantic=not _flag(config, "semantic_enabled", default=False),
-        **browser_checks_off,
+        # A check's setting is absent from scans made before the check existed.
+        # Running one of them again turns it on, unless a scan must ask for it
+        # (``CheckSetting.when_not_said``).
+        **browser_checks.to_form(config),
         # Absent from scans made before the document check; running one of
         # them again turns it on, as a new scan would.
         skip_documents=not _flag(config, "linked_files_enabled", default=True),
@@ -253,7 +247,6 @@ def snapshot_from_config(
         # an older scan, which downloaded at most 200.
         max_documents=int(_number(config, "max_documents", SCAN_DEFAULTS["max_documents"])),
         all_documents="max_documents" in config and config["max_documents"] is None,
-        send_empty_forms=_flag(config, "form_send_empty_forms", default=False),
         skip_rendered_storage=not _flag(config, "store_rendered_html", default=True),
         axe_level=axe_level,
         wcag_version=stored_wcag_version(config),
@@ -384,11 +377,6 @@ def build_crawl_config(
     # ``user_agent_refusal``); otherwise the server's own name. robots.txt
     # is matched against the server's own name either way.
     chosen = chosen_user_agent(form)
-    # A form that says nothing of a check gets it, unless a scan must ask for it.
-    browser_checks_on: dict[str, Any] = {
-        check.setting: not form.get(check.form_field, check.off_unless_chosen)
-        for check in browser_checks.every().values()
-    }
     return CrawlConfig(
         seed_url=str(form["url"]).strip(),
         # Set by the caller from the address it read
@@ -447,7 +435,7 @@ def build_crawl_config(
         # just plumbs the flag through so the web form has the same
         # surface as the CLI's `--skip-semantic`.
         semantic_enabled=not bool(form.get("skip_semantic")) and ai_enabled(settings),
-        **browser_checks_on,
+        **browser_checks.to_store(form),
         linked_files_enabled=not bool(form.get("skip_documents")),
         # Only with the document check, which alone uses it.
         google_sign_in=bool(form.get("google_sign_in")) and not bool(form.get("skip_documents")),
@@ -459,11 +447,6 @@ def build_crawl_config(
             else None
             if form["max_documents"] is None
             else int(form["max_documents"])
-        ),
-        # Only with the form error check, which alone uses it.
-        form_send_empty_forms=(
-            browser_checks_on[browser_checks.info("forms").setting]
-            and bool(form.get("send_empty_forms"))
         ),
         store_rendered_html=not bool(form.get("skip_rendered_storage")),
     )

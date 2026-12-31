@@ -179,6 +179,10 @@ class Setup:
     #: The AI model that looks at pictures; None when off or not reachable.
     vision: OllamaVisionProvider | None = None
 
+    def setting(self, name: str) -> Any:
+        """What was chosen for one of the check's settings (``CheckSetting.stored``)."""
+        return getattr(self.config, name)
+
 
 class BrowserCheck(ABC):
     """One check. Built once for a scan and shared by its pages: it holds no page's state."""

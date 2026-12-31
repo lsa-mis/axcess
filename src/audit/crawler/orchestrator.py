@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import wraps
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -123,8 +123,18 @@ JOB_KIND = "fetch"
 PRIVATE_AI_TIMEOUT_S = 300.0
 
 
+if TYPE_CHECKING:
+
+    class _CheckSettings:
+        """The browser checks' settings (``CheckSetting.stored``). Give them to
+        ``CrawlConfig`` with ``browser_checks.to_store`` or ``browser_checks.only``."""
+
+else:
+    _CheckSettings = browser_checks.stored_fields()
+
+
 @dataclass(frozen=True)
-class CrawlConfig:
+class CrawlConfig(_CheckSettings):
     seed_url: str
     # Where the crawl *begins*, when that differs from what defines its scope.
     #
@@ -350,48 +360,8 @@ class CrawlConfig:
     # setup for this computer's size. ``None`` keeps the per-criterion
     # picks in ``analyzer_models.yaml``.
     semantic_model: str | None = None
-    # SC 2.1.2 keyboard-exit probe. Default ON, but intentionally partial:
-    # only repeated bidirectional exit failure on the same observable element
-    # becomes a review lead. Cost is bounded (≤ max_focusable*2+4 forward
-    # presses plus a small reverse confirmation), and the page is already open
-    # in Playwright for axe. Disable with ``--skip-keyboard`` when crawl speed
-    # matters more than this evidence.
-    keyboard_probe_enabled: bool = True
+    #: The most elements the keyboard check moves through on a page.
     keyboard_probe_max_focusable: int = 50
-    # Responsive/zoom/text-spacing probe (Phase 10). Three dynamic checks
-    # on the live page: 320px reflow (SC 1.4.10), ~200% zoom text
-    # clipping (SC 1.4.4), and the WCAG text-spacing override
-    # (SC 1.4.12). The zoom-lock viewport-meta check is deliberately NOT
-    # here, axe's `meta-viewport` rule already covers it. ~1-2s per
-    # page; disable with ``--skip-responsive``.
-    responsive_checks_enabled: bool = True
-    # SC 2.4.11 Focus Not Obscured, live-page focus probe. Deterministic
-    # (focuses each element, checks for a sticky/fixed overlay over its
-    # centre); no model. Default on; disable with ``--skip-focus``.
-    focus_checks_enabled: bool = True
-    # Page code check: deterministic questions about the rendered page code
-    # that axe-core does not ask (a field named only by its placeholder, a
-    # label tied to no field, a title that repeats the text, text styled as
-    # a heading). Reads the page right after axe and changes nothing; no
-    # model. Default on; disable with ``--skip-markup``.
-    markup_checks_enabled: bool = True
-    # SC 3.3.1 Error Identification, form error check. Presses each form's
-    # submit control once, empty, inside the network guard, and reports a
-    # form that detects an error without describing it in text. Off by
-    # default until it is validated on real forms
-    # (docs/internal/form-error-check.md); public scans only.
-    form_error_checks_enabled: bool = False
-    # Let that check send a form to the site when every field it can see is
-    # empty, and judge the page the site sends back. Off unless the person
-    # starting the scan chose it; public scans only. Without it, a form the
-    # site checks only on its server is "not checked".
-    form_send_empty_forms: bool = False
-    # SC 1.3.2 Meaningful Sequence, visual (VLM) probe. Screenshots the page
-    # and asks a local vision model whether the visual reading order matches
-    # the DOM order. Needs Ollama + a vision model; no-ops cleanly without
-    # one. One VLM call per page, so it respects the same vlm_enabled gate.
-    # Default on; disable with ``--skip-visual``.
-    visual_checks_enabled: bool = True
     # Interaction probe. Clicks the page's controls and re-runs axe on
     # each state a click reveals, so defects inside closed menus,
     # unopened dialogs, and unswitched tabs become visible. Findings
@@ -1237,10 +1207,9 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             ),
             "semantic_enabled": config.semantic_enabled,
             **{
-                facts.setting: getattr(config, facts.setting)
-                for facts in browser_checks.every().values()
+                setting.stored: getattr(config, setting.stored)
+                for setting in browser_checks.every_setting()
             },
-            "form_send_empty_forms": config.form_send_empty_forms,
             "interaction_checks_enabled": config.interaction_checks_enabled,
             # 1: scan-level probed/states counters are persisted.
             # 2: adds the per-page scan_interaction_runs ledger, so a
@@ -1614,7 +1583,7 @@ async def build_page_checks(
     # motion check's reading-order part needs a vision model; without one that is
     # reachable, that part does nothing.
     vision = None
-    if config.visual_checks_enabled and config.vlm_enabled:
+    if config.vlm_enabled and browser_checks.uses_vision_model(config):
         vision = await build_vision_provider(config, model_client)
     checks = build_checks(Setup(config, private=private, vision=vision))
     # Click-Through: runs with axe, with Alfa in the crawler's tab, or both;

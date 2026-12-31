@@ -45,6 +45,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     ValidationError,
+    create_model,
     field_validator,
     model_validator,
 )
@@ -397,7 +398,18 @@ _SIGN_IN_ADDRESS = (
 )
 
 
-class LocalLoginScanRequest(BaseModel):
+if TYPE_CHECKING:
+
+    class _SignInCheckChoices(BaseModel):
+        """New scan's fields for the browser checks (``audit.check_settings``)."""
+
+else:
+    _SignInCheckChoices = create_model(
+        "_SignInCheckChoices", **browser_checks.request_fields(SIGN_IN_DEFAULTS)
+    )
+
+
+class LocalLoginScanRequest(_SignInCheckChoices):
     """Local-only manual-login scan input, never credentials or browser state."""
 
     # Each setting's default is in ``audit.scan_defaults``, with the reasons;
@@ -438,8 +450,6 @@ class LocalLoginScanRequest(BaseModel):
     # signed-in browser's own request client (its cookies), never an
     # anonymous request (``AuthenticatedStaticFetcher``).
     static_only: bool = SIGN_IN_DEFAULTS["static_only"]
-    skip_focus: bool = SIGN_IN_DEFAULTS["skip_focus"]
-    skip_markup: bool = SIGN_IN_DEFAULTS["skip_markup"]
     # The document check, through the signed-in browser (2026-11-16).
     skip_documents: bool = SIGN_IN_DEFAULTS["skip_documents"]
     # "Sign in to Google for Google files" (2026-11-26): after the site
@@ -454,17 +464,12 @@ class LocalLoginScanRequest(BaseModel):
     )
     all_documents: bool = SIGN_IN_DEFAULTS["all_documents"]
     skip_semantic: bool = SIGN_IN_DEFAULTS["skip_semantic"]
-    skip_visual: bool = SIGN_IN_DEFAULTS["skip_visual"]
-    skip_forms: bool = SIGN_IN_DEFAULTS["skip_forms"]
-    send_empty_forms: bool = SIGN_IN_DEFAULTS["send_empty_forms"]
     user_agent_choice: str | None = SIGN_IN_DEFAULTS["user_agent_choice"]
     user_agent: str | None = Field(default=None, max_length=1024)
     scan_engine: Literal["axe", "alfa", "both"] = SIGN_IN_DEFAULTS["scan_engine"]
     axe_level: Literal["A", "AA", "AAA"] = SIGN_IN_DEFAULTS["axe_level"]
     wcag_version: WcagVersion = SIGN_IN_DEFAULTS["wcag_version"]
     skip_interaction: bool = SIGN_IN_DEFAULTS["skip_interaction"]
-    skip_keyboard: bool = SIGN_IN_DEFAULTS["skip_keyboard"]
-    skip_responsive: bool = SIGN_IN_DEFAULTS["skip_responsive"]
     skip_ocr: bool = SIGN_IN_DEFAULTS["skip_ocr"]
     skip_vlm: bool = SIGN_IN_DEFAULTS["skip_vlm"]
     skip_rendered_storage: bool = SIGN_IN_DEFAULTS["skip_rendered_storage"]
@@ -3497,6 +3502,10 @@ def create_app(
         limit = limit_refusal({**body, **unlimited})
         if limit is not None:
             field, message = limit
+            return JSONResponse({"error": message, "fields": [field]}, status_code=422)
+        choice = browser_checks.problem(body)
+        if choice is not None:
+            field, message = choice
             return JSONResponse({"error": message, "fields": [field]}, status_code=422)
 
         if start is not None:

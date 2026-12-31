@@ -24,7 +24,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from audit import evaluation
+from audit import browser_checks, evaluation
 from audit.ai.model_client import endpoint_from_settings, loopback_url
 from audit.ai.state import ai_enabled
 from audit.config import Settings
@@ -1045,15 +1045,11 @@ def _protected_crawl_config(
         # for bounded, in-memory image leads. Do not advertise or persist a
         # page-semantic model pass that it does not run.
         semantic_enabled=False,
-        keyboard_probe_enabled=True,
-        responsive_checks_enabled=True,
-        focus_checks_enabled=True,
-        # The helper app does not run the page code check yet, so the stored
-        # settings must not say it ran.
-        markup_checks_enabled=False,
+        # The helper app runs only these three yet (``audit.protected.companion``),
+        # so the stored settings must not say that another one ran.
+        **browser_checks.only("keyboard", "responsive", "focus"),
         # A full-page/element screenshot is not eligible for automatic
         # protected persistence, and v1 has no reviewer attachment upload.
-        visual_checks_enabled=False,
         capture_screenshots=False,
     )
 

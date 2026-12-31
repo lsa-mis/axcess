@@ -36,7 +36,7 @@ class FormsCheck(BrowserCheck):
     def build(cls, setup: Setup) -> Self:
         return cls(
             ErrorIdentificationProbe(
-                send_empty=setup.config.form_send_empty_forms, private=setup.private
+                send_empty=setup.setting("form_send_empty_forms"), private=setup.private
             )
         )
 

@@ -1,13 +1,13 @@
 import { AppWindow, BookOpenCheck, FileText } from "lucide-react";
+import CheckControls from "./CheckControls";
+import { checksIn, onlySwitches } from "./checkSettings";
 import {
   ALL_DOCUMENTS,
   CHECK_SECTIONS,
   CLICK_THROUGH_COPY,
   ENGINE,
-  FORMS_CHOICE,
   GROUPS,
   NUMBERS,
-  SIGN_IN_NOTES,
   STANDARD,
   SWITCHES,
   WCAG_VERSION,
@@ -69,7 +69,9 @@ import SwitchRow from "./SwitchRow";
  * ScanForm), for a part Android's guidelines would keep on the same screen
  * below 15 settings.
  */
-export default function ChecksGroup({ settings, update, policy, capabilities, errors, fieldIds }: GroupProps) {
+export default function ChecksGroup(props: GroupProps) {
+  const { settings, update, policy, capabilities, errors, fieldIds } = props;
+  const pageChecks = checksIn("checks");
   const login = policy.mode === "login";
   const documentsOn = !isFixed(policy, "skip_documents") && switchOn(settings, "documents");
   const alfaOff = capabilities.alfa?.available === false;
@@ -144,89 +146,12 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
               label={SWITCHES.click_through.label}
               hint={clickThroughBlocked ?? SWITCHES.click_through.hint}
             />
-            <SwitchRow
-              checked={switchOn(settings, "keyboard")}
-              onChange={(on) => update(switchPatch(settings, "keyboard", on))}
-              label={SWITCHES.keyboard.label}
-              hint={SWITCHES.keyboard.hint}
-            />
-            {!isFixed(policy, "skip_focus") && (
-              <SwitchRow
-                checked={switchOn(settings, "focus")}
-                onChange={(on) => update(switchPatch(settings, "focus", on))}
-                label={SWITCHES.focus.label}
-                hint={SWITCHES.focus.hint}
-              />
-            )}
-            {/* The page code check, after focus: like the switches above it, one
-                switch per check that needs a browser, worded as what it checks
-                (repo plain-language rules: a verb and an object). Its hint says
-                it only reads the page, because the switches around it change
-                or press the page and a reader deciding whether to turn one off
-                needs to know which do (W3C COGA "Making Content Usable",
-                https://www.w3.org/TR/coga-usable/, paraphrased: say what will
-                happen). Offered in a sign-in scan too (2026-11-16): the two
-                forms offer the same settings. */}
-            {!isFixed(policy, "skip_markup") && (
-              <SwitchRow
-                checked={switchOn(settings, "markup")}
-                onChange={(on) => update(switchPatch(settings, "markup", on))}
-                label={SWITCHES.markup.label}
-                hint={SWITCHES.markup.hint}
-              />
-            )}
-            <SwitchRow
-              checked={switchOn(settings, "responsive")}
-              onChange={(on) => update(switchPatch(settings, "responsive", on))}
-              label={SWITCHES.responsive.label}
-              hint={SWITCHES.responsive.hint}
-            />
-            {/* One question with three answers, in place of the old on/off
-                switch: don't check forms, check them without sending anything
-                (the default for public websites), or check them and send empty
-                ones to the site. The developer asked for the sending choice to
-                replace the switch (2026-11-04). Rejected: the sending switch
-                alone, which either sends by default on every public site or
-                loses the safe check by default; and a second switch under this
-                one, enabled only when it is on, which splits one decision
-                across two controls whose meanings depend on each other (W3C
-                COGA "Making Content Usable": one way to do one thing,
-                https://www.w3.org/TR/coga-usable/). Native radios in a
-                fieldset whose legend names the question (SC 1.3.1 Info and
-                Relationships, Level A, technique H71), each answer's risk in
-                its own hint (SC 3.3.2 Labels or Instructions, Level A). Offered
-                in a sign-in scan too since 2026-11-16 (the developer's decision:
-                the two forms offer the same settings), off by default there
-                (LOGIN_DEFAULTS), and its hints add that a form is pressed, or
-                sent, as the person signed in (SIGN_IN_NOTES). */}
-            {/* In a padded row of its own, as the document limit's box is:
-                the question is the one fieldset in this list, and a
-                fieldset draws its top border around its legend, so the
-                list's dividing line ran only to the right of the question's
-                words, and its radios sat 8px left of the switches. */}
-            {!isFixed(policy, "skip_forms") && (
-              <div className="px-2 py-3">
-                <PillGroup
-                  name="form-check"
-                  layout="list"
-                  label={SWITCHES.forms.label}
-                  hint={login ? `${SWITCHES.forms.hint} ${SIGN_IN_NOTES.forms}` : SWITCHES.forms.hint}
-                  value={settings.skip_forms ? "off" : settings.send_empty_forms ? "send" : "page"}
-                  onChange={(choice) =>
-                    update({ skip_forms: choice === "off", send_empty_forms: choice === "send" })
-                  }
-                  options={[
-                    { value: "off", label: FORMS_CHOICE.off.label },
-                    { value: "page", label: FORMS_CHOICE.page.label, hint: FORMS_CHOICE.page.hint },
-                    {
-                      value: "send",
-                      label: FORMS_CHOICE.send.label,
-                      hint: login ? `${FORMS_CHOICE.send.hint} ${SIGN_IN_NOTES.sendForms}` : FORMS_CHOICE.send.hint,
-                    },
-                  ]}
-                />
-              </div>
-            )}
+            {/* Then each browser check's own controls (CheckControls). The
+                questions come after the switches (above): a list of on/off
+                switches with a question in the middle is broken in two. */}
+            {[...pageChecks.filter(onlySwitches), ...pageChecks.filter((key) => !onlySwitches(key))].map((key) => (
+              <CheckControls key={key} check={key} {...props} />
+            ))}
           </SwitchList>
         </SettingsGroup>
 

@@ -2,23 +2,27 @@
 
 A browser check is a folder in ``audit.analyzer``. How it runs is Python there
 (``check.py``, in the form of ``audit.analyzer.browser_check``). What it is called
-and which setting turns it on is data beside that, in ``check.json``, which this
-module reads and so does the interface (``web/frontend/src/lib/browserChecks.ts``).
+and what a person can choose about it (``audit.check_settings``) is data beside that,
+in ``check.json``, which this module reads and so does the interface
+(``web/frontend/src/lib/browserChecks.ts``).
 
 So nothing here loads Playwright or a check's code. The lists of checks elsewhere
-(the settings, Compare reports, What was checked) are made from this one.
+(the settings, the command's options, Compare reports, What was checked) are made
+from this one.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Mapping
 from functools import cache
 from importlib import resources
 from typing import Any, Literal
 
-import yaml
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from audit.check_settings import CheckSetting, HasSettings, set_by
 
 #: Each check's key: its folder, its stored ``pipeline``, its name in the log. In the
 #: order that lists and reports show them. The order they run in is
@@ -30,19 +34,11 @@ ReviewLane = Literal["likely_barrier", "measured", "expert_review", "information
 EvidenceConfidence = Literal["high", "medium", "low"]
 
 
-class CheckInfo(BaseModel):
-    """One check's ``check.json``. A new check needs only the first three."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class CheckInfo(HasSettings):
+    """One check's ``check.json``. A new check needs only a label and its settings."""
 
     #: Its interface name.
     label: str
-    #: Its on/off setting: ``CrawlConfig``'s field, stored with each report.
-    setting: str
-    #: The New scan field that turns it off.
-    form_field: str
-    #: It runs only when the scan asks for it.
-    off_unless_chosen: bool = False
     #: The stored setting that says the check's page count leaves out the pages where a
     #: time limit or an error ended it early. In a report without it, a full count does
     #: not show that a problem is gone. None: it never counted those.
@@ -60,6 +56,11 @@ class CheckInfo(BaseModel):
     #: cuts it short. The page inspector finds a longer element by this much of it.
     code_kept: int | None = None
 
+    @property
+    def setting(self) -> str:
+        """Its on/off setting: ``CrawlConfig``'s field, stored with each report."""
+        return self.turns_on.stored
+
 
 @cache
 def info(key: str) -> CheckInfo:
@@ -75,6 +76,82 @@ def every() -> dict[str, CheckInfo]:
 def is_on(key: str, config: Any) -> bool:
     """Whether a scan with this ``CrawlConfig`` runs the check."""
     return bool(getattr(config, info(key).setting))
+
+
+def every_setting() -> list[CheckSetting]:
+    """All that can be chosen about the checks."""
+    return [setting for check in every().values() for setting in check.settings.values()]
+
+
+def defaults(*, signed_in: bool = False) -> dict[str, Any]:
+    """What a scan does when nothing is chosen, by New scan's fields."""
+    return {setting.field: setting.default_for(signed_in=signed_in) for setting in every_setting()}
+
+
+def to_store(form: Mapping[str, Any]) -> dict[str, Any]:
+    """``CrawlConfig``'s fields for the checks, from the choices made on New scan."""
+    return {
+        name: value for check in every().values() for name, value in check.to_store(form).items()
+    }
+
+
+def to_form(stored: Mapping[str, Any]) -> dict[str, Any]:
+    """New scan's fields for the checks, from a report's stored settings."""
+    return {
+        name: value for check in every().values() for name, value in check.to_form(stored).items()
+    }
+
+
+def only(*keys: str) -> dict[str, Any]:
+    """``CrawlConfig``'s fields for a scan that runs these checks and no others."""
+    return to_store(
+        {
+            check.turns_on.field: check.turns_on.other_way(key in keys)
+            for key, check in every().items()
+        }
+    )
+
+
+def problem(form: Mapping[str, Any]) -> tuple[str, str] | None:
+    """``(field, message)`` for a choice that a scan cannot have, else None. A choice that
+    was left out or sent as null is none. On and off are read as before, by any value."""
+    for check in every().values():
+        for control in check.new_scan.controls:
+            for field in set_by(control):
+                value = form.get(field)
+                if value is None or check.settings[field].kind is bool:
+                    continue
+                if wrong := check.settings[field].problem(value):
+                    return field, f"{control.label}: {wrong}"
+    return None
+
+
+def request_fields(values: Mapping[str, Any]) -> dict[str, Any]:
+    """A field for each setting, for ``pydantic.create_model``, with these defaults."""
+    fields = {}
+    for setting in every_setting():
+        kind, limits = setting.typed()
+        fields[setting.field] = (kind, Field(default=values[setting.field], **limits))
+    return fields
+
+
+def stored_fields() -> type:
+    """The base of ``CrawlConfig``: a field for each setting, as it is stored. One that
+    is left out means what it means in an older report."""
+    return dataclasses.make_dataclass(
+        "CheckSettings",
+        [
+            (name, type(value), dataclasses.field(default=value))
+            for name, value in to_store({}).items()
+        ],
+        frozen=True,
+        kw_only=True,
+    )
+
+
+def uses_vision_model(config: Any) -> bool:
+    """Whether a check that this scan runs has a part that needs the vision model."""
+    return any(check.new_scan.vision_model and is_on(key, config) for key, check in every().items())
 
 
 class CheckedRow(BaseModel):
@@ -189,6 +266,9 @@ class CheckWords(BaseModel):
 
 @cache
 def words(key: str) -> CheckWords:
+    # Here, because the command reads the settings alone, and must start fast.
+    import yaml
+
     text = resources.files("audit.analyzer").joinpath(key, "report.yaml").read_text("utf-8")
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # Ten times as fast, where it is.
     return CheckWords.model_validate(yaml.load(text, Loader=loader))  # noqa: S506, both are safe
