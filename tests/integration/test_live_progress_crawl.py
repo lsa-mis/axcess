@@ -98,15 +98,19 @@ def test_a_browser_crawl_records_each_check_on_each_page(
     # check had finished and the checks the browser runs after it
     # (Click-Through, then zoom and layout) had not started.
     assert during_keyboard, "the keyboard check never ran inside a tracked page"
-    for checks in during_keyboard:
-        assert checks == {
-            "axe": "done",
-            # The page code check runs right after the rule check.
-            "markup": "done",
-            "keyboard": "running",
-            "responsive": "waiting",
-            "interaction": "waiting",
-        }, checks
+    on_the_page = {
+        "axe": "done",
+        # The page code check runs right after the rule check.
+        "markup": "done",
+        "keyboard": "running",
+        "responsive": "waiting",
+        "interaction": "waiting",
+    }
+    # It runs once more in a page state that Click-Through opened, last of all.
+    in_a_state = {**dict.fromkeys(on_the_page, "done"), "keyboard": "running"}
+    assert [checks for checks in during_keyboard if checks != in_a_state] == [on_the_page] * len(
+        at_end
+    )
     # Every page the crawl saved ends with every check done, and the scan's
     # record is dropped once the scan is finished.
     pages = {
