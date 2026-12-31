@@ -158,7 +158,7 @@ async def test_what_a_dialog_covers_around_it_is_no_problem(browser: Any) -> Non
     links = "".join(f"<p><a href='#{n}'>Link {n}</a></p>" for n in range(8))
     async with _Site(browser, {"/": links + _dialog("<p>All is well.</p>")}) as site:
         result = await site.scan()
-    assert result.interaction_states == 1
+    assert result.interaction_states == 2  # The dialog opened, and closed again.
     assert _rows(result) == []
 
 
