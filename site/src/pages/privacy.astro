@@ -304,12 +304,14 @@ import { REPO, url } from "../lib/site";
     line-height: 1.55;
   }
   .callout {
+    /* The app's card: see "Cards" in styles/theme.css. */
     margin: 1.5rem 0;
     padding: 1rem 1.25rem;
-    border: 2px solid var(--ax-border-strong);
+    border: 1px solid var(--ax-edge);
     border-inline-start: 6px solid var(--ax-maize);
-    border-radius: 0.5rem;
-    background: var(--ax-surface-subtle);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .callout p {
     margin: 0;

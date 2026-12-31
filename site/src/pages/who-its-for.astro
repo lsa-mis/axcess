@@ -181,11 +181,13 @@ const headings = [
      border and a bold label as well as the tint, so it does not rely on
      colour (SC 1.4.1 Use of Color, Level A). */
   .job {
+    /* The app's card: see "Cards" in styles/theme.css. */
     padding: 0.875rem 1.125rem;
     border-inline-start: 4px solid var(--ax-border-strong);
-    border-radius: 0 0.5rem 0.5rem 0;
-    background: var(--ax-surface-subtle);
+    border-radius: 0 var(--ax-radius) var(--ax-radius) 0;
+    background: var(--ax-surface);
     color: var(--ax-fg);
+    box-shadow: var(--ax-shadow-card);
   }
 
   .wrong-tool {

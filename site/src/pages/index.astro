@@ -79,7 +79,7 @@ const rows = [
   hasSidebar={true}
 >
   <div class="not-content home">
-    <section class="band white" aria-labelledby="catches">
+    <section class="band" aria-labelledby="catches">
       <div class="wrap">
         <p class="eyebrow">What it catches that others don't</p>
         <h2 id="catches" class="section-title spaced">Problems hide where scanners don't look. Axcess looks there.</h2>
@@ -180,7 +180,7 @@ const rows = [
       </div>
     </section>
 
-    <section class="band white" aria-labelledby="compare">
+    <section class="band" aria-labelledby="compare">
       <div class="wrap">
         <h2 id="compare" class="section-title compare-title">Compared with other scanners</h2>
         <div class="table-wrap" role="region" aria-labelledby="compare-caption" tabindex="0">
@@ -242,7 +242,7 @@ const rows = [
       </div>
     </section>
 
-    <section class="band white" aria-labelledby="questions">
+    <section class="band" aria-labelledby="questions">
       <div class="wrap narrow">
         <h2 id="questions" class="section-title questions-title">Common questions</h2>
         <div class="questions">
@@ -301,14 +301,17 @@ const rows = [
 </script>
 
 <style>
-  /* Bands and column, as in the artifact. */
+  /* The column, as in the artifact. The sections ("band") used to alternate
+     the grey page and white with a line above and below each white one.
+     Since 2026-12-31 they all sit on the page and the light at its top,
+     parted by the 96 px between them, and the boxes inside them are the
+     app's white cards: the app's overhaul took out lines and bands that only
+     separate (W3C COGA, "Making Content Usable": keep the page uncluttered;
+     Material Design 3: dividers only where space cannot group). The section
+     headings still mark where each section starts, for every reader (SC
+     1.3.1 Info and Relationships, Level A). */
   .band {
-    background: var(--h-page);
-  }
-  .band.white {
-    border-top: 1px solid var(--h-line);
-    border-bottom: 1px solid var(--h-line);
-    background: var(--h-band);
+    background: none;
   }
   .wrap {
     max-width: 1200px;
@@ -423,14 +426,16 @@ const rows = [
     gap: 24px;
   }
   .card {
+    /* The app's card: see "Cards" in styles/theme.css. */
     display: flex;
     flex-direction: column;
     gap: 12px;
     height: 100%;
     padding: 26px;
-    border: 1px solid var(--h-card-line);
-    border-radius: 12px;
-    background: var(--h-card);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .card h4 {
     margin: 0;
@@ -457,11 +462,12 @@ const rows = [
      crop shows. A drawing, which follows the theme, was the earlier choice;
      the crops stay light in dark mode, as the app's screens are. */
   .proof-shot {
+    /* The app's hairline and 8 px corner: see "Cards" in styles/theme.css. */
     display: block;
     max-width: 100%;
     height: auto;
-    border: 1px solid var(--h-card-line);
-    border-radius: 8px;
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
   }
   .locator + .proof-shot {
     margin-top: 10px;
@@ -503,14 +509,17 @@ const rows = [
     gap: 12px;
   }
   .figure {
+    /* The app's card: see "Cards" in styles/theme.css. */
     padding: 22px;
-    border: 1px solid var(--h-card-line);
-    border-radius: 12px;
-    background: var(--h-band);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .figure.plain {
     border: 0;
     background: none;
+    box-shadow: none;
     padding: 0 0 0 10px;
   }
   .figure p {
@@ -539,7 +548,7 @@ const rows = [
     align-items: center;
     gap: 10px;
     min-height: var(--ax-target);
-    border-radius: 8px;
+    border-radius: var(--ax-radius);
     font: inherit;
     font-size: 18px;
     font-weight: 600;
@@ -551,14 +560,16 @@ const rows = [
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
+  /* The app's quiet button (btn-quiet): see "Buttons" in styles/theme.css. */
   .secondary {
     padding: 15px 24px;
-    border: 1px solid var(--h-button-line);
-    background: var(--h-band);
-    color: var(--h-accent);
+    border: 1px solid var(--ax-edge);
+    background: var(--ax-quiet-bg);
+    box-shadow: var(--ax-shadow-sm);
+    color: var(--ax-fg);
   }
   .secondary:hover {
-    border-color: var(--h-accent);
+    background: var(--ax-surface-lifted);
   }
 
   /* Comparison table. Only the table scrolls sideways at 320 px; the page
@@ -567,9 +578,12 @@ const rows = [
      caption names the table for screen readers but is hidden visually,
      because the visible heading just above says the same thing. */
   .table-wrap {
+    /* The app's card: see "Cards" in styles/theme.css. */
     overflow-x: auto;
-    border: 1px solid var(--h-card-line);
-    border-radius: 12px;
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   table {
     width: 100%;
@@ -637,10 +651,12 @@ const rows = [
     text-wrap: pretty;
   }
   .deadlines {
+    /* The app's card: see "Cards" in styles/theme.css. */
     overflow: hidden;
-    border: 1px solid var(--h-card-line);
-    border-radius: 14px;
-    background: var(--h-band);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .deadline {
     display: flex;
@@ -708,9 +724,11 @@ const rows = [
     gap: 12px;
   }
   details {
-    border: 1px solid var(--h-card-line);
-    border-radius: 12px;
-    background: var(--h-card);
+    /* The app's card: see "Cards" in styles/theme.css. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   summary {
     display: flex;
@@ -760,7 +778,7 @@ const rows = [
     align-items: center;
     gap: 32px;
     padding: clamp(32px, 5vw, 56px);
-    border-radius: 16px;
+    border-radius: var(--ax-radius);
     background: var(--h-cta-bg);
     color: var(--h-cta-fg);
   }

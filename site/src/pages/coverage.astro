@@ -862,10 +862,13 @@ const headings = [
   /* Tables. Only the table scrolls sideways at 320 px, never the page (SC
      1.4.10 Reflow, Level AA, allows it for data tables). */
   .table-wrap {
+    /* The app's card: see "Cards" in styles/theme.css. */
     margin-top: 1.25rem;
     overflow-x: auto;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   table {
     width: 100%;
@@ -911,24 +914,28 @@ const headings = [
     font-size: 0.9375rem;
   }
   .callout {
+    /* The app's card: see "Cards" in styles/theme.css. */
     padding: 1rem 1.25rem;
-    border: 1px solid var(--ax-border);
+    border: 1px solid var(--ax-edge);
     border-inline-start: 4px solid var(--ax-link);
-    border-radius: 0.5rem;
-    background: var(--ax-surface-subtle);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
 
   /* Filters. The global .ax-js-only rule shows hidden controls as
      inline-flex; the form needs a block layout, so it is set here, but only
      under .ax-js, so the form stays hidden without scripts. */
   :global(.ax-js) .filters {
+    /* The app's card: see "Cards" in styles/theme.css. */
     display: grid;
     gap: 1.25rem;
     margin-top: 1.5rem;
     padding: 1.25rem;
-    border: 1px solid var(--ax-border);
-    border-radius: 0.75rem;
-    background: var(--ax-surface-subtle);
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   fieldset {
     min-width: 0;
@@ -1052,9 +1059,11 @@ const headings = [
     gap: 0.5rem;
   }
   .crit {
-    border: 1px solid var(--ax-border);
-    border-radius: 0.625rem;
-    background: var(--ax-surface-subtle);
+    /* The app's card: see "Cards" in styles/theme.css. */
+    border: 1px solid var(--ax-edge);
+    border-radius: var(--ax-radius);
+    background: var(--ax-surface);
+    box-shadow: var(--ax-shadow-card);
   }
   .crit[hidden] {
     display: none;

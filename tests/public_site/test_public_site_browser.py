@@ -285,13 +285,39 @@ def test_search_stays_when_every_script_file_loads(site_browser: Browser, dist: 
 def test_without_scripts_the_system_colour_scheme_applies(
     site_browser: Browser, dist: Path
 ) -> None:
-    for scheme, background in (("light", "rgb(255, 255, 255)"), ("dark", "rgb(17, 26, 38)")):
+    # The app's page colours: #f0f3f8 in light, the ink #07090d in dark.
+    for scheme, background in (("light", "rgb(240, 243, 248)"), ("dark", "rgb(7, 9, 13)")):
         ctx = _context(site_browser, dist, java_script_enabled=False, color_scheme=scheme)
         page = _open(ctx, "docs/")
         assert page.evaluate("getComputedStyle(document.body).backgroundColor") == background, (
             scheme
         )
         ctx.close()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_site_wears_the_apps_look(site_browser: Browser, dist: Path, scheme: str) -> None:
+    """The header stands off the page by a shadow, not a line, and a card is
+    the app's card: a hairline, the 8 px corner and a shadow, not a grey
+    outline round a grey fill (styles/theme.css, "Cards")."""
+    ctx = _context(site_browser, dist, color_scheme=scheme, viewport={"width": 1280, "height": 800})
+    ctx.add_init_script(f"localStorage.setItem('starlight-theme', '{scheme}')")
+    page = _open(ctx, "about/")
+    header = page.evaluate(
+        """() => { const s = getComputedStyle(document.querySelector('header.header'));
+        return [s.borderBottomColor, s.boxShadow]; }"""
+    )
+    assert header[0] == "rgba(0, 0, 0, 0)", header
+    assert header[1] != "none", header
+    card = page.evaluate(
+        """() => { const s = getComputedStyle(document.querySelector('.ax-card'));
+        return [s.borderTopLeftRadius, s.boxShadow, s.backgroundColor]; }"""
+    )
+    assert card[0] == "8px", card
+    assert card[1] != "none", card
+    page_colour = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert card[2] != page_colour, (card, page_colour)
+    ctx.close()
 
 
 def test_questions_open_from_the_keyboard_without_scripts(
