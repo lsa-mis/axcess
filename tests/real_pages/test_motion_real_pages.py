@@ -73,6 +73,7 @@ def _config(url: str) -> CrawlConfig:
         user_agent=chromium_user_agent(),
         interaction_checks_enabled=False,
         form_error_checks_enabled=False,
+        visual_checks_enabled=True,
         responsive_checks_enabled=False,
         capture_screenshots=False,
         image_extraction_enabled=False,

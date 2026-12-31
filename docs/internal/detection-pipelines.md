@@ -67,13 +67,15 @@ A few rules apply across the table:
 ### Default state per entry point
 
 Every way to start a scan offers the same checks and reads one set of
-defaults, `src/audit/rules/scan_defaults.json`:
+defaults: a browser check's own `check.json`
+(`src/audit/analyzer/<key>/`), and `src/audit/rules/scan_defaults.json` for the
+rest:
 
 - **Public scan:** the New scan form, `axcess scan start` and
   `POST /api/scans`.
 - **Sign-in scan:** the form's sign-in tab, `axcess sign-in open` and
-  `POST /api/local-login-scans`. Its defaults differ only where the file's
-  `sign_in` part says so.
+  `POST /api/local-login-scans`. Its defaults differ only where a check's
+  `default_signed_in` or the file's `sign_in` part says so.
 
 Every on/off option has a `--no-` form, such as `--no-focus-check`. A `skip_`
 field turns its check off when it is true.

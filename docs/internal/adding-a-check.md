@@ -64,13 +64,14 @@ A browser check is one folder, `src/audit/analyzer/<key>/`:
 | --- | --- |
 | `probe.py`, `base.py` | How it finds the problems, its rule ids and its finding. |
 | `check.py` | The check in the one form that a scan runs: when it is needed, and how it runs on a page and in a page state. |
-| `check.json` | Its name and settings. The server and the app both read it. |
+| `check.json` | Its name, its settings, and the controls that New scan has for them. The server and the app both read it. |
 | `report.yaml` | Every word a report shows for it, how sure Axcess is of each rule, and the guidance cards. |
 
 Two things are not in the folder, on purpose. The order the checks run in is in
 `page_checks.py`, because each check leaves the page as the next one needs it.
-The switch on New scan is in the form's own code, because its place, its words
-and what it asks are the form's design.
+And the folder describes its controls on New scan, but holds no code for them:
+Axcess draws them, so that every check's controls look and work the same, with
+the keyboard and a screen reader too.
 
 Everything else reads those files: the saving and the page counts, the log, the
 issue list, "What was checked", Compare reports, the page inspector, every
@@ -116,9 +117,9 @@ before you visit them. The rules are in
    - In a page state (`visit.in_state`), judge only the part that the click
      opened (`src/audit/analyzer/revealed.py`).
    - An error that gets out costs the page only this check, and is logged.
-3. **`check.json`.** `label` is the check's name in the app, `setting` its
-   field in `CrawlConfig`, and `form_field` its field in the New scan form. The
-   others are optional; `CheckInfo` says what each means.
+3. **`check.json`.** `label` is the check's name in the app. `settings` and
+   `new_scan` are step 6. The others are optional; `CheckInfo` says what each
+   means.
 4. **`report.yaml`.** `CheckWords` says what each part is for, and refuses a
    file that lacks one.
    - Under `rules`, name only a rule that is not simply Not sure with medium
@@ -143,23 +144,57 @@ before you visit them. The rules are in
    that resizes the window goes after those that read the page, and one that
    loads the page again goes last. Add the key to `_CHECKED_ORDER` in
    `src/audit/web/server.py`, the order of "What was checked".
-6. **The setting.** These hold one typed line for each check, so that the type
-   checkers and the API know its name:
-   - the field in `CrawlConfig` (`src/audit/crawler/orchestrator.py`);
-   - `skip_<x>` under `public` in `src/audit/rules/scan_defaults.json`, and
-     under `sign_in` only if a sign-in scan starts with another value. Write
-     the reason in `src/audit/scan_defaults.py`. A request that leaves the
-     setting out gets this value, so choose it on purpose;
-   - `ScanFormSettings` in `src/audit/web/scan_settings.py`, and
-     `LocalLoginScanRequest` in `src/audit/web/server.py`;
-   - the command's option, in `ScanChoices` in `src/audit/actions/catalogue.py`.
-     `axcess scan start`, `axcess sign-in open` and the tools for AI agents all
-     come from it. Write it again in `SignInOpen` only when a sign-in scan has
-     another default or needs other words;
-   - in the app: `NewScanPayload` and `LocalLoginScanPayload` in
-     `api/types.ts`; `SETTING_KEYS`, `toLocalLoginPayload`, `SwitchKey`,
-     `SWITCH_FIELDS` and `CHECKS` in `components/newScan/scanPolicy.ts`; the
-     switch in `ChecksGroup.tsx`; and its words in `copy.ts`.
+6. **The settings and their controls**, in `check.json` too. From them Axcess
+   makes the fields of `CrawlConfig`, of a report's stored settings and of the
+   API, the options of `axcess scan start` and `axcess sign-in open`, the inputs
+   of the tools for AI agents, and what New scan shows. So there is nothing to
+   write in any of those. `src/audit/check_settings.py` says what each part
+   means, and refuses a file that is not whole. A check with one switch needs
+   this much:
+
+   ```json
+   {
+     "label": "Contrast check",
+     "settings": {
+       "contrast_check": {
+         "default": true,
+         "help": "Check that text stands out from its background."
+       }
+     },
+     "new_scan": {
+       "controls": [
+         {
+           "switch": "contrast_check",
+           "label": "Check that text stands out from its background",
+           "hint": "Measures the text over pictures too. Adds about 1 second per page."
+         }
+       ]
+     }
+   }
+   ```
+
+   - The first setting turns the check on. The others count, and show, only
+     while it is on. The name is the same everywhere. Only the checks from
+     before 2026-12-31 have `stored_as`, `option` and a `skip_` name.
+   - A setting is on or off (`"switch"`), a whole number with `least` and `most`
+     (`"number"`), or a word from `one_of`. A word, or two settings that make
+     one decision, is a question with `answers`, each with the settings it
+     `sets`. The form error check has one.
+   - The first setting's `default` is also what a request gets that leaves the
+     setting out, so choose it on purpose. `default_signed_in` is for a sign-in
+     scan. Give `when_not_said` when an older report that says nothing of the
+     check means something else, as it does for a check that presses things.
+   - Write the words by [the guide](../plain-language.md): what the check finds,
+     and what its name suggests but it does not find. `help` is for the command
+     and for agents, `hint` for New scan. `help_signed_in` and `hint_signed_in`
+     say what more it means there, such as acting as the person signed in.
+     Never leave out a risk.
+   - `"group": "local_ai"` puts the check under **Local AI checks**.
+     `"in_quick_retry": false` leaves it out of a quick retry.
+   - Put your reasons in `why`, beside what they explain. Nothing shows it.
+   - `check.py` reads a setting with `setup.setting("<its stored name>")`.
+   - A check that is not in `FIRST` in `components/newScan/checkSettings.ts`
+     comes after the others on New scan.
 7. **Coverage.**
    - In `src/audit/rules/wcag_coverage.yaml`, update `method`, `pipelines`,
      and `confidence` for the criterion. The file's header explains each
@@ -476,7 +511,7 @@ change to a check, also run the commands that match what you touched:
 | `make detection-evals` | The efficacy, efficiency, and scale gates. Reports land in `artifacts/detection-evals/`. |
 | `uv run pytest tests/unit/test_export_goldens.py tests/ui/test_api_contract.py tests/ui/test_api_surface.py` | Export and API goldens still match. |
 | `uv run pytest tests/unit/test_coverage_matrix.py`, then `make site-test` | The coverage matrix loads, and the public site builds from it and passes its tests. |
-| `make a11y-check` | The review app's axe tests, if you changed the New scan form. |
+| `make a11y-check` | The review app's axe tests, if your check has a new control on New scan. |
 | `make test` | Everything. Run it when a change crosses the crawler, storage, or UI, which a new probe always does. |
 
 Before you ask for review, add the `run-browser-tests` label to the pull

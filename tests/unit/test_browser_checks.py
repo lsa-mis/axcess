@@ -1,11 +1,10 @@
 """Every browser check is the same in every place that must know it.
 
 A check is a folder in ``audit.analyzer``: ``check.py`` runs it, ``check.json``
-and ``report.yaml`` say everything else. Most places read those. A few hold a
-typed line for each check (the scan's settings, the New scan form, the command),
-and one that was forgotten there failed without a word: the form error check was
-once missing from the audit report, and a check left out of the command could not
-be turned off there.
+and ``report.yaml`` say everything else, and the other places read those. A place
+that was forgotten failed without a word: the form error check was once missing
+from the audit report, and a check left out of the command could not be turned off
+there.
 """
 
 from __future__ import annotations
@@ -22,11 +21,12 @@ from pydantic import ValidationError
 
 import audit
 from audit import browser_checks, check_log
-from audit.actions.catalogue import ScanChoices
+from audit.actions.catalogue import ScanChoices, SignInOpen
 from audit.analyzer import page_checks
 from audit.analyzer.browser_check import PAGES, BrowserCheck, CheckResult, Setup, Visit
 from audit.analyzer.browser_check_finding import ProbeResult
 from audit.analyzer.focus.probe import MAX_FOCUSABLE
+from audit.check_settings import CheckSetting
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.web import server
@@ -57,25 +57,32 @@ def test_every_check_runs_on_the_page_and_in_a_page_state() -> None:
         assert check.__module__ == f"audit.analyzer.{check.key}.check"
 
 
-@pytest.mark.parametrize("key", browser_checks.KEYS)
-def test_every_check_can_be_turned_off_everywhere(key: str) -> None:
-    check = EVERY[key]
-    settings = {f.name: f for f in dataclasses.fields(CrawlConfig)}
-    assert settings[check.setting].type == "bool"
-    assert check.form_field in ScanFormSettings.model_fields
-    assert check.form_field in server.LocalLoginScanRequest.model_fields
-    assert check.form_field in SCAN_DEFAULTS
-    assert check.form_field in SIGN_IN_DEFAULTS
-    options = {option.serialization_alias for option in ScanChoices.model_fields.values()}
-    assert check.form_field in options
-    # The scan's settings and the sign-in scan's; then the list that compares the
-    # form with the defaults, the switch, and what a sign-in scan sends.
-    typed = re.compile(rf"\b{check.form_field}\b")
-    assert len(typed.findall((FRONTEND / "api/types.ts").read_text("utf-8"))) >= 2
-    policy = (FRONTEND / "components/newScan/scanPolicy.ts").read_text("utf-8")
-    for line in (f'  "{check.form_field}",', f'field: "{check.form_field}"'):
-        assert line in policy
-    assert f"{check.form_field}: settings.{check.form_field}," in policy
+@pytest.mark.parametrize("setting", browser_checks.every_setting(), ids=lambda s: s.field)
+def test_every_setting_can_be_chosen_everywhere(setting: CheckSetting) -> None:
+    assert setting.stored in {field.name for field in dataclasses.fields(CrawlConfig)}
+    assert setting.stored in json.loads(
+        config_json_for_scan(CrawlConfig(seed_url="https://x.test/"))
+    )
+    assert setting.field in ScanFormSettings.model_fields
+    request = server.LocalLoginScanRequest.model_fields[setting.field]
+    assert request.default == SIGN_IN_DEFAULTS[setting.field]
+    assert SCAN_DEFAULTS[setting.field] == setting.default
+    for choices in (ScanChoices, SignInOpen):
+        assert choices.model_fields[setting.in_command].serialization_alias == setting.field
+
+
+def test_a_checks_settings_take_no_name_that_is_used() -> None:
+    """A field of a class hides its base's in silence, and the checks' are the base."""
+    settings = browser_checks.every_setting()
+    for names, own in (
+        ([s.stored for s in settings], CrawlConfig.__annotations__),
+        ([s.field for s in settings], ScanFormSettings.__annotations__),
+        ([s.field for s in settings], server.LocalLoginScanRequest.__annotations__),
+        ([s.in_command for s in settings], ScanChoices.__annotations__),
+        ([s.in_command for s in settings], ScanChoices.__mro__[2].__annotations__),
+    ):
+        assert len(set(names)) == len(names)
+        assert not set(names) & set(own)
 
 
 def test_the_app_has_every_check_in_the_same_order() -> None:

@@ -129,6 +129,17 @@ def test_two_choices_that_disagree_are_refused(choices: dict[str, Any]) -> None:
         ScanStart(address="https://a.test/", **choices)
 
 
+def test_a_choice_of_a_check_that_is_off_is_not_left_out_in_silence() -> None:
+    """The form check is off by default in a sign-in scan, so sending empty forms did
+    nothing there, and nothing said so (until 2026-12-31)."""
+    ScanStart(address="https://a.test/", send_empty_forms=True)
+    with pytest.raises(ValidationError, match="Turn it on too"):
+        SignInOpen(address="a.test", send_empty_forms=True)
+    sent = SignInOpen(address="a.test", form_check=True, send_empty_forms=True).wire()
+    assert (sent["skip_forms"], sent["send_empty_forms"]) == (False, True)
+    SignInOpen(address="a.test", send_empty_forms=False)
+
+
 # ------------------------------------------------------------------- client
 
 
@@ -1208,6 +1219,16 @@ def test_a_reports_settings_are_used_where_nothing_is_chosen() -> None:
     sent = _start_like(_stored_settings(), max_pages=5, keyboard_check=True)
     assert "all_pages" not in sent
     assert (sent["max_pages"], sent["skip_keyboard"]) == (5, False)
+
+
+def test_a_reports_check_that_is_off_or_turned_off_takes_its_choices_along() -> None:
+    sending = _stored_settings(skip_forms=False, send_empty_forms=True)
+    assert "send_empty_forms" not in _start_like(sending, form_check=False)
+    assert _start_like(sending, workers=2)["send_empty_forms"] is True
+    without = _stored_settings(skip_forms=True, send_empty_forms=False)
+    with pytest.raises(ActionError, match="Turn it on too"):
+        _start_like(without, send_empty_forms=True)
+    assert _start_like(without, form_check=True, send_empty_forms=True)["skip_forms"] is False
 
 
 def test_a_document_limit_is_sent_by_its_own_name_and_beats_a_stored_one() -> None:

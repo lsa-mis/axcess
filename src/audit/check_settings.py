@@ -54,7 +54,7 @@ class CheckSetting(Described):
     #: says nothing of it. None: ``default``.
     when_not_said: Value | None = None
     #: What it does, in the command's help and for an agent.
-    help: str
+    help: str = Field(min_length=1)
     #: The same for a sign-in scan, in place of ``help``.
     help_signed_in: str | None = None
     #: A number's limits.
@@ -128,7 +128,7 @@ class CheckSetting(Described):
 
 
 class _Words(Described):
-    label: str
+    label: str = Field(min_length=1)
     hint: str | None = None
     #: Added to ``hint`` in a sign-in scan: what more it means there. Never leave out
     #: a risk that only a sign-in brings.

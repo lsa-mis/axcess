@@ -184,7 +184,8 @@ while you code:
 
 Scans are started with the `axcess` command (next section), through the
 server, as the app does: `uv run axcess scan start URL`. Its options are New
-scan's choices, with the same defaults (`src/audit/rules/scan_defaults.json`);
+scan's choices, with the same defaults (`src/audit/rules/scan_defaults.json`, and
+a browser check's own `check.json`);
 `uv run axcess scan start --help` lists them, such as `--max-pages`,
 `--ignore-robots`, `--click-through` / `--no-click-through` and the checks to
 run. `axcess scan status` follows a running scan, `axcess scan stop` stops it

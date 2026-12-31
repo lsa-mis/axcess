@@ -38,7 +38,7 @@ class CheckInfo(HasSettings):
     """One check's ``check.json``. A new check needs only a label and its settings."""
 
     #: Its interface name.
-    label: str
+    label: str = Field(min_length=1)
     #: The stored setting that says the check's page count leaves out the pages where a
     #: time limit or an error ended it early. In a report without it, a full count does
     #: not show that a problem is gone. None: it never counted those.

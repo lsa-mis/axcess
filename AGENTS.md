@@ -120,10 +120,13 @@ other Asana project on behalf of this repo.
 - `src/audit/analyzer/` contains axe, OCR, VLM, semantic, and browser checks.
 - `src/audit/browser_checks.py` is the one list of browser checks. Each is a
   folder in `src/audit/analyzer/`: `check.py` is how a scan runs it,
-  `check.json` its name and settings, and `report.yaml` every word a report
-  shows for it and how sure Axcess is of each rule. The crawler, the reports,
-  the exports and the app read these, so do not write a check's name, words or
-  rules in them, or an `if` for one check. The few typed lines a check still
+  `check.json` its name, its settings and its controls on New scan, and
+  `report.yaml` every word a report shows for it and how sure Axcess is of each
+  rule. The crawler, the reports, the exports, New scan, the command and the app
+  read these, so do not write a check's name, words, settings or rules in them,
+  or an `if` for one check. A check describes its controls and holds no code for
+  them (`src/audit/check_settings.py`); New scan draws them with
+  `components/newScan/CheckControls.tsx`. The few typed lines a check still
   needs elsewhere are listed in `docs/internal/adding-a-check.md`. The order
   they run in is in `analyzer/page_checks.py`. Their counts are in
   `scan_check_counts` (migration 0059); a new check needs no migration.

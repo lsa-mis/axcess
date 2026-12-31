@@ -89,10 +89,10 @@ So any part can have a `why`, which nothing shows.
 
 | Step | What | Status |
 | --- | --- | --- |
-| 1 | The description's form, and the form check's | Not started |
-| 2 | The other five checks | Not started |
-| 3 | The server: stored settings, defaults, requests | Not started |
-| 4 | The command and the agent tools | Not started |
-| 5 | The app | Not started |
-| 6 | Docs and tests (written, not run) | Not started |
+| 1 | The description's form, and the form check's | Done |
+| 2 | The other five checks | Done |
+| 3 | The server: stored settings, defaults, requests | Done |
+| 4 | The command and the agent tools | Done |
+| 5 | The app | Done |
+| 6 | Docs and tests (written, not run) | Done |
 | 7 | Compare with before, then try to break it in the real app | Not started |

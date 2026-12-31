@@ -696,7 +696,8 @@ Rules that are fixed for login scans:
 
 The checks, robots.txt, and Fast scan are choices, as in a public scan. Only
 some defaults differ, such as ignoring robots.txt. The `sign_in` part of
-`src/audit/rules/scan_defaults.json` lists them.
+`src/audit/rules/scan_defaults.json` lists them, and a browser check's
+`check.json` has its own (`default_signed_in`).
 
 A login scan is an ordinary `scans` row with no `protected_scans` row,
 created when the scan starts, not when the sign-in window opens. By
