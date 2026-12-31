@@ -92,16 +92,25 @@ export function setBy(control: CheckControl): string[] {
 }
 
 /**
+ * What New scan calls a setting: the words of its control, or of the one answer
+ * that turns it on. A question about a whole check names no single setting: the
+ * one that sends empty forms is "Check forms, and send empty ones to this site".
+ */
+function settingName(check: BrowserCheck, field: string): string {
+  const control = check.new_scan.controls.find((each) => setBy(each).includes(field));
+  const turnOn = control && "answers" in control ? control.answers.filter(({ sets }) => sets[field] === true) : [];
+  return (turnOn.length === 1 ? turnOn[0]?.label : control?.label) ?? check.label;
+}
+
+/**
  * A name for each setting that a report stores: the check's own for the one
- * that turns it on, and for another the words of its control on New scan.
+ * that turns it on, and New scan's words for another.
  */
 export const STORED_SETTING_NAMES: Record<string, string> = Object.fromEntries(
   Object.values(BROWSER_CHECKS).flatMap((check) =>
     Object.entries(check.settings).map(([field, setting], place) => [
       setting.stored_as ?? field,
-      place === 0
-        ? check.label
-        : (check.new_scan.controls.find((control) => setBy(control).includes(field))?.label ?? check.label),
+      place === 0 ? check.label : settingName(check, field),
     ]),
   ),
 );

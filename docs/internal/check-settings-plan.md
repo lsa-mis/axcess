@@ -1,8 +1,8 @@
 # Each check describes its own settings: plan
 
 Drafted 2026-12-31 on the `check-settings` branch, which starts from
-`browser-check-list` (49808bd3). The table at the end has the status of each
-step. The plan before this one is
+`browser-check-list` (49808bd3). Built, not merged; its tests have not been run.
+The table at the end has the status of each step. The plan before this one is
 [One list of browser checks](browser-check-list-plan.md).
 
 ## Goal
@@ -95,4 +95,26 @@ So any part can have a `why`, which nothing shows.
 | 4 | The command and the agent tools | Done |
 | 5 | The app | Done |
 | 6 | Docs and tests (written, not run) | Done |
-| 7 | Compare with before, then try to break it in the real app | Not started |
+| 7 | Compare with before, then try to break it in the real app | Done |
+
+## Step 7: what was tried
+
+On local pages, in the real app on a virtual display, with the built-in checks
+and with a made-up seventh one (a switch, a number, a question and a second
+switch) that was never committed:
+
+- **As before:** 4,374 combinations of settings, the defaults, the agent tools,
+  how older reports read, every word and picture of New scan at 1280 and 320 px,
+  and what the form sends. The command differs in one way, meant: a choice of a
+  check that is off is refused in a sign-in scan too. It was dropped in silence.
+- **Scans kept their settings** when they were stopped and continued twice,
+  waited in line, ran again, ran again with faster settings, or went on after
+  Axcess was killed. A half-done scan of an older Axcess went on as well.
+- **A check that is no longer there** does no harm: its reports open, compare,
+  run again and go on, without it.
+- **Found and fixed:** the number in a sign-in request could be `true`, read as
+  1; and Compare reports named the setting that sends empty forms by the
+  question it belongs to.
+
+Not tried: a real sign-in, real websites, Siteimprove Alfa, Windows, macOS and
+a packaged app.

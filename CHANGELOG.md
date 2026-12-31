@@ -586,6 +586,10 @@ merge.
 
 ### Fixed
 
+- `axcess sign-in open` says so when you choose to send empty forms but the form
+  check is off. It ignored that choice before.
+- Compare reports names the setting for sending empty forms in words, not by its
+  name in the code.
 - **Check narrow screens and zoom** now looks at each page as it opens. Before,
   it could blame the page for a menu or panel that Click-Through had left open.
 - The page inspector no longer says **No longer here** about a form field that is

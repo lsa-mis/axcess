@@ -123,7 +123,8 @@ class CheckSetting(Described):
     def typed(self) -> tuple[Any, dict[str, Any]]:
         """Its type in a Pydantic model, and the limits for ``Field``."""
         if self.kind is int:
-            return int, {"ge": self.least, "le": self.most}
+            # Strict, as ``problem`` is: else ``true`` would be the number 1.
+            return int, {"ge": self.least, "le": self.most, "strict": True}
         return (Literal[self.one_of] if self.kind is str else bool), {}
 
 

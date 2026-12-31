@@ -247,7 +247,7 @@ def _comparison(scan_id: int) -> dict[str, Any]:
                 "after": {"state": "unknown", "checked": 5, "total": 5},
             },
         ],
-        "settings_changed": [],
+        "settings_changed": ["form_send_empty_forms"],
         "limitations": ["Historical report coverage is incomplete."],
         "notes": [
             {
@@ -456,7 +456,7 @@ async def test_compare_scans_keyboard_filters_trend_and_axe(
     # Closed, the notes still say how many differences there are.
     coverage = page.get_by_role("button", name=re.compile(r"^What was checked in each report"))
     await playwright_async.expect(coverage).to_have_attribute("aria-expanded", "false")
-    await playwright_async.expect(coverage).to_contain_text("2 differences between the scans")
+    await playwright_async.expect(coverage).to_contain_text("3 differences between the scans")
     await coverage.focus()
     await page.keyboard.press("Enter")
     await playwright_async.expect(coverage).to_have_attribute("aria-expanded", "true")
@@ -466,6 +466,10 @@ async def test_compare_scans_keyboard_filters_trend_and_axe(
     await playwright_async.expect(
         notes.get_by_role("listitem").filter(has_text=f"Report #{scan_id} only:")
     ).to_contain_text("Errors were recorded")
+    # A check's setting goes by the words of the one answer that turns it on.
+    await playwright_async.expect(
+        notes.get_by_role("listitem").filter(has_text="1 setting:")
+    ).to_contain_text("Check forms, and send empty ones to this site")
     # A check whose coverage differs says so in words, not only by its tint.
     await playwright_async.expect(
         notes.get_by_role("rowheader", name=re.compile(r"^Keyboard check\s*,\s*Differs$"))

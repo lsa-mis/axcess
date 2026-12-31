@@ -160,5 +160,7 @@ def test_a_request_says_what_is_wrong_in_the_forms_words(monkeypatch: pytest.Mon
     fields: Any = browser_checks.request_fields(browser_checks.defaults(signed_in=True))
     request = create_model("Request", **fields)
     assert request().model_dump() == {**check.to_form({}), "contrast_check": True}
-    with pytest.raises(ValidationError):
-        request(contrast_places=0)
+    for wrong in (0, True, "20"):
+        assert browser_checks.problem({"contrast_places": wrong}) is not None
+        with pytest.raises(ValidationError):
+            request(contrast_places=wrong)
