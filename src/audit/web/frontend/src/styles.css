@@ -110,6 +110,10 @@
   --c-method-not-needed-ink: 17 24 39;
   --c-umich-maize: 255 203 5;
   --c-umich-maize-600: 230 183 4;
+  /* The line under a table's sorted column (SortHeader, Table.tsx). Maize, and
+     blue in the two contrast settings below: on a light header maize is under
+     2:1. The dark theme sets it back to maize, which is 8:1 or more there. */
+  --c-sort-line: var(--c-umich-maize);
   /* The main action on a screen (the primary button), one loud colour used
      rarely. Navy with white words in light mode. In dark mode it is the
      app's light blue with near-black words (11:1), the same as New scan in
@@ -194,6 +198,7 @@
 }
 
 :root[data-contrast="more"] {
+  --c-sort-line: var(--c-umich-blue);
   --c-umich-blue-soft: 0 39 76;
   --c-fg-muted: 31 41 55; /* 14.7:1 on white */
   --c-fg-subtle: 43 53 68; /* 12.6:1 */
@@ -207,6 +212,7 @@
 
 /* High: near-black on white, no tinted panels. */
 :root[data-contrast="high"] {
+  --c-sort-line: var(--c-umich-blue);
   --c-umich-blue-soft: 0 39 76;
   --c-fg: 0 0 0;
   --c-fg-muted: 11 15 22;
@@ -229,6 +235,7 @@
    light blue with near-black text, the same 12:1+ pairing turned over. Maize
    stays maize. */
 :root[data-theme="dark"] {
+  --c-sort-line: var(--c-umich-maize);
   /* Dark mode: depth, lines and text. From a survey of Material 2 and 3,
      Apple HIG, GitHub Primer, Radix Colors, IBM Carbon g100, Atlassian and
      Fluent 2 dark themes (2026-10-26), and of the dark themes of Wise (its

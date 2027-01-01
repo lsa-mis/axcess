@@ -536,24 +536,24 @@ type HeaderProps = Omit<ThHTMLAttributes<HTMLTableCellElement>, "scope" | "child
  * cell and a real button inside it, so the sort is reachable and operable
  * by keyboard.
  *
- * The sorted column is underlined in blue across the whole cell, so the eye
+ * The sorted column is underlined in maize across the whole cell, so the eye
  * finds it before reading anything, and its button says how it is sorted,
  * in words, in a chip ("high → low"). The chip re-keys on each change so it
  * pops in again, a quiet cue that the order just moved. Unsorted headers
  * keep a faint two-way arrow, the promise that they sort too.
  *
- * The chip is U-M maize and the underline blue (the developer's choice,
- * 2027-01-01, from the four pairs of the two colours seen side by side). Maize
- * draws the eye to the order, and the chip's words are the brand navy in every
- * theme, 9.9:1 on it (SC 1.4.6 Contrast (Enhanced), Level AAA). On the light
- * header maize itself is only 1.3:1, so it may only be a background there: a
- * reader who cannot see it still has the dark words and arrow. The underline
- * has no words, and is what shows which column is sorted, so it keeps the blue:
- * 12.7:1 on the light header, 7.4:1 on the dark one (SC 1.4.11 Non-text
- * Contrast, Level AA, asks for 3:1). Rejected for that reason: a maize
- * underline, under a maize chip or a blue one. Nor is colour the only sign: the
- * words and arrow say the order, and aria-sort says it to a screen reader (SC
- * 1.4.1 Use of Color, Level A).
+ * The chip is blue and the underline U-M maize (the developer's choice,
+ * 2027-01-01, from the four pairs of the two colours seen side by side). The
+ * tradeoff they were told: on the light header the maize line is only 1.3:1,
+ * under the 3:1 that SC 1.4.11 Non-text Contrast (Level AA) asks of a graphic
+ * that is needed to understand the content. It is not needed here: the chip is
+ * in the same cell, and its words (15.1:1, SC 1.4.6 Contrast (Enhanced), Level
+ * AAA) and arrow say that this column is sorted, and how. So never take the
+ * chip away and leave the line to say it. A reader who asked for more contrast
+ * gets the line in blue on the light header (--c-sort-line, styles.css). On the
+ * dark header maize is 8.2:1. Rejected: a blue line under a maize chip, which
+ * is the stronger of the two in light mode. Colour is never the only sign (SC
+ * 1.4.1 Use of Color, Level A), and aria-sort says it to a screen reader.
  *
  * The cell does not forbid wrapping, so a tight table stays inside its
  * region. By default (`wrap="chip"`) the label stays on one line and the
@@ -651,7 +651,7 @@ export function SortHeader<K extends string>({
         key={`${sort.column}-${sort.direction}`}
         data-sort-mark
         className={cn(
-          "inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-umich-maize px-1.5 py-px text-2xs font-semibold normal-case tracking-normal text-[#00274C] motion-safe:animate-sort-pop",
+          "inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-umich-blue px-1.5 py-px text-2xs font-semibold normal-case tracking-normal text-fg-inverse motion-safe:animate-sort-pop",
         )}
       >
         <Arrow className="h-3 w-3 shrink-0" aria-hidden />
@@ -683,7 +683,7 @@ export function SortHeader<K extends string>({
         // issue types under it).
         "px-4 py-1.5 font-semibold",
         right ? "text-right" : "text-left",
-        active && "[--sort:rgb(var(--c-umich-blue))]",
+        active && "[--sort:rgb(var(--c-sort-line))]",
         className,
       )}
       {...th}
