@@ -536,20 +536,24 @@ type HeaderProps = Omit<ThHTMLAttributes<HTMLTableCellElement>, "scope" | "child
  * cell and a real button inside it, so the sort is reachable and operable
  * by keyboard.
  *
- * The sorted column is underlined in maize across the whole cell, so the eye
+ * The sorted column is underlined in blue across the whole cell, so the eye
  * finds it before reading anything, and its button says how it is sorted,
  * in words, in a chip ("high → low"). The chip re-keys on each change so it
  * pops in again, a quiet cue that the order just moved. Unsorted headers
  * keep a faint two-way arrow, the promise that they sort too.
  *
- * Chip and underline are U-M maize, tried at the developer's request
- * (2027-01-01) in place of blue. The chip's words are the brand navy in every
- * theme, 9.9:1 on maize (SC 1.4.6 Contrast (Enhanced), Level AAA). The
- * tradeoff: on the light header the maize itself is only 1.3:1 (navy was
- * 12.7:1), so for a reader with low vision the underline can fade there.
- * It is never the only sign: the chip's words and arrow say the order, and
- * aria-sort says it to a screen reader (SC 1.4.1 Use of Color, Level A;
- * SC 1.4.11 Non-text Contrast, Level AA). On the dark header it is 8.2:1.
+ * The chip is U-M maize and the underline blue (the developer's choice,
+ * 2027-01-01, from the four pairs of the two colours seen side by side). Maize
+ * draws the eye to the order, and the chip's words are the brand navy in every
+ * theme, 9.9:1 on it (SC 1.4.6 Contrast (Enhanced), Level AAA). On the light
+ * header maize itself is only 1.3:1, so it may only be a background there: a
+ * reader who cannot see it still has the dark words and arrow. The underline
+ * has no words, and is what shows which column is sorted, so it keeps the blue:
+ * 12.7:1 on the light header, 7.4:1 on the dark one (SC 1.4.11 Non-text
+ * Contrast, Level AA, asks for 3:1). Rejected for that reason: a maize
+ * underline, under a maize chip or a blue one. Nor is colour the only sign: the
+ * words and arrow say the order, and aria-sort says it to a screen reader (SC
+ * 1.4.1 Use of Color, Level A).
  *
  * The cell does not forbid wrapping, so a tight table stays inside its
  * region. By default (`wrap="chip"`) the label stays on one line and the
@@ -679,7 +683,7 @@ export function SortHeader<K extends string>({
         // issue types under it).
         "px-4 py-1.5 font-semibold",
         right ? "text-right" : "text-left",
-        active && "[--sort:rgb(var(--c-umich-maize))]",
+        active && "[--sort:rgb(var(--c-umich-blue))]",
         className,
       )}
       {...th}
