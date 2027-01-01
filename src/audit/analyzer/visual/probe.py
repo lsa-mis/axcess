@@ -61,7 +61,8 @@ _DOM_ORDER_JS = """
 """
 
 # What plays now. ``paused`` turns false as soon as the browser accepts a script's
-# play(), and stays true when it refuses, as it does for a sound nobody asked for.
+# play(), and stays true when it refuses. The scan's browser lets sound start by itself
+# (``scan_browser.SOUND_STARTS_BY_ITSELF``).
 _PLAYING_JS = "() => [...document.querySelectorAll('video, audio')].filter((m) => !m.paused)"
 
 # Runtime media check. Markup alone is not evidence that media played: a

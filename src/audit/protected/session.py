@@ -57,7 +57,7 @@ from audit.crawler.minimized_browser import (
     prepare_scan_tab,
     refuse_print_dialogs,
 )
-from audit.crawler.scan_browser import FULL_CHROMIUM
+from audit.crawler.scan_browser import FULL_CHROMIUM, SOUND_STARTS_BY_ITSELF
 from audit.crawler.search import SearchExplorer
 from audit.extractor.downloader import AuthenticatedImageDownloader
 from audit.linked_files.fetch import SignedInFileFetcher
@@ -98,6 +98,7 @@ _DEFAULT_NAV_TIMEOUT_MS = 30_000
 _SCAN_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
 
 _BROWSER_ARGS = [
+    SOUND_STARTS_BY_ITSELF,
     "--disable-background-timer-throttling",
     "--disable-quic",
     "--disable-background-networking",
@@ -149,6 +150,14 @@ class ManualAuthState(StrEnum):
 
 class ManualAuthenticationError(RuntimeError):
     """Manual authentication did not reach a safe, approved target page."""
+
+
+class SignInAddressError(ManualAuthenticationError):
+    """The address to sign in at cannot be used. ``code`` is the address policy's reason."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__("The protected scan seed is not an approved target URL.")
+        self.code = code
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,9 +303,7 @@ def validate_protected_seed_url(seed_url: str, policies: ManualAuthPolicies) -> 
     try:
         return policies.target.validate_page_url(seed_url)
     except EgressViolation as exc:
-        raise ManualAuthenticationError(
-            "The protected scan seed is not an approved target URL."
-        ) from exc
+        raise SignInAddressError(exc.code) from exc
 
 
 def _origin_only(url: str) -> str:

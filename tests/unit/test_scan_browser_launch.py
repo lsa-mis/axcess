@@ -10,7 +10,12 @@ from unittest.mock import AsyncMock
 import pytest
 from playwright.async_api import Error, async_playwright
 
-from audit.crawler.scan_browser import SCAN_BROWSER_ARGS, launch_scan_browser
+from audit.crawler.scan_browser import (
+    SCAN_BROWSER_ARGS,
+    SOUND_STARTS_BY_ITSELF,
+    launch_scan_browser,
+)
+from audit.protected import session
 
 
 @pytest.mark.parametrize("headless", [True, False])
@@ -24,6 +29,12 @@ async def test_the_scan_browser_is_the_full_chromium(headless: bool) -> None:
     launch.assert_awaited_once_with(
         headless=headless, channel="chromium", args=list(SCAN_BROWSER_ARGS)
     )
+
+
+def test_every_scan_browser_lets_sound_start_by_itself() -> None:
+    """Without it the motion check never finds sound, and says nothing about it."""
+    assert SOUND_STARTS_BY_ITSELF in SCAN_BROWSER_ARGS
+    assert SOUND_STARTS_BY_ITSELF in session._BROWSER_ARGS
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the stand-in browser is a shell script")
