@@ -123,7 +123,7 @@ from audit.protected.repository import (
     purge_expired_protected_data,
     recover_stale_protected_run_leases,
 )
-from audit.protected.session import ManualAuthenticationSession
+from audit.protected.session import ManualAuthenticationSession, SignInAddressError
 from audit.protected.vaults import resolve_configured_protected_vault
 from audit.repeat_groups import (
     MAX_CONFIRMED_PROBLEMS,
@@ -2696,18 +2696,30 @@ def create_app(
         user_agent: str,
     ) -> JSONResponse:
         """Open the sign-in window for a new sign-in scan or a Continue scan
-        of one's report (``payload``), and keep it waiting (201)."""
-        session = ManualAuthenticationSession(
-            seed_url=seed_url,
-            approved_target_origins=(target_origin,),
-            approved_auth_origins=auth_origins,
-            user_agent=user_agent,
-            # A local human-controlled login may cross dynamically assigned
-            # public SSO/MFA origins. Scan mode still tightens to the exact
-            # target origin before any page evidence is collected.
-            allow_any_public_auth_origin=True,
-            minimize_window=config.browser_minimized,
-        )
+        of one's report (``payload``), and keep it waiting (201). 422 for an
+        address that cannot be looked up or is not a public website's."""
+        try:
+            session = ManualAuthenticationSession(
+                seed_url=seed_url,
+                approved_target_origins=(target_origin,),
+                approved_auth_origins=auth_origins,
+                user_agent=user_agent,
+                # A local human-controlled login may cross dynamically assigned
+                # public SSO/MFA origins. Scan mode still tightens to the exact
+                # target origin before any page evidence is collected.
+                allow_any_public_auth_origin=True,
+                minimize_window=config.browser_minimized,
+            )
+        except SignInAddressError as exc:
+            # The session looks the address up before it opens a window.
+            if exc.code == "dns_resolution_failed":
+                error = (
+                    f"Axcess could not find {urlsplit(seed_url).hostname}. Check the address for "
+                    "typing mistakes, and check that this computer is connected to the internet."
+                )
+            else:
+                error = _SIGN_IN_ADDRESS
+            return JSONResponse({"error": error, "fields": ["url"]}, status_code=422)
         try:
             pending = sign_ins.add(
                 site=urlsplit(seed_url).hostname or target_origin,

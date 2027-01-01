@@ -767,8 +767,9 @@ whether a button pauses it, or whether the video starts by itself.
 ### Motion check
 
 A check for video that plays by itself, and for scrolling text (marquee), with
-no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
-**Check motion and animation**.
+no way to pause it (WCAG 2.2.2). It also finds sound that plays by itself for
+more than 3 seconds with no way to stop it or turn it down (WCAG 1.4.2). In the
+app it runs only when you turn on **Check motion and animation**.
 
 - A video starts by itself when its page code says so (`autoplay`), or when a
   script starts it before anyone presses a key or scrolls.
@@ -799,9 +800,9 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 - It misses a video further down a page that starts only when you scroll to it,
   as most silent ones do. The check looks at the page from its top. Scroll down
   and look for yourself.
-- It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
-  browser blocks sound until a page gets a key press or a click.
-  [axe-core](#axe-core) looks for it in the page code.
+- It finds sound only in an `<audio>` element. It misses sound that a script
+  makes (Web Audio), that an embedded player makes, or that comes from a video
+  which does not show. Listen for it yourself.
 
 ### Form error check
 

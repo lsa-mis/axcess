@@ -236,13 +236,13 @@ export const BROWSER_WINDOW = {
   },
   shown: {
     label: "Shown",
-    hint: "Opens one window, with a tab for each page being checked, so you can watch. If a site’s bot check stops a page, the scan waits for you to pass it there. If you close the window, the scan stops.",
+    hint: "Opens one window, with a tab for each page being checked, so you can watch. You may hear sound that the pages play. If a site’s bot check stops a page, the scan waits for you to pass it there. If you close the window, the scan stops.",
     publicNote: SHARED_SESSION,
   },
   minimized: {
     label: "Open but minimized",
     hint:
-      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If a site’s bot check stops a page, the window comes up and the scan waits for you to pass it. If you close the window, the scan stops.",
+      "Opens a real window and keeps it minimized while Axcess scans. You may hear sound that the pages play. Choose this if a site acts differently when no window is open. If a site’s bot check stops a page, the window comes up and the scan waits for you to pass it. If you close the window, the scan stops.",
     publicNote: SHARED_SESSION,
     loginNote: "The scan stays in the window you signed in to, so your sign-in is not copied.",
   },

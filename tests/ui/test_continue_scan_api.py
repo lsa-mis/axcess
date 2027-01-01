@@ -428,6 +428,45 @@ def test_a_sign_in_report_opens_the_sign_in_window_and_then_continues(
     assert no_crawl == []
 
 
+@pytest.mark.parametrize(
+    "addresses, says",
+    [
+        ((), "Axcess could not find continue.example.test. Check the address"),
+        (("10.0.0.5",), "must start with https:// and be a public website's"),
+    ],
+    ids=["nobody-knows-the-name", "private-network"],
+)
+def test_a_sign_in_at_an_address_that_cannot_be_used_says_why(
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    addresses: tuple[str, ...],
+    says: str,
+) -> None:
+    """A new sign-in scan and Continue scan both ended in an error 500 (2027-01-01):
+    the real session looks the address up before it opens a window."""
+    from audit.protected import egress
+
+    monkeypatch.setattr(egress, "_resolve_hostname", lambda _host: addresses)
+    scan_id = _interrupted(seeded_db[0], waiting=True, config={"resumable": False})
+    app, runs = _sign_in_app(seeded_db, monkeypatch)
+    new_scan = {
+        "seed_url": "https://continue.example.test/",
+        "authorization_acknowledged": True,
+    }
+    with local_client(app) as client:
+        for path, body in (
+            ("/api/local-login-scans", new_scan),
+            (f"/api/scans/{scan_id}/continue", None),
+        ):
+            refused = client.post(path, headers=LOCAL_ORIGIN, json=body)
+            assert refused.status_code == 422, refused.text
+            assert says in refused.json()["error"]
+            assert refused.json()["fields"] == ["url"]
+        # Nothing is left waiting, so the next address can be tried at once.
+        assert client.get("/api/local-sign-ins/current").json()["sign_in"] is None
+    assert runs == []
+
+
 def test_a_deleted_report_is_not_continued_after_the_sign_in(
     seeded_db: tuple[Path, Path, int],
     monkeypatch: pytest.MonkeyPatch,

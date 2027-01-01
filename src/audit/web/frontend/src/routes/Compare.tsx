@@ -16,6 +16,7 @@ import ComparedIssuesTable, {
   unsureChange,
 } from "../components/compare/ComparedIssuesTable";
 import TrendChart from "../components/compare/TrendChart";
+import { SWITCHES } from "../components/newScan/copy";
 import { count } from "../components/compare/format";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { eachBrowserCheck, STORED_SETTING_NAMES } from "../lib/browserChecks";
@@ -575,6 +576,7 @@ const SETTING_NAMES: Record<string, string> = {
   vlm_enabled: "Image text check (vision model)",
   image_extraction_enabled: "Images on pages",
   interaction_checks_enabled: "Click-Through",
+  interaction_sends: SWITCHES.let_buttons_send.label,
   axe_level: "WCAG level",
   wcag_version: "WCAG version",
   max_pages: "Maximum pages",

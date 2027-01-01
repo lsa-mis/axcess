@@ -64,7 +64,18 @@ log = get_logger(__name__)
 #: HeadlessChrome unless the scan sends another name (it does by default).
 FULL_CHROMIUM = "chromium"
 
+#: Lets a page start sound by itself. Without it Chromium holds such sound until
+#: the page gets a key press or a click, so the motion check, which measures what
+#: really plays, never found any (WCAG 2.2 SC 1.4.2 Audio Control, Level A). A
+#: person's own browser does play it on sites they use often. Without a window
+#: nobody hears it: Playwright mutes that browser. In a window it is heard, and
+#: New scan says so. It is not muted there, because a person may need the sound
+#: version of a bot check or a sign-in. A sign-in scan's browser has it too
+#: (``protected.session``).
+SOUND_STARTS_BY_ITSELF = "--autoplay-policy=no-user-gesture-required"
+
 SCAN_BROWSER_ARGS = (
+    SOUND_STARTS_BY_ITSELF,
     # In a visible window Chromium asks the person whether a public page may
     # reach the private network, and the page waits for the answer until its
     # load times out. Answer no, as the windowless browser already does.
